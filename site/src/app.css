@@ -1,0 +1,309 @@
+/* Nightport website. The greys and the one accent are the desktop app's own
+   (src/styles.css in the app): a flat, dark, calm surface. The accent is spent
+   on the primary action and links, nowhere else. */
+
+@font-face {
+	font-family: 'Geist';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('/fonts/geist-var-latin.woff2') format('woff2');
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+		U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+	font-family: 'Geist';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('/fonts/geist-var-latin-ext.woff2') format('woff2');
+	unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+		U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+		U+A720-A7FF;
+}
+
+:root {
+	color-scheme: dark;
+
+	--color-page: oklch(0.205 0 0);
+	--color-chrome: oklch(0.232 0 0);
+	--color-raised: oklch(0.255 0 0);
+	--color-overlay: oklch(0.285 0 0);
+	--color-control: oklch(0.309 0 0);
+	--color-hover: oklch(1 0 0 / 0.06);
+	--color-border-subtle: oklch(0.3 0 0);
+	--color-border: oklch(0.36 0 0);
+	--color-border-control: oklch(0.58 0 0);
+
+	--color-text: oklch(0.952 0 0);
+	--color-text-2: oklch(0.8 0 0);
+	--color-text-3: oklch(0.7 0 0);
+
+	--color-brand: oklch(0.7 0.15 275);
+	--color-brand-hover: oklch(0.75 0.14 275);
+	--color-on-brand: oklch(0.17 0.02 275);
+	--color-brand-text: oklch(0.8 0.1 275);
+	--color-brand-soft: oklch(0.7 0.15 275 / 0.14);
+
+	--color-ok: oklch(0.8 0.15 155);
+	--color-warn: oklch(0.82 0.14 75);
+
+	--font-ui: 'Geist', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+	--font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+
+	--radius-sm: 6px;
+	--radius: 10px;
+	--radius-lg: 14px;
+
+	--content: 1120px;
+	--prose: 680px;
+
+	--ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+	scroll-padding-top: 80px;
+}
+@media (prefers-reduced-motion: no-preference) {
+	html {
+		scroll-behavior: smooth;
+	}
+}
+
+body {
+	margin: 0;
+	background: var(--color-page);
+	color: var(--color-text);
+	font-family: var(--font-ui);
+	font-size: 16px;
+	line-height: 1.6;
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+h4 {
+	margin: 0;
+	line-height: 1.2;
+	font-weight: 600;
+	letter-spacing: -0.015em;
+	text-wrap: balance;
+}
+h1 {
+	font-size: clamp(2.1rem, 1.4rem + 2.6vw, 3.4rem);
+	letter-spacing: -0.03em;
+	line-height: 1.08;
+}
+h2 {
+	font-size: clamp(1.5rem, 1.2rem + 1vw, 2rem);
+	letter-spacing: -0.02em;
+}
+h3 {
+	font-size: 1.125rem;
+}
+p {
+	margin: 0;
+	text-wrap: pretty;
+}
+
+a {
+	color: var(--color-brand-text);
+	text-decoration: underline;
+	text-decoration-color: oklch(0.8 0.1 275 / 0.4);
+	text-underline-offset: 3px;
+}
+a:hover {
+	text-decoration-color: currentColor;
+}
+
+:focus-visible {
+	outline: 2px solid var(--color-brand);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+
+code,
+kbd,
+.mono {
+	font-family: var(--font-mono);
+	font-size: 0.875em;
+}
+code {
+	background: var(--color-raised);
+	border: 1px solid var(--color-border-subtle);
+	padding: 0.1em 0.35em;
+	border-radius: 5px;
+}
+
+.container {
+	width: 100%;
+	max-width: var(--content);
+	margin: 0 auto;
+	padding: 0 24px;
+}
+
+.skip-link {
+	position: absolute;
+	left: 12px;
+	top: -60px;
+	z-index: 100;
+	background: var(--color-brand);
+	color: var(--color-on-brand);
+	padding: 8px 14px;
+	border-radius: var(--radius-sm);
+	text-decoration: none;
+	font-weight: 600;
+}
+.skip-link:focus {
+	top: 12px;
+}
+
+/* Buttons */
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 44px;
+	padding: 0 18px;
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--color-border);
+	background: var(--color-raised);
+	color: var(--color-text);
+	font: inherit;
+	font-size: 15px;
+	font-weight: 550;
+	text-decoration: none;
+	white-space: nowrap;
+	transition:
+		background-color 150ms var(--ease),
+		border-color 150ms var(--ease);
+}
+.btn:hover {
+	background: var(--color-overlay);
+	border-color: var(--color-border-control);
+}
+.btn-primary {
+	background: var(--color-brand);
+	border-color: var(--color-brand);
+	color: var(--color-on-brand);
+}
+.btn-primary:hover {
+	background: var(--color-brand-hover);
+	border-color: var(--color-brand-hover);
+}
+.btn-small {
+	min-height: 36px;
+	padding: 0 14px;
+	font-size: 14px;
+}
+.btn[aria-disabled='true'] {
+	background: transparent;
+	color: var(--color-text-3);
+	border-style: dashed;
+	pointer-events: none;
+}
+
+/* Text */
+.lead {
+	font-size: 1.125rem;
+	line-height: 1.6;
+	color: var(--color-text-2);
+}
+.muted {
+	color: var(--color-text-3);
+}
+.small {
+	font-size: 14px;
+}
+
+/* Marked placeholders: visibly unfinished, so they can't ship by accident. */
+.placeholder {
+	display: grid;
+	place-items: center;
+	align-content: center;
+	text-align: center;
+	gap: 6px;
+	padding: 24px;
+	border: 1.5px dashed var(--color-border-control);
+	border-radius: var(--radius);
+	background: repeating-linear-gradient(
+		-45deg,
+		transparent 0 12px,
+		oklch(1 0 0 / 0.025) 12px 24px
+	);
+	color: var(--color-text-3);
+	font-size: 14px;
+}
+.placeholder strong {
+	color: var(--color-warn);
+	font-weight: 600;
+	letter-spacing: 0.02em;
+}
+
+/* Prose (docs, privacy) */
+.prose {
+	max-width: var(--prose);
+}
+.prose h2 {
+	margin: 56px 0 14px;
+	font-size: 1.5rem;
+}
+.prose h2:first-child {
+	margin-top: 0;
+}
+.prose h3 {
+	margin: 28px 0 8px;
+}
+.prose p,
+.prose ul,
+.prose ol {
+	margin: 0 0 14px;
+	color: var(--color-text-2);
+}
+.prose ul,
+.prose ol {
+	padding-left: 1.3em;
+}
+.prose li {
+	margin: 6px 0;
+}
+.prose li::marker {
+	color: var(--color-text-3);
+}
+.prose strong {
+	color: var(--color-text);
+	font-weight: 600;
+}
+
+.note {
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-chrome);
+	border-radius: var(--radius);
+	padding: 14px 16px;
+	color: var(--color-text-2);
+	font-size: 15px;
+	margin: 0 0 16px;
+}
+.note strong {
+	color: var(--color-text);
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}

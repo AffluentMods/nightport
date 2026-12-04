@@ -1,0 +1,191 @@
+// The MCP servers I add in Settings. What each one is (its command or address) lives in the
+// settings table; its environment variables or headers, which often hold a key, are kept with
+// safeStorage (secrets.ts) and are never sent to the page, the log or a model. No Electron imports.
+import type { Secrets } from '../secrets';
+import {
+  MAX_MCP_SERVERS,
+  MCP_NAME,
+  MCP_SECRET_NAME,
+  MCP_TRANSPORTS,
+  type McpServerInput,
+  type McpServerView,
+  type McpTransport,
+  RESERVED_MCP_NAMES,
+} from '../shared/mcp';
+import { type Store, UserError } from '../store/repo';
+
+export const MCP_SERVERS_KEY = 'mcpServers';
+/** Whether Claude chats may use the lab's tools (off unless I turn it on). */
+export const LAB_FOR_CLAUDE_KEY = 'labForClaude';
+
+/** A server with its values, for connecting to it. Stays in the main process. */
+export interface ResolvedMcpServer {
+  name: string;
+  transport: McpTransport;
+  command: string | null;
+  args: string[];
+  url: string | null;
+  /** stdio: environment variables. */
+  env: Record<string, string>;
+  /** http and sse: headers. */
+  headers: Record<string, string>;
+}
+
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** No line breaks or other control characters: these go into a command line or a header. */
+// eslint-disable-next-line no-control-regex -- matching them is the point
+const plain = (s: string) => !/[\u0000-\u001f\u007f]/.test(s);
+
+function cleanView(raw: unknown): McpServerView | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.name !== 'string' || !MCP_NAME.test(r.name)) return null;
+  if (!MCP_TRANSPORTS.includes(r.transport as McpTransport)) return null;
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  return {
+    name: r.name,
+    enabled: r.enabled !== false,
+    transport: r.transport as McpTransport,
+    command: typeof r.command === 'string' ? r.command : null,
+    args: strings(r.args),
+    url: typeof r.url === 'string' ? r.url : null,
+    secretNames: strings(r.secretNames),
+  };
+}
+
+export class McpServers {
+  constructor(
+    private readonly store: Pick<Store, 'getSetting' | 'setSetting'>,
+    private readonly secrets: Pick<Secrets, 'setMcp' | 'getMcp'>,
+  ) {}
+
+  list(): McpServerView[] {
+    const raw = this.store.getSetting<unknown>(MCP_SERVERS_KEY, []);
+    return (Array.isArray(raw) ? raw : []).map(cleanView).filter((s): s is McpServerView => s !== null);
+  }
+
+  private write(list: McpServerView[]): void {
+    this.store.setSetting(MCP_SERVERS_KEY, list);
+  }
+
+  /** Adds a server, or changes the one named `replacing` (which may be renamed). */
+  save(input: McpServerInput, replacing: string | null): McpServerView {
+    const list = this.list();
+    const before = replacing === null ? null : (list.find((s) => s.name === replacing) ?? null);
+    if (replacing !== null && !before) throw new UserError(`There's no server named ${replacing} any more.`);
+    const name = input.name.trim();
+    if (!MCP_NAME.test(name))
+      throw new UserError(
+        'A server name starts with a letter and has only lowercase letters, digits and _ (40 at most), like github or brave_search.',
+      );
+    if (RESERVED_MCP_NAMES.includes(name)) throw new UserError(`${name} is a name Nightport uses for its own tools.`);
+    if (name !== replacing && list.some((s) => s.name === name))
+      throw new UserError(`There's already a server named ${name}.`);
+    if (!before && list.length >= MAX_MCP_SERVERS)
+      throw new UserError(`Nightport keeps ${MAX_MCP_SERVERS} servers at most.`);
+
+    const transport = input.transport;
+    let command: string | null = null;
+    let args: string[] = [];
+    let url: string | null = null;
+    if (transport === 'stdio') {
+      command = (input.command ?? '').trim();
+      args = (input.args ?? []).map((a) => a);
+      if (!command) throw new UserError('Enter the command that starts the server, like npx -y @scope/server.');
+      if (command.length > 500 || !plain(command)) throw new UserError("That command can't be used.");
+      if (args.length > 100 || args.some((a) => a.length > 2000 || !plain(a)))
+        throw new UserError("Those arguments can't be used: 100 at most, each on one line.");
+    } else {
+      url = (input.url ?? '').trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new UserError("Enter the server's full address, starting with https://.");
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')
+        throw new UserError("A server's address starts with https://.");
+      if (parsed.username || parsed.password)
+        throw new UserError("Put the sign-in in a header instead of the address, so it's kept encrypted.");
+      if (parsed.protocol === 'http:' && !LOOPBACK.has(parsed.hostname) && input.secrets.length > 0)
+        throw new UserError(
+          "Use https:// for a server on another machine when it has headers, so its key isn't sent unencrypted.",
+        );
+      url = parsed.href;
+    }
+
+    const saved = before ? this.secrets.getMcp(before.name) : {};
+    const values: Record<string, string> = {};
+    for (const s of input.secrets) {
+      const key = s.name.trim();
+      if (!MCP_SECRET_NAME.test(key))
+        throw new UserError(
+          `${key || 'A blank name'} can't be a ${transport === 'stdio' ? 'variable' : 'header'} name: letters, digits, _, - and . only.`,
+        );
+      if (key in values) throw new UserError(`${key} is listed twice.`);
+      const value = s.value === null ? saved[key] : s.value.trim();
+      if (value === undefined || value === '') throw new UserError(`Fill in a value for ${key}.`);
+      if (value.length > 10_000 || !plain(value)) throw new UserError(`The value for ${key} can't be used.`);
+      values[key] = value;
+    }
+
+    const view: McpServerView = {
+      name,
+      enabled: input.enabled ?? before?.enabled ?? true,
+      transport,
+      command,
+      args,
+      url,
+      secretNames: Object.keys(values),
+    };
+    // The values first: a server never shows as saved without the keys it needs.
+    this.secrets.setMcp(name, values);
+    if (before && before.name !== name) this.secrets.setMcp(before.name, null);
+    this.write(before ? list.map((s) => (s.name === before.name ? view : s)) : [...list, view]);
+    return view;
+  }
+
+  remove(name: string): void {
+    const list = this.list();
+    if (!list.some((s) => s.name === name)) throw new UserError(`There's no server named ${name}.`);
+    this.write(list.filter((s) => s.name !== name));
+    this.secrets.setMcp(name, null);
+  }
+
+  setEnabled(name: string, enabled: boolean): McpServerView {
+    const list = this.list();
+    const s = list.find((x) => x.name === name);
+    if (!s) throw new UserError(`There's no server named ${name}.`);
+    const next = { ...s, enabled };
+    this.write(list.map((x) => (x.name === name ? next : x)));
+    return next;
+  }
+
+  /** One server with its values, for a test connection. */
+  resolved(name: string): ResolvedMcpServer | null {
+    const s = this.list().find((x) => x.name === name);
+    return s ? this.resolve(s) : null;
+  }
+
+  /** The servers that are on, with their values, for a Claude chat. */
+  enabled(): ResolvedMcpServer[] {
+    return this.list()
+      .filter((s) => s.enabled)
+      .map((s) => this.resolve(s));
+  }
+
+  private resolve(s: McpServerView): ResolvedMcpServer {
+    const values = this.secrets.getMcp(s.name);
+    const own = Object.fromEntries(s.secretNames.filter((n) => n in values).map((n) => [n, values[n]!]));
+    return {
+      name: s.name,
+      transport: s.transport,
+      command: s.command,
+      args: s.args,
+      url: s.url,
+      env: s.transport === 'stdio' ? own : {},
+      headers: s.transport === 'stdio' ? {} : own,
+    };
+  }
+}

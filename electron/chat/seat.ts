@@ -1,0 +1,128 @@
+// A Codex or Gemini chat's seat on Nightport's pipe (crew-bridge.ts). Its own tool server
+// (stdio-server.cjs, started by Codex or agy) comes back through the pipe with the chat's key for
+// what only Nightport can do: list and message the other chats, and use the MCP servers from
+// Settings, whose keys stay here. A message to another chat goes at once; a Settings tool its
+// server doesn't mark read-only waits for my OK on a card in the chat. Claude does all
+// of this in process. No Electron imports.
+import { randomUUID } from 'node:crypto';
+import type { ChatEvent, PermissionAnswer } from '../providers/types';
+import { messageArgs, type CrewLink } from './crew';
+import type { CrewBridge } from './crew-bridge';
+import type { McpHub } from '../mcp/hub';
+
+/** What a Codex or Gemini chat can reach through Nightport's pipe. */
+export interface PipeAccess {
+  bridge: CrewBridge;
+  link: CrewLink;
+  /** The MCP servers from Settings; absent when there are none to give. */
+  hub?: McpHub | null;
+}
+
+/** The pipe's own requests, besides the crew tools: the Settings servers' tools, and one call. */
+export const PIPE_LIST_TOOLS = 'nightport/list_tools';
+export const PIPE_CALL_TOOL = 'nightport/call_tool';
+
+/** A tool definition as the tool server lists it. */
+export interface PipeToolDef {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export class ChatSeat {
+  private key: string | null = null;
+  private readonly asking = new Map<string, (a: PermissionAnswer) => void>();
+  /** "Allow for this chat": each Settings tool by name, until the session ends. */
+  private readonly toolsAllowed = new Set<string>();
+  private open = true;
+
+  constructor(
+    private readonly access: PipeAccess,
+    private readonly chatId: number,
+    private readonly onEvent: (e: ChatEvent) => void,
+  ) {}
+
+  get address(): string {
+    return this.access.bridge.address;
+  }
+
+  /** The chat's key on the pipe, made on first use; it acts as this chat only. None once closed. */
+  register(): string {
+    if (!this.open) return '';
+    this.key ??= this.access.bridge.register(this.call);
+    return this.key;
+  }
+
+  private call = async (tool: string, args: Record<string, unknown>): Promise<string> => {
+    if (!this.open) throw new Error('This chat is closed.');
+    if (tool === PIPE_LIST_TOOLS) {
+      const tools = (await this.access.hub?.tools()) ?? [];
+      const defs: PipeToolDef[] = tools.map((t) => ({
+        name: t.name,
+        description:
+          `[${t.server}] ${t.description}`.slice(0, 1000) +
+          (t.readOnly ? '' : ' (affluent approves each use on a card in the chat first.)'),
+        inputSchema: t.inputSchema,
+      }));
+      return JSON.stringify(defs);
+    }
+    if (tool === PIPE_CALL_TOOL) return this.settingsTool(args);
+    const crew = this.access.link.tools;
+    if (!crew) throw new Error('Other chats are only reachable from a chat.');
+    if (tool === 'list_chats') return crew.list(this.chatId);
+    if (tool !== 'message_chat') throw new Error(`Unknown tool: ${tool}`);
+    return crew.message(this.chatId, messageArgs(args));
+  };
+
+  /** One tool of a Settings server: read-only ones run at once, the rest after my OK. */
+  private async settingsTool(args: Record<string, unknown>): Promise<string> {
+    const hub = this.access.hub;
+    const name = typeof args.name === 'string' ? args.name : '';
+    const input =
+      args.arguments && typeof args.arguments === 'object' ? (args.arguments as Record<string, unknown>) : {};
+    const t = hub ? await hub.find(name) : null;
+    if (!hub || !t) throw new Error(`There's no tool named ${name} (the servers in Settings may have changed).`);
+    if (!t.readOnly && !this.toolsAllowed.has(t.name)) {
+      const answer = await this.ask(`mcp__${t.server}__${t.tool}`, input);
+      if (!answer.allow)
+        throw new Error(`affluent said no to ${t.tool}.${answer.message ? ` They said: ${answer.message}` : ''}`);
+      if (answer.remember) this.toolsAllowed.add(t.name);
+    }
+    const r = await hub.call(t, input);
+    if (!r.ok) throw new Error(r.text || `${t.tool} failed.`);
+    return r.text;
+  }
+
+  private ask(tool: string, input: unknown): Promise<PermissionAnswer> {
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      this.asking.set(requestId, resolve);
+      this.onEvent({
+        kind: 'permission',
+        request: { requestId, toolUseId: requestId, tool, input, canRemember: true },
+      });
+    });
+  }
+
+  /** My answer to one of its cards; false when the card isn't this seat's. */
+  answer(requestId: string, answer: PermissionAnswer): boolean {
+    const resolve = this.asking.get(requestId);
+    if (!resolve) return false;
+    this.asking.delete(requestId);
+    this.onEvent({ kind: 'permission-resolved', requestId, toolUseId: requestId, allowed: answer.allow });
+    resolve(answer);
+    return true;
+  }
+
+  /** Every waiting card is answered no (Stop, the session closing). */
+  declineAll(): void {
+    for (const id of [...this.asking.keys()]) this.answer(id, { allow: false });
+  }
+
+  close(): void {
+    this.open = false;
+    this.declineAll();
+    if (this.key) this.access.bridge.unregister(this.key);
+    this.key = null;
+  }
+}

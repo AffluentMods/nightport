@@ -1,0 +1,537 @@
+/* The City as a knowledge graph. Night sky on the canvas; glass panels over it. */
+
+.graph-pane {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #1c1c1c;
+}
+
+.graph-toolbar {
+  gap: 6px;
+  position: relative;
+  z-index: 3;
+}
+
+.graph-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.graph-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+.graph-canvas:active {
+  cursor: grabbing;
+}
+
+/* Find */
+.graph-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(420px, 50%);
+  height: 30px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  color: var(--color-text-3);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.graph-search:focus-within {
+  border-color: var(--color-brand);
+  color: var(--color-text-2);
+}
+
+.graph-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.graph-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.graph-search kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 4px;
+  color: var(--color-text-3);
+}
+
+.graph-results {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-overlay);
+}
+
+.graph-results li[role='option'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.graph-results li[aria-selected='true'] {
+  background: var(--color-hover);
+}
+
+.graph-r-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-r-type {
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.graph-results-none {
+  padding: 6px 8px;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.graph-stats {
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+  font-variant-numeric: tabular-nums;
+  margin-right: 4px;
+}
+
+.graph-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: none;
+}
+
+.graph-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-3);
+}
+
+/* The legend doubles as the filter. */
+.graph-legend {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  max-height: calc(100% - 90px);
+  overflow-y: auto;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: oklch(0.239 0 0 / 0.92);
+  box-shadow: var(--shadow-overlay);
+  backdrop-filter: blur(12px);
+  z-index: 2;
+}
+
+.graph-legend h4,
+.graph-card-section h4 {
+  font-family: var(--font-ui);
+  color: var(--color-text-3);
+}
+
+.graph-legend h4 {
+  margin: 6px 8px 2px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.graph-legend h4:first-child {
+  margin-top: 2px;
+}
+
+/* A kind's shape, as the map draws it. */
+.graph-shape {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  background: #d4d4d4;
+}
+
+.graph-shape-project {
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+.graph-shape-chat,
+.graph-shape-note {
+  border-radius: 50%;
+}
+
+.graph-shape-chat {
+  background: conic-gradient(#ffa25c 0 25%, #3fe3ad 0 50%, #5cb2ff 0 75%, #c5b2ff 0);
+}
+
+.graph-shape-note {
+  width: 7px;
+  height: 7px;
+  margin: 0 1.5px;
+}
+
+.graph-shape-doc {
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+.graph-shape-file {
+  width: 8px;
+  height: 8px;
+  margin: 0 1px;
+}
+
+.graph-shape-tag {
+  background: #ff7ac2;
+  clip-path: polygon(50% 0, 100% 90%, 0 90%);
+}
+
+.graph-shape-memory {
+  background: #ffd166;
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+
+.graph-shape-folder {
+  background: transparent;
+  border: 1.5px solid #d4d4d4;
+  border-radius: 50%;
+}
+
+.graph-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 4px 8px 6px;
+  max-width: 220px;
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.graph-models > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph-legend button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 3px 10px 3px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.graph-legend button:hover {
+  background: var(--color-hover);
+}
+
+.graph-legend button .graph-count {
+  margin-left: auto;
+  padding-left: 12px;
+}
+
+.graph-legend button.off {
+  color: var(--color-text-3);
+}
+
+.graph-legend button.off .graph-dot {
+  opacity: 0.25;
+  box-shadow: none;
+}
+
+.graph-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 34px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: oklch(0.239 0 0 / 0.8);
+  color: var(--color-text-3);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-size: var(--text-xs);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Hover */
+.graph-tip {
+  position: absolute;
+  z-index: 4;
+  max-width: 320px;
+  padding: 8px 10px;
+  border: 1px solid oklch(1 0 0 / 0.1);
+  border-radius: var(--radius-md);
+  background: oklch(0.2 0.03 275 / 0.92);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-overlay);
+  pointer-events: none;
+}
+
+.graph-tip-type {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.graph-tip-label {
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.graph-tip-sub {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+  word-break: break-all;
+}
+
+.graph-tip-gist {
+  margin-top: 6px;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--color-text-2);
+}
+
+/* The card */
+.graph-card {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  bottom: 14px;
+  width: min(380px, 42%);
+  overflow-y: auto;
+  padding: 14px 16px 18px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: oklch(0.239 0 0 / 0.95);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-overlay);
+  z-index: 3;
+  animation: graph-card-in var(--dur) var(--ease-out);
+}
+
+@keyframes graph-card-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-card {
+    animation: none;
+  }
+}
+
+.graph-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.graph-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.graph-card h3 {
+  margin: 10px 0 2px;
+  font-size: var(--text-lg);
+  line-height: 1.3;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.graph-card-sub,
+.graph-card-path {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+  overflow-wrap: anywhere;
+}
+
+.graph-card-path {
+  margin-top: 8px;
+  font-family: var(--font-ui);
+}
+
+.graph-card-meta {
+  margin: 6px 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.graph-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.graph-card-actions button {
+  gap: 6px;
+}
+
+.graph-card-actions code {
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+.graph-card-gist {
+  margin: 12px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-2);
+}
+
+.graph-card-section {
+  margin-top: 16px;
+}
+
+.graph-card-section h4 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-3);
+}
+
+.graph-excerpt {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: oklch(0 0 0 / 0.28);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  color: var(--color-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.graph-outline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-xs);
+  line-height: 1.7;
+  color: var(--color-text-2);
+}
+
+.graph-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-links button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.graph-links button:hover,
+.graph-links button:focus-visible {
+  background: var(--color-hover);
+}
+
+.graph-link-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-link-meta {
+  font-size: 11px;
+  color: var(--color-text-3);
+}
+
+.graph-more {
+  padding: 2px 6px;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.graph-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  color: var(--color-text-2);
+  pointer-events: none;
+}
+
+.graph-empty h3 {
+  margin: 0 0 6px;
+  color: var(--color-text);
+}

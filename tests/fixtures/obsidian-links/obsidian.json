@@ -1,0 +1,123 @@
+{
+  "resolved": {
+    "a.md": {
+      "b.md": 10,
+      "folder/c.md": 4,
+      "c.md": 1,
+      "a.md": 1,
+      "with space.md": 2,
+      "image.png": 2,
+      "x/e.md": 1
+    },
+    "b.md": {
+      "a.md": 1,
+      "folder/d.md": 1
+    },
+    "c.md": {
+      "x/e.md": 1
+    },
+    "with space.md": {},
+    "folder/c.md": {
+      "a.md": 1
+    },
+    "other/c.md": {},
+    "folder/d.md": {
+      "c.md": 1,
+      "folder/c.md": 2,
+      "a.md": 2,
+      "other/c.md": 1,
+      "x/e.md": 1,
+      "y/deep/deep.md": 1
+    },
+    "zz/f.md": {},
+    "folder/f.md": {},
+    "folder/g.md": {
+      "folder/f.md": 1,
+      "b.md": 4
+    },
+    "x/e.md": {},
+    "x/notes/deep.md": {},
+    "y/deep/deep.md": {},
+    "y/deep/e.md": {}
+  },
+  "unresolved": {
+    "a.md": {
+      "nope": 1,
+      "missing": 1,
+      "Missing note": 1,
+      "in comment": 1,
+      "gone.png": 1
+    },
+    "b.md": {},
+    "c.md": {},
+    "with space.md": {},
+    "folder/c.md": {},
+    "other/c.md": {},
+    "folder/d.md": {},
+    "zz/f.md": {},
+    "folder/f.md": {},
+    "folder/g.md": {},
+    "x/e.md": {},
+    "x/notes/deep.md": {},
+    "y/deep/deep.md": {},
+    "y/deep/e.md": {}
+  },
+  "tags": {
+    "y/deep/e.md": {
+      "body": [],
+      "fm": null
+    },
+    "y/deep/deep.md": {
+      "body": [],
+      "fm": null
+    },
+    "x/notes/deep.md": {
+      "body": [],
+      "fm": null
+    },
+    "x/e.md": {
+      "body": [],
+      "fm": null
+    },
+    "zz/f.md": {
+      "body": [],
+      "fm": null
+    },
+    "with space.md": {
+      "body": [],
+      "fm": null
+    },
+    "other/c.md": {
+      "body": [],
+      "fm": null
+    },
+    "c.md": {
+      "body": [],
+      "fm": null
+    },
+    "folder/g.md": {
+      "body": ["#alone"],
+      "fm": null
+    },
+    "folder/f.md": {
+      "body": [],
+      "fm": null
+    },
+    "folder/d.md": {
+      "body": [],
+      "fm": null
+    },
+    "folder/c.md": {
+      "body": [],
+      "fm": null
+    },
+    "b.md": {
+      "body": [],
+      "fm": null
+    },
+    "a.md": {
+      "body": ["#three", "#four/five", "#with-dash", "#Mixed_Case"],
+      "fm": ["one", "two"]
+    }
+  }
+}

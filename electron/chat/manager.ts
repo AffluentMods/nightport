@@ -1,0 +1,1094 @@
+// Runs chats: starts and resumes provider sessions, stores everything they report, and pushes UI
+// events to the renderer. One live provider session per open chat.
+import { canEdit } from '../editors';
+import { randomUUID } from 'node:crypto';
+import type { ApiTarget } from '../providers/api-chat';
+import type { Logger } from '../log';
+import type { ChatEvent, PermissionAnswer, Provider, ProviderSession, SessionSkills } from '../providers/types';
+import type { Tier2ToolDeps } from '../providers/tier2';
+import { PROVIDER_NAMES, authorOf, isReplyAuthor } from '../shared/types';
+import type {
+  Chat,
+  HistoryItem,
+  ChatPermissionMode,
+  ChatSnapshot,
+  EffortLevel,
+  PermissionRequest,
+  ProviderId,
+  QueuedMessage,
+  RewindPreview,
+  SessionInfo,
+  TasksSnapshot,
+  UiEvent,
+} from '../shared/types';
+import type { MessageQueue } from '../store/queue';
+import { History } from '../store/history';
+import { REVIEW_REQUEST, askRequest, packContext } from '../providers/context';
+import { Store, UserError } from '../store/repo';
+import type { ChatFolders } from './folders';
+import { parseProposal, type Proposal } from './proposal';
+import { TaskBoard } from './tasks';
+
+interface Live {
+  chatId: number;
+  provider: ProviderId;
+  session: ProviderSession;
+  busy: boolean;
+  /** Settings changed during this turn, or while background tasks run; restart the session when all are done. */
+  restartAfterTurn?: boolean;
+  /** Waiting a moment after the last background task, for Claude's wake-up turn (afterTasks). */
+  freeTimer?: ReturnType<typeof setTimeout>;
+  draft: string;
+  pending: Map<string, PermissionRequest>;
+  /** The model's last reply in this turn, for a Tier 2 PROPOSE_HANDOFF line. */
+  lastReply?: { id: number; text: string };
+  /** I pressed Stop during this turn, so it ended "stopped" however the provider reports it. */
+  stopRequested?: boolean;
+  /** This Stop's own deadline (a later Stop, in a later turn, has its own). */
+  stopToken?: object;
+  /** Stop was forced on a session that never said it stopped: whatever it sends later is dropped. */
+  forcedStop?: boolean;
+}
+
+export interface ManagerDeps {
+  store: Store;
+  history: History;
+  /** Messages queued while a turn runs (absent in tests that don't need them). */
+  queue?: MessageQueue;
+  providers: Partial<Record<ProviderId, Provider>>;
+  log: Logger;
+  denyRules(): string[];
+  emit(chatId: number, event: UiEvent): void;
+  /** Shown only when the app window isn't focused. */
+  notify(title: string, body: string): void;
+  /** Tests only: how long an idle chat waits for Claude to wake after its last background task. */
+  wakeGraceMs?: number;
+  /** How long Stop waits before the chat counts as stopped anyway (tests shorten it). */
+  stopGraceMs?: number;
+  /** Optional: a tool call worth recording outside the database (the Wazuh JSONL log). */
+  toolEvent?(entry: Record<string, unknown>): void;
+  /** What every model is told at a chat's start: about me, my rules, approved notes, its tier's job. */
+  preamble(projectId: number, provider: ProviderId): string;
+  /** My other projects' folders, which this chat's model may read. */
+  projectFolders?(chat: Chat): string[];
+  /** The answer tier's tools for a chat whose model is in Tier 1 (Ollama; Claude through the API). */
+  tier2Tools?(chat: Chat): Tier2ToolDeps | undefined;
+  /** The sign-in folder of a Claude chat's account, or null for the default sign-in. */
+  claudeConfigDir?(chat: Chat): string | null;
+  /** An API chat's model, connection and key, from its profile. Throws a UserError when it has none. */
+  apiTarget?(chat: Chat): ApiTarget;
+  /** The folder an API chat may read now (its project access), or null. */
+  workspaceRoot?(chat: Chat, cwd: string): string | null;
+  /** The vault's skills, for a new session. Optional in tests. */
+  skills?(provider: ProviderId): SessionSkills | undefined;
+  /** The changes a reviewer should see for this chat's folder. */
+  reviewDiff(cwd: string, base: string | null): Promise<string>;
+  /** Chat folders on disk (transcripts, attachments, artifacts). Optional in tests. */
+  folders?: ChatFolders;
+  /** The tier a model is in now, from the tier map. Optional in tests. */
+  tierOf?(provider: ProviderId): number | undefined;
+  /**
+   * A Tier 2 reply ended in a PROPOSE_HANDOFF line: store it as a draft for me to review (10.4).
+   * The proposer is the chat's own model. Throws a UserError when a guard refuses it.
+   */
+  proposeHandoff?(p: Proposal & { chat: Chat; sourceMessageId: number }): void;
+}
+
+/** How much context each provider gets for a second opinion, in characters (about 4 per token). */
+/** At most this much of the chat goes into a recap: its end, when it's longer. */
+export const RECAP_MAX = 60_000;
+
+/** The chat so far as text, for a new session after I edited or retried a message. */
+export function recapOf(history: { role: 'user' | 'assistant'; content: string }[]): string | undefined {
+  if (!history.length) return undefined;
+  let text = history.map((h) => `${h.role === 'user' ? 'affluent' : 'You'}: ${h.content}`).join('\n\n');
+  if (text.length > RECAP_MAX) text = `[earlier messages left out]\n\n${text.slice(-RECAP_MAX)}`;
+  return (
+    'This chat so far. You are picking it up in a new session, because affluent edited a message or asked for ' +
+    `a new answer; carry on from here:\n\n${text}`
+  );
+}
+
+/** How long an idle chat waits after its last background task for Claude to wake and read it. */
+const WAKE_GRACE_MS = 15_000;
+/** How long Stop waits for a session to say it stopped before the chat is freed anyway. */
+const STOP_GRACE_MS = 10_000;
+
+const ASK_BUDGET: Record<ProviderId, number> = {
+  claude: 400_000,
+  codex: 300_000,
+  gemini: 600_000,
+  ollama: 40_000,
+  'claude-api': 400_000,
+  api: 200_000,
+};
+
+export class ChatManager {
+  private readonly live = new Map<number, Live>();
+  private readonly sessions = new Map<number, SessionInfo>();
+  private readonly board: TaskBoard;
+  /** closeAll ran: Nightport is quitting. */
+  private closed = false;
+
+  constructor(private readonly deps: ManagerDeps) {
+    this.board = new TaskBoard((chatId) => this.deps.emit(chatId, { kind: 'tasks' }));
+  }
+
+  /** Every running turn and Claude Code task, and what finished today (11.3). */
+  tasks(): TasksSnapshot {
+    return this.board.snapshot();
+  }
+
+  clearFinished(): void {
+    this.board.clearFinished();
+  }
+
+  /** Stops one of a chat's Claude Code tasks (a shell command or a subagent). */
+  async stopTask(chatId: number, taskId: string): Promise<void> {
+    const live = this.live.get(chatId);
+    if (!live?.session.alive || !this.board.hasTask(chatId, taskId))
+      throw new UserError('That task has already finished.');
+    if (!live.session.stopTask)
+      throw new UserError(`${PROVIDER_NAMES[live.provider]} tasks can't be stopped from here.`);
+    await live.session.stopTask(taskId);
+  }
+
+  provider(id: ProviderId): Provider {
+    const p = this.deps.providers[id];
+    if (!p) throw new UserError(`${PROVIDER_NAMES[id]} chats aren't available yet.`);
+    return p;
+  }
+
+  private cwd(chat: Chat): string {
+    return chat.worktreePath ?? this.deps.store.getProject(chat.projectId).path;
+  }
+
+  snapshot(chatId: number): ChatSnapshot {
+    const chat = this.deps.store.getChat(chatId);
+    const live = this.live.get(chatId);
+    return {
+      chat,
+      items: this.deps.history.list(chatId),
+      interrupted: this.deps.store.isInterrupted(chatId),
+      busy: live?.busy ?? false,
+      draft: live?.draft ?? '',
+      pending: live ? [...live.pending.values()] : [],
+      session: this.sessions.get(chatId) ?? { credential: null, model: null, version: null },
+      usage: this.deps.history.usage(chatId),
+      queue: this.deps.queue?.list(chatId) ?? [],
+    };
+  }
+
+  // Editing and retrying. The chat is cut back to before my message; the model's memory goes back to
+  // the same point when its next session starts (see ensure); then the message goes again.
+
+  /** How a chat's next session starts after a cut: Claude's reply to resume at, if it can. */
+  private readonly branches = new Map<number, { resumeAt: string | null }>();
+
+  /**
+   * Cuts the chat back to just before my message `messageId`: it and everything after it go. Returns
+   * what that message said and the files it carried, for sending again.
+   */
+  cutBack(chatId: number, messageId: number): { text: string; attachmentIds: number[] } {
+    if (this.isBusy(chatId)) throw new UserError('Stop the model first, then edit or retry.');
+    const chat = this.deps.store.getChat(chatId);
+    if (chat.pausedAt) throw new UserError('Resume the chat first.', 'sb_paused');
+    const items = this.deps.history.list(chatId);
+    const at = items.findIndex((i) => i.type === 'message' && i.id === messageId);
+    const target = items[at];
+    if (!target || target.type !== 'message' || target.author !== 'affluent' || target.held)
+      throw new UserError('Only a message you sent can be edited or retried.');
+    // Claude's last reply before it, if it came from Claude's current session.
+    let resumeAt: string | null = null;
+    if (chat.provider === 'claude') {
+      const from = this.deps.store.sessionFromOrd(chatId) ?? Number.NEGATIVE_INFINITY;
+      for (let k = at - 1; k >= 0; k--) {
+        const i = items[k]!;
+        if (i.type === 'message' && i.author === 'claude' && i.kind === 'text' && i.providerMessageId) {
+          if (i.ord >= from) resumeAt = i.providerMessageId;
+          break;
+        }
+      }
+    }
+    const attachmentIds = (target.attachments ?? []).map((a) => a.id);
+    const removed = this.deps.history.cutFrom(chatId, target.ord);
+    this.closeChat(chatId);
+    this.branches.set(chatId, { resumeAt });
+    // The message sent next starts the model's new session.
+    this.deps.store.setSessionFromOrd(chatId, target.ord);
+    this.deps.store.clearInterrupted(chatId);
+    this.deps.emit(chatId, { kind: 'cut', ord: target.ord });
+    this.deps.folders?.writeTranscript(chatId);
+    this.deps.log.info('chat_cut_back', { chatId, removed, fork: Boolean(resumeAt) });
+    return { text: target.text, attachmentIds };
+  }
+
+  /** Edit and resend: my message, changed, in place of the original and everything after it. */
+  editAndResend(chatId: number, messageId: number, text: string): HistoryItem {
+    const t = text.trim();
+    if (!t) throw new UserError('Write something to send.');
+    const cut = this.cutBack(chatId, messageId);
+    return this.send(chatId, t, cut.attachmentIds);
+  }
+
+  /** Retry: my last message again, in place of the answer it got. */
+  retry(chatId: number): HistoryItem {
+    const mine = this.deps.history
+      .list(chatId)
+      .filter((i) => i.type === 'message' && i.author === 'affluent' && !i.held)
+      .at(-1);
+    if (!mine) throw new UserError('There is nothing to retry yet.');
+    const cut = this.cutBack(chatId, mine.id);
+    return this.send(chatId, cut.text, cut.attachmentIds);
+  }
+
+  // The queue: what I send while a turn runs waits here, then goes as its own turn when the turn
+  // ends normally. A turn I stopped, or one that failed, leaves the queue waiting for me.
+
+  private queueChanged(chatId: number): void {
+    this.deps.emit(chatId, { kind: 'queue', queue: this.deps.queue?.list(chatId) ?? [] });
+  }
+
+  private get queue(): MessageQueue {
+    if (!this.deps.queue) throw new UserError("Messages can't be queued here.");
+    return this.deps.queue;
+  }
+
+  enqueue(chatId: number, text: string, attachmentIds: number[] = []): QueuedMessage {
+    const item = this.queue.add(chatId, text, attachmentIds);
+    this.deps.log.info('message_queued', { chatId, id: item.id });
+    this.queueChanged(chatId);
+    // The turn may have ended while this was on its way.
+    if (!this.isBusy(chatId)) this.sendNext(chatId);
+    return item;
+  }
+
+  editQueued(id: number, text: string): QueuedMessage {
+    const item = this.queue.edit(id, text);
+    this.queueChanged(item.chatId);
+    return item;
+  }
+
+  removeQueued(id: number): void {
+    const item = this.queue.take(id);
+    this.queueChanged(item.chatId);
+  }
+
+  /** Sends the next queued message now, if the chat is free (after I stopped a turn, say). */
+  sendNext(chatId: number): void {
+    if (!this.deps.queue || this.isBusy(chatId) || this.deps.store.getChat(chatId).pausedAt) return;
+    const item = this.deps.queue.next(chatId);
+    if (!item) return;
+    this.queueChanged(chatId);
+    try {
+      this.send(chatId, item.text, item.attachmentIds);
+    } catch (e) {
+      this.deps.log.warn('queued_send_failed', { chatId, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /**
+   * Send now: stops the turn that's running and sends this text at once, ahead of anything queued.
+   * Returns once it's sent.
+   */
+  async sendNow(chatId: number, text: string, attachmentIds: number[] = []): Promise<HistoryItem> {
+    await this.stopAndWait(chatId);
+    return this.send(chatId, text, attachmentIds);
+  }
+
+  /** Stops the running turn, if there is one, and waits until the chat is free (15 seconds at most). */
+  async stopAndWait(chatId: number): Promise<void> {
+    if (!this.isBusy(chatId)) return;
+    await this.interrupt(chatId);
+    const until = Date.now() + 15_000;
+    while (this.isBusy(chatId) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+    if (this.isBusy(chatId)) throw new UserError("The model didn't stop in time, so nothing was sent.");
+  }
+
+  /** Send now, for a message already in the queue. */
+  async sendQueuedNow(id: number): Promise<HistoryItem> {
+    const item = this.queue.take(id);
+    this.queueChanged(item.chatId);
+    try {
+      return await this.sendNow(item.chatId, item.text, item.attachmentIds);
+    } catch (e) {
+      // Back in the queue, at the end, rather than lost.
+      this.queue.add(item.chatId, item.text, item.attachmentIds);
+      this.queueChanged(item.chatId);
+      throw e;
+    }
+  }
+
+  /** Every chat working right now, with how many of its cards wait for me: the sidebar's dots. */
+  activity(): { chatId: number; busy: boolean; waiting: number }[] {
+    return [...this.live.values()]
+      .filter((l) => l.busy || l.pending.size > 0)
+      .map((l) => ({ chatId: l.chatId, busy: l.busy, waiting: l.pending.size }));
+  }
+
+  isBusy(chatId: number): boolean {
+    return this.live.get(chatId)?.busy ?? false;
+  }
+
+  /**
+   * The chat's live session, started if needed. `sending` is a stored message of mine that this
+   * turn sends: it stays out of the history a stateless provider is started with, or it would get
+   * it twice.
+   */
+  private ensure(chatId: number, sending?: number): Live {
+    const existing = this.live.get(chatId);
+    if (existing?.session.alive) return existing;
+    if (existing) {
+      this.live.delete(chatId);
+      this.board.sessionClosed(chatId);
+    }
+
+    const chat = this.deps.store.getChat(chatId);
+    const provider = this.provider(chat.provider);
+    let resume = this.deps.history.getProviderSession(chatId, chat.provider);
+    const history = provider.statelessHistory ? this.historyFor(chatId, chat.provider, sending) : undefined;
+    // After I edited or retried a message: Claude resumes at its last reply before it (a fork) when
+    // that reply came from its current session; otherwise a new session gets the chat so far as a
+    // recap. Models with no history of their own (Ollama) read the chat as it now is anyway.
+    const branch = this.branches.get(chatId);
+    this.branches.delete(chatId);
+    let resumeAt: string | null = null;
+    let recap: string | undefined;
+    if (branch && !provider.statelessHistory) {
+      if (chat.provider === 'claude' && branch.resumeAt && resume) resumeAt = branch.resumeAt;
+      else {
+        resume = null;
+        recap = recapOf(this.historyFor(chatId, chat.provider, sending));
+      }
+    }
+    // An API chat's profile, connection and key, resolved before anything is set up: a chat with
+    // no profile or no key stops here with a plain error, and nothing half-made is left behind.
+    const api = chat.provider === 'api' ? this.deps.apiTarget?.(chat) : undefined;
+    const chatFolder = this.deps.folders?.ensure(chatId);
+    const preamble = this.deps.preamble(chat.projectId, chat.provider);
+    const live: Live = {
+      chatId,
+      provider: chat.provider,
+      busy: false,
+      draft: '',
+      pending: new Map(),
+      session: undefined as unknown as ProviderSession,
+    };
+    this.live.set(chatId, live);
+    try {
+      live.session = provider.start({
+        cwd: this.cwd(chat),
+        model: chat.model,
+        effort: chat.effort,
+        permissionMode: chat.permissionMode,
+        resume,
+        newSessionId: resume ? undefined : randomUUID(),
+        resumeAt,
+        recap,
+        api,
+        workspace:
+          chat.provider === 'api'
+            ? () => {
+                try {
+                  const now = this.deps.store.getChat(chatId);
+                  return this.deps.workspaceRoot?.(now, this.cwd(now)) ?? null;
+                } catch {
+                  return null;
+                }
+              }
+            : undefined,
+        configDir: chat.provider === 'claude' ? (this.deps.claudeConfigDir?.(chat) ?? null) : null,
+        denyRules: this.deps.denyRules(),
+        // Who may change files is my choice per AI (Settings > Who can edit).
+        readOnly: !canEdit(this.deps.store, chat.provider),
+        tier2: this.deps.tier2Tools?.(chat),
+        history,
+        chatFolder,
+        // Read after ensure(): a new chat's folder is made inside its sidebar folder's directory.
+        listFolder: this.deps.folders?.listFolderOf(this.deps.store.getChat(chatId)) ?? undefined,
+        projectFolders: this.deps.projectFolders?.(chat),
+        scope: { projectId: chat.projectId, chatId },
+        preamble,
+        skills: this.deps.skills?.(chat.provider),
+        onEvent: (e) => {
+          // A session whose Stop was forced, and that has since been replaced, is no longer heard.
+          if (live.forcedStop && this.live.get(chatId) !== live) return;
+          try {
+            this.onEvent(live, e);
+          } catch (err) {
+            this.deps.log.error('chat_event_failed', { chatId, kind: e.kind, error: String(err) });
+          }
+        },
+      });
+    } catch (e) {
+      // A provider that can't start leaves nothing behind: the next send tries again from scratch.
+      this.live.delete(chatId);
+      throw e;
+    }
+    this.deps.log.info('chat_session_started', {
+      chatId,
+      provider: chat.provider,
+      resumed: Boolean(resume),
+      preambleChars: preamble.length,
+    });
+    return live;
+  }
+
+  /**
+   * The turn guard (Phase 10.1): no model turn starts in a paused chat. Every path that would start
+   * one (send, a second opinion, sending held messages, a handoff) goes through here.
+   */
+  private guardTurn(chat: Chat): void {
+    if (chat.pausedAt)
+      throw new UserError(
+        `This chat is paused, so ${PROVIDER_NAMES[chat.provider]} won't answer. Resume it first.`,
+        'sb_paused',
+      );
+  }
+
+  /** Stores my message and starts the model's turn (or holds it in a paused chat). Returns the message. */
+  send(chatId: number, text: string, attachmentIds: number[] = []): HistoryItem {
+    if (this.isBusy(chatId))
+      throw new UserError('Claude is still working on the last message. Wait, or press Esc to stop it.');
+    const folders = this.deps.folders;
+    if (attachmentIds.length && !folders) throw new UserError("Files can't be attached here.");
+    const files = attachmentIds.length && folders ? folders.forSending(chatId, attachmentIds) : [];
+    if (this.deps.store.getChat(chatId).pausedAt) {
+      // Paused: my message is kept, and waits for me to resume and send it. The model gets nothing.
+      let held = this.deps.history.addMessage({
+        chatId,
+        author: 'affluent',
+        kind: 'text',
+        text,
+        providerMessageId: randomUUID(),
+        held: true,
+      });
+      if (files.length && folders) {
+        folders.attachments.link(
+          files.map((f) => f.id),
+          held.id,
+        );
+        held = this.deps.history.getMessage(chatId, held.id) ?? held;
+      }
+      this.deps.emit(chatId, { kind: 'item', item: held });
+      this.deps.log.info('message_held', { chatId });
+      return held;
+    }
+    const live = this.ensure(chatId);
+    const messageId = randomUUID();
+    let item = this.deps.history.addMessage({
+      chatId,
+      author: 'affluent',
+      kind: 'text',
+      text,
+      providerMessageId: messageId,
+    });
+    if (files.length && folders) {
+      folders.attachments.link(
+        files.map((f) => f.id),
+        item.id,
+      );
+      item = this.deps.history.getMessage(chatId, item.id) ?? item;
+    }
+    this.deps.emit(chatId, { kind: 'item', item });
+    live.lastReply = undefined;
+    this.setBusy(live, true);
+    this.deps.store.setRunning(chatId, true);
+    live.session.send(
+      text,
+      messageId,
+      files.map((f) => ({ name: f.name, path: f.absPath, mime: f.mime, size: f.size })),
+    );
+    return item;
+  }
+
+  /** Models with a turn running in some chat. */
+  busyProviders(): Set<ProviderId> {
+    return new Set([...this.live.values()].filter((l) => l.busy).map((l) => l.provider));
+  }
+
+  /** Permission requests waiting for me, per chat. */
+  waitingPermissions(): { chatId: number; count: number }[] {
+    return [...this.live.values()]
+      .filter((l) => l.pending.size > 0)
+      .map((l) => ({ chatId: l.chatId, count: l.pending.size }));
+  }
+
+  /** Re-sends a message's current state to the page (after the router adds its chip). */
+  refreshItem(chatId: number, messageId: number): void {
+    const item = this.deps.history.getMessage(chatId, messageId);
+    if (item) this.deps.emit(chatId, { kind: 'item', item });
+  }
+
+  /**
+   * Pauses a chat, stopping a turn that is running so replies stop within one turn, or resumes it.
+   * Resuming doesn't send what was held; sendHeld does, when I say so.
+   */
+  async setPaused(chatId: number, paused: boolean): Promise<Chat> {
+    const chat = this.deps.store.setPaused(chatId, paused);
+    if (paused && this.isBusy(chatId)) await this.interrupt(chatId);
+    this.deps.log.info(paused ? 'chat_paused' : 'chat_resumed', { chatId });
+    // The open chat shows it at once, whether it was /pause, /resume or the banner.
+    this.deps.emit(chatId, { kind: 'chat', chat });
+    return chat;
+  }
+
+  /** Sends what I wrote while the chat was paused, as one turn, in the order I wrote it. */
+  sendHeld(chatId: number): void {
+    const chat = this.deps.store.getChat(chatId);
+    this.guardTurn(chat);
+    if (this.isBusy(chatId)) throw new UserError('Wait for the current turn to finish.');
+    const held = this.deps.history.held(chatId);
+    if (!held.length) throw new UserError('Nothing is waiting to be sent.');
+    const folders = this.deps.folders;
+    const files = held.flatMap((m) =>
+      (m.attachments ?? []).map((a) => ({
+        name: a.name,
+        path: folders ? folders.resolve(chatId, a.path) : a.path,
+        mime: a.mime,
+        size: a.size,
+      })),
+    );
+    const live = this.ensure(chatId);
+    this.deps.history.release(
+      chatId,
+      held.map((m) => m.id),
+    );
+    for (const m of held) {
+      const item = this.deps.history.getMessage(chatId, m.id);
+      if (item) this.deps.emit(chatId, { kind: 'item', item });
+    }
+    live.lastReply = undefined;
+    this.setBusy(live, true);
+    this.deps.store.setRunning(chatId, true);
+    const text = held.map((m) => m.text).join('\n\n');
+    live.session.send(text, held.at(-1)!.providerMessageId ?? randomUUID(), files);
+  }
+
+  /** Refuses now, before anything is stored, if a model turn can't start in this chat. */
+  checkCanStart(chatId: number): void {
+    this.guardTurn(this.deps.store.getChat(chatId));
+    if (this.isBusy(chatId)) throw new UserError('That chat is still working. Wait for it to finish first.');
+  }
+
+  /**
+   * Starts the model's turn on a message of mine that is already stored (a handoff I sent, stored
+   * together with the handoff in one transaction).
+   */
+  deliverStored(chatId: number, messageId: number): void {
+    this.checkCanStart(chatId);
+    const item = this.deps.history.getMessage(chatId, messageId);
+    if (!item || item.type !== 'message' || item.author !== 'affluent')
+      throw new UserError('That message is not one of yours.');
+    const live = this.ensure(chatId, messageId);
+    this.deps.emit(chatId, { kind: 'item', item });
+    live.lastReply = undefined;
+    this.setBusy(live, true);
+    this.deps.store.setRunning(chatId, true);
+    live.session.send(item.text, item.providerMessageId ?? randomUUID(), []);
+  }
+
+  /**
+   * After a rename: the folder follows the title once no turn is running. The session is closed
+   * first, because it was started with the old path; the next message resumes it.
+   */
+  renamed(chatId: number): void {
+    this.syncFolder(chatId);
+    this.deps.folders?.writeTranscript(chatId);
+  }
+
+  private syncFolder(chatId: number): void {
+    const folders = this.deps.folders;
+    if (!folders || this.isBusy(chatId) || this.board.hasRunning(chatId) || !folders.needsRename(chatId)) return;
+    this.closeChat(chatId);
+    folders.rename(chatId);
+  }
+
+  async interrupt(chatId: number): Promise<void> {
+    const live = this.live.get(chatId);
+    if (!live?.busy) return;
+    live.stopRequested = true;
+    // Stop always frees the chat: a session that never says it stopped (a stuck process, a turn the
+    // model started itself and never ended) counts as stopped after STOP_GRACE_MS. The deadline starts
+    // before the interrupt, which may itself never return.
+    const token = {};
+    live.stopToken = token;
+    setTimeout(() => {
+      if (this.closed || this.live.get(chatId) !== live || !live.busy || live.stopToken !== token) return;
+      this.deps.log.info('chat_stop_forced', { chatId });
+      // That session starts again once the chat is free (background tasks keep it until they end),
+      // and nothing it sends from now on counts, so a late "done" can't end my next turn.
+      live.restartAfterTurn = true;
+      live.forcedStop = true;
+      this.onEvent(live, { kind: 'done', reason: 'interrupted', isError: false });
+    }, this.deps.stopGraceMs ?? STOP_GRACE_MS).unref();
+    await live.session.interrupt();
+  }
+
+  answerPermission(chatId: number, requestId: string, answer: PermissionAnswer): void {
+    const live = this.live.get(chatId);
+    if (!live || !live.session.answerPermission(requestId, answer)) {
+      throw new UserError('That request is no longer waiting for an answer.');
+    }
+  }
+
+  async setOptions(
+    chatId: number,
+    opts: {
+      model?: string | null;
+      effort?: EffortLevel | null;
+      permissionMode?: ChatPermissionMode;
+      allowEdits?: boolean;
+    },
+  ): Promise<Chat> {
+    const { allowEdits, ...rest } = opts;
+    if (allowEdits !== undefined) {
+      const before = this.deps.store.getChat(chatId);
+      if (before.provider !== 'gemini') {
+        throw new UserError(
+          'Only Gemini chats have an editing switch. Claude asks per change; Codex plans and reviews but never edits; Tier 1 never acts.',
+          'sb_never_edits',
+        );
+      }
+      if (before.allowEdits !== allowEdits) {
+        this.deps.store.setAllowEdits(chatId, allowEdits);
+        // The sandbox is fixed when a session starts: restart it, now or once the chat is free.
+        this.restartWhenFree(chatId);
+        this.deps.log.info('allow_edits_changed', { chatId, allowEdits });
+      }
+    }
+    const chat = this.deps.store.setChatOptions(chatId, rest);
+    const live = this.live.get(chatId);
+    if (live?.session.alive) {
+      if (opts.model !== undefined) await live.session.setModel(opts.model);
+      if (opts.effort !== undefined) await live.session.setEffort(opts.effort);
+      if (opts.permissionMode !== undefined) await live.session.setPermissionMode(opts.permissionMode);
+    }
+    return chat;
+  }
+
+  /**
+   * Puts an API chat on another model profile. Its model is the profile's from then on; the
+   * session restarts now, or after the current turn, so the next reply uses the new connection.
+   */
+  setProfile(chatId: number, profileId: string): Chat {
+    const before = this.deps.store.getChat(chatId);
+    if (before.provider !== 'api') throw new UserError('Only model-profile chats have a profile.');
+    const chat = this.deps.store.setChatProfile(chatId, profileId);
+    this.deps.store.setChatOptions(chatId, { model: null });
+    this.restartWhenFree(chatId);
+    return { ...chat, model: null };
+  }
+
+  async rewind(chatId: number, messageId: number, dryRun: boolean): Promise<RewindPreview> {
+    if (this.isBusy(chatId)) throw new UserError('Wait for the current turn to finish before rewinding.');
+    const item = this.deps.history.getMessage(chatId, messageId);
+    if (!item || item.type !== 'message' || item.author !== 'affluent' || !item.providerMessageId) {
+      throw new UserError('Only your own messages can be rewound to.');
+    }
+    const live = this.ensure(chatId);
+    const result = await live.session.rewind(item.providerMessageId, dryRun);
+    if (!dryRun && result.canRewind) {
+      const note = this.deps.history.addMessage({
+        chatId,
+        author: 'app',
+        kind: 'note',
+        text: `Files rewound to before "${item.text.slice(0, 80)}": ${result.filesChanged.join(', ') || 'no files changed'}.`,
+      });
+      this.deps.emit(chatId, { kind: 'item', item: note });
+    }
+    return result;
+  }
+
+  /** Creates a chat from a session the provider's own tools started, with its history. */
+  async importSession(projectId: number, provider: ProviderId, sessionId: string, title: string): Promise<Chat> {
+    const p = this.provider(provider);
+    if (!p.readSession) throw new UserError(`${PROVIDER_NAMES[provider]} sessions can't be imported.`);
+    if (this.deps.history.linkedSessionIds(provider).has(sessionId)) {
+      throw new UserError('That session is already a chat here.');
+    }
+    const project = this.deps.store.getProject(projectId);
+    const turns = await p.readSession(sessionId, project.path);
+    const chat = this.deps.store.createChat(projectId, title.trim().slice(0, 200) || 'Imported session', provider);
+    const h = this.deps.history;
+    for (const t of turns) {
+      if (t.toolUse) h.addToolEvent({ chatId: chat.id, provider, ...t.toolUse });
+      else if (t.toolResult)
+        h.updateToolEvent(chat.id, t.toolResult.toolUseId, { result: t.toolResult.output, ok: t.toolResult.ok });
+      else if (t.text) {
+        h.addMessage({
+          chatId: chat.id,
+          author: t.author === 'affluent' ? 'affluent' : authorOf(provider),
+          kind: 'text',
+          text: t.text,
+          model: t.model,
+          providerMessageId: t.providerMessageId,
+        });
+      }
+    }
+    h.setProviderSession(chat.id, provider, sessionId);
+    this.deps.log.info('session_imported', { chatId: chat.id, provider, turns: turns.length });
+    return chat;
+  }
+
+  /**
+   * New deny rules or defaults take effect on the next message: idle sessions are closed now (they
+   * resume with the new settings), and busy ones restart when their turn ends.
+   */
+  applySettings(): void {
+    for (const live of [...this.live.values()]) this.restartWhenFree(live.chatId);
+  }
+
+  /** Earlier turns as plain role/content pairs, for providers without their own history. */
+  private historyFor(
+    chatId: number,
+    provider: ProviderId,
+    sending?: number,
+  ): { role: 'user' | 'assistant'; content: string }[] {
+    const out: { role: 'user' | 'assistant'; content: string }[] = [];
+    for (const i of this.deps.history.list(chatId)) {
+      if (i.type !== 'message' || i.kind === 'error' || i.kind === 'note') continue;
+      // Held messages haven't been sent; the one being sent now goes in this turn, not before it.
+      if (i.held || i.id === sending) continue;
+      if (i.author === 'affluent') out.push({ role: 'user', content: i.text });
+      else if (isReplyAuthor(provider, i.author) && i.kind === 'text') out.push({ role: 'assistant', content: i.text });
+      else out.push({ role: 'user', content: `[${i.author} said]: ${i.text}` });
+    }
+    return out;
+  }
+
+  /**
+   * A second opinion: another model reads this chat's recent history and diff and answers once. The
+   * answer is stored as a review. It never reaches the chat's own model unless I send it on.
+   */
+  async ask(chatId: number, providerId: ProviderId, mode: 'review' | 'ask', question?: string): Promise<HistoryItem> {
+    const chat = this.deps.store.getChat(chatId);
+    // A second opinion posts a model's answer into this chat, so a paused chat refuses it too.
+    this.guardTurn(chat);
+    const provider = this.provider(providerId);
+    if (!provider.oneShot) throw new UserError(`${PROVIDER_NAMES[providerId]} can't give one-off answers.`);
+    if (mode === 'ask' && !question?.trim()) throw new UserError('Type a question first.');
+    const cwd = this.cwd(chat);
+    const diff = await this.deps.reviewDiff(cwd, chat.worktreePath ? chat.baseBranch : null);
+    if (mode === 'review' && !diff.trim()) throw new UserError('There are no changes to review yet.');
+    const packed = packContext({
+      request: mode === 'review' ? REVIEW_REQUEST : askRequest(question ?? ''),
+      items: this.deps.history.list(chatId),
+      diff,
+      budget: ASK_BUDGET[providerId],
+    });
+    this.deps.log.info('ask_started', {
+      chatId,
+      provider: providerId,
+      mode,
+      chars: packed.text.length,
+      dropped: packed.droppedMessages,
+    });
+    let answer: string;
+    try {
+      answer = await provider.oneShot(packed.text, {
+        cwd,
+        model: null,
+        // What a paid second opinion cost goes on this chat, so it counts toward the provider's cap.
+        onUsage: (u) => {
+          this.deps.history.addUsage({ chatId, provider: providerId, ...u });
+          this.deps.emit(chatId, { kind: 'usage', usage: this.deps.history.usage(chatId) });
+        },
+      });
+    } catch (e) {
+      throw new UserError(
+        `${PROVIDER_NAMES[providerId]} couldn't answer: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+    const name = PROVIDER_NAMES[providerId];
+    const title = mode === 'review' ? `Review by ${name}` : `${name}, asked: ${question!.trim()}`;
+    const fit =
+      packed.droppedMessages || packed.diffCut
+        ? ` *(${[packed.droppedMessages ? `${packed.droppedMessages} older messages` : '', packed.diffCut ? 'part of the diff' : ''].filter(Boolean).join(' and ')} left out to fit)*`
+        : '';
+    const item = this.deps.history.addMessage({
+      chatId,
+      author: authorOf(providerId),
+      kind: 'review',
+      text: `**${title}**${fit}\n\n${answer || '(no answer)'}`,
+    });
+    this.deps.emit(chatId, { kind: 'item', item });
+    return item;
+  }
+
+  /** Adds an app note to a chat's transcript (merges, rewinds). */
+  note(chatId: number, text: string): void {
+    const item = this.deps.history.addMessage({ chatId, author: 'app', kind: 'note', text });
+    this.deps.emit(chatId, { kind: 'item', item });
+  }
+
+  /** Editing turned on or off for an AI: its live chats start again with the new rule (after a turn). */
+  editorsChanged(provider: ProviderId): void {
+    for (const [chatId, live] of this.live) {
+      if (this.deps.store.getChat(chatId).provider !== provider) continue;
+      this.restartWhenFree(chatId);
+    }
+  }
+
+  /**
+   * A chat's session must start again (new settings, a new folder name). Now if it's free; if a turn
+   * runs, or subagents or commands it started still run in the background, once they're done:
+   * closing the session would kill them, and Claude would never hear that they finished.
+   */
+  private restartWhenFree(chatId: number): void {
+    const live = this.live.get(chatId);
+    if (!live) return;
+    if (live.busy || this.board.hasRunning(chatId)) live.restartAfterTurn = true;
+    else this.closeChat(chatId);
+  }
+
+  /** Free again: no turn and no background task. What waited for that (a restart, a rename) happens. */
+  private whenFree(live: Live): void {
+    if (live.busy || this.board.hasRunning(live.chatId) || this.live.get(live.chatId) !== live) return;
+    if (live.restartAfterTurn) this.closeChat(live.chatId);
+    this.syncFolder(live.chatId);
+  }
+
+  /**
+   * A background task just ended in an idle chat. Claude Code wakes the chat to read the result, so
+   * this waits a little before doing what waited: the wake-up turn, once it starts, keeps it busy
+   * and its end does the rest.
+   */
+  private afterTasks(live: Live): void {
+    if (live.busy || this.board.hasRunning(live.chatId)) return;
+    if (!live.restartAfterTurn && !this.deps.folders?.needsRename(live.chatId)) return;
+    clearTimeout(live.freeTimer);
+    live.freeTimer = setTimeout(() => {
+      if (!this.closed) this.whenFree(live);
+    }, this.deps.wakeGraceMs ?? WAKE_GRACE_MS);
+  }
+
+  closeChat(chatId: number): void {
+    const live = this.live.get(chatId);
+    if (!live) return;
+    clearTimeout(live.freeTimer);
+    live.session.close();
+    this.live.delete(chatId);
+    this.board.turnEnded(chatId, 'stopped');
+    this.board.sessionClosed(chatId);
+  }
+
+  closeAll(): void {
+    // Quitting: a queued message mustn't start after this, with the database about to close.
+    this.closed = true;
+    for (const id of [...this.live.keys()]) this.closeChat(id);
+  }
+
+  /** A Tier 2 turn that ended in PROPOSE_HANDOFF becomes a draft handoff; anything else is just a reply. */
+  private checkProposal(live: Live): void {
+    const reply = live.lastReply;
+    if (!reply || this.deps.tierOf?.(live.provider) !== 2) return;
+    const proposal = parseProposal(reply.text);
+    if (!proposal) return;
+    const { chatId } = live;
+    if (!this.deps.proposeHandoff) {
+      this.deps.log.info('handoff_not_wired', { chatId });
+      return;
+    }
+    try {
+      this.deps.proposeHandoff({ ...proposal, chat: this.deps.store.getChat(chatId), sourceMessageId: reply.id });
+    } catch (err) {
+      const code = err instanceof UserError ? err.code : undefined;
+      this.deps.log.warn('handoff_refused', { chatId, provider: live.provider, code });
+      if (!(err instanceof UserError)) throw err;
+      this.deps.emit(chatId, { kind: 'notice', text: `No handoff draft was made: ${err.message}` });
+    }
+  }
+
+  private setBusy(live: Live, busy: boolean): void {
+    live.busy = busy;
+    if (busy) {
+      live.stopRequested = false;
+      live.stopToken = undefined;
+      this.board.turnStarted(live.chatId, live.provider);
+    } else this.board.turnEnded(live.chatId, live.stopRequested ? 'stopped' : 'done');
+    this.deps.emit(live.chatId, { kind: 'busy', busy });
+  }
+
+  private flushDraft(live: Live): void {
+    if (!live.draft) return;
+    live.draft = '';
+    this.deps.emit(live.chatId, { kind: 'draft-clear' });
+  }
+
+  private onEvent(live: Live, e: ChatEvent): void {
+    const { chatId, provider } = live;
+    const h = this.deps.history;
+    const emit = (event: UiEvent) => this.deps.emit(chatId, event);
+    // A turn I didn't send: Claude waking up when a background task finishes, a message from another
+    // chat. It's working all the same, so it shows as working until its turn is done.
+    if (!live.busy && (e.kind === 'text-delta' || e.kind === 'tool-start' || e.kind === 'permission')) {
+      this.setBusy(live, true);
+      this.deps.store.setRunning(chatId, true);
+    }
+    switch (e.kind) {
+      case 'session': {
+        if (e.providerSessionId) h.setProviderSession(chatId, provider, e.providerSessionId);
+        const session: SessionInfo = {
+          credential: e.credential ?? null,
+          model: e.model ?? null,
+          version: e.version ?? null,
+        };
+        this.sessions.set(chatId, session);
+        emit({ kind: 'session', session });
+        return;
+      }
+      case 'busy':
+        this.setBusy(live, e.busy);
+        return;
+      case 'text-delta':
+        this.board.activity(chatId, { kind: 'writing' });
+        live.draft += e.text;
+        emit({ kind: 'draft', text: e.text });
+        return;
+      case 'message': {
+        this.flushDraft(live);
+        const author = e.author ?? authorOf(provider);
+        const item = h.addMessage({
+          chatId,
+          author,
+          kind: 'text',
+          text: e.text,
+          model: e.model,
+          raw: e.raw,
+          providerMessageId: e.providerMessageId,
+        });
+        // Only the chat's own model can propose, never a model answering in its place.
+        live.lastReply = isReplyAuthor(provider, author) ? { id: item.id, text: e.text } : undefined;
+        emit({ kind: 'item', item });
+        return;
+      }
+      case 'tool-start': {
+        this.deps.toolEvent?.({
+          chatId,
+          provider,
+          event: 'tool_start',
+          tool: e.tool,
+          toolUseId: e.toolUseId,
+          input: e.input,
+        });
+        this.flushDraft(live);
+        this.board.activity(chatId, { kind: 'tool', tool: e.tool });
+        const item = h.addToolEvent({ chatId, provider, toolUseId: e.toolUseId, tool: e.tool, input: e.input });
+        emit({ kind: 'item', item });
+        return;
+      }
+      case 'tool-end': {
+        this.deps.toolEvent?.({ chatId, provider, event: 'tool_end', toolUseId: e.toolUseId, ok: e.ok });
+        this.board.activity(chatId, { kind: 'thinking' });
+        const item = h.updateToolEvent(chatId, e.toolUseId, { result: e.output, ok: e.ok });
+        if (item) emit({ kind: 'item', item });
+        return;
+      }
+      case 'permission': {
+        live.pending.set(e.request.requestId, e.request);
+        this.board.activity(chatId, { kind: 'waiting', tool: e.request.tool });
+        emit({ kind: 'permission', request: e.request });
+        const title = this.deps.store.getChat(chatId).title;
+        this.deps.notify(
+          'Nightport needs your OK',
+          `${title}: ${PROVIDER_NAMES[provider]} wants to use ${e.request.tool}.`,
+        );
+        return;
+      }
+      case 'permission-resolved': {
+        this.deps.toolEvent?.({
+          chatId,
+          provider,
+          event: e.allowed ? 'tool_allowed' : 'tool_denied',
+          toolUseId: e.toolUseId,
+        });
+        const asked = live.pending.get(e.requestId);
+        live.pending.delete(e.requestId);
+        if (asked && live.pending.size === 0) this.board.activity(chatId, { kind: 'tool', tool: asked.tool });
+        emit({ kind: 'permission-resolved', requestId: e.requestId });
+        const item = h.updateToolEvent(chatId, e.toolUseId, { decision: e.allowed ? 'allowed' : 'denied' });
+        if (item) emit({ kind: 'item', item });
+        return;
+      }
+      case 'denied': {
+        const decision = e.byRule ? 'rule_denied' : 'denied';
+        // From the turn's result: only a call still undecided (my own "deny" in a prompt stays mine).
+        const found = e.onlyIfUndecided
+          ? h.updateToolEvent(chatId, e.toolUseId, { decision, onlyFrom: 'auto' })
+          : h.updateToolEvent(chatId, e.toolUseId, { decision });
+        if (!found && e.onlyIfUndecided) return;
+        const item =
+          found ?? h.addToolEvent({ chatId, provider, toolUseId: e.toolUseId, tool: e.tool, input: {}, decision });
+        this.deps.log.warn('tool_denied', { chatId, tool: e.tool, byRule: e.byRule, reason: e.reason });
+        this.deps.toolEvent?.({
+          chatId,
+          provider,
+          event: e.byRule ? 'tool_rule_denied' : 'tool_denied',
+          tool: e.tool,
+          toolUseId: e.toolUseId,
+          reason: e.reason,
+        });
+        emit({ kind: 'item', item });
+        return;
+      }
+      case 'usage': {
+        h.addUsage({ chatId, ...e, provider: e.provider ?? provider });
+        emit({ kind: 'usage', usage: h.usage(chatId) });
+        return;
+      }
+      case 'task':
+        this.board.task(chatId, provider, e);
+        this.afterTasks(live);
+        return;
+      case 'tasks-live':
+        this.board.live(chatId, provider, e);
+        this.afterTasks(live);
+        return;
+      case 'notice':
+        this.deps.log.info('chat_notice', { chatId, text: e.text });
+        emit({ kind: 'notice', text: e.text, ...(e.action ? { action: e.action } : {}) });
+        return;
+      case 'error': {
+        this.flushDraft(live);
+        if (/no conversation found/i.test(e.message)) h.clearProviderSession(chatId, provider);
+        const item = h.addMessage({ chatId, author: 'app', kind: 'error', text: e.message });
+        emit({ kind: 'item', item });
+        return;
+      }
+      case 'done': {
+        if (live.draft) {
+          // Interrupted mid-reply: keep what arrived.
+          const item = h.addMessage({
+            chatId,
+            author: authorOf(provider),
+            kind: 'text',
+            text: `${live.draft}\n\n*(stopped)*`,
+          });
+          this.flushDraft(live);
+          emit({ kind: 'item', item });
+        }
+        if (!e.isError && e.reason !== 'interrupted') this.checkProposal(live);
+        live.lastReply = undefined;
+        if (e.reason === 'interrupted') live.stopRequested = true;
+        else if (e.isError && !live.stopRequested) this.board.turnEnded(chatId, 'error');
+        this.setBusy(live, false);
+        this.deps.store.setRunning(chatId, false);
+        this.deps.folders?.writeTranscript(chatId);
+        // A restart or a rename waits for background tasks too (whenFree, afterTasks).
+        this.whenFree(live);
+        if (e.reason !== 'interrupted') {
+          const title = this.deps.store.getChat(chatId).title;
+          this.deps.notify('Nightport', `${title}: ${PROVIDER_NAMES[provider]} finished.`);
+        }
+        // The next queued message, once this turn has fully wound down. Not after a stop or an error:
+        // then the queue waits for me.
+        if (!e.isError && e.reason !== 'interrupted')
+          setTimeout(() => {
+            if (!this.closed) this.sendNext(chatId);
+          }, 0);
+        return;
+      }
+    }
+  }
+}

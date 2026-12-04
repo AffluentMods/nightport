@@ -1,0 +1,91 @@
+import { useState } from 'react';
+import type { ProviderId } from '../../electron/shared/types';
+import { api, unwrap } from '../api';
+import { Icon, MODEL_NAMES } from './Icon';
+
+const NAMES: Record<ProviderId, string> = MODEL_NAMES;
+
+interface Props {
+  chatId: number;
+  chatProvider: ProviderId;
+  onError(message: string): void;
+  onClose(): void;
+}
+
+/** Ask another model to review this chat's diff, or answer a question about it, once. */
+export function AskPanel({ chatId, chatProvider, onError, onClose }: Props) {
+  const others = (Object.keys(NAMES) as ProviderId[]).filter((p) => p !== chatProvider);
+  const [provider, setProvider] = useState<ProviderId>(others[0]!);
+  const [mode, setMode] = useState<'review' | 'ask'>('review');
+  const [question, setQuestion] = useState('');
+  const [running, setRunning] = useState(false);
+
+  const run = async () => {
+    setRunning(true);
+    try {
+      await unwrap(api.providers.ask({ chatId, provider, mode, question: mode === 'ask' ? question : undefined }));
+      setQuestion('');
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="ask-panel" data-testid="ask-panel">
+      <Icon name="opinion" />
+      <select
+        value={mode}
+        onChange={(e) => setMode(e.target.value as 'review' | 'ask')}
+        data-testid="ask-mode"
+        aria-label="What to ask"
+      >
+        <option value="review">Review the changes</option>
+        <option value="ask">Ask a question</option>
+      </select>
+      <span className="muted">with</span>
+      <select
+        value={provider}
+        onChange={(e) => setProvider(e.target.value as ProviderId)}
+        data-testid="ask-provider"
+        aria-label="Which model"
+      >
+        {others.map((p) => (
+          <option key={p} value={p}>
+            {NAMES[p]}
+          </option>
+        ))}
+      </select>
+      {mode === 'ask' && (
+        <input
+          className="text-input ask-question"
+          value={question}
+          maxLength={4000}
+          placeholder="Your question"
+          onChange={(e) => setQuestion(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void run();
+          }}
+          data-testid="ask-question"
+        />
+      )}
+      <button
+        type="button"
+        onClick={() => void run()}
+        disabled={running || (mode === 'ask' && !question.trim())}
+        data-testid="ask-run"
+      >
+        {running ? 'Waiting...' : 'Ask'}
+      </button>
+      <span className="spacer" />
+      <button type="button" className="ghost small" onClick={onClose}>
+        <Icon name="x" size={14} />
+        Close
+      </button>
+      <span className="small-label">
+        It reads this chat and its diff, answers once, and its answer stays here until you send it on.
+      </span>
+    </div>
+  );
+}

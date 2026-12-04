@@ -1,0 +1,399 @@
+// Phone access (the remote): the parts both ends share, and the pure checks the server makes. No
+// Electron or browser imports, so it is tested on plain Node and bundled into the page as well.
+//
+// The phone runs the same page as the window. Each call is the window's own IPC call, sent as JSON:
+// {channel, input} in, the handler's Result out. Bytes (a photo to attach, a recording) can't go in
+// JSON, so a Uint8Array travels as {"$bytes": "<base64>"} and is turned back on the other side.
+
+/** The port Nightport listens on for the phone, on the one address of the PC picked in Settings. */
+export const REMOTE_PORT = 47820;
+/** The largest call the phone may send (an attachment is at most 20 MB, which base64 makes ~27). */
+export const MAX_CALL_BYTES = 32 * 1024 * 1024;
+/** Where the phone keeps its key. */
+export const TOKEN_STORAGE_KEY = 'nightport.remote.token';
+
+/**
+ * Channels only the window on the PC may call, never a paired phone: pairing and the link, paths
+ * on the PC, API keys and accounts, MCP servers (they run programs), read rules and the tier map,
+ * project access (my consent), file dialogs, and the updater (it runs an installer on the PC).
+ */
+export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
+  'remote:status',
+  'remote:setEnabled',
+  'remote:setListen',
+  'remote:setProxy',
+  'remote:pair',
+  'remote:revoke',
+  'link:status',
+  'link:setEnabled',
+  'link:setListen',
+  'link:pair',
+  'link:revoke',
+  'attachments:addPaths',
+  'connections:add',
+  'connections:update',
+  'connections:remove',
+  'settings:setApiKey',
+  'settings:setDenyRules',
+  'settings:setToolEventLog',
+  'settings:setVaultExcluded',
+  'claudeAccounts:add',
+  'claudeAccounts:remove',
+  'claudeAccounts:signIn',
+  'claudeAccounts:setHelper',
+  'mcp:save',
+  'mcp:remove',
+  'mcp:setEnabled',
+  'mcp:test',
+  'mcp:setLabForClaude',
+  'chats:setWorkspaceAccess',
+  'tiers:set',
+  'images:chooseComfyFolder',
+  'images:chooseWorkflow',
+  'vault:importClaudeExport',
+  'data:backup',
+  'settings:setTier2Cap',
+  'update:status',
+  'update:check',
+  'update:install',
+]);
+
+/**
+ * Channels a paired phone may call: an explicit list, so a new channel is the PC's alone until it
+ * is added here (tests/unit/remote.test.ts checks every channel is in exactly one of the two).
+ */
+export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
+  'app:info',
+  'app:openDataFolder',
+  'app:openClaudeUsage',
+  'app:edit',
+  'app:openFolder',
+  'projects:list',
+  'projects:pickFolder',
+  'projects:add',
+  'projects:remove',
+  'projects:move',
+  'projects:general',
+  'projectFolders:list',
+  'projectFolders:create',
+  'projectFolders:rename',
+  'projectFolders:setCollapsed',
+  'projectFolders:setColor',
+  'projectFolders:remove',
+  'projectFolders:addTrio',
+  'projectFolders:move',
+  'chats:list',
+  'chats:setStarred',
+  'chats:openIn',
+  'chats:commands',
+  'chats:openLink',
+  'chats:openPath',
+  'chats:markOpened',
+  'chats:setListFolder',
+  'chats:place',
+  'chats:retarget',
+  'chats:pinned',
+  'chats:activity',
+  'chats:create',
+  'chats:setProfile',
+  'chats:helpers',
+  'claudeAccounts:list',
+  'chats:archiveCheck',
+  'chats:rename',
+  'chats:archive',
+  'chats:archived',
+  'chats:restore',
+  'chats:deleteForever',
+  'chats:discardIfEmpty',
+  'chats:snapshot',
+  'chats:workspaceAccess',
+  'chats:messagePage',
+  'chats:send',
+  'chats:sendNow',
+  'chats:editResend',
+  'chats:retry',
+  'chats:queueEdit',
+  'chats:queueRemove',
+  'chats:queueSendNow',
+  'chats:queueSendNext',
+  'chats:interrupt',
+  'chats:answerPermission',
+  'chats:setOptions',
+  'chats:rewind',
+  'chats:setPaused',
+  'chats:sendHeld',
+  'chats:setRole',
+  'routes:change',
+  'handoffs:list',
+  'handoffs:get',
+  'handoffs:send',
+  'handoffs:reject',
+  'tiers:list',
+  'tiers:economics',
+  'huddle:start',
+  'huddle:startChat',
+  'huddle:say',
+  'huddle:continue',
+  'huddle:stop',
+  'huddle:delete',
+  'huddle:pause',
+  'huddle:resume',
+  'huddle:extend',
+  'huddle:stopMember',
+  'huddle:get',
+  'huddle:list',
+  'huddle:members',
+  'city:approvals',
+  'city:work',
+  'graph:snapshot',
+  'brain:activity',
+  'schedules:list',
+  'schedules:create',
+  'schedules:update',
+  'schedules:remove',
+  'schedules:runNow',
+  'brain:info',
+  'brain:ask',
+  'graph:node',
+  'graph:brief',
+  'graph:reveal',
+  'skills:list',
+  'skills:refreshClaude',
+  'skills:create',
+  'usage:report',
+  'usage:plan',
+  'usage:summary',
+  'usage:account',
+  'usage:accountCached',
+  'tasks:list',
+  'tasks:stop',
+  'tasks:clearFinished',
+  'git:status',
+  'git:diffStat',
+  'git:projectDiffStat',
+  'git:diff',
+  'git:stage',
+  'git:discard',
+  'git:commit',
+  'git:draftMessage',
+  'git:mergeBack',
+  'files:list',
+  'attachments:addData',
+  'attachments:pick',
+  'attachments:remove',
+  'chatFiles:list',
+  'chatFiles:preview',
+  'chatFiles:open',
+  'chatFiles:reveal',
+  'chatFiles:saveSnippet',
+  'chatFiles:moveToLibrary',
+  'chatFiles:openInObsidian',
+  'chatFiles:linked',
+  'vault:info',
+  'vault:search',
+  'vault:read',
+  'vault:source',
+  'vault:save',
+  'vault:openInObsidian',
+  'vault:reveal',
+  'vault:openClaude',
+  'vault:editMemory',
+  'vault:openSkillsFolder',
+  'research:brief',
+  'research:open',
+  'search:query',
+  'notes:list',
+  'notes:decide',
+  'notes:add',
+  'data:exportChat',
+  'settings:get',
+  'profile:get',
+  'profile:setName',
+  'profile:choosePicture',
+  'profile:removePicture',
+  'images:settings',
+  'images:geminiModels',
+  'images:setGeminiModel',
+  'images:setDailyLimit',
+  'images:useBuiltInWorkflow',
+  'images:stopComfy',
+  'settings:setDefaults',
+  'mcp:list',
+  'lab:tools',
+  'providers:status',
+  'providers:models',
+  'providers:limits',
+  'providers:ask',
+  'claude:models',
+  'claude:sessions',
+  'claude:importSession',
+  'app:edition',
+  'connections:list',
+  'connections:check',
+  'connections:models',
+  'profiles:list',
+  'profiles:add',
+  'profiles:update',
+  'profiles:remove',
+  'profiles:reorder',
+  'crews:list',
+  'crews:save',
+  'crews:remove',
+]);
+
+/** Whether a paired phone may call a channel. */
+export function remoteAllowed(channel: string): boolean {
+  return PHONE_CHANNELS.has(channel) && !DESKTOP_ONLY.has(channel);
+}
+
+const BYTES = '$bytes';
+
+function toBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined')
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function fromBase64(text: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(text, 'base64'));
+  const s = atob(text);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+/** A value made fit for JSON: every Uint8Array (and Buffer) becomes {"$bytes": base64}. */
+export function encodeWire(value: unknown): unknown {
+  if (value instanceof Uint8Array) return { [BYTES]: toBase64(value) };
+  if (Array.isArray(value)) return value.map(encodeWire);
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) if (v !== undefined) out[k] = encodeWire(v);
+    return out;
+  }
+  return value;
+}
+
+/** The reverse of encodeWire, on JSON just parsed. */
+export function decodeWire(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(decodeWire);
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value);
+    if (entries.length === 1 && entries[0]![0] === BYTES && typeof entries[0]![1] === 'string')
+      return fromBase64(entries[0]![1]);
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of entries) out[k] = decodeWire(v);
+    return out;
+  }
+  return value;
+}
+
+/** True for an IPv4 address in 100.64.0.0/10, the range Tailscale (and Headscale) hand out. */
+export function isTailscaleV4(address: string): boolean {
+  const m = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(address);
+  if (!m) return false;
+  const second = Number(m[1]);
+  return second >= 64 && second <= 127;
+}
+
+/** The PC's Tailscale address, from os.networkInterfaces(); null when Tailscale isn't up. */
+export function tailscaleAddress(
+  interfaces: Record<string, { address: string; family: string | number; internal: boolean }[] | undefined>,
+): string | null {
+  for (const list of Object.values(interfaces)) {
+    for (const a of list ?? []) {
+      if (!a.internal && (a.family === 'IPv4' || a.family === 4) && isTailscaleV4(a.address)) return a.address;
+    }
+  }
+  return null;
+}
+
+type Interfaces = Record<string, { address: string; family: string | number; internal: boolean }[] | undefined>;
+
+/** One of the PC's IPv4 addresses the phone could reach it on. */
+export interface PcAddress {
+  address: string;
+  /** The network adapter's name ("Ethernet", "Wi-Fi", "Tailscale"). */
+  name: string;
+  tailscale: boolean;
+}
+
+/**
+ * The PC's own IPv4 addresses: its LAN ones (a phone on a VPN that routes into the LAN, such as a
+ * self-hosted Tailscale with a subnet router, reaches it on one of these) and a Tailscale one.
+ * Not loopback, not link-local (169.254: no network gave it).
+ */
+export function pcAddresses(interfaces: Interfaces): PcAddress[] {
+  const out: PcAddress[] = [];
+  for (const [name, list] of Object.entries(interfaces))
+    for (const a of list ?? [])
+      if (!a.internal && (a.family === 'IPv4' || a.family === 4) && !a.address.startsWith('169.254.'))
+        out.push({ address: a.address, name, tailscale: isTailscaleV4(a.address) });
+  return out;
+}
+
+/**
+ * Where to listen: the address I picked, while the PC has it; else (none picked) its Tailscale
+ * address. Never every address (0.0.0.0): only the one network I chose can reach it.
+ */
+export function listenAddress(
+  interfaces: Interfaces,
+  picked: string | null,
+): { host: string; problem: null } | { host: null; problem: string } {
+  if (picked) {
+    if (pcAddresses(interfaces).some((a) => a.address === picked)) return { host: picked, problem: null };
+    return {
+      host: null,
+      problem: `This PC no longer has the address ${picked} (its network changed?). Pick another below. Nightport checks again every minute.`,
+    };
+  }
+  const ts = tailscaleAddress(interfaces);
+  if (ts) return { host: ts, problem: null };
+  return {
+    host: null,
+    problem:
+      'Pick the address your phone reaches this PC on, below (its LAN address, if your VPN routes into your network).',
+  };
+}
+
+/**
+ * The Host header must name the address the server listens on, or the name my reverse proxy
+ * serves it under (Traefik's https://nightport.example.com passes its own Host on). A page on some
+ * other site can't then reach this server by pointing its own name at the address (DNS rebinding).
+ */
+export function hostAllowed(
+  hostHeader: string | undefined,
+  host: string,
+  port: number,
+  proxyHost: string | null = null,
+): boolean {
+  if (!hostHeader) return false;
+  return hostHeader === `${host}:${port}` || (proxyHost !== null && hostHeader.toLowerCase() === proxyHost);
+}
+
+/**
+ * The address the phone opens when a reverse proxy in front of Nightport gives it HTTPS (my
+ * Traefik, with the lab's certificate): an https origin and nothing else, or why not. Returns the
+ * origin ("https://nightport.example.com") and the Host header the proxy will send.
+ */
+export function parseProxyUrl(text: string): { origin: string; host: string } | { error: string } {
+  let u: URL;
+  try {
+    u = new URL(text.trim());
+  } catch {
+    return { error: "That isn't an address. Write it like https://nightport.example.com" };
+  }
+  if (u.protocol !== 'https:') return { error: 'The address on your phone has to start with https://' };
+  if (u.username || u.password) return { error: "The address can't have a name or password in it." };
+  if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash)
+    return { error: 'Just the address, without a path: https://nightport.example.com' };
+  return { origin: u.origin, host: u.host.toLowerCase() };
+}
+
+/** The key from "Authorization: Bearer <key>", or null. */
+export function bearer(header: string | undefined): string | null {
+  const m = /^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(header ?? '');
+  return m ? m[1]! : null;
+}

@@ -1,0 +1,20 @@
+# Dependencies and build output: never committed.
+node_modules/
+.svelte-kit/
+build/
+.wrangler/
+
+# Local copies of installers and latest.json live here; the real ones are in R2.
+/downloads/
+*.exe
+*.msi
+*.dmg
+*.AppImage
+*.deb
+
+# Secrets: never committed.
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*

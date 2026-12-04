@@ -1,0 +1,751 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type {
+  ArchivedChat,
+  Chat,
+  ChatPermissionMode,
+  ChatRole,
+  EffortLevel,
+  Project,
+  ProjectFolder,
+  ProviderId,
+} from '../shared/types';
+import { FOLDER_COLORS, folderColorOf } from '../shared/types';
+
+/**
+ * An error whose message is safe and useful to show in the UI. A guard that refuses something sets
+ * `code` to its name (sb_paused, sb_handoff_must_go_up and the like, as in Phase 10's source).
+ */
+export class UserError extends Error {
+  override name = 'UserError';
+
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+interface ProjectRow {
+  id: number;
+  path: string;
+  name: string;
+  folder_id: number | null;
+  ord: number;
+  created_at: string;
+}
+
+interface FolderRow {
+  id: number;
+  name: string;
+  ord: number;
+  collapsed: number;
+  color: string | null;
+}
+
+const PROJECT_COLUMNS = 'id, path, name, folder_id, ord, created_at';
+const FOLDER_COLUMNS = 'id, name, ord, collapsed, color';
+
+interface ChatRow {
+  id: number;
+  project_id: number;
+  title: string;
+  provider: ProviderId;
+  worktree_path: string | null;
+  branch: string | null;
+  model: string | null;
+  effort: EffortLevel | null;
+  permission_mode: ChatPermissionMode;
+  base_branch: string | null;
+  allow_edits: number;
+  group_id: string | null;
+  folder: string | null;
+  role: ChatRole | null;
+  paused_at: string | null;
+  starred: number;
+  opened_at: string | null;
+  created_at: string;
+  claude_account: string | null;
+  helper_of: number | null;
+  list_folder_id: number | null;
+  list_ord: number | null;
+  profile_id: string | null;
+  active_at: string | null;
+}
+
+const CHAT_COLUMNS =
+  'id, project_id, title, provider, worktree_path, branch, model, effort, permission_mode, base_branch, allow_edits, group_id, folder, role, paused_at, starred, opened_at, created_at, claude_account, helper_of, list_folder_id, active_at, list_ord, profile_id';
+
+const toProject = (r: ProjectRow): Project => ({
+  id: r.id,
+  path: r.path,
+  name: r.name,
+  folderId: r.folder_id,
+  ord: r.ord,
+  createdAt: r.created_at,
+});
+
+/** A folder's starting color: one from the palette at random, not the one it had. */
+function randomFolderColor(not?: string): string {
+  const pool = FOLDER_COLORS.filter((c) => c !== not);
+  return pool[Math.floor(Math.random() * pool.length)]!;
+}
+
+const toFolder = (r: FolderRow): ProjectFolder => ({
+  id: r.id,
+  name: r.name,
+  ord: r.ord,
+  collapsed: r.collapsed === 1,
+  color: folderColorOf(r.id, r.color),
+});
+
+const toChat = (r: ChatRow): Chat => ({
+  id: r.id,
+  projectId: r.project_id,
+  title: r.title,
+  provider: r.provider,
+  worktreePath: r.worktree_path,
+  branch: r.branch,
+  model: r.model,
+  effort: r.effort,
+  permissionMode: r.permission_mode,
+  baseBranch: r.base_branch,
+  allowEdits: r.allow_edits === 1,
+  groupId: r.group_id,
+  folder: r.folder,
+  role: r.role,
+  pausedAt: r.paused_at,
+  starred: r.starred === 1,
+  openedAt: r.opened_at,
+  createdAt: r.created_at,
+  claudeAccount: r.claude_account,
+  helperOf: r.helper_of,
+  listFolderId: r.list_folder_id,
+  listOrd: r.list_ord,
+  profileId: r.profile_id,
+  activeAt: r.active_at,
+});
+
+export class Store {
+  constructor(private readonly db: DatabaseSync) {}
+
+  listProjects(): Project[] {
+    const rows = this.db
+      .prepare(
+        `SELECT ${PROJECT_COLUMNS} FROM projects WHERE archived_at IS NULL ORDER BY ord, name COLLATE NOCASE, id`,
+      )
+      .all() as unknown as ProjectRow[];
+    return rows.map(toProject);
+  }
+
+  getProject(id: number): Project {
+    const row = this.db
+      .prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE id = ? AND archived_at IS NULL`)
+      .get(id) as unknown as ProjectRow | undefined;
+    if (!row) throw new UserError('That project no longer exists.');
+    return toProject(row);
+  }
+
+  /** Adds a project, or restores it if the same folder was removed before. */
+  addProject(path: string, name: string): Project {
+    const row = this.db
+      .prepare(
+        `INSERT INTO projects (path, name) VALUES (?, ?)
+         ON CONFLICT (path) DO UPDATE SET archived_at = NULL
+         RETURNING ${PROJECT_COLUMNS}`,
+      )
+      .get(path, name) as unknown as ProjectRow;
+    return toProject(row);
+  }
+
+  /** Hides a project. Its chats and messages stay in the database; files on disk are never touched. */
+  removeProject(id: number): void {
+    const r = this.db
+      .prepare("UPDATE projects SET archived_at = datetime('now') WHERE id = ? AND archived_at IS NULL")
+      .run(id);
+    if (r.changes === 0) throw new UserError('That project no longer exists.');
+  }
+
+  // Project folders (Phase 11.1). A folder holds projects only; deleting it moves them out.
+
+  listFolders(): ProjectFolder[] {
+    const rows = this.db
+      .prepare(`SELECT ${FOLDER_COLUMNS} FROM project_folders ORDER BY ord, name COLLATE NOCASE, id`)
+      .all() as unknown as FolderRow[];
+    return rows.map(toFolder);
+  }
+
+  private getFolder(id: number): ProjectFolder {
+    const row = this.db.prepare(`SELECT ${FOLDER_COLUMNS} FROM project_folders WHERE id = ?`).get(id) as unknown as
+      | FolderRow
+      | undefined;
+    if (!row) throw new UserError('That folder no longer exists.');
+    return toFolder(row);
+  }
+
+  createFolder(name: string): ProjectFolder {
+    // A new folder goes to the top; I drag folders where I want them.
+    const next = (this.db.prepare('SELECT COALESCE(MIN(ord), 1) - 1 AS n FROM project_folders').get() as { n: number })
+      .n;
+    const row = this.db
+      .prepare(`INSERT INTO project_folders (name, ord, color) VALUES (?, ?, ?) RETURNING ${FOLDER_COLUMNS}`)
+      .get(name, next, randomFolderColor()) as unknown as FolderRow;
+    return toFolder(row);
+  }
+
+  renameFolder(id: number, name: string): ProjectFolder {
+    this.getFolder(id);
+    const row = this.db
+      .prepare(`UPDATE project_folders SET name = ? WHERE id = ? RETURNING ${FOLDER_COLUMNS}`)
+      .get(name, id) as unknown as FolderRow;
+    return toFolder(row);
+  }
+
+  /** A color I chose (#rrggbb), or null for a new random one (never the one it had). */
+  setFolderColor(id: number, color: string | null): ProjectFolder {
+    const was = this.getFolder(id).color;
+    const next = color ?? randomFolderColor(was);
+    const row = this.db
+      .prepare(`UPDATE project_folders SET color = ? WHERE id = ? RETURNING ${FOLDER_COLUMNS}`)
+      .get(next.toLowerCase(), id) as unknown as FolderRow;
+    return toFolder(row);
+  }
+
+  setFolderCollapsed(id: number, collapsed: boolean): ProjectFolder {
+    this.getFolder(id);
+    const row = this.db
+      .prepare(`UPDATE project_folders SET collapsed = ? WHERE id = ? RETURNING ${FOLDER_COLUMNS}`)
+      .get(collapsed ? 1 : 0, id) as unknown as FolderRow;
+    return toFolder(row);
+  }
+
+  /** Deletes a folder. Its projects move out to the top level; no project or chat is touched. */
+  removeFolder(id: number): void {
+    this.getFolder(id);
+    this.transaction(() => {
+      this.db.prepare('UPDATE projects SET folder_id = NULL WHERE folder_id = ?').run(id);
+      this.db.prepare('UPDATE chats SET list_folder_id = NULL WHERE list_folder_id = ?').run(id);
+      this.db.prepare('DELETE FROM project_folders WHERE id = ?').run(id);
+    });
+  }
+
+  /** Puts a folder just before another one, or last. */
+  moveFolder(id: number, beforeId: number | null): void {
+    this.getFolder(id);
+    const order = this.listFolders()
+      .map((f) => f.id)
+      .filter((x) => x !== id);
+    const at = beforeId === null ? -1 : order.indexOf(beforeId);
+    order.splice(at < 0 ? order.length : at, 0, id);
+    const set = this.db.prepare('UPDATE project_folders SET ord = ? WHERE id = ?');
+    this.transaction(() => order.forEach((fid, i) => set.run(i + 1, fid)));
+  }
+
+  /** Moves a project into a folder (or out, with null), just before another project there, or last. */
+  moveProject(id: number, folderId: number | null, beforeId: number | null): Project {
+    this.getProject(id);
+    if (folderId !== null) this.getFolder(folderId);
+    const siblings = this.listProjects()
+      .filter((p) => p.folderId === folderId && p.id !== id)
+      .map((p) => p.id);
+    const at = beforeId === null ? -1 : siblings.indexOf(beforeId);
+    siblings.splice(at < 0 ? siblings.length : at, 0, id);
+    const set = this.db.prepare('UPDATE projects SET ord = ? WHERE id = ?');
+    this.transaction(() => {
+      this.db.prepare('UPDATE projects SET folder_id = ? WHERE id = ?').run(folderId, id);
+      siblings.forEach((pid, i) => set.run(i + 1, pid));
+    });
+    return this.getProject(id);
+  }
+
+  // Starred chats and Recents (Phase 11.1).
+
+  setStarred(id: number, starred: boolean): Chat {
+    const row = this.db
+      .prepare(`UPDATE chats SET starred = ? WHERE id = ? AND archived_at IS NULL RETURNING ${CHAT_COLUMNS}`)
+      .get(starred ? 1 : 0, id) as unknown as ChatRow | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  /** Notes that I opened a chat, for Recents. */
+  markOpened(id: number): void {
+    this.db
+      .prepare(
+        "UPDATE chats SET opened_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), opened_seq = (SELECT COALESCE(MAX(opened_seq), 0) + 1 FROM chats) WHERE id = ? AND archived_at IS NULL",
+      )
+      .run(id);
+  }
+
+  /** Starred chats, and the ones I opened most recently, in projects still in the list. */
+  pinnedChats(limit = 10): { starred: Chat[]; recent: Chat[] } {
+    const live =
+      'archived_at IS NULL AND temp = 0 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)';
+    const starred = this.db
+      .prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE starred = 1 AND ${live} ORDER BY title COLLATE NOCASE, id`)
+      .all() as unknown as ChatRow[];
+    const recent = this.db
+      .prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE opened_seq > 0 AND ${live} ORDER BY opened_seq DESC LIMIT ?`)
+      .all(limit) as unknown as ChatRow[];
+    return { starred: starred.map(toChat), recent: recent.map(toChat) };
+  }
+
+  private transaction(work: () => void): void {
+    this.db.exec('BEGIN');
+    try {
+      work();
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  /** Every chat that has a folder in the vault, archived ones too. */
+  chatIdsWithFolder(): number[] {
+    return (this.db.prepare('SELECT id FROM chats WHERE folder IS NOT NULL ORDER BY id').all() as { id: number }[]).map(
+      (r) => r.id,
+    );
+  }
+
+  listChats(projectId: number): Chat[] {
+    this.getProject(projectId);
+    const rows = this.db
+      .prepare(
+        `SELECT ${CHAT_COLUMNS} FROM chats WHERE project_id = ? AND archived_at IS NULL AND temp = 0 ORDER BY id DESC`,
+      )
+      .all(projectId) as unknown as ChatRow[];
+    return rows.map(toChat);
+  }
+
+  getChat(id: number): Chat {
+    const row = this.db
+      .prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE id = ? AND archived_at IS NULL`)
+      .get(id) as unknown as ChatRow | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  createChat(
+    projectId: number,
+    title: string,
+    provider: ProviderId,
+    extra: { claudeAccount?: string | null; helperOf?: number | null } = {},
+  ): Chat {
+    this.getProject(projectId);
+    const row = this.db
+      .prepare(
+        `INSERT INTO chats (project_id, title, provider, claude_account, helper_of, permission_mode) VALUES (?, ?, ?, ?, ?, ?) RETURNING ${CHAT_COLUMNS}`,
+      )
+      .get(
+        projectId,
+        title,
+        provider,
+        provider === 'claude' ? (extra.claudeAccount ?? null) : null,
+        extra.helperOf ?? null,
+        // New Claude chats start in Auto (affluent, 2026-12-01); the others are read-only anyway.
+        provider === 'claude' ? 'auto' : 'default',
+      ) as unknown as ChatRow;
+    return toChat(row);
+  }
+
+  /** Puts a chat on a model profile (docs/contracts.md): it then runs through the API engine. */
+  setChatProfile(id: number, profileId: string | null): Chat {
+    this.getChat(id);
+    this.db.prepare('UPDATE chats SET profile_id = ? WHERE id = ?').run(profileId, id);
+    return this.getChat(id);
+  }
+
+  /**
+   * A huddle's own chat, standing in for chat `of`: the same project, model, account and settings,
+   * and a worktree chat's worktree and branch (so it reads the work in progress, not the main
+   * branch), in its own folder (a hidden one), marked temporary so no list shows it. The worktree
+   * stays the other chat's: a huddle chat is never archived, which is the only way one is removed.
+   */
+  createHuddleChat(
+    of: number,
+    title: string,
+    folder: string,
+    /**
+     * A fresh chat on another model beside chat `of` (a huddle on one chat): same project and
+     * worktree, but this model and account, with its defaults (model, effort, Auto for Claude).
+     */
+    as?: { provider: ProviderId; claudeAccount: string | null; profileId?: string | null },
+  ): Chat {
+    const row = (as
+      ? this.db
+          .prepare(
+            `INSERT INTO chats (project_id, title, provider, claude_account, permission_mode,
+                                  worktree_path, branch, base_branch, folder, temp, huddle_of, profile_id)
+               SELECT project_id, ?, ?, ?, ?, worktree_path, branch, base_branch, ?, 1, id, ?
+                 FROM chats WHERE id = ?
+               RETURNING ${CHAT_COLUMNS}`,
+          )
+          .get(
+            title,
+            as.provider,
+            as.provider === 'claude' ? as.claudeAccount : null,
+            as.provider === 'claude' ? 'auto' : 'default',
+            folder,
+            as.provider === 'api' ? (as.profileId ?? null) : null,
+            of,
+          )
+      : this.db
+          .prepare(
+            `INSERT INTO chats (project_id, title, provider, claude_account, model, effort, permission_mode, allow_edits,
+                                  role, worktree_path, branch, base_branch, folder, temp, huddle_of, profile_id)
+               SELECT project_id, ?, provider, claude_account, model, effort, permission_mode, allow_edits, role,
+                      worktree_path, branch, base_branch, ?, 1, id, profile_id
+                 FROM chats WHERE id = ?
+               RETURNING ${CHAT_COLUMNS}`,
+          )
+          .get(title, folder, of)) as unknown as ChatRow | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  /** Every huddle chat still here (they go when Nightport quits or starts). */
+  tempChats(): Chat[] {
+    return (this.db.prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE temp = 1`).all() as unknown as ChatRow[]).map(
+      toChat,
+    );
+  }
+
+  /** Removes a huddle chat and everything stored for it. Only temporary chats. */
+  purgeTempChat(id: number): void {
+    const row = this.db.prepare('SELECT temp FROM chats WHERE id = ?').get(id) as { temp: number } | undefined;
+    if (!row || row.temp !== 1) return;
+    this.purgeChat(id);
+  }
+
+  /** The chats filed in one of my sidebar folders (not archived), the most recently active first. */
+  listChatsInListFolder(folderId: number): Chat[] {
+    const rows = this.db
+      .prepare(
+        `SELECT ${CHAT_COLUMNS} FROM chats WHERE list_folder_id = ? AND archived_at IS NULL AND temp = 0
+         ORDER BY list_ord IS NOT NULL, list_ord, COALESCE(active_at, created_at) DESC, id DESC`,
+      )
+      .all(folderId) as unknown as ChatRow[];
+    return rows.map(toChat);
+  }
+
+  /** Files a chat in one of my folders in the sidebar, or (null) takes it out. Where it works is unchanged. */
+  setChatListFolder(chatId: number, folderId: number | null): Chat {
+    this.getChat(chatId);
+    if (folderId !== null) this.getFolder(folderId);
+    const was = this.getChat(chatId).listFolderId;
+    // Filed somewhere new, it has no place there yet: it shows first.
+    if (was !== folderId)
+      this.db.prepare('UPDATE chats SET list_folder_id = ?, list_ord = NULL WHERE id = ?').run(folderId, chatId);
+    return this.getChat(chatId);
+  }
+
+  /**
+   * Puts a chat in a folder (or out, with null) just before another chat there, or last; the
+   * folder's chats keep that order (list_ord), whatever they do later.
+   */
+  placeChat(chatId: number, folderId: number | null, beforeId: number | null): Chat {
+    this.transaction(() => {
+      this.setChatListFolder(chatId, folderId);
+      if (folderId === null) return;
+      const order = this.listChatsInListFolder(folderId)
+        .map((c) => c.id)
+        .filter((x) => x !== chatId);
+      const at = beforeId === null ? -1 : order.indexOf(beforeId);
+      order.splice(at < 0 ? order.length : at, 0, chatId);
+      const set = this.db.prepare('UPDATE chats SET list_ord = ? WHERE id = ?');
+      order.forEach((id, i) => set.run(i + 1, id));
+    });
+    return this.getChat(chatId);
+  }
+
+  /**
+   * Before its first message, a chat can still change where it works and who answers. Its
+   * session (none yet, or an empty one) is the caller's to close.
+   */
+  retargetChat(chatId: number, to: { projectId: number; provider: ProviderId; claudeAccount: string | null }): Chat {
+    const chat = this.getChat(chatId);
+    this.getProject(to.projectId);
+    const mode = to.provider === chat.provider ? chat.permissionMode : to.provider === 'claude' ? 'auto' : 'default';
+    this.db
+      .prepare(
+        'UPDATE chats SET project_id = ?, provider = ?, claude_account = ?, model = NULL, effort = NULL, permission_mode = ? WHERE id = ?',
+      )
+      .run(to.projectId, to.provider, to.provider === 'claude' ? to.claudeAccount : null, mode, chatId);
+    return this.getChat(chatId);
+  }
+
+  /** The open chats /helper started from this one. */
+  helpersOf(chatId: number): Chat[] {
+    return (
+      this.db
+        .prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE helper_of = ? AND archived_at IS NULL ORDER BY id`)
+        .all(chatId) as unknown as ChatRow[]
+    ).map(toChat);
+  }
+
+  /** How many open chats run on this Claude account. */
+  chatsOnAccount(account: string): number {
+    return (
+      this.db
+        .prepare('SELECT COUNT(*) AS n FROM chats WHERE claude_account = ? AND archived_at IS NULL AND temp = 0')
+        .get(account) as { n: number }
+    ).n;
+  }
+
+  setChatFolder(id: number, folder: string): Chat {
+    const row = this.db
+      .prepare(`UPDATE chats SET folder = ? WHERE id = ? RETURNING ${CHAT_COLUMNS}`)
+      .get(folder, id) as unknown as ChatRow | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  renameChat(id: number, title: string): Chat {
+    const row = this.db
+      .prepare(`UPDATE chats SET title = ? WHERE id = ? AND archived_at IS NULL RETURNING ${CHAT_COLUMNS}`)
+      .get(title, id) as unknown as ChatRow | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  setChatOptions(
+    id: number,
+    opts: { model?: string | null; effort?: EffortLevel | null; permissionMode?: ChatPermissionMode },
+  ): Chat {
+    const current = this.getChat(id);
+    const row = this.db
+      .prepare(`UPDATE chats SET model = ?, effort = ?, permission_mode = ? WHERE id = ? RETURNING ${CHAT_COLUMNS}`)
+      .get(
+        opts.model === undefined ? current.model : opts.model,
+        opts.effort === undefined ? current.effort : opts.effort,
+        opts.permissionMode ?? current.permissionMode,
+        id,
+      ) as unknown as ChatRow;
+    return toChat(row);
+  }
+
+  /** Lets a Gemini chat edit files. Only Gemini chats with their own worktree may (D1: Codex never edits). */
+  setAllowEdits(id: number, allow: boolean): Chat {
+    const chat = this.getChat(id);
+    if (allow && chat.provider !== 'gemini') {
+      throw new UserError(
+        'Only Gemini chats can be given editing. Codex plans and reviews but never edits.',
+        'sb_never_edits',
+      );
+    }
+    if (allow && !chat.worktreePath) {
+      throw new UserError('Only chats with their own worktree can edit files. Start a worktree chat for this.');
+    }
+    const row = this.db
+      .prepare(`UPDATE chats SET allow_edits = ? WHERE id = ? RETURNING ${CHAT_COLUMNS}`)
+      .get(allow ? 1 : 0, id) as unknown as ChatRow;
+    return toChat(row);
+  }
+
+  setChatRole(id: number, role: ChatRole | null): Chat {
+    const row = this.db
+      .prepare(`UPDATE chats SET role = ? WHERE id = ? AND archived_at IS NULL RETURNING ${CHAT_COLUMNS}`)
+      .get(role, id) as unknown as ChatRow | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  /** Pauses or resumes a chat. Pausing an already paused chat keeps its original time. */
+  setPaused(id: number, paused: boolean): Chat {
+    const row = this.db
+      .prepare(
+        `UPDATE chats SET paused_at = ${paused ? "COALESCE(paused_at, datetime('now'))" : 'NULL'}
+         WHERE id = ? AND archived_at IS NULL RETURNING ${CHAT_COLUMNS}`,
+      )
+      .get(id) as unknown as ChatRow | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  setGroup(id: number, groupId: string): Chat {
+    const row = this.db
+      .prepare(`UPDATE chats SET group_id = ? WHERE id = ? RETURNING ${CHAT_COLUMNS}`)
+      .get(groupId, id) as unknown as ChatRow;
+    return toChat(row);
+  }
+
+  /** The chats of a comparison group that aren't archived. */
+  groupChats(groupId: string): Chat[] {
+    const rows = this.db
+      .prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE group_id = ? AND archived_at IS NULL ORDER BY id`)
+      .all(groupId) as unknown as ChatRow[];
+    return rows.map(toChat);
+  }
+
+  setChatWorktree(id: number, worktreePath: string | null, branch: string | null, baseBranch: string | null): Chat {
+    const row = this.db
+      .prepare(`UPDATE chats SET worktree_path = ?, branch = ?, base_branch = ? WHERE id = ? RETURNING ${CHAT_COLUMNS}`)
+      .get(worktreePath, branch, baseBranch, id) as unknown as ChatRow | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  /** Archived chats in projects I still have, most recently archived first. */
+  listArchivedChats(): ArchivedChat[] {
+    const rows = this.db
+      .prepare(
+        `SELECT ${CHAT_COLUMNS.split(', ')
+          .map((c) => `c.${c.trim()}`)
+          .join(', ')}, c.archived_at AS archived_at_, p.name AS project_name_
+         FROM chats c JOIN projects p ON p.id = c.project_id
+         WHERE c.archived_at IS NOT NULL AND c.temp = 0 AND p.archived_at IS NULL
+         ORDER BY c.archived_at DESC, c.id DESC LIMIT 500`,
+      )
+      .all() as unknown as (ChatRow & { archived_at_: string; project_name_: string })[];
+    return rows.map((r) => ({ ...toChat(r), archivedAt: r.archived_at_, projectName: r.project_name_ }));
+  }
+
+  /**
+   * Brings an archived chat back. A worktree chat's worktree and branch were deleted when it was
+   * archived, so it comes back working in the project folder itself.
+   */
+  restoreChat(id: number): Chat {
+    const r = this.db
+      .prepare(
+        `UPDATE chats SET archived_at = NULL, worktree_path = NULL, branch = NULL, base_branch = NULL,
+           running_at = NULL, interrupted_at = NULL
+         WHERE id = ? AND archived_at IS NOT NULL`,
+      )
+      .run(id);
+    if (r.changes === 0) throw new UserError("That chat isn't archived.");
+    return this.getChat(id);
+  }
+
+  /**
+   * Deletes an archived chat for good: its messages, tool calls, files' records, usage and session ids.
+   * Handoffs it proposed and its queue go with it (their own ON DELETE); notes it proposed stay, unlinked.
+   */
+  deleteChatForever(id: number): void {
+    const row = this.db.prepare('SELECT archived_at FROM chats WHERE id = ?').get(id) as
+      | { archived_at: string | null }
+      | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    if (!row.archived_at) throw new UserError('Archive the chat first; only an archived chat can be deleted.');
+    this.purgeChat(id);
+  }
+
+  /**
+   * Chats with nothing in them worth keeping (one id, or all of them): opened with New chat and left
+   * without a message. Never one I renamed, starred, archived or made in a worktree, a helper, a
+   * comparison, or one with anything stored against it (a queued message, a tool call, usage, a
+   * session, a note, a handoff).
+   */
+  emptyChats(id?: number): Chat[] {
+    const rows = this.db
+      .prepare(
+        `SELECT ${CHAT_COLUMNS} FROM chats c
+         WHERE ${id === undefined ? '1' : 'c.id = ?'}
+           AND c.archived_at IS NULL AND c.title = 'New chat' AND c.starred = 0
+           AND c.worktree_path IS NULL AND c.branch IS NULL AND c.helper_of IS NULL AND c.group_id IS NULL
+           AND c.running_at IS NULL AND c.interrupted_at IS NULL AND c.paused_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM queued_messages WHERE chat_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM tool_events WHERE chat_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM usage_events WHERE chat_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM provider_sessions WHERE chat_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM notes WHERE chat_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM handoffs WHERE chat_id = c.id OR target_chat_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM chats h WHERE h.helper_of = c.id)
+         ORDER BY c.id`,
+      )
+      .all(...(id === undefined ? [] : [id])) as unknown as ChatRow[];
+    return rows.map(toChat);
+  }
+
+  /** Removes a chat that has nothing in it (see emptyChats). False when it has something after all. */
+  discardEmptyChat(id: number): boolean {
+    if (this.emptyChats(id).length === 0) return false;
+    this.purgeChat(id);
+    return true;
+  }
+
+  private purgeChat(id: number): void {
+    this.db.exec('SAVEPOINT delete_chat');
+    try {
+      for (const sql of [
+        'DELETE FROM attachments WHERE chat_id = ?',
+        'DELETE FROM tool_events WHERE chat_id = ?',
+        'DELETE FROM usage_events WHERE chat_id = ?',
+        'DELETE FROM provider_sessions WHERE chat_id = ?',
+        'UPDATE notes SET chat_id = NULL WHERE chat_id = ?',
+        'DELETE FROM messages WHERE chat_id = ?',
+        'DELETE FROM chats WHERE id = ?',
+      ])
+        this.db.prepare(sql).run(id);
+      this.db.exec('RELEASE delete_chat');
+    } catch (e) {
+      this.db.exec('ROLLBACK TO delete_chat');
+      this.db.exec('RELEASE delete_chat');
+      throw e;
+    }
+  }
+
+  archiveChat(id: number): void {
+    const r = this.db
+      .prepare("UPDATE chats SET archived_at = datetime('now') WHERE id = ? AND archived_at IS NULL")
+      .run(id);
+    if (r.changes === 0) throw new UserError('That chat no longer exists.');
+  }
+
+  /** Marks a turn as running (set on send, cleared when it ends) for crash recovery. */
+  setRunning(id: number, running: boolean): void {
+    this.db.prepare(`UPDATE chats SET running_at = ${running ? "datetime('now')" : 'NULL'} WHERE id = ?`).run(id);
+    if (running) this.db.prepare('UPDATE chats SET interrupted_at = NULL WHERE id = ?').run(id);
+  }
+
+  /** At startup: chats that were mid-turn when the app stopped become "interrupted". */
+  recoverInterrupted(): number[] {
+    const rows = this.db
+      .prepare(
+        `UPDATE chats SET interrupted_at = running_at, running_at = NULL
+         WHERE running_at IS NOT NULL AND archived_at IS NULL RETURNING id`,
+      )
+      .all() as { id: number }[];
+    return rows.map((r) => r.id);
+  }
+
+  /** Where the model's current session began in the chat (migration 017); null if never cut back. */
+  sessionFromOrd(id: number): number | null {
+    const row = this.db.prepare('SELECT session_from_ord FROM chats WHERE id = ?').get(id) as
+      | { session_from_ord: number | null }
+      | undefined;
+    return row?.session_from_ord ?? null;
+  }
+
+  setSessionFromOrd(id: number, ord: number): void {
+    this.db.prepare('UPDATE chats SET session_from_ord = ? WHERE id = ?').run(ord, id);
+  }
+
+  isInterrupted(id: number): boolean {
+    const row = this.db.prepare('SELECT interrupted_at FROM chats WHERE id = ?').get(id) as
+      | { interrupted_at: string | null }
+      | undefined;
+    return Boolean(row?.interrupted_at);
+  }
+
+  clearInterrupted(id: number): void {
+    this.db.prepare('UPDATE chats SET interrupted_at = NULL WHERE id = ?').run(id);
+  }
+
+  getSetting<T>(key: string, fallback: T): T {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+    if (!row) return fallback;
+    try {
+      return JSON.parse(row.value) as T;
+    } catch {
+      return fallback;
+    }
+  }
+
+  setSetting(key: string, value: unknown): void {
+    this.db
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
+      .run(key, JSON.stringify(value));
+  }
+}

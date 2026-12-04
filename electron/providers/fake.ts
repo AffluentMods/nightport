@@ -1,0 +1,631 @@
+// Scripted provider for tests and UI work. Only used in unpackaged builds with
+// SWITCHBOARD_FAKE_PROVIDERS=1. Behavior is keyed on words in the prompt:
+//   "run"    asks permission for a Bash command, then reports the result
+//   ".env"   tries to read .env and is stopped by the deny rules
+//   "slow"   streams for a long time (for interrupt tests)
+//   "secret" replies with a fake API key (for redaction tests)
+//   "make an artifact" writes notes.md and mockup.html into the chat's artifacts folder
+//   "what do you know about me" replies with what it was told at the start (memory, skills)
+//   "background job" starts a background shell task that keeps going until it's stopped
+//   "subagent" runs a foreground subagent task that ends with the turn
+//   "read the obsidian settings" tries the vault's .obsidian and is stopped by the vault's rule
+//   anything else: echoes the prompt back, streamed in pieces, naming any attached files
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { rulePath } from '../vault/rules';
+import { runTier2Tool } from './tier2';
+import type {
+  ChatPermissionMode,
+  EffortLevel,
+  ExternalSession,
+  ClaudeCatalog,
+  ModelOption,
+  AccountUsage,
+  PlanUsage,
+  ProviderId,
+  RewindPreview,
+} from '../shared/types';
+import type {
+  ChatEvent,
+  ImportedTurn,
+  PermissionAnswer,
+  Provider,
+  ProviderSession,
+  SendAttachment,
+  StartOptions,
+} from './types';
+
+import type { CrewLink } from '../chat/crew';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The "design sample" reply: the parts a real answer has, to see them styled. */
+const DESIGN_SAMPLE = [
+  "It's the ID of a Reddit **app** you register on your account. You find it at **reddit.com/prefs/apps**: create an app of type `script`, and the client ID is the short string under the app's name.",
+  'Before going down that road, test the no-credentials route. Reddit still serves public listings as JSON (add `.json` to the URL), about 10 requests a minute:',
+  '```python\nimport requests\nr = requests.get("https://www.reddit.com/r/androidapps/new.json?limit=5",\n                 headers={"User-Agent": "zest-watch/test"}, timeout=20)\nprint(r.status_code, len(r.json()["data"]["children"]))\n```',
+  '- **200 and 5 posts:** switching from `.rss` to `.json` is a small change, and no keys are needed.\n- **403 or 429:** Reddit blocks that too, and the approval form is the only route.',
+  'Sources: [Reddit API keys: your options](https://example.com/reddit-keys) and [How to get a Reddit API key](https://example.com/reddit-howto).',
+].join('\n\n');
+
+export class FakeSession implements ProviderSession {
+  private interrupted = false;
+  private answers = new Map<string, (a: PermissionAnswer) => void>();
+  private isAlive = true;
+  readonly sent: { text: string; messageId: string; attachments: SendAttachment[] }[] = [];
+  model: string | null;
+  effort: EffortLevel | null;
+  mode: ChatPermissionMode;
+
+  constructor(
+    readonly opts: StartOptions,
+    private readonly providerId: ProviderId,
+    private readonly crew?: CrewLink,
+  ) {
+    this.model = opts.model ?? null;
+    this.effort = opts.effort ?? null;
+    this.mode = opts.permissionMode;
+    setTimeout(() => {
+      this.emit({
+        kind: 'session',
+        providerSessionId: opts.resume ?? opts.newSessionId ?? randomUUID(),
+        model: this.model ?? 'fake-large',
+        credential: 'fake',
+        version: 'fake-1',
+      });
+    }, 0);
+  }
+
+  get alive(): boolean {
+    return this.isAlive;
+  }
+
+  private emit(e: ChatEvent): void {
+    this.opts.onEvent(e);
+  }
+
+  private attachments: SendAttachment[] = [];
+
+  send(text: string, messageId: string, attachments: SendAttachment[] = []): void {
+    this.sent.push({ text, messageId, attachments });
+    this.attachments = attachments;
+    this.interrupted = false;
+    void this.script(text.toLowerCase(), text);
+  }
+
+  private async stream(text: string, chunk = 6, delay = 15): Promise<boolean> {
+    for (let i = 0; i < text.length; i += chunk) {
+      if (this.interrupted) return false;
+      this.emit({ kind: 'text-delta', text: text.slice(i, i + chunk) });
+      await sleep(delay);
+    }
+    return true;
+  }
+
+  private finish(reason = 'completed'): void {
+    this.emit({
+      kind: 'usage',
+      model: this.model ?? 'fake-large',
+      inputTokens: 120,
+      outputTokens: 30,
+      costUsd: 0.0012,
+      contextUsed: 6400,
+      contextMax: 200000,
+    });
+    this.emit({ kind: 'done', reason, isError: false });
+  }
+
+  private async reply(text: string, chunk?: number): Promise<void> {
+    const complete = await this.stream(text, chunk);
+    if (!complete) {
+      this.finish('interrupted');
+      return;
+    }
+    this.emit({ kind: 'message', text, model: this.model ?? 'fake-large', providerMessageId: randomUUID() });
+    this.finish();
+  }
+
+  /**
+   * A crew tool, as Claude Code runs it: message_chat at once (it's on the allowed list),
+   * start_helper after my OK on the card.
+   */
+  private async crewCall(tool: 'message_chat' | 'start_helper', input: Record<string, unknown>): Promise<void> {
+    const toolUseId = `toolu_${randomUUID()}`;
+    const name = `mcp__switchboard__${tool}`;
+    this.emit({ kind: 'tool-start', toolUseId, tool: name, input });
+    let answer: PermissionAnswer = { allow: true };
+    if (tool === 'start_helper') {
+      const requestId = randomUUID();
+      answer = await new Promise<PermissionAnswer>((resolve) => {
+        this.answers.set(requestId, resolve);
+        this.emit({ kind: 'permission', request: { requestId, toolUseId, tool: name, input, canRemember: true } });
+      });
+      this.emit({ kind: 'permission-resolved', requestId, toolUseId, allowed: answer.allow });
+    }
+    if (!answer.allow || !this.crew?.tools || this.opts.scope.chatId === undefined) {
+      this.emit({ kind: 'tool-end', toolUseId, ok: false, output: `Denied: ${answer.message ?? ''}` });
+      await this.reply("Understood, I didn't send it.");
+      return;
+    }
+    try {
+      const out =
+        tool === 'message_chat'
+          ? await this.crew.tools.message(this.opts.scope.chatId, input as { to: string; text: string })
+          : await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string });
+      this.emit({ kind: 'tool-end', toolUseId, ok: true, output: out });
+      await this.reply(
+        tool === 'message_chat' ? `Codex answered: ${out.split('\n').at(-2) ?? ''}` : 'The helper is on it.',
+      );
+    } catch (e) {
+      this.emit({ kind: 'tool-end', toolUseId, ok: false, output: e instanceof Error ? e.message : String(e) });
+      await this.reply("That didn't work.");
+    }
+  }
+
+  private async script(lower: string, original: string): Promise<void> {
+    await sleep(10);
+    if (this.providerId === 'claude' && lower.includes('ask codex to check')) {
+      await this.crewCall('message_chat', { to: 'codex', text: 'Please check the uploader for bugs.' });
+      return;
+    }
+    if (this.providerId === 'claude' && lower.includes('start a helper')) {
+      await this.crewCall('start_helper', { task: 'Add retries to the uploader' });
+      return;
+    }
+    if (lower.includes('slow')) {
+      const ok = await this.stream('Thinking about this for a long while. '.repeat(200), 4, 25);
+      if (!ok) {
+        this.finish('interrupted');
+        return;
+      }
+      this.emit({ kind: 'message', text: 'Done thinking.', model: this.model ?? 'fake-large' });
+      this.finish();
+      return;
+    }
+    if (lower.includes('.env')) {
+      const toolUseId = `toolu_${randomUUID()}`;
+      this.emit({ kind: 'tool-start', toolUseId, tool: 'Read', input: { file_path: '.env' } });
+      if (this.opts.denyRules.some((r) => r.startsWith('Read(') && r.includes('.env'))) {
+        this.emit({ kind: 'denied', toolUseId, tool: 'Read', reason: 'Denied by a permission rule.', byRule: true });
+        this.emit({ kind: 'tool-end', toolUseId, ok: false, output: 'Permission to read .env was denied by a rule.' });
+        await this.reply('Your rules block reading .env, so I left it alone.');
+      } else {
+        this.emit({ kind: 'tool-end', toolUseId, ok: true, output: 'API_URL=http://localhost' });
+        await this.reply('Read .env.');
+      }
+      return;
+    }
+    if (lower.includes('run')) {
+      const toolUseId = `toolu_${randomUUID()}`;
+      const requestId = randomUUID();
+      const input = { command: 'echo switchboard', description: 'Print a word' };
+      this.emit({ kind: 'tool-start', toolUseId, tool: 'Bash', input });
+      const answer = await new Promise<PermissionAnswer>((resolve) => {
+        this.answers.set(requestId, resolve);
+        this.emit({
+          kind: 'permission',
+          request: { requestId, toolUseId, tool: 'Bash', input, description: 'Run a shell command', canRemember: true },
+        });
+      });
+      this.emit({ kind: 'permission-resolved', requestId, toolUseId, allowed: answer.allow });
+      if (answer.allow) {
+        this.emit({ kind: 'tool-end', toolUseId, ok: true, output: 'switchboard' });
+        await this.reply('The command printed `switchboard`.');
+      } else {
+        this.emit({ kind: 'tool-end', toolUseId, ok: false, output: `Denied: ${answer.message ?? ''}` });
+        await this.reply(`Understood, I didn't run it. You said: ${answer.message ?? '(no reason)'}`);
+      }
+      return;
+    }
+    if (lower.includes('ask the lab') && this.opts.tier2) {
+      // A Tier 1 model looking something up in my homelab, through lab_tool.
+      const toolUseId = `toolu_${randomUUID()}`;
+      const input = { tool: 'prom_query', arguments: { query: 'up' } };
+      this.emit({ kind: 'tool-start', toolUseId, tool: 'lab_tool', input });
+      const r = await runTier2Tool('lab_tool', input, this.opts.tier2, this.opts.scope);
+      this.emit({ kind: 'tool-end', toolUseId, ok: r.ok, output: r.text });
+      await this.reply(
+        r.ok ? 'The lab answered; the targets are up.' : `The lab didn't answer: ${r.text.slice(0, 200)}`,
+      );
+      return;
+    }
+    if (lower.includes('make an image') && this.opts.tier2?.image) {
+      // Tier 1 making a picture on this PC, through make_image.
+      const toolUseId = `toolu_${randomUUID()}`;
+      const input = { prompt: 'a lighthouse at night, flat illustration', with: 'local' };
+      this.emit({ kind: 'tool-start', toolUseId, tool: 'make_image', input });
+      const r = await runTier2Tool('make_image', input, this.opts.tier2, this.opts.scope);
+      this.emit({ kind: 'tool-end', toolUseId, ok: r.ok, output: r.text });
+      await this.reply(r.ok ? "I made the image; it is in this chat's artifacts." : `I couldn't make it: ${r.text}`);
+      return;
+    }
+    if (lower.includes('escalate') && this.opts.tier2) {
+      // A Tier 1 model that decides the question needs building: it proposes, through its tool.
+      const toolUseId = `toolu_${randomUUID()}`;
+      const input = {
+        to: '3',
+        summary: 'Build the export button',
+        body: 'affluent wants an export button. Please build it.',
+      };
+      this.emit({ kind: 'tool-start', toolUseId, tool: 'propose_handoff', input });
+      const r = await runTier2Tool('propose_handoff', input, this.opts.tier2, this.opts.scope);
+      this.emit({ kind: 'tool-end', toolUseId, ok: r.ok, output: r.text });
+      await this.reply(
+        r.ok ? 'That needs building, so I proposed a handoff to Tier 3.' : `I couldn't propose it: ${r.text}`,
+      );
+      return;
+    }
+    if (lower.includes('write a spec')) {
+      // A Tier 2 plan that ends in the fixed handoff line; with "mention", the line is only named in prose.
+      const spec = '## Spec: upload retries\n\n- Retry a failed upload three times, with backoff.';
+      await this.reply(
+        lower.includes('mention')
+          ? `${spec}\n\nWhen it's ready I'd end with PROPOSE_HANDOFF to=claude summary="Add upload retries", but not yet.`
+          : `${spec}\n\nPROPOSE_HANDOFF to=claude summary="Add upload retries"`,
+      );
+      return;
+    }
+    if (lower.includes('change the code')) {
+      if (this.opts.readOnly) {
+        await this.reply(`I'm read-only in this chat, so I didn't change anything.`);
+        return;
+      }
+      const file = `${this.providerId}-change.txt`;
+      const toolUseId = `toolu_${randomUUID()}`;
+      this.emit({
+        kind: 'tool-start',
+        toolUseId,
+        tool: 'Write',
+        input: { file_path: file, content: `written by ${this.providerId}\n` },
+      });
+      writeFileSync(path.join(this.opts.cwd, file), `written by ${this.providerId}\n`);
+      this.emit({ kind: 'tool-end', toolUseId, ok: true, output: `Wrote ${file}` });
+      await this.reply(`Changed the code: wrote ${file}.`);
+      return;
+    }
+    if (lower.includes('make an artifact') && this.opts.chatFolder) {
+      const dir = path.join(this.opts.chatFolder, 'artifacts');
+      mkdirSync(dir, { recursive: true });
+      const files: [string, string][] = [
+        ['notes.md', '# Login test notes\n\n- The test waits for a **fixed** 2 seconds.\n- Use `waitFor` instead.\n'],
+        [
+          'mockup.html',
+          '<!doctype html><html><body><h1 id="title">Mockup</h1><p>A login form.</p>' +
+            '<script>document.getElementById("title").textContent = "Script ran";</script></body></html>',
+        ],
+      ];
+      for (const [name, content] of files) {
+        const toolUseId = `toolu_${randomUUID()}`;
+        const file = path.join(dir, name);
+        this.emit({ kind: 'tool-start', toolUseId, tool: 'Write', input: { file_path: file, content } });
+        writeFileSync(file, content);
+        this.emit({ kind: 'tool-end', toolUseId, ok: true, output: `Wrote ${file}` });
+      }
+      await this.reply("Saved notes.md and mockup.html in this chat's artifacts folder.");
+      return;
+    }
+    if (lower.includes('read the obsidian settings') && this.opts.chatFolder) {
+      // Stands in for Claude Code matching its deny rules: the vault's own .obsidian rule must be there.
+      const vault = path.dirname(path.dirname(this.opts.chatFolder));
+      const toolUseId = `toolu_${randomUUID()}`;
+      this.emit({
+        kind: 'tool-start',
+        toolUseId,
+        tool: 'Read',
+        input: { file_path: path.join(vault, '.obsidian', 'app.json') },
+      });
+      if (this.opts.denyRules.includes(`Read(${rulePath(vault)}/.obsidian/**)`)) {
+        this.emit({ kind: 'denied', toolUseId, tool: 'Read', reason: 'Denied by a permission rule.', byRule: true });
+        this.emit({
+          kind: 'tool-end',
+          toolUseId,
+          ok: false,
+          output: 'Permission to read .obsidian was denied by a rule.',
+        });
+        await this.reply('A rule blocks reading .obsidian, so I left it alone.');
+      } else {
+        this.emit({ kind: 'tool-end', toolUseId, ok: true, output: '{}' });
+        await this.reply('Read .obsidian/app.json.');
+      }
+      return;
+    }
+    if (lower.startsWith('/compact')) {
+      // Claude Code's own command, passed through as typed.
+      await this.reply('Compacted the conversation: a summary of it stays in context.');
+      return;
+    }
+    if (lower.includes('design sample')) {
+      // A turn shaped like a real one, for looking at the design: a few steps, then a reply with the
+      // usual parts (bold, a list, inline code, a code block, links).
+      const steps: [string, Record<string, unknown>, string][] = [
+        ['WebSearch', { query: 'reddit api client id 2026' }, 'Found 8 results.'],
+        ['WebFetch', { url: 'https://www.reddit.com/prefs/apps' }, 'Fetched the page.'],
+        ['Grep', { pattern: 'REDDIT_', path: 'src' }, 'src/watch.py:12: REDDIT_CLIENT_ID = os.environ.get(...)'],
+      ];
+      for (const [tool, input, output] of steps) {
+        const toolUseId = `toolu_${randomUUID()}`;
+        this.emit({ kind: 'tool-start', toolUseId, tool, input });
+        await sleep(40);
+        this.emit({ kind: 'tool-end', toolUseId, ok: true, output });
+      }
+      await this.reply(DESIGN_SAMPLE, 80);
+      return;
+    }
+    if (lower.includes('what do you know about me')) {
+      // Like the real providers: Claude loads skills as a plugin, the others are told about them.
+      const skills =
+        this.providerId === 'claude'
+          ? this.opts.skills?.plugin
+            ? `Skills plugin: ${this.opts.skills.plugin}`
+            : ''
+          : (this.opts.skills?.note ?? '');
+      const known = [this.opts.preamble, skills].filter(Boolean).join('\n\n');
+      // A long dump, streamed in big pieces so the tests don't hang on its length.
+      await this.reply(known ? `What I was told at the start:\n\n${known}` : 'I was told nothing about you.', 60);
+      return;
+    }
+    if (lower.includes('background job')) {
+      // Like Claude Code's background Bash: the turn ends, the task keeps going until stopTask.
+      const taskId = `task_${randomUUID().slice(0, 8)}`;
+      const description = 'npm test -- --watch';
+      this.emit({ kind: 'task', taskId, status: 'running', description, taskType: 'local_bash', background: true });
+      this.tasks.set(taskId, description);
+      this.emit({ kind: 'tasks-live', tasks: this.liveTasks() });
+      await this.reply('Started the tests in the background.');
+      return;
+    }
+    if (lower.includes('subagent')) {
+      const taskId = `task_${randomUUID().slice(0, 8)}`;
+      const toolUseId = `toolu_${randomUUID()}`;
+      this.emit({ kind: 'tool-start', toolUseId, tool: 'Agent', input: { description: 'Look around the repository' } });
+      this.emit({
+        kind: 'task',
+        taskId,
+        status: 'running',
+        description: 'Look around the repository',
+        taskType: 'local_agent',
+        background: false,
+      });
+      await sleep(400);
+      this.emit({ kind: 'task', taskId, status: 'running', lastTool: 'Grep', tokens: 18_200, toolUses: 3 });
+      // "a long subagent": long enough to watch it work.
+      await sleep(lower.includes('long') ? 4000 : 400);
+      this.emit({ kind: 'task', taskId, status: 'completed', summary: 'Found three modules.' });
+      this.emit({ kind: 'tool-end', toolUseId, ok: true, output: 'Found three modules.' });
+      await this.reply('The subagent found three modules.');
+      return;
+    }
+    if (lower.includes('secret')) {
+      await this.reply(`Here is the key you asked about: sk-ant-api03-${'Q7'.repeat(16)} (fake).`);
+      return;
+    }
+    const attached = this.attachments.length
+      ? ` [attached: ${this.attachments.map((a) => `${a.name} (${a.mime})`).join(', ')}]`
+      : '';
+    await this.reply(`Echo from ${this.providerId}: ${original}${attached}`);
+  }
+
+  answerPermission(requestId: string, answer: PermissionAnswer): boolean {
+    const resolve = this.answers.get(requestId);
+    if (!resolve) return false;
+    this.answers.delete(requestId);
+    resolve(answer);
+    return true;
+  }
+
+  async interrupt(): Promise<void> {
+    this.interrupted = true;
+  }
+
+  private readonly tasks = new Map<string, string>();
+  private liveTasks() {
+    return [...this.tasks].map(([taskId, description]) => ({ taskId, description, taskType: 'local_bash' }));
+  }
+
+  async stopTask(taskId: string): Promise<void> {
+    if (!this.tasks.delete(taskId)) return;
+    this.emit({ kind: 'task', taskId, status: 'stopped' });
+    this.emit({ kind: 'tasks-live', tasks: this.liveTasks() });
+  }
+
+  async setModel(model: string | null): Promise<void> {
+    this.model = model;
+  }
+
+  async setEffort(effort: EffortLevel | null): Promise<void> {
+    this.effort = effort;
+  }
+
+  async setPermissionMode(mode: ChatPermissionMode): Promise<void> {
+    this.mode = mode;
+  }
+
+  async rewind(_messageId: string, dryRun: boolean): Promise<RewindPreview> {
+    return { canRewind: true, error: null, filesChanged: ['src/app.ts'], insertions: dryRun ? 3 : 3, deletions: 1 };
+  }
+
+  close(): void {
+    this.isAlive = false;
+    this.interrupted = true;
+  }
+}
+
+export class FakeProvider implements Provider {
+  readonly sessions: FakeSession[] = [];
+  planAsks = 0;
+
+  constructor(
+    readonly id: ProviderId = 'claude',
+    /** Claude's crew tools, for the scripted crew turns. */
+    private readonly crew?: CrewLink,
+  ) {}
+
+  private cat: ClaudeCatalog | null = null;
+
+  lastCatalog(): ClaudeCatalog | null {
+    return this.id === 'claude' ? this.cat : null;
+  }
+
+  /** What a fake Claude Code loads: one skill of affluent's own, one from a plugin, and the vault's. */
+  async catalog(o: { projectId: number | null }): Promise<ClaudeCatalog | null> {
+    if (this.id !== 'claude') return null;
+    this.cat = {
+      projectId: o.projectId,
+      checkedAt: Date.now(),
+      skills: [
+        {
+          name: 'release-notes',
+          description: 'Drafts release notes from merged work',
+          argumentHint: '<version>',
+          source: 'own',
+        },
+        {
+          name: 'design:ux-copy',
+          description: 'Writes and reviews interface copy',
+          argumentHint: '',
+          source: 'plugin',
+        },
+        { name: 'vault:meal-plan', description: 'Plans a week of meals', argumentHint: '', source: 'vault' },
+      ],
+      builtins: [
+        {
+          name: 'compact',
+          description: 'Clear the conversation but keep a summary of it in context',
+          argumentHint: '<instructions>',
+        },
+        { name: 'context', description: 'Show how full the context window is', argumentHint: '' },
+      ],
+    };
+    return this.cat;
+  }
+
+  private readonly plans = new Map<string, PlanUsage>();
+
+  lastPlanUsage(configDir: string | null = null): PlanUsage | null {
+    return this.id === 'claude' ? (this.plans.get(configDir ?? '') ?? null) : null;
+  }
+
+  /**
+   * Claude's plan windows, scripted per account: the default one has used 34% of its 5-hour window
+   * and 12% of the week; any other account (Work) 61% and 40%, so a test can tell them apart.
+   */
+  async planUsage(maxAgeMs: number, configDir: string | null = null): Promise<PlanUsage> {
+    // Only Claude and Codex have a plan to read, as the real providers do.
+    if (this.id !== 'claude' && this.id !== 'codex')
+      return { available: false, plan: null, windows: [], note: 'No plan.', checkedAt: Date.now() };
+    const key = configDir ?? '';
+    const have = this.plans.get(key);
+    if (have && Date.now() - have.checkedAt < maxAgeMs) return have;
+    this.planAsks++;
+    const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
+    const [session, week] = this.id === 'codex' ? [92, 75] : key ? [61, 40] : [34, 12];
+    const plan: PlanUsage = {
+      available: true,
+      plan: this.id === 'codex' ? 'plus' : key ? 'team' : 'max',
+      windows: [
+        { id: 'five_hour', label: '5-hour window', usedPercent: session, resetsAt: inHours(3) },
+        { id: 'seven_day', label: 'Weekly, all models', usedPercent: week, resetsAt: inHours(100) },
+        ...(this.id === 'codex'
+          ? []
+          : [{ id: 'model_Fable', label: 'Weekly, Fable', usedPercent: week - 3, resetsAt: inHours(100) }]),
+      ],
+      note: null,
+      checkedAt: Date.now(),
+    };
+    this.plans.set(key, plan);
+    return plan;
+  }
+
+  private readonly accountsSeen = new Map<string, AccountUsage>();
+
+  lastAccountUsage(configDir: string | null = null): AccountUsage | null {
+    const plan = this.plans.get(configDir ?? '');
+    if (!plan) return null;
+    const seen = this.accountsSeen.get(configDir ?? '');
+    return { account: seen?.account ?? null, plan, insights: seen?.insights ?? null };
+  }
+
+  /** Account & Usage, scripted: placeholder addresses, the windows above, and a short scan. */
+  async accountUsage(configDir: string | null = null): Promise<AccountUsage> {
+    const plan = await this.planUsage(0, configDir);
+    const scan = (n: number) => ({
+      requests: 40 * n,
+      sessions: 3 * n,
+      items: [
+        {
+          title: 'Review sessions active over many hours',
+          detail: 'whole sessions with requests in 8 or more separate hours',
+          pct: 100,
+        },
+        { title: 'Start fresh when you switch tasks', detail: 'run /clear', pct: 93 },
+      ],
+      sources: [{ kind: 'Agent' as const, name: 'general-purpose', pct: 10 }],
+    });
+    const r: AccountUsage = {
+      account: {
+        email: configDir ? 'work@example.test' : 'personal@example.test',
+        organization: configDir ? 'Example Work Org' : null,
+        plan: plan.plan,
+        auth: 'Claude plan sign-in',
+      },
+      plan,
+      insights: { day: scan(1), week: scan(5) },
+    };
+    this.accountsSeen.set(configDir ?? '', r);
+    // The scan takes a moment, as Claude Code's does.
+    await new Promise((done) => setTimeout(done, Number(process.env.SWITCHBOARD_FAKE_SCAN_MS ?? 0)));
+    return r;
+  }
+
+  start(opts: StartOptions): ProviderSession {
+    const s = new FakeSession(opts, this.id, this.crew);
+    this.sessions.push(s);
+    return s;
+  }
+
+  async models(): Promise<ModelOption[]> {
+    return [
+      {
+        value: 'fake-large',
+        displayName: 'Fake Large',
+        description: 'Scripted test model',
+        efforts: ['low', 'medium', 'high'],
+        resolvedModel: 'fake-large',
+        isDefault: true,
+      },
+      { value: 'fake-small', displayName: 'Fake Small', description: 'Smaller scripted model', efforts: [] },
+    ];
+  }
+
+  readonly oneShots: string[] = [];
+
+  async oneShot(prompt: string): Promise<string> {
+    this.oneShots.push(prompt);
+    if (prompt.includes('commit message')) return 'Update files from the fake provider\n\n- Scripted commit message';
+    return `Fake ${this.id} review: looks fine. (${prompt.length} characters read)`;
+  }
+
+  async listSessions(): Promise<ExternalSession[]> {
+    return [
+      {
+        sessionId: '11111111-2222-4333-8444-555555555555',
+        title: 'An earlier CLI session',
+        lastModified: Date.now() - 60_000,
+        gitBranch: 'main',
+      },
+    ];
+  }
+
+  async readSession(): Promise<ImportedTurn[]> {
+    return [
+      { author: 'affluent', text: 'What does this repo do?', providerMessageId: randomUUID() },
+      {
+        author: 'assistant',
+        toolUse: { toolUseId: 'toolu_import_1', tool: 'Read', input: { file_path: 'README.md' } },
+      },
+      { author: 'assistant', toolResult: { toolUseId: 'toolu_import_1', ok: true, output: '# Demo' } },
+      { author: 'assistant', text: 'It is a demo repository.', model: 'fake-large', providerMessageId: randomUUID() },
+    ];
+  }
+}
