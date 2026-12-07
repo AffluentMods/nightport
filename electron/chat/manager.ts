@@ -208,7 +208,7 @@ export class ChatManager {
       pending: live ? [...live.pending.values()] : [],
       session: this.sessions.get(chatId) ?? { credential: null, model: null, version: null },
       usage: this.deps.history.usage(chatId),
-      queue: this.deps.queue?.list(chatId) ?? [],
+      queue: this.queued(chatId),
     };
   }
 
@@ -279,12 +279,22 @@ export class ChatManager {
   // ends normally. A turn I stopped, or one that failed, leaves the queue waiting for me.
 
   private queueChanged(chatId: number): void {
-    this.deps.emit(chatId, { kind: 'queue', queue: this.deps.queue?.list(chatId) ?? [] });
+    this.deps.emit(chatId, { kind: 'queue', queue: this.queued(chatId) });
   }
 
   private get queue(): MessageQueue {
     if (!this.deps.queue) throw new UserError("Messages can't be queued here.");
     return this.deps.queue;
+  }
+
+  /** The queue as shown: each message with the files it will take along. */
+  private queued(chatId: number): QueuedMessage[] {
+    const folders = this.deps.folders;
+    return (this.deps.queue?.list(chatId) ?? []).map((q) =>
+      q.attachmentIds.length && folders
+        ? { ...q, attachments: folders.attachments.unsentOf(chatId, q.attachmentIds) }
+        : q,
+    );
   }
 
   enqueue(chatId: number, text: string, attachmentIds: number[] = []): QueuedMessage {

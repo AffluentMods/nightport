@@ -13,7 +13,8 @@ import { PhoneSettings } from './PhoneSettings';
 import { ProfileSettings } from './ProfileSettings';
 import { QuickAskSettings } from './QuickAskSettings';
 import { SettingsEditors } from './SettingsEditors';
-import { VaultSettings } from './VaultSettings';
+import { AlwaysOn, SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
+import { ExcludedFolders, VaultSettings } from './VaultSettings';
 
 export function SubscriptionsSection({ onError }: { onError(message: string): void }) {
   const [statuses, setStatuses] = useState<ProviderStatus[] | null>(null);
@@ -33,125 +34,135 @@ export function SubscriptionsSection({ onError }: { onError(message: string): vo
 
   return (
     <div className="pub-stack" data-testid="subscriptions-section">
-      <p className="muted">CLI subscriptions and local sign-ins available in the private edition.</p>
-
-      <div className="pub-legacy-group">
-        <h2 id="settings-models">Models</h2>
-        {statuses ? (
-          <div className="panel">
-            <table className="status-table" data-testid="provider-status">
-              <tbody>
-                {statuses
-                  .filter((s) => !s.unused)
-                  .map((s) => (
-                    <tr key={s.id}>
-                      <td className="status-name">
-                        <ModelTag provider={s.id} />
-                      </td>
-                      <td>
-                        <span
-                          className={`status-dot ${s.ok ? 'ok' : 'bad'}`}
-                          aria-label={s.ok ? 'Ready' : 'Needs attention'}
-                        />
-                        {s.detail}
-                        {!s.ok && s.signIn && <div className="muted small-label">{s.signIn}</div>}
-                        {s.path && <div className="small-label mono">{s.path}</div>}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="muted">Checking each model...</p>
-        )}
-        <div className="row-actions">
-          <button type="button" className="secondary" onClick={loadStatuses}>
+      <SettingsGroup
+        title="Models on this computer"
+        id="settings-models"
+        description="Each model app Nightport runs, and whether it's ready."
+        actions={
+          <button type="button" className="secondary small" onClick={loadStatuses}>
             <Icon name="refresh" size={14} />
             Check again
           </button>
-        </div>
+        }
+      >
+        {statuses ? (
+          <div data-testid="provider-status">
+            {statuses
+              .filter((s) => !s.unused)
+              .map((s) => (
+                <SettingRow
+                  key={s.id}
+                  label={<ModelTag provider={s.id} />}
+                  hint={
+                    <>
+                      {!s.ok && s.signIn && <div>{s.signIn}</div>}
+                      {s.path && <div className="mono">{s.path}</div>}
+                    </>
+                  }
+                >
+                  <span className="set-status">
+                    <span
+                      className={`status-dot ${s.ok ? 'ok' : 'bad'}`}
+                      aria-label={s.ok ? 'Ready' : 'Needs attention'}
+                    />
+                    {s.detail}
+                  </span>
+                </SettingRow>
+              ))}
+          </div>
+        ) : (
+          <SettingNote>Checking each model...</SettingNote>
+        )}
+      </SettingsGroup>
 
-        <ClaudeAccountsSettings onError={onError} />
-      </div>
+      <ClaudeAccountsSettings onError={onError} />
     </div>
   );
 }
 
-export function WorkspaceSection({
-  store,
+export function FolderSection({
   onError,
   onEditNote,
 }: {
-  store: ProfilesStoreValue;
   onError(message: string): void;
   onEditNote(path: string): void;
 }) {
-  const { edition } = store;
-  const desktop = hasDesktopBridge();
-
   return (
-    <div className="pub-stack" data-testid="workspace-section">
-      <p className="muted">Manage your local vault, memory, secret-file deny rules, and workspace tools for chats.</p>
+    <div className="pub-stack" data-testid="folder-section">
+      <VaultSettings onError={onError} onEditNote={onEditNote} />
+    </div>
+  );
+}
 
-      <div className="panel pub-card">
-        <div className="pub-row-title-line">
-          <span className="pub-row-title">Model-profile project folder tools</span>
+/** What models may read and change: the fixed protections, hidden folders, deny rules, allowed files. */
+export function SafetySection({ onError }: { onError(message: string): void }) {
+  const desktop = hasDesktopBridge();
+  return (
+    <div className="pub-stack" data-testid="safety-section">
+      <SettingsGroup
+        title="Project folder tools"
+        description="Anything a model reads is sent to that model's provider."
+      >
+        <SettingRow
+          label="Model profiles can read the chat's project folder"
+          hint="They list, read and search files there. API profiles get no tools that write or run commands."
+        >
           <span className="pub-badge">Read-only</span>
-        </div>
-        <p className="pub-hint">
-          Model-profile chats can list, read, and search files inside that chat's project folder. No write or shell
-          tools are given to API profiles.
-        </p>
-
-        <div className="pub-disclosure">
-          <Icon name="shield" size={15} />
-          <span>
-            Anything a model reads is sent to that profile's provider. Files outside the project folder, symlinks
-            pointing outside the folder, and files matching secret deny rules are always blocked.
-          </span>
-        </div>
-
-        <div className="pub-invariants">
-          <div className="pub-invariant-row">
-            <span>Project folder boundary &amp; symlink check</span>
-            <span className="pub-status pub-status-verified">
-              <span className="pub-status-dot" aria-hidden="true" />
-              Always on
-            </span>
-          </div>
-          <div className="pub-invariant-row">
-            <span>Secret-file deny rules (.env, keys, keystores, tokens)</span>
-            <span className="pub-status pub-status-verified">
-              <span className="pub-status-dot" aria-hidden="true" />
-              Always on
-            </span>
-          </div>
-        </div>
-      </div>
+        </SettingRow>
+        <SettingRow
+          label="Files outside the project folder"
+          hint="Paths and links that lead outside the folder are blocked."
+        >
+          <AlwaysOn />
+        </SettingRow>
+        <SettingRow label="Secret files" hint=".env files, keys, keystores and tokens are never read.">
+          <AlwaysOn />
+        </SettingRow>
+      </SettingsGroup>
 
       {desktop ? (
-        <div className="pub-legacy-group">
-          <QuickAskSettings onError={onError} />
-          <ProfileSettings onError={onError} />
-          <VaultSettings onError={onError} onEditNote={onEditNote} />
+        <>
+          <ExcludedFolders onError={onError} />
           <SettingsEditors onError={onError} />
-          {edition === 'private' && <McpSettings onError={onError} />}
-          {edition === 'private' && <BrowserSettings onError={onError} />}
-          <ImageSettings onError={onError} />
-        </div>
+        </>
       ) : (
-        <div className="panel pub-card">
-          <div className="pub-row-title-line">
-            <span className="pub-row-title">Local vault and deny rules</span>
-            <span className="pub-badge">Desktop runtime</span>
-          </div>
-          <p className="muted">
-            Your vault folder, secret deny rules, and local profile picture connect directly to the Nightport desktop
-            backend when running inside Electron.
-          </p>
-        </div>
+        <SettingsGroup title="Deny rules and hidden folders">
+          <SettingNote>These are set in Nightport on your computer.</SettingNote>
+        </SettingsGroup>
       )}
+    </div>
+  );
+}
+
+export function ToolsSection({ onError }: { onError(message: string): void }) {
+  return (
+    <div className="pub-stack" data-testid="tools-section">
+      <McpSettings onError={onError} />
+      <BrowserSettings onError={onError} />
+    </div>
+  );
+}
+
+export function ImagesSection({ onError }: { onError(message: string): void }) {
+  return (
+    <div className="pub-stack" data-testid="images-section">
+      <ImageSettings onError={onError} />
+    </div>
+  );
+}
+
+export function QuickAskSection({ onError }: { onError(message: string): void }) {
+  return (
+    <div className="pub-stack">
+      <QuickAskSettings onError={onError} />
+    </div>
+  );
+}
+
+export function ProfileSection({ onError }: { onError(message: string): void }) {
+  return (
+    <div className="pub-stack" data-testid="profile-section">
+      <ProfileSettings onError={onError} />
     </div>
   );
 }
@@ -161,29 +172,16 @@ export function PhoneSection({ store, onError }: { store: ProfilesStoreValue; on
 
   return (
     <div className="pub-stack" data-testid="phone-section">
-      <div className="pub-disclosure">
-        <Icon name="shield" size={15} />
-        <span>
-          Pair a phone over your local network or your own Tailscale. Conversations, folders, and model profiles sync
-          with desktop; API keys stay on each device.
-        </span>
-      </div>
-
       {desktop ? (
-        <div className="pub-legacy-group">
+        <>
           {store.edition === 'private' && <PhoneSettings onError={onError} />}
           <DesktopLinkSettings onError={onError} />
-        </div>
+        </>
       ) : (
-        <div className="panel pub-card">
-          <div className="pub-row-title-line">
-            <span className="pub-row-title">Desktop link</span>
-            <span className="pub-badge">LAN / Tailscale</span>
-          </div>
-          <p className="muted">
-            Desktop link lets the Nightport phone app use your chats on this PC, over your own network. Off by default.
-          </p>
-        </div>
+        <SettingsGroup
+          title="Desktop link"
+          description="Lets the Nightport phone app use your chats on your computer, over your own network. Off by default."
+        />
       )}
     </div>
   );
@@ -224,48 +222,50 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
   const version = status?.version ?? info?.version;
   const offer = status?.offer ?? null;
 
+  const lastCheck = status?.lastCheck
+    ? new Date(status.lastCheck).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    : 'never';
+
   return (
     <div className="pub-stack" data-testid="updates-section">
-      <div className="panel pub-card" data-testid="update-card">
-        <div className="pub-row-title-line">
-          <span className="pub-row-title">Nightport {version ?? '...'}</span>
-          {status?.state === 'up-to-date' && <span className="pub-badge pub-badge-ok">Up to date</span>}
-          {status?.state === 'ready' && offer && (
-            <span className="pub-badge pub-badge-accent">{offer.version} ready to install</span>
-          )}
-        </div>
-
-        {status && !status.available ? (
-          <p className="pub-hint" data-testid="update-reason">
-            {status.reason}
-          </p>
-        ) : (
-          <>
-            <div className="pub-row-meta">
-              <span data-testid="update-last-check">
-                Last checked:{' '}
-                {status?.lastCheck
-                  ? new Date(status.lastCheck).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-                  : 'never'}
+      <SettingsGroup
+        title="This version"
+        description={
+          status?.available
+            ? 'Nightport checks once a day. A release is downloaded only when its signature, size and SHA-256 match, and nothing is installed until you choose Install. Nothing about this computer is sent.'
+            : undefined
+        }
+      >
+        <div data-testid="update-card">
+          <SettingRow
+            label={
+              <span className="set-label-line">
+                Nightport {version ?? '...'}
+                {status?.state === 'up-to-date' && <span className="pub-badge pub-badge-ok">Up to date</span>}
+                {status?.state === 'ready' && offer && (
+                  <span className="pub-badge pub-badge-accent">{offer.version} ready to install</span>
+                )}
               </span>
-              {status?.state === 'checking' && <span>Checking...</span>}
-              {status?.state === 'downloading' && status.progress && (
-                <span>
-                  Downloading {offer?.version}: {Math.floor((status.progress.received / status.progress.total) * 100)}%
-                </span>
-              )}
-            </div>
-
-            {offer && status?.state !== 'up-to-date' && offer.notes && (
-              <p className="pub-row-note" data-testid="update-notes">
-                {offer.notes}
-              </p>
-            )}
-
-            {status?.error && <p className="pub-error">{status.error}</p>}
-
-            {desktop && (
-              <div className="row-actions">
+            }
+            hint={
+              status && !status.available ? (
+                <span data-testid="update-reason">{status.reason}</span>
+              ) : (
+                <>
+                  <span data-testid="update-last-check">Last checked: {lastCheck}</span>
+                  {status?.state === 'checking' && <span>. Checking...</span>}
+                  {status?.state === 'downloading' && status.progress && (
+                    <span>
+                      . Downloading {offer?.version}:{' '}
+                      {Math.floor((status.progress.received / status.progress.total) * 100)}%
+                    </span>
+                  )}
+                </>
+              )
+            }
+          >
+            {desktop && status?.available !== false && (
+              <>
                 <button
                   type="button"
                   className="secondary"
@@ -286,30 +286,26 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
                     Install {offer?.version}
                   </button>
                 )}
-              </div>
+              </>
             )}
+          </SettingRow>
 
-            {status?.state === 'ready' && (
-              <p className="pub-hint">
-                {status.platform === 'windows'
-                  ? 'The installer opens and Nightport closes so it can update.'
-                  : status.platform === 'macos'
-                    ? 'The disk image opens. Drag Nightport to Applications to replace this copy.'
-                    : 'The new AppImage is shown in its folder, ready to run in place of this one.'}
-              </p>
-            )}
-          </>
-        )}
-
-        {error && <p className="pub-error">{error}</p>}
-      </div>
-
-      {status?.available && (
-        <p className="pub-hint">
-          Nightport checks once a day. The release file is downloaded only when its signature, size and SHA-256 match,
-          and nothing is installed until you choose Install. No information about this computer is sent.
-        </p>
-      )}
+          {status?.available && offer && status.state !== 'up-to-date' && offer.notes && (
+            <SettingNote testId="update-notes">{offer.notes}</SettingNote>
+          )}
+          {status?.available && status.state === 'ready' && (
+            <SettingNote>
+              {status.platform === 'windows'
+                ? 'The installer opens and Nightport closes so it can update.'
+                : status.platform === 'macos'
+                  ? 'The disk image opens. Drag Nightport to Applications to replace this copy.'
+                  : 'The new AppImage is shown in its folder, ready to run in place of this one.'}
+            </SettingNote>
+          )}
+          {status?.available && status.error && <SettingNote tone="bad">{status.error}</SettingNote>}
+          {error && <SettingNote tone="bad">{error}</SettingNote>}
+        </div>
+      </SettingsGroup>
     </div>
   );
 }
@@ -331,53 +327,63 @@ export function AboutSection({
 
   return (
     <div className="pub-stack" data-testid="about-section">
-      <p className="muted">
-        Nightport is desktop software for running your own model keys and local Ollama models side by side.
-      </p>
+      <SettingsGroup title="This copy of Nightport">
+        <dl className="set-facts">
+          {store.edition !== null && (
+            <div>
+              <dt>Edition</dt>
+              <dd>{store.edition === 'public' ? 'Public (open source)' : 'Private'}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Version</dt>
+            <dd>{info ? info.version : 'Loading...'}</dd>
+          </div>
+          <div>
+            <dt>Build</dt>
+            <dd>{info ? (info.packaged ? 'Installed' : 'Development (separate data folder)') : 'Loading...'}</dd>
+          </div>
+          <div>
+            <dt>License</dt>
+            <dd>GPL-3.0</dd>
+          </div>
+          {info && (
+            <div>
+              <dt>Runtime</dt>
+              <dd>
+                Electron {info.electron}, Node {info.node}, SQLite {info.sqlite}
+              </dd>
+            </div>
+          )}
+        </dl>
+      </SettingsGroup>
 
-      <dl className="info panel">
-        {store.edition !== null && (
-          <>
-            <dt>Edition</dt>
-            <dd>{store.edition === 'public' ? 'Public (Open Source)' : 'Private'}</dd>
-          </>
-        )}
-        <dt>License</dt>
-        <dd>GPL-3.0</dd>
-        <dt>Version</dt>
-        <dd>{info ? info.version : 'Loading...'}</dd>
-        <dt>Build</dt>
-        <dd>{info ? (info.packaged ? 'Installed' : 'Development (separate data folder)') : 'Loading...'}</dd>
-        {info && (
-          <>
-            <dt>Data folder</dt>
-            <dd className="mono">{info.userData}</dd>
-            <dt>Database</dt>
-            <dd className="mono">{info.database}</dd>
-            <dt>Runtime</dt>
-            <dd>
-              Electron {info.electron}, Node {info.node}, SQLite {info.sqlite}
-            </dd>
-          </>
-        )}
-      </dl>
-
-      {desktop && (
-        <div className="row-actions">
-          <button type="button" className="secondary" onClick={onOpenDataFolder} data-testid="open-data-folder">
-            <Icon name="folder" size={14} />
-            Open data folder
-          </button>
-          <button type="button" className="secondary" onClick={onBackup} data-testid="backup">
-            Back up the database
-          </button>
-        </div>
-      )}
-
-      {backup && (
-        <p className="muted" data-testid="backup-path">
-          Saved a copy to {backup}
-        </p>
+      {info && (
+        <SettingsGroup title="Your data">
+          <SettingRow label="Data folder" hint={<span className="mono">{info.userData}</span>}>
+            {desktop && (
+              <button type="button" className="secondary" onClick={onOpenDataFolder} data-testid="open-data-folder">
+                <Icon name="folder" size={14} />
+                Open folder
+              </button>
+            )}
+          </SettingRow>
+          <SettingRow
+            label="Database"
+            hint={
+              <>
+                <span className="mono">{info.database}</span>
+                {backup && <div data-testid="backup-path">Saved a copy to {backup}</div>}
+              </>
+            }
+          >
+            {desktop && (
+              <button type="button" className="secondary" onClick={onBackup} data-testid="backup">
+                Back up
+              </button>
+            )}
+          </SettingRow>
+        </SettingsGroup>
       )}
 
       <p className="pub-copyright">{COPYRIGHT_LINE}</p>

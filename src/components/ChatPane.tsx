@@ -1491,6 +1491,7 @@ export function ChatPane({
             queue={snap.queue}
             busy={snap.busy}
             providerName={providerName}
+            onOpenFile={openFile}
             onError={onError}
           />
 

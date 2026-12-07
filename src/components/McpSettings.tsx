@@ -11,6 +11,7 @@ import {
   splitCommandLine,
 } from '../../electron/shared/mcp';
 import { api, unwrap } from '../api';
+import { SettingsGroup } from './SettingsKit';
 import { confirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
 import { LabSettings } from './LabSettings';
@@ -271,12 +272,39 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
   const unfilled = draft ? draft.secrets.filter((s) => draft.placeholders.includes(s.name) && !s.value) : [];
 
   return (
-    <>
-      <h2 id="mcp-servers">MCP servers</h2>
-      <p className="muted">
-        Tools from other programs and services, for your Claude chats. Claude asks before it uses one, unless you allow
-        it for the chat. Codex and Gemini don't get them, since they would use them without asking.
-      </p>
+    <SettingsGroup
+      title="MCP servers"
+      id="mcp-servers"
+      description="Tools from other programs and services. Claude asks before it uses one, unless you allow it for the chat."
+      bare
+      actions={
+        !draft &&
+        !paste && (
+          <>
+            <button
+              type="button"
+              className="small"
+              onClick={() => {
+                setFormError(null);
+                setDraft(blank());
+              }}
+              data-testid="mcp-add"
+            >
+              <Icon name="plus" size={14} />
+              Add a server
+            </button>
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => setPaste({ text: '', error: null })}
+              data-testid="mcp-paste"
+            >
+              Paste JSON
+            </button>
+          </>
+        )
+      }
+    >
       {state ? (
         <div className="panel mcp-list" data-testid="mcp-servers">
           <div className="mcp-row" data-testid="mcp-lab">
@@ -295,6 +323,8 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
                 <label className="check mcp-check">
                   <input
                     type="checkbox"
+                    role="switch"
+                    className="switch"
                     checked={state.lab.forClaude}
                     onChange={(e) => {
                       // Shown at once; the saved state comes back right after.
@@ -420,30 +450,6 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
         </div>
       ) : (
         <p className="muted">Loading...</p>
-      )}
-
-      {!draft && !paste && (
-        <div className="row-actions">
-          <button
-            type="button"
-            onClick={() => {
-              setFormError(null);
-              setDraft(blank());
-            }}
-            data-testid="mcp-add"
-          >
-            <Icon name="plus" size={14} />
-            Add a server
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setPaste({ text: '', error: null })}
-            data-testid="mcp-paste"
-          >
-            Paste JSON
-          </button>
-        </div>
       )}
 
       {paste && (
@@ -668,6 +674,6 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
           </div>
         </form>
       )}
-    </>
+    </SettingsGroup>
   );
 }

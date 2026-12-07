@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LinkPairing, LinkStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { isRemote } from '../remote/bridge';
 
 const when = (t: number) =>
@@ -75,8 +76,11 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
   if (isRemote) {
     return (
       <div className="link-block" data-testid="desktop-link">
-        <h2 id="desktop-link">Desktop link</h2>
-        <p className="muted">You're using Nightport from your phone. Pairing and removing phones is done on the PC.</p>
+        <SettingsGroup
+          title="Desktop link"
+          id="desktop-link"
+          description="You're using Nightport from your phone. Pairing and removing phones is done on the PC."
+        />
       </div>
     );
   }
@@ -135,221 +139,223 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
 
   return (
     <div className="link-block" data-testid="desktop-link">
-      <h2 id="desktop-link">Desktop link</h2>
-      <p className="muted">
-        Desktop link lets the Nightport phone app use your chats on this PC, over your own network. Off by default.
-      </p>
+      <SettingsGroup
+        title="Desktop link"
+        id="desktop-link"
+        description="Lets the Nightport phone app use your chats on this PC, over your own network. Off by default."
+      >
+        {status ? (
+          <>
+            <SettingRow label="Enable Desktop link" htmlFor="link-enabled">
+              <input
+                id="link-enabled"
+                type="checkbox"
+                role="switch"
+                className="switch"
+                checked={status.enabled}
+                onChange={(e) => setEnabled(e.target.checked)}
+                data-testid="link-enabled"
+              />
+            </SettingRow>
 
-      {status ? (
-        <>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={status.enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-              data-testid="link-enabled"
-            />
-            Enable Desktop link
-          </label>
-
-          {status.enabled && (
-            <div className="folder-row key-row">
-              <label className="label" htmlFor="link-listen">
-                Listen on
-              </label>
-              <select
-                id="link-listen"
-                className="text-input"
-                value={status.listen ?? ''}
-                onChange={(e) => setListen(e.target.value || null)}
-                data-testid="link-listen"
+            {status.enabled && (
+              <SettingRow
+                label="Listen on"
+                htmlFor="link-listen"
+                hint={
+                  status.listen === 'all' ? (
+                    <span data-testid="link-all-note">
+                      Every network this PC is on, now and later (a VPN or hotspot you join too). Paired phones still
+                      need their key, but pick one address if you can.
+                    </span>
+                  ) : undefined
+                }
               >
-                <option value="">First LAN address (default)</option>
-                {status.listen &&
-                  status.listen !== 'all' &&
-                  !status.addresses.some((a) => a.address === status.listen) && (
-                    <option value={status.listen}>{status.listen} (gone)</option>
-                  )}
-                {status.addresses.map((a) => (
-                  <option key={a.address} value={a.address}>
-                    {a.address} ({a.name}
-                    {a.tailscale ? ', Tailscale' : ''})
-                  </option>
-                ))}
-                <option value="all">All networks</option>
-              </select>
-              {status.listen === 'all' && (
-                <p className="muted small-label" data-testid="link-all-note">
-                  Every network this PC is on, now and later (a VPN or hotspot you join too). Paired phones still need
-                  their key, but pick one address if you can.
-                </p>
-              )}
-            </div>
-          )}
-
-          {status.enabled && status.listening && (
-            <p className="small-label" data-testid="link-status">
-              <span className="status-dot ok" aria-label="Listening" />
-              {status.host === '0.0.0.0' ? (
-                <>
-                  Listening on all networks, port <span className="mono">{status.port}</span>
-                  {status.hosts.length > 0 && (
-                    <>
-                      {' '}
-                      (<span className="mono">{status.hosts.join(', ')}</span>)
-                    </>
-                  )}
-                </>
-              ) : (
-                <>
-                  Listening on <span className="mono">{`${status.hosts[0] ?? status.host ?? ''}:${status.port}`}</span>
-                </>
-              )}
-            </p>
-          )}
-
-          {status.enabled && !status.listening && !status.problem && (
-            <p className="small-label muted" data-testid="link-status">
-              <span className="status-dot off" aria-label="Starting" />
-              Starting...
-            </p>
-          )}
-
-          {status.problem && (
-            <p className="small-label link-problem" role="alert" data-testid="link-problem">
-              <span className="status-dot bad" aria-label="Problem" />
-              {status.problem}
-            </p>
-          )}
-
-          {pairedNotice && (
-            <p className="small-label link-notice" role="status" data-testid="link-paired-notice">
-              <span className="status-dot ok" aria-hidden="true" />
-              {pairedNotice}
-            </p>
-          )}
-
-          {status.devices.length > 0 && (
-            <div className="panel">
-              <table className="status-table" data-testid="link-devices">
-                <tbody>
-                  {status.devices.map((d) => (
-                    <tr key={d.id} data-testid={`link-device-${d.id}`}>
-                      <td className="status-name">{d.name}</td>
-                      <td>{d.lastSeen ? `Last used ${when(d.lastSeen)}` : `Paired ${when(d.created)}`}</td>
-                      <td className="account-actions">
-                        <button
-                          type="button"
-                          className="ghost small"
-                          onClick={() => revoke(d.id)}
-                          data-testid={`link-revoke-${d.id}`}
-                        >
-                          Remove
-                        </button>
-                      </td>
-                    </tr>
+                <select
+                  id="link-listen"
+                  value={status.listen ?? ''}
+                  onChange={(e) => setListen(e.target.value || null)}
+                  data-testid="link-listen"
+                >
+                  <option value="">First LAN address (default)</option>
+                  {status.listen &&
+                    status.listen !== 'all' &&
+                    !status.addresses.some((a) => a.address === status.listen) && (
+                      <option value={status.listen}>{status.listen} (gone)</option>
+                    )}
+                  {status.addresses.map((a) => (
+                    <option key={a.address} value={a.address}>
+                      {a.address} ({a.name}
+                      {a.tailscale ? ', Tailscale' : ''})
+                    </option>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  <option value="all">All networks</option>
+                </select>
+              </SettingRow>
+            )}
 
-          {status.enabled && status.listening && !pairing && (
-            <div className="row-actions">
-              <button type="button" disabled={busyPair} onClick={startPairing} data-testid="link-pair">
-                {busyPair ? 'Creating code...' : 'Show pairing code'}
-              </button>
-            </div>
-          )}
+            {status.enabled && status.listening && (
+              <p className="set-note" data-testid="link-status">
+                <span className="status-dot ok" aria-label="Listening" />
+                {status.host === '0.0.0.0' ? (
+                  <>
+                    Listening on all networks, port <span className="mono">{status.port}</span>
+                    {status.hosts.length > 0 && (
+                      <>
+                        {' '}
+                        (<span className="mono">{status.hosts.join(', ')}</span>)
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    Listening on{' '}
+                    <span className="mono">{`${status.hosts[0] ?? status.host ?? ''}:${status.port}`}</span>
+                  </>
+                )}
+              </p>
+            )}
 
-          {pairing && (
-            <div className="panel link-qr" data-testid="link-qr">
-              <div className="link-qr-top">
-                <img
-                  src={pairing.data.qr}
-                  alt="Desktop link pairing QR code"
-                  width={184}
-                  height={184}
-                  className={expired ? 'link-qr-expired' : undefined}
-                />
-                <div className="link-qr-body">
-                  {expired ? (
-                    <p className="link-expired" data-testid="link-countdown">
-                      Code expired. Generate a new code to pair.
-                    </p>
-                  ) : (
-                    <>
-                      <p>Scan this with the Nightport phone app. It works once.</p>
-                      <p className="small-label link-countdown" data-testid="link-countdown">
-                        Expires in {formatCountdown(remainingSec)}
-                      </p>
-                    </>
-                  )}
-                  <p className="muted small-label">Or enter these details by hand on your phone:</p>
-                  <div className="row-actions">
-                    <button
-                      type="button"
-                      className="secondary small"
-                      disabled={busyPair}
-                      onClick={startPairing}
-                      data-testid="link-pair-refresh"
+            {status.enabled && !status.listening && !status.problem && (
+              <p className="set-note muted" data-testid="link-status">
+                <span className="status-dot off" aria-label="Starting" />
+                Starting...
+              </p>
+            )}
+
+            {status.problem && (
+              <p className="set-note link-problem" role="alert" data-testid="link-problem">
+                <span className="status-dot bad" aria-label="Problem" />
+                {status.problem}
+              </p>
+            )}
+
+            {pairedNotice && (
+              <p className="set-note link-notice" role="status" data-testid="link-paired-notice">
+                <span className="status-dot ok" aria-hidden="true" />
+                {pairedNotice}
+              </p>
+            )}
+
+            {status.devices.length > 0 && (
+              <div data-testid="link-devices">
+                {status.devices.map((d) => (
+                  <div key={d.id} data-testid={`link-device-${d.id}`}>
+                    <SettingRow
+                      label={d.name}
+                      hint={d.lastSeen ? `Last used ${when(d.lastSeen)}` : `Paired ${when(d.created)}`}
                     >
-                      New code
-                    </button>
+                      <button
+                        type="button"
+                        className="ghost small"
+                        onClick={() => revoke(d.id)}
+                        data-testid={`link-revoke-${d.id}`}
+                      >
+                        Remove
+                      </button>
+                    </SettingRow>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {status.enabled && status.listening && !pairing && (
+              <SettingRow label="Pair a phone" hint="Shows a code to scan with the Nightport phone app.">
+                <button type="button" disabled={busyPair} onClick={startPairing} data-testid="link-pair">
+                  {busyPair ? 'Creating code...' : 'Show pairing code'}
+                </button>
+              </SettingRow>
+            )}
+
+            {pairing && (
+              <div className="link-qr set-qr" data-testid="link-qr">
+                <div className="link-qr-top">
+                  <img
+                    src={pairing.data.qr}
+                    alt="Desktop link pairing QR code"
+                    width={184}
+                    height={184}
+                    className={expired ? 'link-qr-expired' : undefined}
+                  />
+                  <div className="link-qr-body">
+                    {expired ? (
+                      <p className="link-expired" data-testid="link-countdown">
+                        Code expired. Generate a new code to pair.
+                      </p>
+                    ) : (
+                      <>
+                        <p>Scan this with the Nightport phone app. It works once.</p>
+                        <p className="small-label link-countdown" data-testid="link-countdown">
+                          Expires in {formatCountdown(remainingSec)}
+                        </p>
+                      </>
+                    )}
+                    <p className="muted small-label">Or enter these details by hand on your phone:</p>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="secondary small"
+                        disabled={busyPair}
+                        onClick={startPairing}
+                        data-testid="link-pair-refresh"
+                      >
+                        New code
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost small"
+                        onClick={() => setPairing(null)}
+                        data-testid="link-pair-close"
+                      >
+                        Hide code
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <dl className="link-manual">
+                  <dt>Address</dt>
+                  <dd>
+                    <code className="link-mono-value" data-testid="link-address">
+                      {pairing.data.hosts.map((h) => `${h}:${pairing.data.port}`).join(', ')}
+                    </code>
+                  </dd>
+                  <dt>Code</dt>
+                  <dd className="link-manual-row">
+                    <code className="link-mono-value" data-testid="link-code">
+                      {pairing.data.code}
+                    </code>
                     <button
                       type="button"
                       className="ghost small"
-                      onClick={() => setPairing(null)}
-                      data-testid="link-pair-close"
+                      onClick={() => copyValue('code', pairing.data.code)}
+                      data-testid="link-copy-code"
                     >
-                      Hide code
+                      {copiedField === 'code' ? 'Copied' : 'Copy'}
                     </button>
-                  </div>
-                </div>
+                  </dd>
+                  <dt>Fingerprint</dt>
+                  <dd className="link-manual-row">
+                    <code className="link-mono-value" data-testid="link-fingerprint">
+                      {pairing.data.fingerprint}
+                    </code>
+                    <button
+                      type="button"
+                      className="ghost small"
+                      onClick={() => copyValue('fingerprint', pairing.data.fingerprint)}
+                      data-testid="link-copy-fingerprint"
+                    >
+                      {copiedField === 'fingerprint' ? 'Copied' : 'Copy'}
+                    </button>
+                  </dd>
+                </dl>
               </div>
-
-              <dl className="link-manual">
-                <dt>Address</dt>
-                <dd>
-                  <code className="link-mono-value" data-testid="link-address">
-                    {pairing.data.hosts.map((h) => `${h}:${pairing.data.port}`).join(', ')}
-                  </code>
-                </dd>
-                <dt>Code</dt>
-                <dd className="link-manual-row">
-                  <code className="link-mono-value" data-testid="link-code">
-                    {pairing.data.code}
-                  </code>
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => copyValue('code', pairing.data.code)}
-                    data-testid="link-copy-code"
-                  >
-                    {copiedField === 'code' ? 'Copied' : 'Copy'}
-                  </button>
-                </dd>
-                <dt>Fingerprint</dt>
-                <dd className="link-manual-row">
-                  <code className="link-mono-value" data-testid="link-fingerprint">
-                    {pairing.data.fingerprint}
-                  </code>
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => copyValue('fingerprint', pairing.data.fingerprint)}
-                    data-testid="link-copy-fingerprint"
-                  >
-                    {copiedField === 'fingerprint' ? 'Copied' : 'Copy'}
-                  </button>
-                </dd>
-              </dl>
-            </div>
-          )}
-        </>
-      ) : (
-        <p className="muted">Loading...</p>
-      )}
+            )}
+          </>
+        ) : (
+          <SettingNote>Loading...</SettingNote>
+        )}
+      </SettingsGroup>
     </div>
   );
 }

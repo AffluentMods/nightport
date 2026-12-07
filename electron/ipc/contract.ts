@@ -46,7 +46,7 @@ const chatPath = z
   .string()
   .min(1)
   .max(500)
-  .regex(/^(files|artifacts|logs)[\\/]/);
+  .regex(/^(files|artifacts|logs|temp)[\\/]/);
 /** A file the viewer may show: in the chat's folder (relative), or absolute (main checks where). */
 const fileRef = z.union([
   chatPath,
@@ -342,8 +342,11 @@ export const contract = {
     data: z.instanceof(Uint8Array).refine((d) => d.byteLength > 0 && d.byteLength <= 20 * 1024 * 1024, {
       message: 'empty or over 20 MB',
     }),
+    /** A pasted screenshot: kept in temp\ and deleted after a week, not filed with the chat's files. */
+    temp: z.boolean().optional(),
   }),
   'attachments:pick': z.strictObject({ chatId: id }),
+  'attachments:unsent': z.strictObject({ chatId: id, ids: z.array(id).max(20) }),
   'attachments:remove': z.strictObject({ id }),
   'preview:page': z.strictObject({ html: z.string().max(1024 * 1024) }),
   'chatFiles:list': z.strictObject({ chatId: id }),

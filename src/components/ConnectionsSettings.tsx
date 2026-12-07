@@ -207,12 +207,6 @@ export function ConnectionsSettings({
   return (
     <div className="pub-stack" data-testid="connections-section">
       <div className="pub-section-head">
-        <div>
-          <p className="muted">
-            Add API keys or local Ollama endpoints. Add more than one key per provider (for example two Gemini keys) and
-            assign them to separate model profiles.
-          </p>
-        </div>
         {!isRemote && (
           <div className="pub-head-actions">
             <button
@@ -229,14 +223,6 @@ export function ConnectionsSettings({
             </button>
           </div>
         )}
-      </div>
-
-      <div className="pub-disclosure">
-        <Icon name="shield" size={15} />
-        <span>
-          API keys are encrypted with your operating system's secure storage (DPAPI on Windows, the macOS Keychain, or
-          libsecret on Linux). Keys stay on this device and are not synced to other devices.
-        </span>
       </div>
 
       {notice && (

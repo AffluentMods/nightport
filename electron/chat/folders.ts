@@ -596,12 +596,47 @@ export class ChatFolders {
     return abs;
   }
 
-  private addFile(chatId: number, name: string, write: (dest: string) => void, size: number): AttachmentInfo {
+  private addFile(
+    chatId: number,
+    name: string,
+    write: (dest: string) => void,
+    size: number,
+    sub: 'files' | 'temp' = 'files',
+  ): AttachmentInfo {
     if (size > LIMITS.fileBytes) throw new UserError(`${name} is over 20 MB, too big to attach.`);
-    const dir = path.join(this.ensure(chatId), 'files');
+    const dir = path.join(this.ensure(chatId), sub);
+    mkdirSync(dir, { recursive: true });
     const file = freeName(dir, cleanName(name, 'file'));
     write(path.join(dir, file));
-    return this.attachments.add({ chatId, name: file, path: `files/${file}`, mime: mimeOf(file), size });
+    return this.attachments.add({ chatId, name: file, path: `${sub}/${file}`, mime: mimeOf(file), size });
+  }
+
+  /**
+   * Pasted images are quick screenshots, not keepers: they go in the chat folder's temp\ (not files\,
+   * so the Files panel and the vault stay clean) and are deleted once older than `maxAgeMs`. One
+   * still waiting to be sent goes from its draft too.
+   */
+  sweepTemp(maxAgeMs: number, now = Date.now()): number {
+    let gone = 0;
+    for (const a of this.attachments.temporary()) {
+      let abs: string;
+      try {
+        abs = this.resolve(a.chatId, a.path);
+      } catch {
+        continue;
+      }
+      let old = true;
+      try {
+        old = now - statSync(abs).mtimeMs > maxAgeMs;
+      } catch {
+        // Already gone: only its row is left.
+      }
+      if (!old) continue;
+      rmSync(abs, { force: true });
+      if (a.messageId === null) this.attachments.remove(a.id);
+      gone++;
+    }
+    return gone;
   }
 
   /** Copies a file I dropped or picked into files\. */
@@ -619,8 +654,8 @@ export class ChatFolders {
   }
 
   /** Saves pasted bytes (a clipboard image) into files\. */
-  importData(chatId: number, name: string, data: Uint8Array): AttachmentInfo {
-    return this.addFile(chatId, name, (dest) => writeFileSync(dest, data), data.byteLength);
+  importData(chatId: number, name: string, data: Uint8Array, temp = false): AttachmentInfo {
+    return this.addFile(chatId, name, (dest) => writeFileSync(dest, data), data.byteLength, temp ? 'temp' : 'files');
   }
 
   /** Removes an attachment that hasn't been sent, file included. */

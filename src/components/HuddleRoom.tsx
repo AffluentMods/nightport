@@ -439,8 +439,10 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
         const a = await unwrap(
           api.attachments.addData({
             chatId: id,
-            name: f.name || 'pasted.png',
+            name: f.name && f.name !== 'image.png' ? f.name : 'pasted image.png',
             data: new Uint8Array(await f.arrayBuffer()),
+            // A pasted screenshot is temporary: kept a week, not filed with the chat's files.
+            temp: !f.name || f.name === 'image.png' || undefined,
           }),
         );
         ids.push(a.id);

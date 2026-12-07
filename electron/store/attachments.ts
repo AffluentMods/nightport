@@ -53,6 +53,22 @@ export class Attachments {
     });
   }
 
+  /** Which of these ids are still unsent in this chat (a draft kept across a restart). Never throws. */
+  unsentOf(chatId: number, ids: number[]): AttachmentInfo[] {
+    return [...new Set(ids)]
+      .map((id) => this.get(id))
+      .filter((a): a is AttachmentInfo => !!a && a.chatId === chatId && a.messageId === null);
+  }
+
+  /** Pasted images, kept in each chat folder's temp folder until they are old enough to go. */
+  temporary(): AttachmentInfo[] {
+    return (
+      this.db
+        .prepare(`SELECT ${COLUMNS} FROM attachments WHERE path LIKE 'temp/%' ORDER BY id`)
+        .all() as unknown as Row[]
+    ).map(toInfo);
+  }
+
   link(ids: number[], messageId: number): void {
     const stmt = this.db.prepare('UPDATE attachments SET message_id = ? WHERE id = ? AND message_id IS NULL');
     for (const id of ids) stmt.run(messageId, id);

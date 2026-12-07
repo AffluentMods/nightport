@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { QuickAskMode, QuickAskStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { SettingRow, SettingsGroup } from './SettingsKit';
 
 const DEFAULT_ACCELERATOR = 'CommandOrControl+Alt+Space';
 
@@ -94,17 +95,31 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
 
   return (
     <section className="qa-settings" id="quick-ask-settings" data-testid="quick-ask-settings">
-      <h2>Quick Ask</h2>
-      <p className="muted">
-        Open a small floating prompt from anywhere to ask Nightport a question or attach a screenshot of a screen
-        region. Ctrl+Shift+Space is reserved for voice dictation.
-      </p>
-
-      <div className="panel pub-card qa-settings-card">
-        <div className="field">
-          <label className="label" htmlFor="quick-ask-shortcut-input">
-            Global shortcut
-          </label>
+      <SettingsGroup
+        title="Shortcut and answers"
+        description="Ask Nightport a question, or attach a screenshot of part of the screen, from any app. Ctrl+Shift+Space is kept for voice."
+      >
+        <SettingRow
+          label="Shortcut"
+          stack
+          htmlFor="quick-ask-shortcut-input"
+          hint={
+            <>
+              <span data-testid="quick-ask-shortcut-status">
+                {status.shortcut
+                  ? status.registered
+                    ? `Active: ${displayShortcut(status.shortcut)}`
+                    : (status.error ?? 'Shortcut is not active.')
+                  : 'The shortcut is off.'}
+              </span>
+              {localError && (
+                <div className="qa-settings-error" role="alert" data-testid="quick-ask-shortcut-error">
+                  {localError}
+                </div>
+              )}
+            </>
+          }
+        >
           <div className="qa-shortcut-row">
             <input
               id="quick-ask-shortcut-input"
@@ -157,23 +172,11 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
               </button>
             )}
           </div>
-          <span className="hint" data-testid="quick-ask-shortcut-status">
-            {status.shortcut
-              ? status.registered
-                ? `Active: ${displayShortcut(status.shortcut)}`
-                : (status.error ?? 'Shortcut is not active.')
-              : 'Global shortcut is off.'}
-          </span>
-          {localError && (
-            <span className="qa-settings-error" role="alert" data-testid="quick-ask-shortcut-error">
-              {localError}
-            </span>
-          )}
-        </div>
+        </SettingRow>
 
-        <label className="field">
-          <span className="label">When sending from Quick Ask</span>
+        <SettingRow label="When you send" htmlFor="quick-ask-mode">
           <select
+            id="quick-ask-mode"
             value={status.defaultMode}
             onChange={(e) => void save({ defaultMode: e.target.value as QuickAskMode })}
             data-testid="quick-ask-mode-select"
@@ -181,19 +184,19 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
             <option value="overlay">Show the answer in the overlay</option>
             <option value="chat">Open the chat in Nightport</option>
           </select>
-        </label>
+        </SettingRow>
 
-        <div className="row-actions">
+        <SettingRow label="Try it">
           <button
             type="button"
-            className="secondary small"
+            className="secondary"
             onClick={() => void api.quickAsk.open()}
             data-testid="quick-ask-open-btn"
           >
             Open Quick Ask now
           </button>
-        </div>
-      </div>
+        </SettingRow>
+      </SettingsGroup>
     </section>
   );
 }

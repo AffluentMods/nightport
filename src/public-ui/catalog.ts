@@ -19,10 +19,25 @@ export type SettingsSectionId =
   | 'subscriptions'
   | 'profiles'
   | 'crews'
-  | 'workspace'
+  | 'folder'
+  | 'safety'
+  | 'tools'
+  | 'images'
+  | 'voice'
+  | 'quickask'
+  | 'profile'
   | 'phone'
   | 'updates'
   | 'about';
+
+/** The groups the pages stand in, each under its name in the list. */
+export type SettingsGroupId = 'models' | 'chats' | 'pc' | 'app';
+export const SETTINGS_GROUP_LABELS: Record<SettingsGroupId, string> = {
+  models: 'Models',
+  chats: 'Chats',
+  pc: 'You and your devices',
+  app: 'Nightport',
+};
 
 export interface ProviderUiMeta {
   kind: PublicConnectionKind;
@@ -236,8 +251,12 @@ export interface SettingsSectionMeta {
   id: SettingsSectionId;
   label: string;
   icon: IconName;
+  group: SettingsGroupId;
+  /** One plain line under the page's title: what is on it. */
   summary: string;
   privateOnly?: boolean;
+  /** Only where Nightport runs on this computer (not in a browser or on the phone). */
+  desktopOnly?: boolean;
 }
 
 const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
@@ -245,71 +264,133 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: 'connections',
     label: 'Connections',
     icon: 'bolt',
-    summary: 'API keys and local model endpoints kept in encrypted storage on this device.',
+    group: 'models',
+    summary:
+      'API keys and local model servers. Add more than one key per provider to give each profile its own. Keys are encrypted on this computer and never synced.',
   },
   {
     id: 'subscriptions',
     label: 'Subscriptions',
     icon: 'activity',
-    summary: 'CLI provider status and Claude accounts.',
+    group: 'models',
+    summary: 'The model apps on this computer that run on your subscriptions, and your Claude accounts.',
     privateOnly: true,
   },
   {
     id: 'profiles',
-    label: 'Model Profiles',
+    label: 'Model profiles',
     icon: 'sparkle',
-    summary: 'Named models with distinct shapes and colors so every chat is clear at a glance.',
+    group: 'models',
+    summary: 'Named models, each with its own shape and color, so every chat is clear at a glance.',
   },
   {
     id: 'crews',
     label: 'Crews',
     icon: 'compare',
-    summary: 'Ordered groups of profiles that replace Add Trio for folders and huddles.',
+    group: 'models',
+    summary: 'Groups of profiles that answer together in folders and huddles.',
   },
   {
-    id: 'workspace',
-    label: 'Workspace',
+    id: 'folder',
+    label: 'Nightport folder',
     icon: 'folder',
-    summary: 'Project folder tools, local memory, skills, secret deny rules, and MCP servers.',
+    group: 'chats',
+    summary: 'Where chats keep their files, the memory every model reads, and your skills.',
+    desktopOnly: true,
+  },
+  {
+    id: 'safety',
+    label: 'Files and safety',
+    icon: 'shield',
+    group: 'chats',
+    summary: 'What models may read and change, and what they never can.',
+  },
+  {
+    id: 'tools',
+    label: 'Tools',
+    icon: 'plug',
+    group: 'chats',
+    summary: 'MCP servers, the lab and your browser: tools your chats can use.',
+    privateOnly: true,
+    desktopOnly: true,
+  },
+  {
+    id: 'images',
+    label: 'Images and local AI',
+    icon: 'image',
+    group: 'chats',
+    summary: 'Making images with Gemini or ComfyUI, and the local model that takes quick jobs.',
+    desktopOnly: true,
+  },
+  {
+    id: 'voice',
+    label: 'Voice',
+    icon: 'mic',
+    group: 'chats',
+    summary: 'Turning what you say into text in the message box.',
+    desktopOnly: true,
+  },
+  {
+    id: 'quickask',
+    label: 'Quick Ask',
+    icon: 'command',
+    group: 'chats',
+    summary: 'A small prompt you can open from anywhere with a shortcut.',
+    desktopOnly: true,
+  },
+  {
+    id: 'profile',
+    label: 'Profile',
+    icon: 'user',
+    group: 'pc',
+    summary: 'How Nightport shows you. Only on this computer; the models still know you the same way.',
+    desktopOnly: true,
   },
   {
     id: 'phone',
     label: 'Phone',
-    icon: 'external',
-    summary: 'Pair a phone over LAN or Tailscale. API keys stay on each device.',
+    icon: 'phone',
+    group: 'pc',
+    summary: 'Use Nightport from your phone over your own network or Tailscale. API keys stay on each device.',
   },
   {
     id: 'updates',
     label: 'Updates',
     icon: 'refresh',
-    summary: 'Current version, update checks, and installing a verified release.',
+    group: 'app',
+    summary: 'Your version, and checking for and installing a verified release.',
   },
   {
     id: 'about',
     label: 'About',
     icon: 'info',
-    summary: 'Build details, license, data folder, and local database backups.',
+    group: 'app',
+    summary: 'Build details, the license, your data folder and database backups.',
   },
 ] as const;
 
-export function settingsSectionsFor(edition: Edition | null): readonly SettingsSectionMeta[] {
-  if (edition === 'private') return ALL_SETTINGS_SECTIONS;
-  return ALL_SETTINGS_SECTIONS.filter((s) => !s.privateOnly);
+export function settingsSectionsFor(edition: Edition | null, desktop = true): readonly SettingsSectionMeta[] {
+  return ALL_SETTINGS_SECTIONS.filter((s) => (edition === 'private' || !s.privateOnly) && (desktop || !s.desktopOnly));
 }
 
-/** Maps Settings deep-link element ids (from Command Palette, Brain, operator cards) to their section. */
+/** Maps Settings deep-link element ids (from Command Palette, Brain, or operator cards) to their section. */
 export const SETTINGS_ANCHOR_TO_SECTION: Record<string, SettingsSectionId> = {
   'settings-connections': 'connections',
-  'voice-settings': 'connections',
+  'voice-settings': 'voice',
   'settings-subscriptions': 'subscriptions',
   'settings-models': 'subscriptions',
   'settings-claude-accounts': 'subscriptions',
   'settings-profiles': 'profiles',
   'settings-crews': 'crews',
-  'settings-workspace': 'workspace',
-  'quick-ask-settings': 'workspace',
-  'mcp-servers': 'workspace',
-  'lab-for-claude': 'workspace',
+  'settings-workspace': 'folder',
+  'settings-folder': 'folder',
+  'settings-safety': 'safety',
+  'quick-ask-settings': 'quickask',
+  'mcp-servers': 'tools',
+  'lab-for-claude': 'tools',
+  'browser-settings': 'tools',
+  'settings-images': 'images',
+  'settings-profile': 'profile',
   'settings-phone': 'phone',
   'desktop-link': 'phone',
   'settings-updates': 'updates',

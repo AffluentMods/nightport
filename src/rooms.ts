@@ -37,9 +37,28 @@ export function groupRooms(chats: readonly Chat[], alone: (c: Chat) => boolean =
       out.push(made);
     }
   }
-  for (const r of rooms.values()) r.title = roomTitle(r.chats);
+  for (const r of rooms.values()) {
+    r.title = roomTitle(r.chats);
+    r.chats = byModel(r.chats);
+  }
   return out;
 }
+
+/**
+ * A room's chats always in one order: Claude, Gemini, Claude on another account (work), Codex,
+ * then the rest as they were. The default account is 'personal' (or none).
+ */
+export const MODEL_ORDER = (c: Chat): number => {
+  if (c.provider === 'claude') return !c.claudeAccount || c.claudeAccount === 'personal' ? 0 : 2;
+  if (c.provider === 'gemini') return 1;
+  if (c.provider === 'codex') return 3;
+  return 4;
+};
+export const byModel = (chats: readonly Chat[]): Chat[] =>
+  chats
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => MODEL_ORDER(a.c) - MODEL_ORDER(b.c) || a.i - b.i)
+    .map((x) => x.c);
 
 /** A room's name: the name its chats share, as most of them write it, without a trailing number. */
 export function roomTitle(chats: readonly Chat[]): string {

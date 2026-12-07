@@ -3,12 +3,49 @@ import type { AttachmentInfo, SlashCommandInfo } from '../../electron/shared/typ
 import { api, unwrap } from '../api';
 import { useDraft } from './useDraft';
 import { Icon } from './Icon';
-import { fileSize } from './FilesPane';
+import { fileSize, useThumb } from './FilesPane';
 import { DictateButton, insertDictation, useDictation } from './Dictation';
 
 const MAX_FILES = 10;
 
-type Pending = AttachmentInfo & { thumb?: string };
+type Pending = AttachmentInfo;
+
+// Files attached to a message I haven't sent yet, per chat: they stay when I leave the chat and
+// come back (and across a restart, by id, checked against what is still unsent).
+const drafts = new Map<number, Pending[]>();
+const draftKey = (chatId: number) => `nightport:attach:${chatId}`;
+function storeDraft(chatId: number, items: Pending[]): void {
+  drafts.set(chatId, items);
+  try {
+    if (items.length) localStorage.setItem(draftKey(chatId), JSON.stringify(items.map((a) => a.id)));
+    else localStorage.removeItem(draftKey(chatId));
+  } catch {
+    // Storage full or off: they still stay while Nightport is open.
+  }
+}
+function savedDraftIds(chatId: number): number[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(draftKey(chatId)) ?? '[]');
+    return Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n) && n > 0).slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A file waiting to go with my next message: its picture, name and size, and a way to take it off. */
+function PendingChip({ chatId, file, onRemove }: { chatId: number; file: Pending; onRemove(): void }) {
+  const thumb = useThumb(chatId, file);
+  return (
+    <li className="attach-chip" title={`${file.name}, ${fileSize(file.size)}`}>
+      {thumb ? <img src={thumb} alt="" /> : <Icon name="file" size={14} />}
+      <span className="label">{file.name}</span>
+      <span className="file-size">{fileSize(file.size)}</span>
+      <button type="button" className="ghost icon-only" aria-label={`Remove ${file.name}`} onClick={onRemove}>
+        <Icon name="x" size={12} />
+      </button>
+    </li>
+  );
+}
 
 interface Props {
   chatId: number;
@@ -88,7 +125,28 @@ export function Composer({
   const [files, setFiles] = useState<string[] | null>(null);
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
-  const [pending, setPending] = useState<Pending[]>([]);
+  const [pending, setPendingState] = useState<Pending[]>(() => drafts.get(chatId) ?? []);
+  const chatRef = useRef(chatId);
+  chatRef.current = chatId;
+  /** Changes one chat's waiting files (the one I'm in, or one I left while a file was still copying). */
+  const setPendingFor = (cid: number, change: (cur: Pending[]) => Pending[]) => {
+    const next = change(drafts.get(cid) ?? []);
+    storeDraft(cid, next);
+    if (cid === chatRef.current) setPendingState(next);
+  };
+  const setPending = (change: (cur: Pending[]) => Pending[]) => setPendingFor(chatId, change);
+  useEffect(() => {
+    setPendingState(drafts.get(chatId) ?? []);
+    if (drafts.has(chatId)) return;
+    const ids = savedDraftIds(chatId);
+    if (!ids.length) return;
+    void unwrap(api.attachments.unsent({ chatId, ids }))
+      .then((items) => {
+        if (!drafts.has(chatId)) storeDraft(chatId, items);
+        if (chatRef.current === chatId) setPendingState(drafts.get(chatId) ?? items);
+      })
+      .catch(() => undefined);
+  }, [chatId]);
   const [dragging, setDragging] = useState(false);
   // Typing a command: "/" and its name, nothing after yet. The list is asked for each time it opens
   // (Claude Code's own arrive once a Claude chat has started); Esc puts it away until the next "/".
@@ -143,16 +201,6 @@ export function Composer({
     ref.current?.focus();
   }, [fill?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Thumbnails are object URLs of the files I gave; let them go when the composer goes.
-  const pendingRef = useRef(pending);
-  pendingRef.current = pending;
-  useEffect(
-    () => () => {
-      for (const p of pendingRef.current) if (p.thumb) URL.revokeObjectURL(p.thumb);
-    },
-    [],
-  );
-
   /** Copies files into the chat's files folder. Real files go by path; pasted images as bytes. */
   const attach = async (files: File[]) => {
     if (!files.length) return;
@@ -160,42 +208,41 @@ export function Composer({
       onError(`Attach up to ${MAX_FILES} files to one message.`);
       return;
     }
+    const cid = chatId;
     try {
       const withPath = files.filter((f) => api.files.pathForFile(f));
       const added: Pending[] = [];
-      if (withPath.length) {
-        const infos = await unwrap(api.attachments.addFiles(chatId, withPath));
-        infos.forEach((a, i) =>
-          added.push({
-            ...a,
-            thumb: withPath[i]?.type.startsWith('image/') ? URL.createObjectURL(withPath[i]!) : undefined,
-          }),
-        );
-      }
+      if (withPath.length) added.push(...(await unwrap(api.attachments.addFiles(cid, withPath))));
       for (const f of files.filter((x) => !withPath.includes(x))) {
         const data = new Uint8Array(await f.arrayBuffer());
-        const name = f.name && f.name !== 'image.png' ? f.name : `pasted image.${f.type.split('/')[1] || 'png'}`;
-        const a = await unwrap(api.attachments.addData({ chatId, name, data }));
-        added.push({ ...a, thumb: f.type.startsWith('image/') ? URL.createObjectURL(f) : undefined });
+        // A clipboard image has no name of its own: a screenshot for a quick fix, kept a week, not filed.
+        const pasted = !f.name || f.name === 'image.png';
+        const name = pasted ? `pasted image.${f.type.split('/')[1] || 'png'}` : f.name;
+        added.push(await unwrap(api.attachments.addData({ chatId: cid, name, data, temp: pasted || undefined })));
       }
-      setPending((cur) => [...cur, ...added]);
+      setPendingFor(cid, (cur) => [...cur, ...added]);
     } catch (e) {
       report(e);
     }
   };
 
-  const unattach = (a: Pending) =>
+  const unattach = (a: Pending) => {
+    const cid = chatId;
     void unwrap(api.attachments.remove({ id: a.id }))
-      .then(() => {
-        if (a.thumb) URL.revokeObjectURL(a.thumb);
-        setPending((cur) => cur.filter((x) => x.id !== a.id));
-      })
-      .catch(report);
+      .then(() => setPendingFor(cid, (cur) => cur.filter((x) => x.id !== a.id)))
+      .catch((e: unknown) => {
+        // Already gone (sent, or swept): take it off the list anyway.
+        setPendingFor(cid, (cur) => cur.filter((x) => x.id !== a.id));
+        report(e);
+      });
+  };
 
-  const pickFiles = () =>
-    void unwrap(api.attachments.pick({ chatId }))
-      .then((added) => setPending((cur) => [...cur, ...added]))
+  const pickFiles = () => {
+    const cid = chatId;
+    void unwrap(api.attachments.pick({ chatId: cid }))
+      .then((added) => setPendingFor(cid, (cur) => [...cur, ...added]))
       .catch(report);
+  };
 
   useEffect(() => {
     const el = ref.current;
@@ -259,8 +306,7 @@ export function Composer({
       )
     ) {
       setText('');
-      for (const p of pending) if (p.thumb) URL.revokeObjectURL(p.thumb);
-      setPending([]);
+      setPending(() => []);
     }
   };
 
@@ -343,19 +389,7 @@ export function Composer({
         {pending.length > 0 && (
           <ul className="attach-list" aria-label="Files to send" data-testid="pending-attachments">
             {pending.map((a) => (
-              <li key={a.id} className="attach-chip" title={`${a.name}, ${fileSize(a.size)}`}>
-                {a.thumb ? <img src={a.thumb} alt="" /> : <Icon name="file" size={14} />}
-                <span className="label">{a.name}</span>
-                <span className="file-size">{fileSize(a.size)}</span>
-                <button
-                  type="button"
-                  className="ghost icon-only"
-                  aria-label={`Remove ${a.name}`}
-                  onClick={() => unattach(a)}
-                >
-                  <Icon name="x" size={12} />
-                </button>
-              </li>
+              <PendingChip key={a.id} chatId={chatId} file={a} onRemove={() => unattach(a)} />
             ))}
           </ul>
         )}

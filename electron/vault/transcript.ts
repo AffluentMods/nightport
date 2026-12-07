@@ -69,6 +69,8 @@ export function transcriptMarkdown(t: TranscriptInput): string {
       text: inertMarkdown,
       attachments: (files) =>
         files.map((a) => {
+          // A pasted screenshot is deleted after a week: named, not embedded, so the note doesn't break.
+          if (a.path.startsWith('temp/')) return `Pasted: ${inertLine(a.name)} (temporary)`;
           const rel = `${base}/${a.path}`;
           return IMAGE.test(a.name) ? embedLink(rel) : `Attached: ${noteLink(rel, a.name)}`;
         }),

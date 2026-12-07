@@ -435,6 +435,8 @@ export interface QueuedMessage {
   chatId: number;
   text: string;
   attachmentIds: number[];
+  /** The files it takes along, for showing in the queue. */
+  attachments?: AttachmentInfo[];
   createdAt: string;
 }
 
@@ -1321,8 +1323,10 @@ export interface NightportApi {
   attachments: {
     /** Copies dropped or picked files (real files only) into the chat folder's files\. */
     addFiles(chatId: number, files: File[]): Promise<Result<AttachmentInfo[]>>;
-    /** Saves pasted bytes (a clipboard image) into files\. */
-    addData(input: { chatId: number; name: string; data: Uint8Array }): Promise<Result<AttachmentInfo>>;
+    /** Saves bytes (a file from the phone, or a pasted screenshot with temp: kept a week) in the chat folder. */
+    addData(input: { chatId: number; name: string; data: Uint8Array; temp?: boolean }): Promise<Result<AttachmentInfo>>;
+    /** Which of these attachments are still waiting to be sent in this chat (a kept draft). */
+    unsent(input: { chatId: number; ids: number[] }): Promise<Result<AttachmentInfo[]>>;
     /** Opens a file dialog and attaches what I pick. */
     pick(input: { chatId: number }): Promise<Result<AttachmentInfo[]>>;
     /** Removes an attachment that hasn't been sent yet. */

@@ -25,6 +25,17 @@ describe('rooms in the sidebar', () => {
     expect(roomKey('  Recipe   Spellbook 12 ')).toBe('recipe spellbook');
   });
 
+  it('a room is always Claude, Gemini, Claude (work), Codex, whatever order they were made in', () => {
+    const work = { ...chat(4, 'ZestSSH', 'claude'), claudeAccount: 'work' } as Chat;
+    const [room] = groupRooms([
+      chat(1, 'ZestSSH', 'codex'),
+      work,
+      chat(3, 'ZestSSH', 'gemini'),
+      { ...chat(2, 'ZestSSH', 'claude'), claudeAccount: 'personal' } as Chat,
+    ]);
+    expect(room?.kind === 'room' && room.chats.map((c) => c.id)).toEqual([2, 3, 4, 1]);
+  });
+
   it('a single chat, or one kept alone (a schedule), is never a room', () => {
     const items = groupRooms(
       [chat(1, 'Nightly', 'claude'), chat(2, 'Nightly', 'codex'), chat(3, 'Solo', 'gemini')],

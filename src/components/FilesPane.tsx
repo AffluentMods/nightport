@@ -223,7 +223,7 @@ export function fileSize(bytes: number): string {
 const thumbs = new Map<string, Promise<string | null>>();
 
 /** A small preview of an attached image, loaded once per file. */
-function useThumb(chatId: number, a: AttachmentInfo): string | null {
+export function useThumb(chatId: number, a: AttachmentInfo): string | null {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!IMAGE.test(a.name) || a.size > 10 * 1024 * 1024) return;
@@ -781,6 +781,8 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
       return;
     }
     let live = true;
+    // Never the last file's preview under this one's name while it loads (or if it fails).
+    setPreview(null);
     // The preview is at the top of the panel: bring it into view, however long the list is.
     paneRef.current?.scrollTo({ top: 0 });
     unwrap(api.chatFiles.preview({ chatId, path: selected }))

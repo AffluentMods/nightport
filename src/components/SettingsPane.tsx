@@ -1,8 +1,13 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ModelProfile } from '../../electron/shared/profiles';
 import type { AppInfo } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
-import { SETTINGS_ANCHOR_TO_SECTION, settingsSectionsFor, type SettingsSectionId } from '../public-ui/catalog';
+import {
+  SETTINGS_ANCHOR_TO_SECTION,
+  SETTINGS_GROUP_LABELS,
+  settingsSectionsFor,
+  type SettingsSectionId,
+} from '../public-ui/catalog';
 import { hasDesktopBridge, useProfilesStore } from '../public-ui/profilesStore';
 import { clearHighlight, filterSections } from '../settingsSearch';
 import { ConnectionsSettings } from './ConnectionsSettings';
@@ -11,7 +16,18 @@ import { CrewEditor } from './CrewEditor';
 import { FirstRunOnboarding } from './FirstRunOnboarding';
 import { Icon } from './Icon';
 import { ProfileEditor } from './ProfileEditor';
-import { AboutSection, PhoneSection, SubscriptionsSection, UpdatesSection, WorkspaceSection } from './SettingsSections';
+import {
+  AboutSection,
+  FolderSection,
+  ImagesSection,
+  PhoneSection,
+  ProfileSection,
+  QuickAskSection,
+  SafetySection,
+  SubscriptionsSection,
+  ToolsSection,
+  UpdatesSection,
+} from './SettingsSections';
 
 const headingId = (id: SettingsSectionId) => `settings-${id}`;
 
@@ -28,7 +44,7 @@ export function SettingsPane({
   focusAnchor?: { id: string; nonce: number } | null;
 }) {
   const store = useProfilesStore();
-  const sections = settingsSectionsFor(store.edition);
+  const sections = settingsSectionsFor(store.edition, hasDesktopBridge());
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('connections');
   const [query, setQuery] = useState('');
   /** Heading ids kept by an active search (null when search is empty). */
@@ -39,7 +55,7 @@ export function SettingsPane({
   const [backup, setBackup] = useState<string | null>(null);
 
   const pageRef = useRef<HTMLDivElement>(null);
-  const scrollerRef = useRef<HTMLElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const searching = query.trim().length > 0;
@@ -181,20 +197,27 @@ export function SettingsPane({
   const renderSectionBody = (id: SettingsSectionId) => {
     switch (id) {
       case 'connections':
-        return (
-          <>
-            <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />
-            {hasDesktopBridge() && <VoiceSettings onError={onError} connectionCount={store.connections.length} />}
-          </>
-        );
+        return <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />;
       case 'subscriptions':
         return <SubscriptionsSection onError={onError} />;
       case 'profiles':
         return <ProfileEditor store={store} onGoToConnections={() => selectSection('connections')} />;
       case 'crews':
         return <CrewEditor store={store} onGoToProfiles={() => selectSection('profiles')} />;
-      case 'workspace':
-        return <WorkspaceSection store={store} onError={onError} onEditNote={onEditNote} />;
+      case 'folder':
+        return <FolderSection onError={onError} onEditNote={onEditNote} />;
+      case 'safety':
+        return <SafetySection onError={onError} />;
+      case 'tools':
+        return <ToolsSection onError={onError} />;
+      case 'images':
+        return <ImagesSection onError={onError} />;
+      case 'voice':
+        return <VoiceSettings onError={onError} connectionCount={store.connections.length} />;
+      case 'quickask':
+        return <QuickAskSection onError={onError} />;
+      case 'profile':
+        return <ProfileSection onError={onError} />;
       case 'phone':
         return <PhoneSection store={store} onError={onError} />;
       case 'updates':
@@ -218,7 +241,7 @@ export function SettingsPane({
 
   if (showOnboarding) {
     return (
-      <section className="settings settings-onboarding-host" data-testid="settings-pane" ref={scrollerRef}>
+      <section className="settings settings-onboarding-host" data-testid="settings-pane">
         <FirstRunOnboarding
           store={store}
           onDismiss={() => setShowOnboarding(false)}
@@ -236,36 +259,41 @@ export function SettingsPane({
     );
   }
 
+  // The list, its pages under the names of their groups.
+  const navItems: ReactNode[] = [];
+  let group: string | null = null;
+  for (const sec of navSections) {
+    if (sec.group !== group) {
+      group = sec.group;
+      navItems.push(
+        <div key={`group-${group}`} className="settings-nav-group" role="presentation">
+          {SETTINGS_GROUP_LABELS[sec.group]}
+        </div>,
+      );
+    }
+    const isCurrent = !searching && resolvedActive === sec.id;
+    const count = countForSection(sec.id);
+    navItems.push(
+      <button
+        key={sec.id}
+        type="button"
+        className={`settings-nav-item${isCurrent ? ' active' : ''}`}
+        aria-current={isCurrent ? 'page' : undefined}
+        onClick={() => selectSection(sec.id)}
+        data-testid={`settings-nav-${sec.id}`}
+      >
+        <Icon name={sec.icon} size={16} className="settings-nav-icon" />
+        <span className="settings-nav-label">{sec.label}</span>
+        {count !== null && count > 0 && <span className="settings-nav-count">{count}</span>}
+      </button>,
+    );
+  }
+
   return (
-    <section className="settings" data-testid="settings-pane" ref={scrollerRef}>
+    <section className="settings" data-testid="settings-pane">
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections" data-testid="settings-nav">
-          {navSections.map((sec) => {
-            const isCurrent = !searching && resolvedActive === sec.id;
-            const count = countForSection(sec.id);
-            return (
-              <button
-                key={sec.id}
-                type="button"
-                className={`settings-nav-item${isCurrent ? ' active' : ''}`}
-                aria-current={isCurrent ? 'page' : undefined}
-                onClick={() => selectSection(sec.id)}
-                data-testid={`settings-nav-${sec.id}`}
-              >
-                <Icon name={sec.icon} size={15} className="settings-nav-icon" />
-                <span className="settings-nav-label">{sec.label}</span>
-                {count !== null && <span className="settings-nav-count">{count}</span>}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="page" ref={pageRef}>
           <h1>Settings</h1>
-          <p className="page-intro">
-            Everything here applies right away. Keys stay in encrypted storage on this device.
-          </p>
-
           <div className="settings-search search-input-wrap">
             <Icon name="search" />
             <input
@@ -273,7 +301,7 @@ export function SettingsPane({
               type="search"
               className="text-input search-input"
               value={query}
-              placeholder="Search all settings (Ctrl+F)"
+              placeholder="Search (Ctrl+F)"
               aria-label="Search settings"
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -286,51 +314,57 @@ export function SettingsPane({
               data-testid="settings-search"
             />
           </div>
+          <div className="settings-nav-list">{navItems}</div>
+        </nav>
 
-          {onboardingBanner && (
-            <div className="pub-inline-notice" role="status">
-              <Icon name="check" size={14} />
-              <span>{onboardingBanner}</span>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Dismiss notice"
-                onClick={() => setOnboardingBanner(null)}
-              >
-                <Icon name="x" size={13} />
-              </button>
-            </div>
-          )}
-
-          {searching && shown && shown.length === 0 && (
-            <p className="muted" data-testid="settings-search-empty">
-              No settings match "{query.trim()}".
-            </p>
-          )}
-
-          {searching && shown && shown.length > 0 && (
-            <p className="pub-search-summary">
-              Showing {shown.length} matching {shown.length === 1 ? 'section' : 'sections'}. Press Escape to clear.
-            </p>
-          )}
-
-          {sectionsToRender.map((sec) => {
-            const count = countForSection(sec.id);
-            return (
-              <Fragment key={sec.id}>
-                <h2
-                  id={headingId(sec.id)}
-                  className={searching ? 'pub-section-heading search-hit' : 'pub-section-heading'}
+        <div className="settings-content" ref={scrollerRef}>
+          <div className={`page${searching ? ' searching' : ''}`} ref={pageRef}>
+            {onboardingBanner && (
+              <div className="pub-inline-notice" role="status">
+                <Icon name="check" size={14} />
+                <span>{onboardingBanner}</span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Dismiss notice"
+                  onClick={() => setOnboardingBanner(null)}
                 >
-                  <span>{sec.label}</span>
-                  {count !== null && <span className="count">{count}</span>}
-                </h2>
-                <div className="settings-section-body" data-section={sec.id}>
-                  {renderSectionBody(sec.id)}
-                </div>
-              </Fragment>
-            );
-          })}
+                  <Icon name="x" size={13} />
+                </button>
+              </div>
+            )}
+
+            {searching && shown && shown.length === 0 && (
+              <p className="muted" data-testid="settings-search-empty">
+                No settings match "{query.trim()}".
+              </p>
+            )}
+
+            {searching && shown && shown.length > 0 && (
+              <p className="pub-search-summary">
+                {shown.length} {shown.length === 1 ? 'page matches' : 'pages match'}. Press Escape to clear.
+              </p>
+            )}
+
+            {sectionsToRender.map((sec) => {
+              const count = countForSection(sec.id);
+              return (
+                <Fragment key={sec.id}>
+                  <h2
+                    id={headingId(sec.id)}
+                    className={searching ? 'settings-page-title search-hit' : 'settings-page-title'}
+                  >
+                    <span>{sec.label}</span>
+                    {count !== null && count > 0 && <span className="count">{count}</span>}
+                  </h2>
+                  <div className="settings-section-body" data-section={sec.id}>
+                    <p className="settings-page-desc">{sec.summary}</p>
+                    {renderSectionBody(sec.id)}
+                  </div>
+                </Fragment>
+              );
+            })}
+          </div>
         </div>
       </div>
     </section>

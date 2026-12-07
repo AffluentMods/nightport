@@ -124,6 +124,8 @@ const fakeProviders = !app.isPackaged && process.env.SWITCHBOARD_FAKE_PROVIDERS 
  */
 const CHROME = { color: '#191919', symbolColor: '#a3a3a3' } as const;
 const TITLE_BAR_HEIGHT = 44;
+/** How long a pasted screenshot is kept (it was a quick fix, not a file to keep). */
+const PASTED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 function createMainWindow(store: Store): BrowserWindow {
   // Reopen where it was, unless that spot is no longer on any screen.
@@ -432,6 +434,17 @@ function main(): void {
     } catch (e) {
       log.error('switchboard_folder_failed', { error: e instanceof Error ? e.message : String(e) });
     }
+    // Pasted screenshots are temporary: a week after they were pasted they go (at start, then daily).
+    const sweepPasted = () => {
+      try {
+        const gone = folders.sweepTemp(PASTED_KEEP_MS);
+        if (gone) log.info('pasted_images_removed', { count: gone });
+      } catch (e) {
+        log.warn('pasted_sweep_failed', { error: e instanceof Error ? e.message : String(e) });
+      }
+    };
+    sweepPasted();
+    setInterval(sweepPasted, 24 * 60 * 60 * 1000).unref();
     vault = new Vault({ root, store, db, log, folders });
     removeHuddleChats = () => {
       for (const c of store.tempChats()) {
@@ -872,8 +885,12 @@ ${CREW_LINE}`
       writer.stop();
       writer.flush();
     };
-    const recordOpen =
-      !app.isPackaged && process.env.SWITCHBOARD_E2E_RECORD_OPENS ? process.env.SWITCHBOARD_E2E_RECORD_OPENS : null;
+    // Tests never open real windows (Explorer, the browser, a terminal): what would open is written
+    // to a file instead. With fake providers it is always so, even when a test forgets to name one.
+    const recordOpen = app.isPackaged
+      ? null
+      : (process.env.SWITCHBOARD_E2E_RECORD_OPENS ??
+        (fakeProviders ? path.join(app.getPath('userData'), 'e2e-opens.jsonl') : null));
     // My homelab's read-only tools (the private edition's). The tests point it at a stand-in lab.
     lab = layer.lab({
       log,
@@ -1080,11 +1097,9 @@ ${CREW_LINE}`
           return null;
         }
       },
-      recordOpenForTests:
-        !app.isPackaged && process.env.SWITCHBOARD_E2E_RECORD_OPENS
-          ? (kind, target) =>
-              appendFileSync(process.env.SWITCHBOARD_E2E_RECORD_OPENS!, `${JSON.stringify({ kind, target })}\n`)
-          : null,
+      recordOpenForTests: recordOpen
+        ? (kind, target) => appendFileSync(recordOpen, `${JSON.stringify({ kind, target })}\n`)
+        : null,
       providerStatus,
       log,
       info: {

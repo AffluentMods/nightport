@@ -3,6 +3,7 @@ import type { BrowserStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { isRemote } from '../remote/bridge';
 import { confirmDialog } from './ConfirmDialog';
+import { SettingRow, SettingsGroup } from './SettingsKit';
 
 const ago = (t: number) => {
   const s = Math.round((Date.now() - t) / 1000);
@@ -88,102 +89,118 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
       .catch(report);
 
   return (
-    <div className="link-block" data-testid="browser-settings">
-      <h2 id="browser-settings">Browser</h2>
-      <p className="muted">
-        Lets your chats and huddles use your browser through the Nightport extension, only in its own Nightport tab
-        group. Reading, scrolling and screenshots happen without asking. Opening a site, clicking, typing and keys ask
-        on a card first, unless the site is on your list below. Off by default.
-      </p>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={status.enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
-          data-testid="browser-enabled"
-        />
-        <span>Let chats use my browser</span>
-      </label>
-
-      {status.enabled && (
-        <>
-          <p className="small-label" data-testid="browser-status">
-            <span className={`status-dot${status.connected ? ' ok' : ''}`} aria-hidden="true" />{' '}
-            {status.connected
-              ? `Extension connected${status.agent ? ` (${status.agent})` : ''}, last seen ${ago(status.lastSeen)}.`
-              : 'Waiting for the extension. Load it and paste the pairing code into it.'}
-          </p>
-
-          <h3 className="browser-step">Set it up once</h3>
-          <ol className="browser-steps">
-            <li>
-              Use a separate browser profile just for Nightport, and sign in there only to the sites you want it to use.
-              A page can try to talk a model into things; in its own profile it can't reach your real accounts.
-            </li>
-            <li>
-              In that profile open <span className="mono">chrome://extensions</span> (or{' '}
-              <span className="mono">edge://extensions</span>), turn on Developer mode, choose Load unpacked, and pick
-              the folder below. Its ID should read <span className="mono">{status.extensionId}</span>.
-              <div className="row-actions">
-                <button
-                  type="button"
-                  className="secondary small"
-                  onClick={() => void unwrap(api.browser.showExtension()).then(setFolder).catch(report)}
-                  data-testid="browser-show-extension"
-                >
-                  Show the extension folder
-                </button>
-              </div>
-              {folder && (
-                <p className="small-label mono" data-testid="browser-folder">
-                  {folder}
-                </p>
-              )}
-            </li>
-            <li>
-              Click the Nightport extension, paste the pairing code and choose Pair.
-              <div className="row-actions">
-                {code ? (
-                  <>
-                    <code className="browser-code" data-testid="browser-code">
-                      {code}
-                    </code>
-                    <button type="button" className="secondary small" onClick={copyCode}>
-                      {copied ? 'Copied' : 'Copy'}
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="secondary small" onClick={showCode} data-testid="browser-show-code">
-                    Show pairing code
-                  </button>
-                )}
-                <button type="button" className="ghost small" onClick={() => void reset()} data-testid="browser-reset">
-                  New pairing code
-                </button>
-              </div>
-              <p className="small-label">The code is a key to your browser link: keep it to yourself.</p>
-            </li>
-          </ol>
-
-          <label className="label" htmlFor="browser-sites">
-            Sites it may open, click and type on without asking
-          </label>
-          <textarea
-            id="browser-sites"
-            className="text-input browser-sites"
-            rows={3}
-            value={sites}
-            placeholder={'reddit.com\nnews.ycombinator.com'}
-            onChange={(e) => setSites(e.target.value)}
-            onBlur={saveSites}
-            data-testid="browser-sites"
+    <div data-testid="browser-settings">
+      <SettingsGroup
+        title="Browser"
+        id="browser-settings"
+        description="Lets your chats and huddles use your browser through the Nightport extension, only in its own Nightport tab group. Reading, scrolling and screenshots happen without asking; opening a site, clicking, typing and keys ask on a card first, unless the site is on your list."
+      >
+        <SettingRow
+          label="Let chats use my browser"
+          htmlFor="browser-enabled"
+          hint={
+            status.enabled ? (
+              <span className="set-status" data-testid="browser-status">
+                <span className={`status-dot ${status.connected ? 'ok' : 'off'}`} aria-hidden="true" />
+                {status.connected
+                  ? `Extension connected${status.agent ? ` (${status.agent})` : ''}, last seen ${ago(status.lastSeen)}.`
+                  : 'Waiting for the extension. Load it and paste the pairing code into it.'}
+              </span>
+            ) : (
+              'Off by default.'
+            )
+          }
+        >
+          <input
+            id="browser-enabled"
+            type="checkbox"
+            role="switch"
+            className="switch"
+            checked={status.enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+            data-testid="browser-enabled"
           />
-          <p className="small-label">
-            One per line. Mail, banks and payments, sign-ins, password managers, and account or settings pages always
-            ask, even when listed.
-          </p>
-        </>
-      )}
+        </SettingRow>
+
+        {status.enabled && (
+          <>
+            <SettingRow
+              label="1. A browser profile just for Nightport"
+              hint="Sign in there only to the sites you want it to use. A page can try to talk a model into things; in its own profile it can't reach your real accounts."
+            />
+            <SettingRow
+              label="2. Load the extension"
+              hint={
+                <>
+                  In that profile open <span className="mono">chrome://extensions</span> (or{' '}
+                  <span className="mono">edge://extensions</span>), turn on Developer mode, choose Load unpacked and
+                  pick the extension folder. Its ID should read <span className="mono">{status.extensionId}</span>.
+                  {folder && (
+                    <div className="mono" data-testid="browser-folder">
+                      {folder}
+                    </div>
+                  )}
+                </>
+              }
+            >
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => void unwrap(api.browser.showExtension()).then(setFolder).catch(report)}
+                data-testid="browser-show-extension"
+              >
+                Show the folder
+              </button>
+            </SettingRow>
+            <SettingRow
+              label="3. Pair it"
+              hint={
+                <>
+                  Click the Nightport extension, paste the code and choose Pair. The code is a key to your browser link:
+                  keep it to yourself.
+                  {code && (
+                    <div>
+                      <code className="browser-code" data-testid="browser-code">
+                        {code}
+                      </code>
+                    </div>
+                  )}
+                </>
+              }
+            >
+              {code ? (
+                <button type="button" className="secondary small" onClick={copyCode}>
+                  {copied ? 'Copied' : 'Copy code'}
+                </button>
+              ) : (
+                <button type="button" className="secondary small" onClick={showCode} data-testid="browser-show-code">
+                  Show pairing code
+                </button>
+              )}
+              <button type="button" className="ghost small" onClick={() => void reset()} data-testid="browser-reset">
+                New code
+              </button>
+            </SettingRow>
+            <SettingRow
+              label="Sites it may use without asking"
+              htmlFor="browser-sites"
+              hint="One per line. Mail, banks and payments, sign-ins, password managers, and account or settings pages always ask, even when listed."
+              stack
+            >
+              <textarea
+                id="browser-sites"
+                className="text-input browser-sites"
+                rows={3}
+                value={sites}
+                placeholder={'reddit.com\nnews.ycombinator.com'}
+                onChange={(e) => setSites(e.target.value)}
+                onBlur={saveSites}
+                data-testid="browser-sites"
+              />
+            </SettingRow>
+          </>
+        )}
+      </SettingsGroup>
     </div>
   );
 }

@@ -891,7 +891,7 @@ function ChatFolder({
                   onOpenChat={onOpenChat}
                 />
                 {shown && (
-                  <ul className="tree nested room-members">
+                  <ul className="tree nested room-chats">
                     {item.chats.map((c) => (
                       <li key={c.id}>{chatLine(c)}</li>
                     ))}

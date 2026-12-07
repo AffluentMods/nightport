@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { QueuedMessage } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { AttachmentChip } from './FilesPane';
 import { Icon } from './Icon';
 
 /**
@@ -12,12 +13,15 @@ export function QueueList({
   queue,
   busy,
   providerName,
+  onOpenFile,
   onError,
 }: {
   chatId: number;
   queue: QueuedMessage[];
   busy: boolean;
   providerName: string;
+  /** Shows one of its files in the Files panel. */
+  onOpenFile?(path: string): void;
   onError(message: string): void;
 }) {
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
@@ -86,13 +90,27 @@ export function QueueList({
                 <span className="queue-n" aria-hidden="true">
                   {i + 1}
                 </span>
-                <span className="queue-text" title={q.text}>
-                  {q.text}
-                  {q.attachmentIds.length > 0 && (
-                    <span className="muted">
-                      {' '}
-                      ({q.attachmentIds.length} file{q.attachmentIds.length === 1 ? '' : 's'})
+                <span className="queue-body">
+                  <span className="queue-text" title={q.text}>
+                    {q.text}
+                  </span>
+                  {q.attachments && q.attachments.length > 0 ? (
+                    <span className="queue-files" data-testid="queued-files">
+                      {q.attachments.map((a) => (
+                        <AttachmentChip
+                          key={a.id}
+                          chatId={a.chatId}
+                          attachment={a}
+                          onOpen={(path) => onOpenFile?.(path)}
+                        />
+                      ))}
                     </span>
+                  ) : (
+                    q.attachmentIds.length > 0 && (
+                      <span className="muted small-label">
+                        {q.attachmentIds.length} file{q.attachmentIds.length === 1 ? '' : 's'}
+                      </span>
+                    )
                   )}
                 </span>
                 <div className="queue-actions">

@@ -172,6 +172,7 @@ const api: NightportApi = {
       call('attachments:addPaths', { chatId, paths: files.map((f) => webUtils.getPathForFile(f)).filter(Boolean) }),
     addData: (input) => call('attachments:addData', input),
     pick: (input) => call('attachments:pick', input),
+    unsent: (input) => call('attachments:unsent', input),
     remove: (input) => call('attachments:remove', input),
   },
   voice: {

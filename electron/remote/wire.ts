@@ -210,6 +210,7 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'attachments:addData',
   'attachments:pick',
   'attachments:remove',
+  'attachments:unsent',
   'chatFiles:list',
   'chatFiles:preview',
   'chatFiles:open',

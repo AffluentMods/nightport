@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RemotePairing, RemoteStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { isRemote } from '../remote/bridge';
 
 const when = (t: number) =>
@@ -43,10 +44,10 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
 
   if (isRemote)
     return (
-      <>
-        <h2>Phone access</h2>
-        <p className="muted">You're using Nightport from your phone. Pairing and removing phones is done on the PC.</p>
-      </>
+      <SettingsGroup
+        title="Phone access"
+        description="You're using Nightport from your phone. Pairing and removing phones is done on the PC."
+      />
     );
 
   const setEnabled = (enabled: boolean) => {
@@ -56,32 +57,51 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
   };
 
   return (
-    <>
-      <h2>Phone access</h2>
-      <p className="muted">
-        Use Nightport from your phone, with everything the PC can do. It listens on one address of this PC, the one you
-        pick: its LAN address if your VPN routes into your network, or its Tailscale address. Only a paired phone gets
-        in. Nightport has to be open on the PC.
-      </p>
+    <SettingsGroup
+      title="Phone access"
+      id="settings-phone-access"
+      description="Use Nightport from your phone, with everything the PC can do. Only a paired phone gets in, and Nightport has to be open on the PC."
+    >
       {status ? (
         <>
-          <label className="check">
+          <SettingRow
+            label="Allow phone access"
+            htmlFor="remote-enabled"
+            hint="It listens on one address of this PC: its Tailscale address, or its LAN address if your VPN routes into your network."
+          >
             <input
+              id="remote-enabled"
               type="checkbox"
+              role="switch"
+              className="switch"
               checked={status.enabled}
               onChange={(e) => setEnabled(e.target.checked)}
               data-testid="remote-enabled"
             />
-            Allow phone access
-          </label>
+          </SettingRow>
           {status.enabled && (
-            <div className="folder-row key-row">
-              <label className="label" htmlFor="remote-listen">
-                Listen on
-              </label>
+            <SettingRow
+              label="Listen on"
+              htmlFor="remote-listen"
+              hint={
+                <span data-testid="remote-address">
+                  {status.address ? (
+                    <>
+                      Listening on <span className="mono">{status.address}</span>
+                      {status.proxy && (
+                        <>
+                          , phone opens <span className="mono">{status.proxy}</span>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    (status.problem ?? 'Starting...')
+                  )}
+                </span>
+              }
+            >
               <select
                 id="remote-listen"
-                className="text-input"
                 value={status.listen ?? ''}
                 onChange={(e) =>
                   void unwrap(api.remote.setListen({ listen: e.target.value || null }))
@@ -100,13 +120,14 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
                   </option>
                 ))}
               </select>
-            </div>
+            </SettingRow>
           )}
           {status.enabled && (
-            <div className="folder-row key-row">
-              <label className="label" htmlFor="remote-proxy">
-                HTTPS address (optional)
-              </label>
+            <SettingRow
+              label="HTTPS address"
+              htmlFor="remote-proxy"
+              hint="Optional. If a reverse proxy serves Nightport over HTTPS, put its address here: new pairing codes use it, and Nightport accepts requests for that name."
+            >
               <input
                 id="remote-proxy"
                 className="text-input"
@@ -128,49 +149,27 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
                 }}
                 data-testid="remote-proxy"
               />
-            </div>
-          )}
-          {status.enabled && (
-            <p className="muted small-label">
-              If a reverse proxy (your Traefik) serves Nightport over HTTPS, put its address here: new pairing codes use
-              it, and Nightport accepts requests for that name.
-            </p>
+            </SettingRow>
           )}
           {status.enabled &&
             !status.proxy &&
             status.listen &&
             !status.addresses.find((a) => a.address === status.listen)?.tailscale && (
-              <p className="muted small-label" data-testid="remote-lan-note">
+              <SettingNote testId="remote-lan-note">
                 Between your VPN's router and this PC the traffic is plain HTTP on your LAN, so pick a network only your
                 own devices are on. Windows may ask once to let Nightport through its firewall: allow it on private
                 networks.
-              </p>
+              </SettingNote>
             )}
-          {status.enabled && (
-            <p className="small-label" data-testid="remote-address">
-              {status.address ? (
-                <>
-                  Listening on <span className="mono">{status.address}</span>
-                  {status.proxy && (
-                    <>
-                      , phone opens <span className="mono">{status.proxy}</span>
-                    </>
-                  )}
-                </>
-              ) : (
-                <span className="muted">{status.problem ?? 'Starting...'}</span>
-              )}
-            </p>
-          )}
 
           {status.devices.length > 0 && (
-            <div className="panel">
-              <table className="status-table" data-testid="remote-devices">
-                <tbody>
-                  {status.devices.map((d) => (
-                    <tr key={d.id} data-testid={`remote-device-${d.id}`}>
-                      <td className="status-name">{d.name}</td>
-                      <td>
+            <div data-testid="remote-devices">
+              {status.devices.map((d) => (
+                <div key={d.id} data-testid={`remote-device-${d.id}`}>
+                  <SettingRow
+                    label={d.name}
+                    hint={
+                      <span className="set-status">
                         <span
                           className={`status-dot ${d.connected ? 'ok' : 'off'}`}
                           aria-label={d.connected ? 'Connected' : 'Not connected'}
@@ -180,33 +179,29 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
                           : d.lastSeen
                             ? `Last used ${when(d.lastSeen)}`
                             : 'Waiting for the phone to scan the code'}
-                      </td>
-                      <td className="account-actions">
-                        <button
-                          type="button"
-                          className="ghost small"
-                          onClick={() =>
-                            void unwrap(api.remote.revoke({ id: d.id }))
-                              .then(setStatus)
-                              .catch(report)
-                          }
-                          data-testid={`remote-revoke-${d.id}`}
-                        >
-                          Remove
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </span>
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="ghost small"
+                      onClick={() =>
+                        void unwrap(api.remote.revoke({ id: d.id }))
+                          .then(setStatus)
+                          .catch(report)
+                      }
+                      data-testid={`remote-revoke-${d.id}`}
+                    >
+                      Remove
+                    </button>
+                  </SettingRow>
+                </div>
+              ))}
             </div>
           )}
 
           {status.enabled && status.address && !pairing && (
-            <div className="folder-row key-row">
-              <label className="label" htmlFor="remote-phone-name">
-                Pair a phone
-              </label>
+            <SettingRow label="Pair a phone" htmlFor="remote-phone-name" hint="Give it a name, then scan the code.">
               <input
                 id="remote-phone-name"
                 className="text-input"
@@ -230,11 +225,11 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
               >
                 Show pairing code
               </button>
-            </div>
+            </SettingRow>
           )}
 
           {pairing && (
-            <div className="panel remote-qr" data-testid="remote-qr">
+            <div className="remote-qr set-qr" data-testid="remote-qr">
               <img
                 src={`data:image/svg+xml;utf8,${encodeURIComponent(pairing.qrSvg)}`}
                 alt="Pairing code for the phone"
@@ -255,8 +250,8 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
           )}
         </>
       ) : (
-        <p className="muted">Loading...</p>
+        <SettingNote>Loading...</SettingNote>
       )}
-    </>
+    </SettingsGroup>
   );
 }

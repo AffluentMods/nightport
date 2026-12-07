@@ -207,6 +207,16 @@ function viewerPath(own: string, abs: string): string {
 
 export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   const { store, history, chats, worktrees, git, log, vault } = deps;
+  // What opens a window outside Nightport (Explorer, the browser, Obsidian, a file's app). In tests
+  // it is only written down: a test run never opens real windows on the PC.
+  const rec = deps.recordOpenForTests;
+  const opener = rec
+    ? {
+        openPath: async (p: string) => (rec('folder', p), ''),
+        showItemInFolder: (p: string) => rec('folder', p),
+        openExternal: async (u: string) => rec('folder', u),
+      }
+    : shell;
 
   /**
    * Opens a file in Obsidian, in whichever of its vaults holds it. Obsidian can only open a file in a
@@ -221,13 +231,13 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     const vaults = obsidianVaults(deps.obsidianConfigFile);
     if (vaults && !inVault(abs, vaults)) {
       clipboard.writeText(vault.root);
-      await shell.openExternal('obsidian://choose-vault');
+      await opener.openExternal('obsidian://choose-vault');
       log.info('obsidian_vault_setup');
       throw new UserError(
         `Obsidian doesn't know the Nightport folder as a vault yet. In Obsidian's vault list, choose "Open folder as vault" and pick ${vault.root} (the path is on your clipboard). After that, Open in Obsidian goes straight there.`,
       );
     }
-    await shell.openExternal(`obsidian://open?path=${encodeURIComponent(abs)}`);
+    await opener.openExternal(`obsidian://open?path=${encodeURIComponent(abs)}`);
     log.info('obsidian_opened', { path: abs });
   };
 
@@ -263,13 +273,13 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   handle('app:info', () => deps.info);
 
   handle('app:openFolder', async () => {
-    const err = await shell.openPath(deps.folders.root);
+    const err = await opener.openPath(deps.folders.root);
     if (err) throw new UserError(`Couldn't open the Nightport folder: ${err}`);
     return null;
   });
 
   handle('app:openDataFolder', async () => {
-    const err = await shell.openPath(deps.info.userData);
+    const err = await opener.openPath(deps.info.userData);
     if (err) throw new UserError(`Couldn't open the data folder: ${err}`);
     return null;
   });
@@ -990,7 +1000,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   handle('app:openClaudeUsage', async () => {
     const url = 'https://claude.ai/settings/usage';
     if (deps.recordOpenForTests) deps.recordOpenForTests('folder', url);
-    else await shell.openExternal(url);
+    else await opener.openExternal(url);
     return null;
   });
   handle(
@@ -1050,7 +1060,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     const abs = n ? absPathOf(g, n) : null;
     if (!abs || !existsSync(abs)) throw new UserError("That file isn't there anymore.");
     if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
-    else shell.showItemInFolder(abs);
+    else opener.showItemInFolder(abs);
     return null;
   });
 
@@ -1595,7 +1605,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
       throw new UserError('Nightport only opens documents and images. Use "Show in folder" for this one.');
     if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
     else {
-      const err = await shell.openPath(abs);
+      const err = await opener.openPath(abs);
       if (err) throw new UserError(`Couldn't open it: ${err}`);
     }
     return null;
@@ -1609,7 +1619,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
       target = first.path;
     }
     if (deps.recordOpenForTests) deps.recordOpenForTests('folder', target);
-    else shell.showItemInFolder(target);
+    else opener.showItemInFolder(target);
     return null;
   });
   handle('huddle:list', () =>
@@ -1712,7 +1722,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
       const how = await openTerminal(cwd);
       log.info('terminal_opened', { chatId, how });
     } else {
-      const error = await shell.openPath(cwd);
+      const error = await opener.openPath(cwd);
       if (error) throw new UserError(`Couldn't open the folder: ${error}`);
     }
     return null;
@@ -1764,7 +1774,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         );
       if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
       else {
-        const err = await shell.openPath(abs);
+        const err = await opener.openPath(abs);
         if (err) throw new UserError(`Couldn't open it: ${err}`);
       }
       return { kind: 'opened' as const };
@@ -1783,7 +1793,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     if (!existsSync(abs) || !statSync(abs).isFile()) throw new UserError("That file isn't there anymore.");
     if (reveal) {
       if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
-      else shell.showItemInFolder(abs);
+      else opener.showItemInFolder(abs);
       return { chatFile: null };
     }
     // Opened in Nightport's own viewer, never handed to Windows from here.
@@ -1842,7 +1852,8 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     log.info('attachments_added', { chatId, count: added.length });
     return added;
   });
-  handle('attachments:addData', ({ chatId, name, data }) => folders.importData(chatId, name, data));
+  handle('attachments:addData', ({ chatId, name, data, temp }) => folders.importData(chatId, name, data, temp));
+  handle('attachments:unsent', ({ chatId, ids }) => folders.attachments.unsentOf(chatId, ids));
   handle('attachments:pick', async ({ chatId }) => {
     const win = deps.window();
     const opts: OpenDialogOptions = { title: 'Attach files', properties: ['openFile', 'multiSelections'] };
@@ -1866,7 +1877,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     const abs = folders.openable(chatId, given);
     if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
     else {
-      const err = await shell.openPath(abs);
+      const err = await opener.openPath(abs);
       if (err) throw new UserError(`Couldn't open it: ${err}`);
     }
     return null;
@@ -1902,9 +1913,9 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   handle('chatFiles:reveal', async ({ chatId, path: rel }) => {
     if (deps.recordOpenForTests)
       deps.recordOpenForTests('folder', rel ? folders.viewable(chatId, rel) : folders.ensure(chatId));
-    else if (rel) shell.showItemInFolder(folders.viewable(chatId, rel));
+    else if (rel) opener.showItemInFolder(folders.viewable(chatId, rel));
     else {
-      const err = await shell.openPath(folders.ensure(chatId));
+      const err = await opener.openPath(folders.ensure(chatId));
       if (err) throw new UserError(`Couldn't open the folder: ${err}`);
     }
     return null;
@@ -1958,14 +1969,14 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     const { abs } = vault.resolve(rel);
     if (!existsSync(abs)) throw new UserError('That note is gone.');
     if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
-    else shell.showItemInFolder(abs);
+    else opener.showItemInFolder(abs);
     return null;
   });
 
   handle('vault:openClaude', async ({ path: rel }) => {
     const url = vault.read(rel).url;
     if (!url) throw new UserError("That note doesn't name a claude.ai conversation.");
-    await shell.openExternal(url);
+    await opener.openExternal(url);
     log.info('claude_link_opened', { path: rel });
     return null;
   });
@@ -1989,7 +2000,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     const abs = vault.memoryFile(file);
     if (deps.protocolInstalled('obsidian')) await openInObsidian(abs);
     else {
-      const err = await shell.openPath(abs);
+      const err = await opener.openPath(abs);
       if (err) throw new UserError(`Couldn't open ${path.basename(abs)}: ${err}`);
     }
     return null;
@@ -2000,7 +2011,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
       deps.recordOpenForTests('folder', absOf(vault.root, VAULT.skills));
       return null;
     }
-    const err = await shell.openPath(absOf(vault.root, VAULT.skills));
+    const err = await opener.openPath(absOf(vault.root, VAULT.skills));
     if (err) throw new UserError(`Couldn't open the skills folder: ${err}`);
     return null;
   });
@@ -2046,7 +2057,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
 
   handle('research:open', async ({ chatId, question }) => {
     const b = brief(chatId, question);
-    await shell.openExternal(researchUrl(b.text, b.target === 'desktop'));
+    await opener.openExternal(researchUrl(b.text, b.target === 'desktop'));
     log.info('research_opened', { chatId, target: b.target });
     return b;
   });
@@ -2428,7 +2439,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     const dir = browser().extensionFolder();
     if (deps.recordOpenForTests) deps.recordOpenForTests('folder', dir);
     else {
-      const err = await shell.openPath(dir);
+      const err = await opener.openPath(dir);
       if (err) throw new UserError(`Couldn't open the folder: ${err}`);
     }
     return dir;
