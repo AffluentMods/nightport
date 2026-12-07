@@ -70,7 +70,7 @@ export interface McpProbeResult {
 }
 
 /** Names Nightport uses for its own tools. */
-export const RESERVED_MCP_NAMES: readonly string[] = ['switchboard', 'nightport', 'lab'];
+export const RESERVED_MCP_NAMES: readonly string[] = ['switchboard', 'nightport', 'lab', 'browser'];
 
 /** A server's name: it's the middle of each tool's name (mcp__github__create_issue), so deny rules can name it. */
 export const MCP_NAME = /^[a-z][a-z0-9_]{0,39}$/;

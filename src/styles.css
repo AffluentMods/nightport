@@ -9741,3 +9741,39 @@ button.pub-seg-btn.active {
   width: 3px;
   background: var(--color-brand);
 }
+
+/* ---------- Settings, Browser: my browser for my chats ---------- */
+
+.browser-step {
+  margin: 14px 0 6px;
+  font-size: var(--text-sm);
+}
+
+.browser-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding-left: 20px;
+  color: var(--color-text-2);
+}
+
+.browser-steps .row-actions {
+  margin-top: 6px;
+  align-items: center;
+}
+
+.browser-code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  background: var(--color-code-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.browser-sites {
+  width: 100%;
+  margin-top: 4px;
+  font-family: var(--font-mono);
+}

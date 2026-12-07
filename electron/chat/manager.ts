@@ -89,6 +89,11 @@ export interface ManagerDeps {
    * .mcp.json) waits for me, Auto included. Left out (tests): no MCP rule.
    */
   trustedMcpServers?(): string[];
+  /**
+   * A step that acts on a page in my browser (mcp__browser__click and the like): whether its site
+   * lets it go without a card, and what the card says. Null for every other tool.
+   */
+  browserAct?(tool: string, input: unknown): { allowed: boolean; description: string } | null;
   /** A chat's step wrote these files: the memory files among them that changed (vault paths). */
   memoryWritten?(files: string[]): string[];
   /** How long Stop waits before the chat counts as stopped anyway (tests shorten it). */
@@ -1105,20 +1110,28 @@ export class ChatManager {
         // A huddle a chat asks for spends the other models' time and my plans: it waits for me too,
         // in every mode, never remembered (chat-huddle.ts).
         const huddle = e.request.tool === CREW_TOOLS.huddle;
+        // Acting on a page in my browser, as me: never Auto, never "Always allow this file". It goes
+        // without a card only on a site I allowed (and never on mail, money or sign-in pages).
+        const browser = memory || huddle ? null : (this.deps.browserAct?.(e.request.tool, e.request.input) ?? null);
         const trusted = this.deps.trustedMcpServers?.();
         const untrusted = !memory && trusted !== undefined && isUntrustedMcp(e.request.tool, trusted);
         // An untrusted server's tool never rides on a file I said "Always allow" for.
-        const file = memory || huddle || untrusted ? undefined : (requestFile(e.request.input, cwd) ?? undefined);
+        const file =
+          memory || huddle || untrusted || browser ? undefined : (requestFile(e.request.input, cwd) ?? undefined);
         // Auto: every other card is a yes (the deny rules still refuse before any card). A file I
         // said "Always allow" for: a yes in any mode. Answered just after, once the session waits.
         const why =
           memory || huddle
             ? null
-            : chat.permissionMode === 'auto' && !untrusted
-              ? 'auto'
-              : file && isAlwaysAllowed(this.deps.store, file)
-                ? 'file'
-                : null;
+            : browser
+              ? browser.allowed
+                ? 'site'
+                : null
+              : chat.permissionMode === 'auto' && !untrusted
+                ? 'auto'
+                : file && isAlwaysAllowed(this.deps.store, file)
+                  ? 'file'
+                  : null;
         if (why) {
           this.deps.log.info('permission_auto_allowed', { chatId, tool: e.request.tool, why });
           queueMicrotask(() => live.session.answerPermission(e.request.requestId, { allow: true }));
@@ -1132,9 +1145,12 @@ export class ChatManager {
             }
           : huddle
             ? { ...e.request, canRemember: false }
-            : file
-              ? { ...e.request, file }
-              : e.request;
+            : browser
+              ? // Never "Allow for this chat": it would let every later click through, banks included.
+                { ...e.request, canRemember: false, description: browser.description }
+              : file
+                ? { ...e.request, file }
+                : e.request;
         live.pending.set(request.requestId, request);
         this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
         emit({ kind: 'permission', request });

@@ -38,4 +38,5 @@ export const layer: EditionLayer = {
   },
   lab: () => null,
   labPreamble: '',
+  browser: () => null,
 };

@@ -300,6 +300,24 @@ export interface ChatFileEntry {
   modifiedAt: string;
 }
 
+/** My browser through the Nightport extension (Settings, Browser; private edition). */
+export interface BrowserStatus {
+  /** Chats may use it (off by default). */
+  enabled: boolean;
+  /** The extension asked for work in the last minute. */
+  connected: boolean;
+  /** When it last did (ms since 1970), 0 for never this run. */
+  lastSeen: number;
+  /** What the extension said it runs in (browser and version). */
+  agent: string;
+  /** The port this run listens on (127.0.0.1 only), 0 when off. */
+  port: number;
+  /** Sites it may click and type on without a card (never mail, money, sign-ins or settings pages). */
+  allowedSites: string[];
+  /** The extension's fixed ID, to check in the browser's extensions page. */
+  extensionId: string;
+}
+
 /** A file a huddle made; `path` is absolute. `by`: the members that wrote it (empty: found in the huddle's folder). */
 export interface HuddleFile extends ChatFileEntry {
   by: number[];
@@ -1470,6 +1488,18 @@ export interface NightportApi {
     revoke(input: { id: string }): Promise<Result<RemoteStatus>>;
   };
   /** The phone app's Desktop link (docs/contracts.md, section 3). */
+  /** My browser through the Nightport extension (private edition: status is null in the public one). */
+  browser: {
+    status(): Promise<Result<BrowserStatus | null>>;
+    setEnabled(input: { enabled: boolean }): Promise<Result<BrowserStatus>>;
+    /** The line to paste into the extension's popup. */
+    pairingCode(): Promise<Result<string>>;
+    /** A new key: the extension must be paired again. */
+    resetPairing(): Promise<Result<BrowserStatus>>;
+    setSites(input: { sites: string[] }): Promise<Result<BrowserStatus>>;
+    /** Writes the extension's folder and opens it; its path. */
+    showExtension(): Promise<Result<string>>;
+  };
   link: {
     status(): Promise<Result<LinkStatus>>;
     setEnabled(input: { enabled: boolean }): Promise<Result<LinkStatus>>;

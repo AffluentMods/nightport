@@ -283,6 +283,14 @@ const api: NightportApi = {
     pair: (input) => call('remote:pair', input),
     revoke: (input) => call('remote:revoke', input),
   },
+  browser: {
+    status: () => call('browser:status'),
+    setEnabled: (input) => call('browser:setEnabled', input),
+    pairingCode: () => call('browser:pairingCode'),
+    resetPairing: () => call('browser:resetPairing'),
+    setSites: (input) => call('browser:setSites', input),
+    showExtension: () => call('browser:showExtension'),
+  },
   link: {
     status: () => call('link:status'),
     setEnabled: (input) => call('link:setEnabled', input),

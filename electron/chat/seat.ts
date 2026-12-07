@@ -103,11 +103,13 @@ export class ChatSeat {
       args.arguments && typeof args.arguments === 'object' ? (args.arguments as Record<string, unknown>) : {};
     const t = hub ? await hub.find(name) : null;
     if (!hub || !t) throw new Error(`There's no tool named ${name} (the servers in Settings may have changed).`);
-    if (!t.readOnly && !this.toolsAllowed.has(t.name)) {
-      const answer = await this.ask(`mcp__${t.server}__${t.tool}`, input);
+    // My browser's steps always go to Nightport's rule (a card, or a site I allowed), each time.
+    const browser = t.server === 'browser';
+    if (!t.readOnly && (browser || !this.toolsAllowed.has(t.name))) {
+      const answer = await this.ask(`mcp__${t.server}__${t.tool}`, input, !browser);
       if (!answer.allow)
         throw new Error(`affluent said no to ${t.tool}.${answer.message ? ` They said: ${answer.message}` : ''}`);
-      if (answer.remember) this.toolsAllowed.add(t.name);
+      if (answer.remember && !browser) this.toolsAllowed.add(t.name);
     }
     const r = await hub.call(t, input);
     if (!r.ok) throw new Error(r.text || `${t.tool} failed.`);

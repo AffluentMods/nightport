@@ -37,6 +37,13 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'settings:setDenyRules',
   'settings:setAlwaysAllowedFiles',
   'chatFiles:saveAs',
+  // My browser: its pairing key and the sites it may act on are the PC's to set.
+  'browser:status',
+  'browser:setEnabled',
+  'browser:pairingCode',
+  'browser:resetPairing',
+  'browser:setSites',
+  'browser:showExtension',
   // A page with its scripts on is shown from the PC's own nppreview: scheme, which a phone can't load.
   'preview:page',
   // The phone has no microphone path, and the words and connection are the desktop's to set.

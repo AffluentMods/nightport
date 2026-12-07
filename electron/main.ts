@@ -31,7 +31,17 @@ import { graphNote, otherProjectFolders, projectsNote } from './projects-note';
 import { ChatManager } from './chat/manager';
 import { WINDOW_KEY, denyRules, providerDefaults, savedWindowBounds, tier2Cap, toolEventLogEnabled } from './settings';
 import { redactValue } from './store/redact';
-import { appendFileSync, chmodSync, cpSync, existsSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  cpSync,
+  existsSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { spawn } from 'node:child_process';
 import { UpdateError, Updater } from './update/updater';
 import { FakeProvider } from './providers/fake';
@@ -44,7 +54,7 @@ import { Secrets } from './secrets';
 // The edition's own parts (electron/edition-layer.ts): the private build's subscription sign-ins and
 // lab, or nothing in the public build. Picked when the app is bundled (edition.config.ts).
 import { layer } from '#edition-layer';
-import type { LabApi, McpLink } from './edition-layer';
+import type { BrowserApi, LabApi, McpLink } from './edition-layer';
 import { EDITION } from './edition';
 import { Profiles } from './store/profiles';
 import { apiTargetFor } from './chat/api-target';
@@ -325,6 +335,8 @@ function main(): void {
   let crewBridge: CrewBridge | null = null;
   /** The Settings MCP servers Nightport runs for Codex and Gemini chats: stopped on the way out. */
   let mcpHub: McpHub | null = null;
+  /** My browser through the Nightport extension (private edition): its port closes on the way out. */
+  let browser: BrowserApi | null = null;
   /** Rewrites _status.json once more on the way out, with nothing running, so no model shows as working. */
   let finalStatus: (() => void) | null = null;
   /** Removes the huddles' own chats (electron/ipc/handlers.ts huddleChat): at start, and on the way out. */
@@ -347,6 +359,7 @@ function main(): void {
   app.on('window-all-closed', () => app.quit());
   // The overlay hides instead of closing; on the way out it must close, or it would cancel the quit.
   app.on('before-quit', () => quickAsk?.dispose());
+  app.on('before-quit', () => void browser?.dispose());
   app.on('will-quit', () => {
     quickAsk?.dispose();
     void remote?.stop();
@@ -486,11 +499,34 @@ function main(): void {
       decrypt: (b) => safeStorage.decryptString(b),
     });
     const mcpServers = new McpServers(store, secrets);
+    // My browser, through the Nightport extension: the built-in MCP server "browser" while it's on.
+    browser = layer.browser({
+      log,
+      version: app.getVersion(),
+      dataDir: userData,
+      getSetting: (k, f) => store.getSetting(k, f),
+      setSetting: (k, v) => store.setSetting(k, v),
+      getSecret: () => secrets.get('browser'),
+      setSecret: (v) => secrets.set('browser', v),
+      // Tests with the stand-in models call the browser's tools directly (never in a real build).
+      ...(fakeProviders && process.env.NIGHTPORT_BROWSER_MCP_FILE
+        ? { announce: (s) => writeFileSync(process.env.NIGHTPORT_BROWSER_MCP_FILE!, JSON.stringify(s)) }
+        : {}),
+    });
+    const theBrowser = browser;
+    theBrowser
+      ?.start()
+      .catch((e: unknown) => log.warn('browser_link_failed', { error: e instanceof Error ? e.message : String(e) }));
+    /** The servers every chat gets: the ones I turned on in Settings, and my browser while it's on. */
+    const chatServers = () => {
+      const own = theBrowser?.server();
+      return own ? [...mcpServers.enabled(), own] : mcpServers.enabled();
+    };
     // Connections, model profiles and crews; API keys stay in secrets.
     const profiles = new Profiles(db, EDITION, (cid) => secrets.hasConnection(cid));
     // What a Claude chat gets: the servers I turned on, and the lab once I've let Claude use it.
     const mcpLink: McpLink = {
-      servers: () => Object.fromEntries(mcpServers.enabled().map((s) => [s.name, claudeConfig(s)])),
+      servers: () => Object.fromEntries(chatServers().map((s) => [s.name, claudeConfig(s)])),
       lab: () => (lab && store.getSetting<unknown>(LAB_FOR_CLAUDE_KEY, false) === true ? lab : null),
     };
     const tiers = new Tiers(db);
@@ -602,7 +638,7 @@ function main(): void {
       .catch((e: unknown) => log.warn('crew_bridge_failed', { error: e instanceof Error ? e.message : String(e) }));
     // My Settings servers for Codex and Gemini: Nightport connects to them itself, so their keys stay here.
     const hub = new McpHub(
-      () => mcpServers.enabled(),
+      () => chatServers(),
       (s) => connectMcp(s, { version: app.getVersion() }),
     );
     mcpHub = hub;
@@ -644,11 +680,15 @@ function main(): void {
       trustedMcpServers: () => [
         'switchboard',
         'lab',
+        // Its reading tools skip the card; acting on a page has its own rule (browserAct).
+        'browser',
         ...mcpServers
           .list()
           .filter((s) => s.trustReadOnly)
           .map((s) => s.name),
       ],
+      // Clicking, typing or a key on a page in my browser: a card unless I allowed the site.
+      browserAct: (tool, input) => theBrowser?.act(tool, input) ?? null,
       memoryWritten: (files) => {
         const dir = path.resolve(root, 'memory').toLowerCase();
         return files.some((f) =>
@@ -970,6 +1010,7 @@ ${CREW_LINE}`
       updater,
       quickAsk,
       link,
+      browser,
       ...(fakeProviders && process.env.NIGHTPORT_HUDDLE_LIMIT_MS
         ? { huddleLimitMs: Number(process.env.NIGHTPORT_HUDDLE_LIMIT_MS) }
         : {}),

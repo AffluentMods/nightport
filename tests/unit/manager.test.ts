@@ -231,6 +231,36 @@ describe('chat manager', () => {
     expect(isUntrustedMcp('Bash', trusted)).toBe(false);
   });
 
+  it('a click in my browser shows its card even in Auto, with what and where; on a site I allowed it goes', async () => {
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    let allowed = false;
+    (manager as unknown as { deps: { browserAct(t: string, i: unknown): unknown } }).deps.browserAct = (t) =>
+      t === 'mcp__browser__click'
+        ? { allowed, description: 'Click button "Upvote" on reddit.com, in your browser, as you.' }
+        : null;
+    const emit = (e: unknown) => (lastSession() as unknown as { emit(e: unknown): void }).emit(e);
+    const card = (id: string) => ({
+      kind: 'permission',
+      request: { requestId: id, toolUseId: id, tool: 'mcp__browser__click', input: { ref: 3 }, canRemember: true },
+    });
+    emit(card('r-b1'));
+    expect(manager.snapshot(chatId).pending).toEqual([
+      expect.objectContaining({
+        requestId: 'r-b1',
+        canRemember: false,
+        description: expect.stringContaining('reddit.com'),
+      }),
+    ]);
+    expect(manager.snapshot(chatId).pending[0]!.file).toBeUndefined();
+    allowed = true;
+    emit(card('r-b2'));
+    await new Promise((r) => setTimeout(r, 10));
+    // The second one went without a card: only the first still waits.
+    expect(manager.snapshot(chatId).pending.map((p) => p.requestId)).toEqual(['r-b1']);
+  });
+
   it('Auto answers every card itself', async () => {
     await manager.setOptions(chatId, { permissionMode: 'auto' });
     manager.send(chatId, 'please run it');

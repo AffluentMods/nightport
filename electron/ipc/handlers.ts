@@ -99,6 +99,7 @@ import { probeMcp } from '../mcp/connect';
 import type { McpState } from '../shared/mcp';
 import type { GitOps } from '../git-ops';
 import type { LinkService } from '../link/service';
+import type { BrowserApi } from '../edition-layer';
 import type { RemoteService } from '../remote/service';
 import type { Profiles } from '../store/profiles';
 import { checkBaseUrl } from '../store/profiles';
@@ -189,6 +190,8 @@ export interface IpcDeps {
   updater?: Updater;
   /** Global Quick-Ask overlay and shortcut manager (desktop only). */
   quickAsk?: QuickAskManager;
+  /** My browser through the Nightport extension (private edition; null otherwise). */
+  browser?: BrowserApi | null;
 }
 
 /** The project chats go to when they aren't about one of mine ("Chats"). */
@@ -2410,6 +2413,26 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   handle('remote:setProxy', ({ proxy }) => remote().setProxy(proxy));
   handle('remote:pair', ({ name }) => remote().pair(name));
   handle('remote:revoke', ({ id }) => remote().revoke(id));
+
+  // My browser, for my chats (Settings, Browser): on and off, pairing, the sites it may act on.
+  const browser = () => {
+    if (!deps.browser) throw new UserError('The browser link is only in the private edition.');
+    return deps.browser;
+  };
+  handle('browser:status', () => (deps.browser ? deps.browser.status() : null));
+  handle('browser:setEnabled', ({ enabled }) => browser().setEnabled(enabled));
+  handle('browser:pairingCode', () => browser().pairingCode());
+  handle('browser:resetPairing', () => browser().resetPairing());
+  handle('browser:setSites', ({ sites }) => browser().setAllowedSites(sites));
+  handle('browser:showExtension', async () => {
+    const dir = browser().extensionFolder();
+    if (deps.recordOpenForTests) deps.recordOpenForTests('folder', dir);
+    else {
+      const err = await shell.openPath(dir);
+      if (err) throw new UserError(`Couldn't open the folder: ${err}`);
+    }
+    return dir;
+  });
 
   const link = () => {
     if (!deps.link) throw new UserError('Desktop link is not available in this build.');

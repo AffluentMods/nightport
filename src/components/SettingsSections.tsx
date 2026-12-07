@@ -5,6 +5,7 @@ import { COPYRIGHT_LINE } from '../public-ui/catalog';
 import { hasDesktopBridge, type ProfilesStoreValue } from '../public-ui/profilesStore';
 import { ClaudeAccountsSettings } from './ClaudeAccountsSettings';
 import { DesktopLinkSettings } from './DesktopLinkSettings';
+import { BrowserSettings } from './BrowserSettings';
 import { Icon, ModelTag } from './Icon';
 import { ImageSettings } from './ImageSettings';
 import { McpSettings } from './McpSettings';
@@ -136,6 +137,7 @@ export function WorkspaceSection({
           <VaultSettings onError={onError} onEditNote={onEditNote} />
           <SettingsEditors onError={onError} />
           {edition === 'private' && <McpSettings onError={onError} />}
+          {edition === 'private' && <BrowserSettings onError={onError} />}
           <ImageSettings onError={onError} />
         </div>
       ) : (

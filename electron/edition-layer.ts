@@ -9,6 +9,8 @@ import type { PipeAccess } from './chat/seat';
 import type { LocalAiTools } from './local-ai/ask';
 import type { Logger } from './log';
 import type { ClaudeMcpConfig } from './mcp/connect';
+import type { ResolvedMcpServer } from './mcp/servers';
+import type { BrowserStatus } from './shared/types';
 import type { MemoryService } from './memory/service';
 import type { LabToolInfo } from './providers/tier2';
 import type { Provider } from './providers/types';
@@ -91,6 +93,46 @@ export interface AccountsApi {
   setHelper(id: string | null): void;
 }
 
+// ---- My browser, for my chats: the Nightport extension (private edition only) ----
+
+export interface BrowserLayerDeps {
+  log: Logger;
+  version: string;
+  /** Where the extension's folder is written for loading unpacked (in Nightport's data folder). */
+  dataDir: string;
+  /** Settings, read and written (whether it's on, the sites it may act on). */
+  getSetting<T>(key: string, fallback: T): T;
+  setSetting(key: string, value: unknown): void;
+  /** The pairing key, kept encrypted. */
+  getSecret(): string | null;
+  setSecret(value: string | null): void;
+  /** Tests only: told the models' MCP server each time the link starts, to call its tools directly. */
+  announce?(server: ResolvedMcpServer): void;
+}
+
+export interface BrowserApi {
+  /** Opens the link when it's on (at launch). */
+  start(): Promise<void>;
+  status(): BrowserStatus;
+  /** Turns the link on or off (off: no tools for any chat, the port closed). */
+  setEnabled(on: boolean): Promise<BrowserStatus>;
+  /** The line to paste into the extension: the port and the key. */
+  pairingCode(): string;
+  /** A new key: the extension has to be paired again. */
+  resetPairing(): Promise<BrowserStatus>;
+  setAllowedSites(sites: string[]): BrowserStatus;
+  /** Writes the extension's files into Nightport's data folder; the folder to load in the browser. */
+  extensionFolder(): string;
+  /** The built-in MCP server "browser", while it's on. */
+  server(): ResolvedMcpServer | null;
+  /**
+   * For a card: null when the step isn't one that acts on a page; else whether the site lets it go
+   * without one, and what to say on the card.
+   */
+  act(tool: string, input: unknown): { allowed: boolean; description: string } | null;
+  dispose(): Promise<void>;
+}
+
 // ---- The layer ----
 
 export interface SubscriptionDeps {
@@ -121,4 +163,6 @@ export interface EditionLayer {
   lab(d: LabLayerDeps): LabApi | null;
   /** Told to Claude chats when the lab exists. */
   readonly labPreamble: string;
+  /** My browser through the Nightport extension (null in the public edition). */
+  browser(d: BrowserLayerDeps): BrowserApi | null;
 }
