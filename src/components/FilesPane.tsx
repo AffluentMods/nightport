@@ -522,12 +522,14 @@ function Preview({
   preview,
   onOpenNote,
   onError,
+  onClose,
 }: {
   chatId: number;
   path: string;
   preview: FilePreview;
   onOpenNote(path: string): void;
   onError(message: string): void;
+  onClose(): void;
 }) {
   const name = fileName(path);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
@@ -578,6 +580,17 @@ function Preview({
       <div className="preview-head">
         <span className="label mono">{name}</span>
         <span className="small-label">{fileSize(preview.size)}</span>
+        <span className="spacer" />
+        <button
+          type="button"
+          className="ghost small icon-only"
+          aria-label={`Close the preview of ${name}`}
+          title="Close the preview"
+          onClick={onClose}
+          data-testid="file-preview-close"
+        >
+          <Icon name="x" size={14} />
+        </button>
       </div>
       <div className="preview-actions">
         {canCopyText && (
@@ -746,10 +759,13 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
   const [linked, setLinked] = useState<LinkedNote[]>([]);
   const [selected, setSelected] = useState<string | null>(focus);
   const [preview, setPreview] = useState<FilePreview | null>(null);
+  const paneRef = useRef<HTMLElement>(null);
   const report = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
 
   useEffect(() => {
-    if (focus) setSelected(focus);
+    if (!focus) return;
+    setSelected(focus);
+    paneRef.current?.scrollTo({ top: 0 });
   }, [focus]);
 
   useEffect(() => {
@@ -765,6 +781,8 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
       return;
     }
     let live = true;
+    // The preview is at the top of the panel: bring it into view, however long the list is.
+    paneRef.current?.scrollTo({ top: 0 });
     unwrap(api.chatFiles.preview({ chatId, path: selected }))
       .then((p) => live && setPreview(p))
       .catch(report);
@@ -777,7 +795,7 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
   const folderName = listing.folder.split(/[\\/]/).pop();
 
   return (
-    <aside className="changes files-pane" data-testid="files-pane">
+    <aside ref={paneRef} className="changes files-pane" data-testid="files-pane">
       <div className="changes-head">
         <div>
           <div className="branch-name">
@@ -810,6 +828,19 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
           </button>
         )}
       </div>
+
+      {/* At the top, under the folder: a chat can have made hundreds of files, and a preview below
+          them all was out of sight. */}
+      {selected && preview && (
+        <Preview
+          chatId={chatId}
+          path={selected}
+          preview={preview}
+          onOpenNote={onOpenNote}
+          onError={onError}
+          onClose={() => setSelected(null)}
+        />
+      )}
 
       <div className="section-title">
         <span>
@@ -892,10 +923,6 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
             ))}
           </ul>
         </>
-      )}
-
-      {selected && preview && (
-        <Preview chatId={chatId} path={selected} preview={preview} onOpenNote={onOpenNote} onError={onError} />
       )}
     </aside>
   );
