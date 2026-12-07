@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   DiffStat,
@@ -30,6 +30,7 @@ import { ContextRing } from './ContextRing';
 import { ModelPicker, currentModel } from './ModelMenu';
 import { NewChatSetup } from './NewChatSetup';
 import { ChangesPane } from './ChangesPane';
+import { SideResizer, useSideShare } from './SideResizer';
 import { AskPanel } from './AskPanel';
 import { ResearchPanel } from './ResearchPanel';
 import { Icon, MODEL_MAKERS, MODEL_NAMES, ModelDot, ModelIcon, ModelTag, isModelId, type ModelId } from './Icon';
@@ -504,6 +505,10 @@ export function ChatPane({
   // One side panel at a time: the git changes, or this chat's files.
   const [side, setSide] = useState<'changes' | 'files' | null>(null);
   const [fileFocus, setFileFocus] = useState<string | null>(null);
+  // The side panel's share of the width: Files starts at half (previews need room), Changes a bit less.
+  const splitRef = useRef<HTMLDivElement>(null);
+  const [filesShare, setFilesShare] = useSideShare('files', 0.5);
+  const [changesShare, setChangesShare] = useSideShare('changes', 0.4);
   const openFile = (path: string) => {
     setFileFocus(path);
     setSide('files');
@@ -1281,7 +1286,15 @@ export function ChatPane({
         />
       )}
       {viewing && <TextViewer path={viewing.path} text={viewing.text} onClose={() => setViewing(null)} />}
-      <div className="chat-split">
+      <div
+        ref={splitRef}
+        className="chat-split"
+        style={
+          side
+            ? ({ '--side-w': `${(side === 'files' ? filesShare : changesShare) * 100}%` } as CSSProperties)
+            : undefined
+        }
+      >
         <div className="chat-main">
           <OpenLinkContext.Provider value={openMessageLink}>
             <LinkMenuContext.Provider value={openLinkMenu}>
@@ -1539,6 +1552,15 @@ export function ChatPane({
             onError={onError}
           />
         </div>
+        {side && (
+          <SideResizer
+            share={side === 'files' ? filesShare : changesShare}
+            fallback={side === 'files' ? 0.5 : 0.4}
+            label={side === 'files' ? 'Files' : 'Changes'}
+            container={splitRef}
+            onShare={side === 'files' ? setFilesShare : setChangesShare}
+          />
+        )}
         {side === 'changes' && (
           <ChangesPane
             chat={chat}

@@ -9699,3 +9699,45 @@ button.pub-seg-btn.active {
   font-size: var(--text-sm);
   color: var(--color-text);
 }
+
+/* ---------- The chat's side panel, resizable ---------- */
+
+/* Its share of the chat's width comes from the drag handle (--side-w); the chat keeps 360px. */
+.chat-split > .changes {
+  width: clamp(280px, var(--side-w, 40%), calc(100% - 366px));
+  border-left: 0;
+}
+
+.side-resizer {
+  position: relative;
+  flex: none;
+  width: 6px;
+  margin: 0 -3px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+/* The hairline the panel's edge used to draw, thicker and in the accent while it's held. */
+.side-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--color-border-subtle);
+  transition:
+    background-color var(--dur-fast) ease,
+    width var(--dur-fast) ease,
+    left var(--dur-fast) ease;
+}
+
+.side-resizer:hover::after,
+.side-resizer:focus-visible::after,
+.side-resizer.dragging::after {
+  left: 1px;
+  width: 3px;
+  background: var(--color-brand);
+}
