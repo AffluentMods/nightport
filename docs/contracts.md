@@ -204,12 +204,15 @@ The desktop also shows the same values as text, for a phone that can't scan.
 | `POST /api/v1/chats/:id/send` | `{ text, attachmentIds? }`, text 1 to 20,000 characters, at most 10 attachments | `{ chatId, queued }`. `chatId` is where it went (a message can be routed to another chat, as on the desktop), and `queued` is true if that chat was working, so it waits its turn. My message itself comes back on the event stream |
 | `POST /api/v1/chats/:id/stop` | none | `null` |
 | `POST /api/v1/chats/:id/permission` | `{ requestId, allow }` | `null` |
-| `POST /api/v1/chats` | `{ projectId, profileId, title? }` | `ChatSummary`, a new model-profile chat on the desktop |
+| `POST /api/v1/chats` | `{ projectId, title? }` with `profileId` or `provider` (`claude`, `codex` or `gemini`), one of the two | `ChatSummary`, a new chat on the desktop: a model-profile chat, or one of its own |
 | `POST /api/v1/attachments?chatId=&name=` | raw bytes, `content-type` one of `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf`, `text/plain`, `text/markdown`; at most 20 MB. The bytes must be that type (checked by their first bytes, or UTF-8 for text). `name` gets the type's extension if it has another (`photo.heic` sent as PNG is stored as `photo.heic.png`); Windows device names and a trailing dot or space are refused | `{ attachmentId, name, mime, bytes }`, `name` as stored |
 | `GET /api/v1/huddles` | none | `HuddleSummary[]` |
 | `POST /api/v1/huddles/:id/say` | `{ text }` | `null` |
 | `POST /api/v1/chats/:id/huddle` | `{ topic, profileIds }` (1 to 7) | `HuddleSummary` |
 | `GET /api/v1/profiles` | none | `{ connections: Connection[], profiles: ModelProfile[], crews: Crew[] }` from section 1, so `hasKey` but never a key |
+| `GET /api/v1/brain` | none | `{ nodes: GraphNode[], edges: GraphEdge[], generatedAt, activity: { [projectId]: number[14] }, assistant: { hasKey, spent, cap } }`: the knowledge graph capped at 600 nodes (every project and folder, then the best linked), and only the edges between those |
+| `GET /api/v1/brain/node?id=` | a graph node id, printable, up to 1200 characters | `{ node, excerpt, outline, neighbors }` (at most 40 neighbors); never the node's path on the PC's disk |
+| `POST /api/v1/brain/ask` | `{ question (up to 2000), history?: { role: user or assistant, text }[] (last 8), model?: haiku or sonnet }` | `{ text, model, costUsd, spentThisMonth }`: the Brain's assistant, on the PC's Claude API key |
 | `GET /api/v1/events?since=` | `since` the last `seq` seen | NDJSON stream, below |
 
 The phone converts a photo to JPEG or PNG before uploading it: HEIC is never sent.

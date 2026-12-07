@@ -17,6 +17,11 @@ export interface McpServerView {
   url: string | null;
   /** Environment variables (stdio) or headers (http, sse), kept encrypted. */
   secretNames: string[];
+  /**
+   * Its tools marked read-only (MCP's readOnlyHint) run for Codex and Gemini without a card.
+   * Off unless I turn it on: the server labels its own tools, so the label is only as good as the server.
+   */
+  trustReadOnly: boolean;
 }
 
 /** A server as the page sends it to be saved. */
@@ -29,6 +34,8 @@ export interface McpServerInput {
   /** Every value it should have: a new one, or null to keep the saved one. A saved name left out goes. */
   secrets: { name: string; value: string | null }[];
   enabled?: boolean;
+  /** Left out: keeps what was saved (off for a new server). */
+  trustReadOnly?: boolean;
 }
 
 /** A server read from pasted JSON, filled into the form for me to check. */

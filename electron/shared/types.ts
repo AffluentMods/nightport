@@ -300,6 +300,11 @@ export interface ChatFileEntry {
   modifiedAt: string;
 }
 
+/** A file a huddle made; `path` is absolute. `by`: the members that wrote it (empty: found in the huddle's folder). */
+export interface HuddleFile extends ChatFileEntry {
+  by: number[];
+}
+
 export interface ChatFiles {
   /** The chat folder's full path. */
   folder: string;
@@ -307,11 +312,15 @@ export interface ChatFiles {
   notesRel?: string;
   artifacts: ChatFileEntry[];
   files: ChatFileEntry[];
+  /** Files the chat wrote outside those two (its project, another folder): `path` is absolute. */
+  made: ChatFileEntry[];
 }
 
 export type FilePreview =
   | { kind: 'markdown' | 'text' | 'html'; text: string; size: number }
   | { kind: 'image'; dataUrl: string; size: number }
+  /** The PDF's bytes, base64: the viewer shows them from memory in Chromium's PDF viewer. */
+  | { kind: 'pdf'; data: string; size: number }
   | { kind: 'none'; reason: string; size: number };
 
 export type ToolDecision = 'auto' | 'allowed' | 'denied' | 'rule_denied';
@@ -359,6 +368,8 @@ export interface PermissionRequest {
   description?: string;
   /** Whether "allow for this chat" can be offered (the provider suggested a rule). */
   canRemember: boolean;
+  /** The one file it's about, absolute (Nightport fills it in): "Always allow this file" is offered. */
+  file?: string;
 }
 
 export interface SessionInfo {
@@ -907,6 +918,18 @@ export interface ProviderStatus {
   path?: string | null;
 }
 
+/** Settings, Voice: speech to text in the message box. */
+export interface VoiceSettings {
+  /** The connection that transcribes; null: the first OpenAI connection with a key. */
+  connectionId: string | null;
+  /** The transcription model (gpt-transcribe for OpenAI; a local server takes its own name). */
+  model: string;
+  /** My own words to listen for, one per line. */
+  words: string;
+  /** The connections that can transcribe (OpenAI, and servers that speak its API). */
+  connections: { id: string; label: string; kind: string; hasKey: boolean }[];
+}
+
 export interface AppSettings {
   denyRules: string[];
   defaultDenyRules: string[];
@@ -922,6 +945,8 @@ export interface AppSettings {
   defaults: Partial<Record<ProviderId, { model: string | null; effort: EffortLevel | null }>>;
   toolEventLog: boolean;
   toolEventLogFile: string;
+  /** Files I said "Always allow" for on a card: asked about again, they get yes without one. */
+  alwaysAllowedFiles: string[];
 }
 
 export interface AppInfo {
@@ -1082,6 +1107,7 @@ export interface NightportApi {
       allow: boolean;
       message?: string;
       remember?: boolean;
+      always?: boolean;
     }): Promise<Result<null>>;
     setOptions(input: {
       chatId: number;
@@ -1190,6 +1216,14 @@ export interface NightportApi {
     list(): Promise<Result<HuddleSummary[]>>;
     /** The folder's chats that can take part (Claude, Codex and Gemini, not helpers), or a huddle's members. */
     members(input: { folderId?: number; huddleId?: number }): Promise<Result<Chat[]>>;
+    /** What its models made (mockups, documents, images), newest first. */
+    files(input: { id: number }): Promise<Result<HuddleFile[]>>;
+    /** A preview of one of those files, for the room's viewer. */
+    filePreview(input: { id: number; path: string }): Promise<Result<FilePreview>>;
+    /** Opens one with its default app (documents and images only). */
+    fileOpen(input: { id: number; path: string }): Promise<Result<null>>;
+    /** Shows one in Explorer, or with no path the huddle's folder in Downloads. */
+    fileReveal(input: { id: number; path?: string }): Promise<Result<null>>;
   };
   tiers: {
     list(): Promise<Result<TierEntry[]>>;
@@ -1276,6 +1310,16 @@ export interface NightportApi {
     /** Removes an attachment that hasn't been sent yet. */
     remove(input: { id: number }): Promise<Result<null>>;
   };
+  voice: {
+    get(): Promise<Result<VoiceSettings>>;
+    set(input: { connectionId: string | null; model: string; words: string }): Promise<Result<VoiceSettings>>;
+    /** What I said, as text: the recording goes to the voice connection and nowhere else. */
+    transcribe(input: { data: Uint8Array; mime: string }): Promise<Result<string>>;
+  };
+  preview: {
+    /** A page to show with its own scripts on: its nppreview: URL, for a sandboxed frame (network off). */
+    page(input: { html: string }): Promise<Result<string>>;
+  };
   chatFiles: {
     list(input: { chatId: number }): Promise<Result<ChatFiles>>;
     preview(input: { chatId: number; path: string }): Promise<Result<FilePreview>>;
@@ -1283,6 +1327,8 @@ export interface NightportApi {
     open(input: { chatId: number; path: string }): Promise<Result<null>>;
     /** Shows a file (or the chat folder) in Explorer. */
     reveal(input: { chatId: number; path?: string }): Promise<Result<null>>;
+    /** Copies a file where I pick (Downloads to start): the saved path, or null if I cancelled. */
+    saveAs(input: { chatId: number; path: string }): Promise<Result<string | null>>;
     /** Saves a code block into artifacts\ and returns its path. */
     saveSnippet(input: { chatId: number; lang?: string; text: string }): Promise<Result<string>>;
     /** Copies an artifact into the vault's library, with properties linking back to the chat. */
@@ -1369,6 +1415,8 @@ export interface NightportApi {
   settings: {
     get(): Promise<Result<AppSettings>>;
     setDenyRules(input: { rules: string[] }): Promise<Result<{ rules: string[]; invalid: string[] }>>;
+    /** The always-allowed files, replaced (Settings removes one by saving the rest). */
+    setAlwaysAllowedFiles(input: { files: string[] }): Promise<Result<{ files: string[] }>>;
     setDefaults(input: {
       provider: ProviderId;
       model: string | null;
@@ -1465,6 +1513,31 @@ export interface NightportApi {
     /** Without an id, a new crew. */
     save(input: { id?: string; name: string; profileIds: string[] }): Promise<Result<Crew>>;
     remove(input: { id: string }): Promise<Result<null>>;
+  };
+  /** Global Quick-Ask overlay, configurable shortcut, and region screenshot capture (desktop only). */
+  quickAsk: {
+    getSettings(): Promise<Result<QuickAskStatus>>;
+    setSettings(input: { shortcut?: string; defaultMode?: QuickAskMode }): Promise<Result<QuickAskStatus>>;
+    open(): Promise<Result<null>>;
+    hide(): Promise<Result<null>>;
+    targets(): Promise<Result<QuickAskTargets>>;
+    startCapture(): Promise<Result<QuickAskScreenshot | null>>;
+    snipData(): Promise<Result<QuickAskSnipData | null>>;
+    snipComplete(input: {
+      rect: { x: number; y: number; width: number; height: number } | null;
+    }): Promise<Result<null>>;
+    submit(input: {
+      text: string;
+      chatId: number | null;
+      projectId?: number;
+      provider?: ProviderId;
+      profileId?: string | null;
+      mode: QuickAskMode;
+      screenshotId?: string | null;
+    }): Promise<Result<QuickAskSubmitResult>>;
+    openChat(input: { chatId: number }): Promise<Result<null>>;
+    onShown(listener: () => void): () => void;
+    onFocusChat(listener: (chatId: number) => void): () => void;
   };
 }
 
@@ -1705,6 +1778,8 @@ export interface HuddleState {
    * these, fresh and never listed, so my chats are left alone.
    */
   runIn: Record<number, number>;
+  /** Members that ran out of usage, with what their tool said: no more rounds, no vote. */
+  out?: Record<number, string>;
 }
 
 // ---- Schedules: a chat Nightport sends my instructions into on a cadence ----
@@ -1730,4 +1805,56 @@ export interface Schedule {
   enabled: boolean;
   lastRunAt: number | null;
   nextRunAt: number;
+}
+
+// ---- Global Quick-Ask overlay and screen-region screenshot capture ----
+
+export type QuickAskMode = 'overlay' | 'chat';
+
+export interface QuickAskStatus {
+  shortcut: string;
+  defaultMode: QuickAskMode;
+  registered: boolean;
+  error: string | null;
+}
+
+export interface QuickAskScreenshot {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  previewDataUrl: string;
+}
+
+export interface QuickAskSnipData {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface QuickAskChatTarget {
+  id: number;
+  title: string;
+  projectId: number;
+  projectName: string;
+  provider: ProviderId;
+  profileId: string | null;
+  updatedAt: string;
+}
+
+export interface QuickAskTargets {
+  lastChatId: number | null;
+  defaultMode: QuickAskMode;
+  shortcut: string;
+  chats: QuickAskChatTarget[];
+  projects: { id: number; name: string }[];
+  defaultProjectId: number | null;
+  defaultProvider: ProviderId;
+  defaultProfileId: string | null;
+}
+
+export interface QuickAskSubmitResult {
+  chatId: number;
+  title: string;
+  mode: QuickAskMode;
 }

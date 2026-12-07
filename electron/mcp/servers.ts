@@ -29,6 +29,8 @@ export interface ResolvedMcpServer {
   env: Record<string, string>;
   /** http and sse: headers. */
   headers: Record<string, string>;
+  /** Its own read-only labels may skip the card (McpServerView.trustReadOnly). */
+  trustReadOnly: boolean;
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -51,6 +53,7 @@ function cleanView(raw: unknown): McpServerView | null {
     args: strings(r.args),
     url: typeof r.url === 'string' ? r.url : null,
     secretNames: strings(r.secretNames),
+    trustReadOnly: r.trustReadOnly === true,
   };
 }
 
@@ -138,6 +141,7 @@ export class McpServers {
       args,
       url,
       secretNames: Object.keys(values),
+      trustReadOnly: input.trustReadOnly ?? before?.trustReadOnly ?? false,
     };
     // The values first: a server never shows as saved without the keys it needs.
     this.secrets.setMcp(name, values);
@@ -186,6 +190,7 @@ export class McpServers {
       url: s.url,
       env: s.transport === 'stdio' ? own : {},
       headers: s.transport === 'stdio' ? {} : own,
+      trustReadOnly: s.trustReadOnly,
     };
   }
 }

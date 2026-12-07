@@ -2,7 +2,7 @@
 // about-me and rules, and my skills. Each save keeps the version before it in .history (a dot folder:
 // never indexed, never shown to a model), so a change made by a model can be undone. Generated notes
 // (transcripts, project indexes, memory\notes.md) are Nightport's and stay read-only. No Electron.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { MEMORY_FILES, VAULT, absOf, classify, cleanRel } from './layout';
 import { ensureMemoryFiles } from './memory';
@@ -29,6 +29,25 @@ export function readForEdit(root: string, rel: string): string {
   return existsSync(abs) ? readFileSync(abs, 'utf8') : '';
 }
 
+/**
+ * Keeps a version of a note in .history (`.history\memory
+ules.<time>.md`), unless the newest one
+ * kept is the same text already.
+ */
+export function keepVersion(root: string, rel: string, text: string): void {
+  const keep = path.join(root, '.history', ...rel.split('/'));
+  const dir = path.dirname(keep);
+  const stem = path.basename(keep).replace(/\.md$/i, '');
+  mkdirSync(dir, { recursive: true });
+  const kept = readdirSync(dir)
+    .filter((n) => n.startsWith(`${stem}.`) && n.endsWith('.md'))
+    .sort();
+  const newest = kept.at(-1);
+  if (newest && readFileSync(path.join(dir, newest), 'utf8') === text) return;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  writeAtomic(path.join(dir, `${stem}.${stamp}.md`), text);
+}
+
 /** Writes a note, keeping the version before it in .history. */
 export function saveNote(root: string, rel: string, text: string): string {
   const r = cleanRel(rel);
@@ -38,10 +57,7 @@ export function saveNote(root: string, rel: string, text: string): string {
   if (existsSync(abs)) {
     const before = readFileSync(abs, 'utf8');
     if (before === text) return r;
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const keep = path.join(root, '.history', ...r.split('/'));
-    mkdirSync(path.dirname(keep), { recursive: true });
-    writeAtomic(`${keep.replace(/\.md$/i, '')}.${stamp}.md`, before);
+    keepVersion(root, r, before);
   }
   mkdirSync(path.dirname(abs), { recursive: true });
   writeAtomic(abs, text);

@@ -2176,6 +2176,87 @@ button.file-card-open:hover {
   border-radius: 999px;
 }
 
+/* Settings, Connections, Voice. */
+.voice-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 28px;
+  max-width: 640px;
+}
+
+.voice-settings .field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.voice-settings .field .hint {
+  padding: 0;
+}
+
+.voice-settings textarea {
+  resize: vertical;
+  font: inherit;
+}
+
+/* Dictation: the mic, and while recording a red dot that follows my voice, the time, Cancel and Stop. */
+.composer-row .send-slot button.dictate-button {
+  color: var(--color-text-2);
+}
+
+.composer-row .send-slot button.dictate-button:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+
+.dictating {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.dictate-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-danger);
+  transition: transform 70ms linear;
+}
+
+.composer-row .send-slot .dictating button.icon-only {
+  width: 26px;
+  min-height: 26px;
+}
+
+.dictate-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--color-border-button);
+  border-top-color: var(--color-text);
+  border-radius: 50%;
+  animation: dictate-spin 0.8s linear infinite;
+}
+
+@keyframes dictate-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dictate-dot {
+    transition: none;
+  }
+
+  .dictate-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
 .chat-controls {
   display: flex;
   align-items: center;
@@ -3455,6 +3536,12 @@ button.attach-chip.sent:hover {
   background: white;
 }
 
+/* A PDF gets room to read a page; Chromium's viewer brings its own toolbar. */
+.preview-pdf {
+  height: min(72vh, 900px);
+  background: var(--color-raised);
+}
+
 .folder-row {
   display: flex;
   align-items: center;
@@ -3573,6 +3660,33 @@ button.attach-chip.sent:hover {
 .fixed-rules pre {
   margin: 6px 0 0;
   overflow: auto;
+}
+
+/* A file made outside the chat's folder: its folder, quieter than its name. */
+.file-where {
+  color: var(--color-text-2);
+}
+
+.always-list {
+  list-style: none;
+  margin: 6px 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.always-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.always-list .mono {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
 }
 
 /* ---------- Tiers and pausing (Phase 10) ---------- */
@@ -6082,6 +6196,109 @@ button.context-ring {
   opacity: 1;
 }
 
+/* A room: one row for a folder's same-named chats on different models (rooms.ts). Its faces come
+   first, one per model, each opening that model's chat with its own dot; then its name, which
+   opens the one I was in last; then a chevron that shows its chats as rows. */
+.room-faces {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 1px;
+  padding-left: 5px;
+}
+
+button.room-face {
+  position: relative;
+  width: 24px;
+  min-width: 0;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-2);
+}
+
+button.room-face:hover {
+  background: var(--color-hover);
+}
+
+button.room-face.on {
+  box-shadow: inset 0 0 0 1px var(--color-border-button);
+}
+
+button.room-face:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -2px;
+}
+
+.room-face-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--color-chrome);
+  border-radius: 50%;
+}
+
+.room-face-dot.busy {
+  background: var(--color-text-2);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.room-face-dot.waiting {
+  background: var(--color-warn);
+}
+
+.room-face-dot.unseen {
+  background: var(--color-done);
+}
+
+.room-face-dot.background {
+  background: var(--color-chrome);
+  box-shadow: inset 0 0 0 1.5px var(--color-done);
+}
+
+.room-line .room-row {
+  padding-left: 6px;
+}
+
+button.room-toggle {
+  flex: none;
+  min-height: 0;
+  height: 26px;
+  margin-right: 2px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-3);
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.room-line:hover button.room-toggle,
+.room-line:focus-within button.room-toggle,
+button.room-toggle[aria-expanded='true'] {
+  opacity: 1;
+}
+
+button.room-toggle:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.room-toggle-open {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-face-dot.busy {
+    animation: none;
+  }
+}
+
 /* "Earloom (Audiobook) >": the chevron right after the name, as Claude's shows a folder. */
 .folder-row .label {
   flex: 0 1 auto;
@@ -6409,28 +6626,10 @@ button.setup-import {
   display: inline-grid;
   place-items: center;
   border-radius: 50%;
-  border: 2px solid var(--color-page);
-  color: oklch(0.17 0.02 275);
-  background: var(--color-text-2);
+  color: var(--color-text-2);
   transition:
     opacity var(--dur) var(--ease-out),
     filter var(--dur) var(--ease-out);
-}
-
-.room-avatar.claude {
-  background: var(--color-claude);
-}
-
-.room-avatar.claude.work {
-  background: var(--color-claude-work);
-}
-
-.room-avatar.codex {
-  background: var(--color-codex);
-}
-
-.room-avatar.gemini {
-  background: var(--color-gemini);
 }
 
 .room-avatar.dim {
@@ -6482,18 +6681,34 @@ button.setup-import {
   }
 }
 
+/* The room below its header: the conversation and its message box, and the Members column. */
+.room-body {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.room-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 .room-log {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px max(20px, calc((100% - var(--reading-w)) / 2)) 12px;
+  padding: 16px 0 12px;
 }
 
 .room-empty {
   display: grid;
   justify-items: center;
   gap: 8px;
-  margin-top: 10vh;
+  margin: 10vh 24px 0;
   text-align: center;
   color: var(--color-text-2);
 }
@@ -6515,72 +6730,167 @@ button.setup-import {
   gap: 6px;
 }
 
+/* One sender's messages in a row: the face once, a name line with the time, then each message. Mine
+   sit on the left like everyone's. */
 .room-msg {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  margin: 0 0 14px;
+  gap: 14px;
+  margin-top: 14px;
+  padding: 2px 20px 2px 16px;
 }
 
-.room-msg.mine {
-  justify-content: flex-end;
+.room-msg-face {
+  flex: none;
+  width: 40px;
+  padding-top: 2px;
 }
 
-.room-bubble {
+.room-msg-main {
+  flex: 1;
   min-width: 0;
-  max-width: 85%;
-  padding: 10px 14px;
-  border-radius: 4px var(--radius-xl) var(--radius-xl) var(--radius-xl);
-  background: var(--color-raised);
-  line-height: 1.55;
 }
 
-.room-msg.mine .room-bubble {
-  border-radius: var(--radius-xl) 4px var(--radius-xl) var(--radius-xl);
-  background: var(--color-brand-soft);
+.room-msg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
 }
 
-.room-bubble > p {
+.room-msg-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+button.room-msg-name {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+}
+
+button.room-msg-name:hover {
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.room-time {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+/* One message: its tools show on hover, and a later one in the group shows its time in the gutter. */
+.room-line {
+  position: relative;
+  margin: 0 -20px 0 -70px;
+  padding: 1px 20px 1px 70px;
+  border-radius: 4px;
+}
+
+.room-line:hover {
+  background: oklch(1 0 0 / 0.025);
+}
+
+.room-line-time {
+  position: absolute;
+  left: 0;
+  top: 5px;
+  width: 62px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--color-text-3);
+  opacity: 0;
+}
+
+.room-line:hover .room-line-time {
+  opacity: 1;
+}
+
+.room-line + .room-line {
+  margin-top: 6px;
+}
+
+.room-answer-body {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.room-answer-body > :first-child {
+  margin-top: 0;
+}
+
+.room-answer-body > :last-child {
+  margin-bottom: 0;
+}
+
+.room-plain {
   margin: 0;
   white-space: pre-wrap;
 }
 
-.room-who {
+.room-line-tools {
+  position: absolute;
+  top: -10px;
+  right: 16px;
   display: flex;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-overlay);
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.room-line:hover .room-line-tools,
+.room-line:focus-within .room-line-tools {
+  opacity: 1;
+}
+
+.room-line-tools button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+/* The vote at the end of an answer, like a reaction under a message. */
+.room-verdict {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   font-weight: 600;
-}
-
-.room-who .link {
-  color: var(--color-text-2);
-}
-
-.room-verdict {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
 }
 
 .room-verdict.agree {
   color: var(--color-ok);
   background: var(--color-ok-soft);
+  border-color: oklch(0.8 0.15 155 / 0.25);
 }
 
 .room-verdict.disagree {
   color: var(--color-warn);
   background: var(--color-warn-soft);
+  border-color: oklch(0.82 0.14 75 / 0.25);
 }
 
+/* Rounds, and how it ended: a thin line across with a label in the middle, like a date in a chat. */
 .room-divider {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 18px 0;
+  margin: 22px 20px 8px 16px;
   font-size: var(--text-xs);
+  font-weight: 600;
   color: var(--color-text-3);
 }
 
@@ -6594,87 +6904,195 @@ button.setup-import {
 
 .room-divider.end {
   color: var(--color-text-2);
+}
+
+/* My face: my picture, or my first letter on the brand color. */
+.room-avatar.me {
+  overflow: hidden;
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  font-size: var(--text-md);
   font-weight: 600;
 }
 
-/* Who's doing what, now: one strip per member, open for its steps and writing. */
-.room-live {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 40%;
+.room-avatar.me img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The Members column: each member's face, name and what it's doing; open one for its steps. */
+.room-people {
+  flex: none;
+  width: 248px;
   overflow-y: auto;
-  padding: 10px max(24px, calc((100% - var(--reading-w)) / 2));
-  background: color-mix(in oklch, var(--color-chrome) 55%, var(--color-page));
-  border-top: 1px solid var(--color-border-subtle);
+  padding: 16px 8px;
+  border-left: 1px solid var(--color-border-subtle);
+  background: var(--color-chrome);
+}
+
+/* Narrow (half a screen): the column is a panel over the log, opened from the header, above the box. */
+.room.narrow .room-people {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: var(--room-composer-h, 0px);
+  border-bottom: 1px solid var(--color-border-subtle);
+  z-index: 5;
+  width: min(280px, 85%);
+  box-shadow: var(--shadow-overlay);
+}
+
+.room-people-head {
+  margin: 0 8px 8px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-3);
+}
+
+.room-people-count {
+  margin-left: 4px;
+}
+
+button.room-people-toggle.on {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+
+.room-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
 }
 
 .room-strip {
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-raised);
-  transition: border-color var(--dur-fast) ease;
+  border-radius: var(--radius-md);
 }
 
-.room-strip.active {
-  border-color: var(--color-border-button);
+.room-strip.open {
+  background: oklch(1 0 0 / 0.03);
 }
 
 .room-strip-head {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding-right: 8px;
 }
 
 .room-strip-toggle {
   flex: 1;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
   min-width: 0;
-  padding: 7px 12px;
+  min-height: 0;
+  padding: 6px 8px;
   border: 0;
+  border-radius: var(--radius-md);
   background: none;
   color: var(--color-text);
   font: inherit;
+  font-weight: 400;
   text-align: left;
   cursor: pointer;
 }
 
+/* Not the app's brand-colored button hover: a row only lightens a little. */
+.room-strip-toggle:hover {
+  background: var(--color-hover);
+}
+
+.room-strip-toggle:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -2px;
+}
+
+/* The face with its presence dot at the bottom right. */
+.room-face {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+
+.room-presence {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 12px;
+  height: 12px;
+  border: 3px solid var(--color-chrome);
+  border-radius: 50%;
+  background: var(--color-text-3);
+}
+
+.room-presence.busy {
+  background: var(--color-done);
+}
+
+.room-presence.asking {
+  background: var(--color-warn);
+}
+
+.room-presence.agree {
+  background: var(--color-ok);
+}
+
+.room-presence.disagree {
+  background: var(--color-warn);
+}
+
+.room-strip-text {
+  display: grid;
+  min-width: 0;
+}
+
 .room-strip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--text-sm);
   font-weight: 600;
-  white-space: nowrap;
+  color: var(--color-text);
 }
 
 .room-strip-doing {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--color-text-2);
 }
 
-.room-dots {
-  width: 18px;
-  height: 6px;
-  background: radial-gradient(circle, var(--color-brand-text) 2px, transparent 2.5px) 0 0 / 6px 6px repeat-x;
-  animation: room-dots 1.2s steps(3) infinite;
+/* Stop and open: on hover or focus, or while the row is open. */
+.room-strip-tools {
+  position: absolute;
+  right: 4px;
+  display: flex;
+  gap: 2px;
+  padding-left: 6px;
+  background: var(--color-chrome);
+  opacity: 0;
+  pointer-events: none;
 }
 
-@keyframes room-dots {
-  from {
-    clip-path: inset(0 100% 0 0);
-  }
-  to {
-    clip-path: inset(0 0 0 0);
-  }
+.room-strip:hover .room-strip-tools,
+.room-strip:focus-within .room-strip-tools,
+.room-strip.open .room-strip-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.room-strip-tools button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
 }
 
 .flip-y {
@@ -6682,7 +7100,12 @@ button.setup-import {
 }
 
 .room-strip-body {
-  padding: 4px 12px 10px 41px;
+  padding: 2px 8px 10px 50px;
+}
+
+.room-strip-body > .muted {
+  margin: 0;
+  font-size: var(--text-xs);
 }
 
 .room-steps {
@@ -6693,9 +7116,9 @@ button.setup-import {
 }
 
 .room-steps li {
-  display: flex;
-  gap: 8px;
-  padding: 2px 0;
+  display: grid;
+  gap: 1px;
+  padding: 3px 0;
   color: var(--color-text-2);
 }
 
@@ -6708,7 +7131,6 @@ button.setup-import {
 }
 
 .room-step-what {
-  flex: none;
   font-weight: 600;
 }
 
@@ -6721,7 +7143,7 @@ button.setup-import {
 }
 
 .room-draft {
-  max-height: 180px;
+  max-height: 220px;
   margin: 0;
   overflow: auto;
   padding: 8px 10px;
@@ -6735,15 +7157,14 @@ button.setup-import {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .room-pulse,
-  .room-dots {
+  .room-pulse {
     animation: none;
   }
 }
 
-/* The message box: + for files on the left, send on the right. */
+/* The message box: across the bottom of the conversation, + for files on the left, send on the right. */
 .room-composer {
-  padding: 10px max(20px, calc((100% - var(--reading-w)) / 2)) 14px;
+  padding: 8px 16px 14px;
 }
 
 .room-files {
@@ -6832,10 +7253,9 @@ button.setup-import {
   color: var(--color-text-3);
 }
 
-/* On its color, the icon is drawn dark (ModelIcon colors itself inline, in the model's color). */
+/* The model's own mark in its own color (ModelIcon colors itself inline), with nothing behind it. */
 .room-avatar .model-icon {
   display: inline-grid;
-  color: oklch(0.16 0.02 275) !important;
 }
 
 /* Dragging in the sidebar: what moves is lifted, and a line shows where it will land. */
@@ -7559,10 +7979,18 @@ button.setup-import {
   color: var(--color-done);
 }
 
-/* A huddle answer's copy button, at the end of its name line, quiet until hovered. */
+/* A huddle answer's copy button, at the end of its name line: shown when the answer is hovered or
+   focused, so a long log isn't a column of icons. */
 .room-copy {
   margin-left: auto;
   color: var(--color-text-3);
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.room-msg:hover .room-copy,
+.room-copy:focus-visible {
+  opacity: 1;
 }
 
 .room-copy:hover {
@@ -8348,10 +8776,6 @@ button.pub-provider-tile.selected {
   padding-right: 24px;
 }
 
-.room-avatar.api-profile {
-  border: 1px solid transparent;
-}
-
 .room-crew-row {
   display: flex;
   align-items: center;
@@ -8863,4 +9287,415 @@ button.pub-seg-btn.active {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
+}
+
+/* ---------- Mermaid diagrams in Markdown ---------- */
+
+.mermaid-block .mermaid-stage {
+  padding: 14px 16px;
+  background: var(--color-page);
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.mermaid-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.mermaid-code-wrap {
+  display: grid;
+  gap: 6px;
+}
+
+.mermaid-switch-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---------- Quick Ask overlay ---------- */
+
+.qa-root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-page);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.qa-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.qa-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qa-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.qa-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.qa-mode-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.qa-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  padding: 3px 9px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  cursor: pointer;
+}
+
+.qa-mode-btn.active {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.qa-target-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  flex-wrap: wrap;
+}
+
+.qa-target-label {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.qa-select {
+  width: 100%;
+  font-size: var(--text-xs);
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.qa-select-compact {
+  width: auto;
+  max-width: 170px;
+}
+
+.qa-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: color-mix(in oklch, var(--color-danger) 12%, transparent);
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+  border-bottom: 1px solid color-mix(in oklch, var(--color-danger) 30%, transparent);
+}
+
+.qa-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.qa-textarea {
+  width: 100%;
+  resize: none;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  padding: 9px 11px;
+  box-sizing: border-box;
+}
+
+.qa-textarea:focus {
+  outline: 1px solid var(--color-border-strong, var(--color-text-3));
+  outline-offset: -1px;
+}
+
+.qa-shot-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-surface);
+}
+
+.qa-shot-thumb {
+  width: 56px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-subtle);
+}
+
+.qa-shot-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.qa-shot-name {
+  font-size: var(--text-xs);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qa-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qa-hint {
+  margin-right: auto;
+}
+
+.qa-reply {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.qa-reply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.qa-reply-title {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qa-reply-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.qa-reply-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 16px;
+  font-size: var(--text-sm);
+}
+
+/* ---------- Screen region snip overlay ---------- */
+
+.snip-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  user-select: none;
+  background: #111;
+}
+
+.snip-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+.snip-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+}
+
+.snip-selection {
+  position: absolute;
+  border: 1.5px solid #ececec;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.52);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.snip-dims {
+  position: absolute;
+  left: 0;
+  top: -26px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #191919;
+  color: #ececec;
+  border: 1px solid #3a3a3a;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.snip-toolbar {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+  border-radius: var(--radius-md);
+  background: #1c1c1c;
+  border: 1px solid #383838;
+  color: #ececec;
+  cursor: default;
+  z-index: 2;
+}
+
+.snip-tip {
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+  margin-right: 4px;
+}
+
+/* ---------- Quick Ask settings ---------- */
+
+.qa-settings {
+  display: grid;
+  gap: 10px;
+}
+
+.qa-settings-card {
+  display: grid;
+  gap: 14px;
+}
+
+.qa-shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.qa-shortcut-row .text-input {
+  flex: 1 1 200px;
+  max-width: 280px;
+}
+
+.qa-settings-error {
+  font-size: var(--text-xs);
+  color: var(--color-danger);
+}
+
+/* ---------- Previews: an HTML page's "Run its scripts", and the huddle room's files ---------- */
+
+.html-frame-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+
+/* Full screen, a page and its bar share the height. */
+.fullview-page {
+  display: flex;
+  flex-direction: column;
+  width: min(1200px, 100%);
+  height: 100%;
+}
+
+.fullview-page .fullview-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.room-made {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.room-made-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.room-file {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 0;
+  font-weight: 400;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-text-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.room-file:hover {
+  background: var(--color-hover);
+}
+
+.room-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--color-text);
 }

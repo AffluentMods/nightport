@@ -28,6 +28,17 @@ export function SettingsEditors({ onError }: { onError(message: string): void })
     }
   };
 
+  const removeAlways = async (file: string) => {
+    try {
+      const r = await unwrap(
+        api.settings.setAlwaysAllowedFiles({ files: settings.alwaysAllowedFiles.filter((f) => f !== file) }),
+      );
+      setSettings({ ...settings, alwaysAllowedFiles: r.files });
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   return (
     <>
       <h2>Deny rules</h2>
@@ -68,12 +79,35 @@ export function SettingsEditors({ onError }: { onError(message: string): void })
           {saved}
         </p>
       )}
+      <h3>Always allowed files</h3>
+      {settings.alwaysAllowedFiles.length ? (
+        <ul className="always-list" data-testid="always-allowed">
+          {settings.alwaysAllowedFiles.map((f) => (
+            <li key={f}>
+              <span className="mono">{f}</span>
+              <button
+                type="button"
+                className="secondary small"
+                aria-label={`Ask again before using ${f}`}
+                onClick={() => void removeAlways(f)}
+              >
+                Ask again
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted" data-testid="always-allowed-empty">
+          None. "Always allow this file" on a permission card adds one: any chat may read or change it without asking.
+        </p>
+      )}
       {settings.fixedDenyRules.length > 0 && (
         <details className="fixed-rules">
           <summary>Always on: {settings.fixedDenyRules.length} rules for the Nightport folder</summary>
           <p className="small-label">
-            Claude can't read .obsidian (Obsidian plugins keep keys there) or write notes, memory, the library or
-            research. In a chat folder it writes only in artifacts.
+            Claude can't read .obsidian (Obsidian plugins keep keys there) or write notes, the library or research. It
+            may change your about-me and rules only after you OK each change on a card, in every mode (the version
+            before is kept in .history). In a chat folder it writes only in artifacts.
           </p>
           <pre className="tool-io" data-testid="fixed-rules">
             {settings.fixedDenyRules.join('\n')}

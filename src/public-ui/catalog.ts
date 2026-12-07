@@ -300,12 +300,14 @@ export function settingsSectionsFor(edition: Edition | null): readonly SettingsS
 /** Maps Settings deep-link element ids (from Command Palette, Brain, operator cards) to their section. */
 export const SETTINGS_ANCHOR_TO_SECTION: Record<string, SettingsSectionId> = {
   'settings-connections': 'connections',
+  'voice-settings': 'connections',
   'settings-subscriptions': 'subscriptions',
   'settings-models': 'subscriptions',
   'settings-claude-accounts': 'subscriptions',
   'settings-profiles': 'profiles',
   'settings-crews': 'crews',
   'settings-workspace': 'workspace',
+  'quick-ask-settings': 'workspace',
   'mcp-servers': 'workspace',
   'lab-for-claude': 'workspace',
   'settings-phone': 'phone',

@@ -83,6 +83,8 @@ export interface PermissionAnswer {
   allow: boolean;
   message?: string;
   remember?: boolean;
+  /** Always allow the file this request is about, in every chat (Settings, Deny rules removes it). */
+  always?: boolean;
 }
 
 export interface StartOptions {
@@ -115,6 +117,8 @@ export interface StartOptions {
   preamble: string;
   /** The vault's skills: Claude loads `plugin`; the others are told about them (`note`) and read them. */
   skills?: SessionSkills;
+  /** My about-me and rules, absolute: a change to one always asks, in every mode (memory-guard.ts). */
+  memoryFiles?: string[];
   /** Tier 2 only: the three read-only tools, bound to this chat and this model. */
   tier2?: Tier2ToolDeps;
   /** The chat's own folder (files I attach, artifacts it makes). Readable by the session. */

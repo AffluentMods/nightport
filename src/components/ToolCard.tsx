@@ -9,6 +9,8 @@ type Input = Record<string, unknown>;
 /** What a step's buttons can do outside the card: open a file (or show it in its folder). */
 export interface StepFiles {
   open(path: string, reveal?: boolean): void;
+  /** Its right-click menu: open in Nightport, save a copy, copy, show in folder. */
+  menu?(e: React.MouseEvent, path: string): void;
 }
 
 export const StepFilesContext = createContext<StepFiles | null>(null);
@@ -292,7 +294,7 @@ function FileCards({ items }: { items: ToolItem[] }) {
       {[...written].slice(-6).map(([file, item]) => {
         const content = item.tool === 'Write' ? s(asInput(item.input).content) : '';
         return (
-          <li key={file} className="file-card" data-testid="file-card">
+          <li key={file} className="file-card" data-testid="file-card" onContextMenu={(e) => files.menu?.(e, file)}>
             <button type="button" className="file-card-open" onClick={() => files.open(file)} title={`Open ${file}`}>
               <Icon name="file" size={16} />
               <span className="file-card-text">

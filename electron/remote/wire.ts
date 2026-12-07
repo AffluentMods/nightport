@@ -35,6 +35,14 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'connections:remove',
   'settings:setApiKey',
   'settings:setDenyRules',
+  'settings:setAlwaysAllowedFiles',
+  'chatFiles:saveAs',
+  // A page with its scripts on is shown from the PC's own nppreview: scheme, which a phone can't load.
+  'preview:page',
+  // The phone has no microphone path, and the words and connection are the desktop's to set.
+  'voice:get',
+  'voice:set',
+  'voice:transcribe',
   'settings:setToolEventLog',
   'settings:setVaultExcluded',
   'claudeAccounts:add',
@@ -56,6 +64,16 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'update:status',
   'update:check',
   'update:install',
+  'quickAsk:getSettings',
+  'quickAsk:setSettings',
+  'quickAsk:open',
+  'quickAsk:hide',
+  'quickAsk:targets',
+  'quickAsk:startCapture',
+  'quickAsk:snipData',
+  'quickAsk:snipComplete',
+  'quickAsk:submit',
+  'quickAsk:openChat',
 ]);
 
 /**
@@ -143,6 +161,10 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'huddle:get',
   'huddle:list',
   'huddle:members',
+  'huddle:files',
+  'huddle:filePreview',
+  'huddle:fileOpen',
+  'huddle:fileReveal',
   'city:approvals',
   'city:work',
   'graph:snapshot',

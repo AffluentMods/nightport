@@ -154,6 +154,7 @@ describe('the servers I add', () => {
         args: ['-y', '@modelcontextprotocol/server-github'],
         url: null,
         secretNames: ['GITHUB_TOKEN'],
+        trustReadOnly: false,
       },
     ]);
     expect(JSON.stringify([...settings])).not.toContain('ghp_secret123');
@@ -161,6 +162,17 @@ describe('the servers I add', () => {
     expect(servers.enabled()).toEqual([
       expect.objectContaining({ name: 'github', env: { GITHUB_TOKEN: 'ghp_secret123' }, headers: {} }),
     ]);
+  });
+
+  it("trusts a server's read-only labels only when I say so, and keeps that choice on a later save", () => {
+    const { dir, servers } = setup();
+    dirs.push(dir);
+    const base = { name: 'gh', transport: 'stdio' as const, command: 'npx', args: [], secrets: [] };
+    expect(servers.save(base, null).trustReadOnly).toBe(false);
+    expect(servers.save({ ...base, trustReadOnly: true }, 'gh').trustReadOnly).toBe(true);
+    expect(servers.save(base, 'gh').trustReadOnly).toBe(true);
+    expect(servers.enabled()[0]!.trustReadOnly).toBe(true);
+    expect(servers.save({ ...base, trustReadOnly: false }, 'gh').trustReadOnly).toBe(false);
   });
 
   it('keeps a saved value left blank, moves values on a rename, and deletes them on remove', () => {
@@ -226,6 +238,7 @@ describe('what a Claude chat gets', () => {
     url: null,
     env: { TOKEN: 't' },
     headers: {},
+    trustReadOnly: false,
   });
   const win = (files: string[]) => ({
     platform: 'win32' as const,
@@ -277,6 +290,7 @@ describe('testing a server', () => {
     url: null,
     env,
     headers: {},
+    trustReadOnly: false,
   });
 
   it('lists the tools of a server it starts, passing its environment variables', async () => {
@@ -352,6 +366,7 @@ describe('testing a server', () => {
       url,
       env: {},
       headers: { Authorization: auth },
+      trustReadOnly: false,
     });
 
     it('sends its headers and lists its tools', async () => {

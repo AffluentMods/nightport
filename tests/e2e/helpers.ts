@@ -14,10 +14,12 @@ export function tempDir(prefix: string): string {
 export async function launch(
   userData: string,
   extraEnv: Record<string, string> = {},
+  /** Chromium switches (a fake microphone, say). */
+  extraArgs: string[] = [],
 ): Promise<{ app: ElectronApplication; page: Page }> {
   const env = { ...process.env, SWITCHBOARD_USER_DATA: userData, ...extraEnv } as Record<string, string>;
   delete env.ELECTRON_RUN_AS_NODE;
-  const app = await electron.launch({ args: ['.'], cwd: ROOT, env });
+  const app = await electron.launch({ args: ['.', ...extraArgs], cwd: ROOT, env });
   const page = await app.firstWindow();
   await page.waitForSelector('[data-testid="sidebar"]');
   return { app, page };

@@ -25,12 +25,24 @@ export interface HuddleDeps {
   send(chatId: number, text: string, attachmentIds: number[]): { id: number; ord: number };
   /** The chat's latest answer after message `afterId`, or null. */
   replyAfter(chatId: number, afterId: number): string | null;
+  /** The error its turn ended with after message `afterId`, when it says the plan's limit is reached. */
+  usageError?(chatId: number, afterId: number): string | null;
   interrupt(chatId: number): Promise<void>;
   /** Whenever anything changes, for the page. */
   changed(state: HuddleState): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
   limitMs?: number;
+}
+
+/**
+ * A turn's error that means the plan's limit is reached: Claude Code's usage limit, Codex's, Gemini's
+ * plan limit, or an API's rate limit or empty balance. Waiting a minute won't fix these.
+ */
+export function isUsageLimit(error: string): boolean {
+  return /usage limit|limit (is )?reached|hit your (usage )?limit|out of (usage|credits?)|quota|rate.?limit|too many requests|\b429\b|credit balance|insufficient.?(credit|funds|quota)/i.test(
+    error,
+  );
 }
 
 /** The AI's name as the others see it: "Claude (ZestSSH 2)". */
@@ -82,8 +94,11 @@ function leadNote(to: Chat, lead: Chat | undefined): string[] {
   if (!lead) return [];
   if (lead.id === to.id)
     return [
-      'You are the chat affluent has been working in: the others start fresh, with the same project files but ' +
-        "none of this conversation. Bring in what you know from it that matters here, and weigh the others' fresh view.",
+      'You are the chat affluent has been working in, and you lead this huddle: the others start fresh, with the ' +
+        'same project files but none of this conversation, and close when it ends. Bring in what you know from it ' +
+        "that matters here, and weigh the others' fresh view. If affluent writes to you in this chat while it runs, " +
+        'answer them and carry what they said into your next huddle answer. When it ends, Nightport asks you for ' +
+        'the overall review, here.',
     ];
   return [
     `${memberName(lead)} is the chat affluent has been working in, with this conversation's context; you start ` +
@@ -118,6 +133,36 @@ export function roundMessage(
     ),
     'Answer them: say where you now agree, and what still has to change.',
     RULES,
+  ].join('\n\n');
+}
+
+/**
+ * The one message the lead gets when its huddle ends: the guests' last answers (it hasn't seen the
+ * final round's) and what to write affluent. The guests are temporary; the lead has the context.
+ */
+export function reviewRequest(
+  state: Pick<HuddleState, 'status' | 'round' | 'topic'>,
+  note: string,
+  said: { from: Chat; text: string }[],
+): string {
+  const how =
+    state.status === 'agreed'
+      ? `everyone agreed in round ${state.round}`
+      : state.status === 'stopped'
+        ? `it was stopped in round ${state.round} (${note.replace(/\.$/, '')})`
+        : `it ended in round ${state.round} without everyone agreeing (${note.replace(/\.$/, '')})`;
+  return [
+    `From Nightport (management): the huddle you led has ended: ${how}. The other chats were temporary and ` +
+      'are closing; you have the context.',
+    `affluent's topic was:\n"""\n${state.topic.trim()}\n"""`,
+    ...said.map(
+      ({ from, text }) =>
+        `${memberName(from)}'s last answer:\n<huddle_reply>\n${text.replace(/<\/?huddle_reply>/gi, '')}\n</huddle_reply>`,
+    ),
+    'Now write affluent the overall review, in this chat and in your own voice: what you recommend and why, what ' +
+      'the others caught that changed your view, what was actually checked or built (with file paths), what is ' +
+      'still uncertain, and what happens next. ' +
+      AI_INPUT,
   ].join('\n\n');
 }
 
@@ -282,6 +327,11 @@ export class Huddle {
     return true;
   }
 
+  /** Each member's latest answer, by chat id (what the lead's review is built from). */
+  answers(): Map<number, string> {
+    return new Map(this.last);
+  }
+
   /** Stops the replies still coming, waiting a little for each, never for ever. */
   private async interruptAll(ids: readonly number[]): Promise<void> {
     await Promise.race([Promise.allSettled(ids.map((id) => this.d.interrupt(id))), this.sleep(INTERRUPT_WAIT_MS)]);
@@ -312,7 +362,22 @@ export class Huddle {
     const mine = () => gen === this.gen && this.state.status === 'running';
     const from = this.state.round + 1;
     this.lastRound = from + HUDDLE_MAX_ROUNDS - 1;
+    /** The members still in: one that ran out of usage gets no more rounds and no vote. */
+    const inNow = () => members.filter((m) => !this.state.out?.[m.id]);
     for (let round = from; round <= this.lastRound; round++) {
+      if (!mine()) return this.state;
+      if (inNow().length < 2) {
+        const left = inNow();
+        return (
+          this.finish(
+            'stopped',
+            left.length
+              ? `Only ${memberName(left[0]!)} has usage left, so the huddle ended.`
+              : 'Every model is out of usage, so the huddle ended.',
+          ),
+          this.state
+        );
+      }
       // Paused: wait here, between rounds, until Resume or Stop.
       while (this.state.paused && !this.stopping) await this.sleep(1000);
       if (!mine()) return this.state;
@@ -321,12 +386,22 @@ export class Huddle {
         return (
           this.finish('timeout', `Time's up after ${round - from} rounds, without everyone agreeing.`), this.state
         );
+      // A member still working (the lead answering affluent or writing its review, a guest's background
+      // work) gets the next round when it's done, never in the middle; what it is doing is its own and
+      // isn't stopped. The time limit still holds.
+      while (round > 1 && inNow().some((m) => this.d.isBusy(m.id))) {
+        if (this.stopping) return (this.finish('stopped', 'Stopped by affluent.'), this.state);
+        if (!this.state.paused && this.now() > this.state.endsAt + GRACE_MS)
+          return (this.finish('timeout', "Time's up."), this.state);
+        await this.sleep(1000);
+        if (!mine()) return this.state;
+      }
       this.state.round = round;
       const sent = new Map<number, number>();
       const said = this.said;
       this.said = [];
-      for (const m of members) {
-        const others = members.filter((o) => o.id !== m.id);
+      for (const m of inNow()) {
+        const others = inNow().filter((o) => o.id !== m.id);
         const text =
           round === 1
             ? firstMessage(m, others, this.state.topic, minutes, lead)
@@ -343,7 +418,7 @@ export class Huddle {
         this.state.sent[m.id] = at;
         this.state.entries.push({ from: 'nightport', to: m.id, round, text, at: this.now() });
       }
-      this.state.waitingOn = members.map((m) => m.id);
+      this.state.waitingOn = inNow().map((m) => m.id);
       this.emit();
       // Everyone answers at once; the round ends when the last one does.
       await this.sleep(500);
@@ -353,10 +428,23 @@ export class Huddle {
           if (!this.d.isBusy(id)) {
             this.state.waitingOn = this.state.waitingOn.filter((x) => x !== id);
             const reply = this.d.replyAfter(id, sent.get(id)!) ?? '';
+            const outOfUsage = reply ? null : (this.d.usageError?.(id, sent.get(id)!) ?? null);
             if (reply) {
               last.set(id, reply);
               this.state.verdicts[id] = verdictOf(reply);
               this.state.entries.push({ from: id, round, text: reply, at: this.now() });
+            } else if (outOfUsage) {
+              // Out of usage: it would fail every round, and no agreement could count it. It leaves.
+              this.state.out = { ...this.state.out, [id]: outOfUsage };
+              delete this.state.verdicts[id];
+              last.delete(id);
+              const who = members.find((m) => m.id === id);
+              this.state.entries.push({
+                from: 'nightport',
+                round,
+                text: `${who ? memberName(who) : 'A member'} is out of usage (${outOfUsage.slice(0, 160)}). The huddle goes on without it.`,
+                at: this.now(),
+              });
             } else this.state.verdicts[id] = null;
             this.emit();
           }
@@ -374,7 +462,7 @@ export class Huddle {
         if (!mine()) return this.state;
       }
       // Round 1 has no vote: no one has read the others yet.
-      if (round > 1 && members.every((m) => this.state.verdicts[m.id] === 'agree'))
+      if (round > 1 && inNow().length >= 2 && inNow().every((m) => this.state.verdicts[m.id] === 'agree'))
         return (this.finish('agreed', `Everyone agreed in round ${round}.`), this.state);
     }
     return (this.finish('timeout', `No agreement after ${this.lastRound - from + 1} rounds.`), this.state);

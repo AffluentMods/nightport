@@ -37,6 +37,8 @@ interface Draft {
   commandLine: string;
   url: string;
   urlTransport: 'http' | 'sse';
+  /** Tools it marks read-only run for Codex and Gemini without a card. */
+  trustReadOnly: boolean;
   secrets: SecretRow[];
   /** Names whose pasted value was a placeholder, to fill in. */
   placeholders: string[];
@@ -60,6 +62,7 @@ const blank = (): Draft => ({
   commandLine: '',
   url: '',
   urlTransport: 'http',
+  trustReadOnly: false,
   secrets: [],
   placeholders: [],
 });
@@ -71,6 +74,7 @@ const fromView = (s: McpServerView): Draft => ({
   commandLine: s.command ? joinCommandLine([s.command, ...s.args]) : '',
   url: s.url ?? '',
   urlTransport: s.transport === 'sse' ? 'sse' : 'http',
+  trustReadOnly: s.trustReadOnly,
   secrets: s.secretNames.map((name) => ({ key: ++nextRow, name, value: '', saved: true })),
   placeholders: [],
 });
@@ -82,6 +86,7 @@ const fromParsed = (p: ParsedMcpServer): Draft => ({
   commandLine: p.command ? joinCommandLine([p.command, ...p.args]) : '',
   url: p.url ?? '',
   urlTransport: p.transport === 'sse' ? 'sse' : 'http',
+  trustReadOnly: false,
   secrets: p.secrets.map((s) => ({
     key: ++nextRow,
     name: s.name,
@@ -199,6 +204,7 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
             command: draft.kind === 'command' ? (parts[0] ?? '') : null,
             args: draft.kind === 'command' ? parts.slice(1) : [],
             url: draft.kind === 'url' ? draft.url.trim() : null,
+            trustReadOnly: draft.trustReadOnly,
             secrets: draft.secrets
               .filter((s) => s.name.trim() || s.value)
               .map((s) => ({ name: s.name.trim(), value: s.saved && !s.value ? null : s.value })),
@@ -624,6 +630,23 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
               </p>
             )}
           </div>
+
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={draft.trustReadOnly}
+              onChange={(e) => edit({ trustReadOnly: e.target.checked })}
+              data-testid="mcp-trust-readonly"
+            />
+            <span>
+              Trust its read-only labels
+              <span className="field-hint">
+                {' '}
+                Codex and Gemini run the tools it marks read-only without asking. The server labels its own tools, so
+                turn this on only for a server you trust. Off, every tool asks on a card.
+              </span>
+            </span>
+          </label>
 
           {formError && (
             <p className="mcp-form-error" role="alert" data-testid="mcp-form-error">

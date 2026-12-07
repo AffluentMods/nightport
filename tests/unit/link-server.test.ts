@@ -44,6 +44,9 @@ const api: LinkApi = {
     throw new Error('internal detail /secret/path');
   },
   profiles: async () => ({ connections: [], profiles: [], crews: [] }),
+  brain: async () => ({ nodes: [], edges: [] }),
+  brainNode: async (id) => ({ id }),
+  brainAsk: async () => ({ text: '' }),
 };
 
 beforeEach(async () => {

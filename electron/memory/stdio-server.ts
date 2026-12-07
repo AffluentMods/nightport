@@ -187,7 +187,26 @@ export function handle(state: ServerState, msg: Request): object | Promise<objec
     return askLocalTool(state, msg.id, (msg.params?.arguments ?? {}) as Record<string, unknown>);
   const crewTool = msg.params?.name;
   const crew = state.scope ? state.crew : undefined;
-  if (msg.method === 'tools/call' && crew && (crewTool === 'list_chats' || crewTool === 'message_chat'))
+  // A chat changing my about-me or rules: Nightport does it after my OK on a card, over its pipe.
+  // Without the pipe there's no card to show, so it's refused. (Claude Desktop asks for itself.)
+  if (msg.method === 'tools/call' && crewTool === 'update_memory' && state.scope && state.vault) {
+    const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
+    if (crew) return crewCallTool(crew, msg.id, 'update_memory', args);
+    return ok(msg.id, {
+      content: [
+        {
+          type: 'text',
+          text: "Error: changing affluent's memory needs their OK, and this chat can't ask. Tell them what to change instead.",
+        },
+      ],
+      isError: true,
+    });
+  }
+  if (
+    msg.method === 'tools/call' &&
+    crew &&
+    (crewTool === 'list_chats' || crewTool === 'message_chat' || crewTool === 'start_huddle')
+  )
     return crewCallTool(crew, msg.id, crewTool, (msg.params?.arguments ?? {}) as Record<string, unknown>);
   // With the pipe, the list adds the Settings servers' tools, and a call to one goes to Nightport.
   if (msg.method === 'tools/list' && crew) {

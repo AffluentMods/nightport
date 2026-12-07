@@ -3,7 +3,7 @@
 // Obsidian plugins keep API keys in their settings there) and keep models from writing notes: the
 // only place in the vault a model writes is a chat's artifacts folder. No Electron imports.
 import path from 'node:path';
-import { VAULT } from './layout';
+import { MEMORY_FILES, VAULT } from './layout';
 
 /**
  * An absolute path in Claude Code's rule form, `//` then the path with forward slashes. Windows
@@ -54,15 +54,10 @@ export function vaultDenyRules(root: string): string[] {
   const base = rulePath(root);
   if (!base) return rules;
   rules.push(`Read(${base}/.obsidian/**)`, `Edit(${base}/.obsidian/**)`, `Edit(${base}/*.md)`);
-  for (const dir of [
-    VAULT.memory,
-    VAULT.library,
-    VAULT.research,
-    VAULT.projects,
-    VAULT.skills,
-    VAULT.claudeAi,
-    VAULT.handoffs,
-  ])
+  // My about-me and rules: any chat may change them (memory-history.ts keeps each version before).
+  // notes.md is rebuilt from the notes I approved, so it stays Nightport's.
+  rules.push(`Edit(${base}/${MEMORY_FILES.notes})`);
+  for (const dir of [VAULT.library, VAULT.research, VAULT.projects, VAULT.skills, VAULT.claudeAi, VAULT.handoffs])
     rules.push(`Edit(${base}/${dir}/**)`);
   // In a chat folder: the transcript and my notes.md, attachments and logs. artifacts stays writable.
   rules.push(

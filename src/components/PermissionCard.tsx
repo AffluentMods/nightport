@@ -7,7 +7,7 @@ interface Props {
   request: PermissionRequest;
   providerName: string;
   cwd: string;
-  onAnswer(answer: { allow: boolean; message?: string; remember?: boolean }): void;
+  onAnswer(answer: { allow: boolean; message?: string; remember?: boolean; always?: boolean }): void;
 }
 
 /** The crew tools say what they'd do in words: whom a message goes to, or that a helper starts. */
@@ -18,6 +18,10 @@ function crewTitle(tool: string, input: unknown): string | null {
     return `send this to ${/^\d+$/.test(to) ? `chat ${to}` : to === 'codex' ? 'Codex (ChatGPT)' : to || 'another chat'}${i.wait === false ? '' : ' and wait for its answer'}`;
   if (tool === 'mcp__switchboard__start_helper')
     return 'start a helper on your helper account, in its own worktree, with this task';
+  if (tool === 'mcp__switchboard__start_huddle') {
+    const who = Array.isArray(i.with) && i.with.length ? i.with.join(' and ') : 'the other models';
+    return `ask the others: a huddle it leads, with fresh ${who}, once this turn ends, on this brief`;
+  }
   return null;
 }
 
@@ -73,6 +77,17 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
             data-testid="permission-allow-chat"
           >
             Allow for this chat
+          </button>
+        )}
+        {request.file && (
+          <button
+            type="button"
+            className="secondary"
+            title={`Never ask again about ${request.file}, in any chat. Settings, Deny rules lists these and removes them.`}
+            onClick={() => onAnswer({ allow: true, always: true })}
+            data-testid="permission-allow-file"
+          >
+            Always allow this file
           </button>
         )}
         <button

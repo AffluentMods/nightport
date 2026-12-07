@@ -6,6 +6,7 @@ import { SETTINGS_ANCHOR_TO_SECTION, settingsSectionsFor, type SettingsSectionId
 import { hasDesktopBridge, useProfilesStore } from '../public-ui/profilesStore';
 import { clearHighlight, filterSections } from '../settingsSearch';
 import { ConnectionsSettings } from './ConnectionsSettings';
+import { VoiceSettings } from './VoiceSettings';
 import { CrewEditor } from './CrewEditor';
 import { FirstRunOnboarding } from './FirstRunOnboarding';
 import { Icon } from './Icon';
@@ -180,7 +181,12 @@ export function SettingsPane({
   const renderSectionBody = (id: SettingsSectionId) => {
     switch (id) {
       case 'connections':
-        return <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />;
+        return (
+          <>
+            <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />
+            {hasDesktopBridge() && <VoiceSettings onError={onError} connectionCount={store.connections.length} />}
+          </>
+        );
       case 'subscriptions':
         return <SubscriptionsSection onError={onError} />;
       case 'profiles':

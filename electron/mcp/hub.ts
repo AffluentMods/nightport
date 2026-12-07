@@ -81,7 +81,8 @@ export class McpHub {
             tool: t.name,
             description: t.description,
             inputSchema: t.inputSchema,
-            readOnly: t.readOnly,
+            // The server's own label counts only when I trust that server (Settings, MCP servers).
+            readOnly: s.trustReadOnly && t.readOnly,
           }));
         } catch {
           return [];
@@ -98,7 +99,11 @@ export class McpHub {
   /** A tool from the last list, or after listing again. */
   async find(name: string): Promise<HubTool | null> {
     if (!this.known.has(name)) await this.tools();
-    return this.known.get(name) ?? null;
+    const t = this.known.get(name);
+    if (!t) return null;
+    // Trust taken back in Settings counts at once, not only after the next list.
+    const s = this.servers().find((x) => x.name === t.server);
+    return { ...t, readOnly: t.readOnly && s?.trustReadOnly === true };
   }
 
   /** Runs one tool on its server. */

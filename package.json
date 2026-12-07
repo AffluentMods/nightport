@@ -1,7 +1,7 @@
 {
   "name": "nightport",
   "productName": "Nightport",
-  "version": "1.2.3",
+  "version": "1.2.18",
   "private": true,
   "description": "A desktop app for chatting with language models on your own API keys, with your projects and notes in one place.",
   "license": "GPL-3.0-only",
@@ -51,6 +51,7 @@
     "d3-hierarchy": "3.1.3",
     "electron-squirrel-startup": "^1.0.1",
     "highlight.js": "11.12.0",
+    "mermaid": "12.4.1",
     "qrcode": "1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",

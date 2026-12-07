@@ -12,6 +12,7 @@ export const CREW_TOOLS = {
   list: 'mcp__switchboard__list_chats',
   message: 'mcp__switchboard__message_chat',
   helper: 'mcp__switchboard__start_helper',
+  huddle: 'mcp__switchboard__start_huddle',
 } as const;
 
 export const LIST_CHATS_DESCRIPTION =
@@ -31,7 +32,28 @@ export const START_HELPER_DESCRIPTION =
   'on its branch; merge it when it is done (list_chats shows it, get_chat reads it). affluent approves each helper. ' +
   "It isn't a way round a plan's usage limits.";
 
-/** The same two tools for Codex chats, served by the stdio tool server (JSON Schema). */
+export const START_HUDDLE_DESCRIPTION =
+  'Ask the others: start a huddle that this chat leads, when affluent asks you to consult the other models. ' +
+  'Fresh chats on the other models (Codex, Gemini, Claude; or the ones in `with`) join you for the huddle only, ' +
+  'with the same project files; you take part as yourself, with this conversation. topic is the brief they all ' +
+  'get: the question, the constraints, the files worth checking, what a good answer covers. It answers at once ' +
+  'and starts when your turn ends, so end your turn after calling it. The rounds come to you here; when it ends, ' +
+  'Nightport asks you here for the overall review. affluent approves each huddle on a card.';
+
+/** start_huddle's arguments, checked. */
+export function huddleArgs(a: Record<string, unknown>): { topic: string; with?: string[] } {
+  const { topic, with: who } = a;
+  if (typeof topic !== 'string' || !topic.trim() || topic.length > 20_000)
+    throw new Error('topic must be 1 to 20,000 characters.');
+  if (
+    who !== undefined &&
+    (!Array.isArray(who) || who.length > 3 || who.some((w) => typeof w !== 'string' || !w.trim() || w.length > 60))
+  )
+    throw new Error('with must be up to 3 model names: codex, gemini, claude or claude@<account>.');
+  return { topic, ...(who === undefined ? {} : { with: who as string[] }) };
+}
+
+/** The same tools for Codex and Gemini chats, served by the stdio tool server (JSON Schema). */
 export const CREW_TOOL_DEFS = [
   {
     name: 'list_chats',
@@ -49,6 +71,24 @@ export const CREW_TOOL_DEFS = [
         wait: { type: 'boolean', description: 'Wait for the answer (default true)' },
       },
       required: ['to', 'text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'start_huddle',
+    description: START_HUDDLE_DESCRIPTION,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        topic: { type: 'string', minLength: 1, maxLength: 20_000, description: 'The brief every member gets' },
+        with: {
+          type: 'array',
+          maxItems: 3,
+          items: { type: 'string', minLength: 1, maxLength: 60 },
+          description: 'Who joins: codex, gemini, claude or claude@<account> (the usual others if left out)',
+        },
+      },
+      required: ['topic'],
       additionalProperties: false,
     },
   },
@@ -73,6 +113,8 @@ export interface CrewTools {
   list(fromChatId: number): string;
   message(fromChatId: number, args: { to: string; text: string; wait?: boolean }): Promise<string>;
   startHelper(fromChatId: number, args: { task: string }): Promise<string>;
+  /** start_huddle: checked now, started when the chat's turn ends; answers at once. */
+  startHuddle(fromChatId: number, args: { topic: string; with?: string[] }): string;
 }
 
 /** Filled in once the chat manager exists; the Claude provider reads it when a tool runs. */

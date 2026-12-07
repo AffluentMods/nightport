@@ -11,6 +11,7 @@ import {
   TIER_ROLES,
 } from '../shared/types';
 import { MCP_NAME, MCP_TRANSPORTS } from '../shared/mcp';
+import { MAX_AUDIO_BYTES, VOICE_MIME } from '../shared/voice';
 
 // Every IPC channel and the exact input it accepts. The main process validates every call against
 // this before doing anything; unknown keys, wrong types and out-of-range values are rejected.
@@ -46,6 +47,15 @@ const chatPath = z
   .min(1)
   .max(500)
   .regex(/^(files|artifacts|logs)[\\/]/);
+/** A file the viewer may show: in the chat's folder (relative), or absolute (main checks where). */
+const fileRef = z.union([
+  chatPath,
+  z
+    .string()
+    .min(3)
+    .max(4096)
+    .regex(/^([a-zA-Z]:[\\/]|\/)/),
+]);
 const relPath = z
   .string()
   .min(1)
@@ -173,6 +183,7 @@ export const contract = {
     allow: z.boolean(),
     message: z.string().max(2000).optional(),
     remember: z.boolean().optional(),
+    always: z.boolean().optional(),
   }),
   'chats:setOptions': z.strictObject({
     chatId: id,
@@ -241,6 +252,10 @@ export const contract = {
   'huddle:get': z.strictObject({ folderId: id.optional(), chatId: id.optional(), id: id.optional() }),
   'huddle:list': none,
   'huddle:members': z.strictObject({ folderId: id.optional(), huddleId: id.optional() }),
+  'huddle:files': z.strictObject({ id }),
+  'huddle:filePreview': z.strictObject({ id, path: fileRef }),
+  'huddle:fileOpen': z.strictObject({ id, path: fileRef }),
+  'huddle:fileReveal': z.strictObject({ id, path: fileRef.optional() }),
   'tiers:set': z.strictObject({
     provider: z.enum(TIER_PROVIDERS),
     tier: z.union([z.literal(1), z.literal(2), z.literal(3)]),
@@ -330,10 +345,29 @@ export const contract = {
   }),
   'attachments:pick': z.strictObject({ chatId: id }),
   'attachments:remove': z.strictObject({ id }),
+  'preview:page': z.strictObject({ html: z.string().max(1024 * 1024) }),
   'chatFiles:list': z.strictObject({ chatId: id }),
-  'chatFiles:preview': z.strictObject({ chatId: id, path: chatPath }),
-  'chatFiles:open': z.strictObject({ chatId: id, path: chatPath }),
-  'chatFiles:reveal': z.strictObject({ chatId: id, path: chatPath.optional() }),
+  'chatFiles:preview': z.strictObject({ chatId: id, path: fileRef }),
+  'chatFiles:open': z.strictObject({ chatId: id, path: fileRef }),
+  'chatFiles:reveal': z.strictObject({ chatId: id, path: fileRef.optional() }),
+  'chatFiles:saveAs': z.strictObject({ chatId: id, path: fileRef }),
+  'voice:get': none,
+  'voice:set': z.strictObject({
+    connectionId: uuid.nullable(),
+    model: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .regex(/^[\w.:/-]+$/),
+    words: z.string().max(4000),
+  }),
+  'voice:transcribe': z.strictObject({
+    data: z.instanceof(Uint8Array).refine((d) => d.byteLength > 0 && d.byteLength <= MAX_AUDIO_BYTES, {
+      message: 'empty or over 25 MB',
+    }),
+    mime: z.enum(VOICE_MIME),
+  }),
   'chatFiles:saveSnippet': z.strictObject({
     chatId: id,
     lang: z
@@ -399,6 +433,7 @@ export const contract = {
   'images:useBuiltInWorkflow': none,
   'images:stopComfy': none,
   'settings:setDenyRules': z.strictObject({ rules: z.array(z.string().max(400)).max(500) }),
+  'settings:setAlwaysAllowedFiles': z.strictObject({ files: z.array(z.string().max(4096)).max(500) }),
   'settings:setDefaults': z.strictObject({
     provider: z.enum(PROVIDER_IDS),
     model: modelName.nullable(),
@@ -430,6 +465,7 @@ export const contract = {
         .array(z.strictObject({ name: z.string().trim().min(1).max(100), value: z.string().max(10_000).nullable() }))
         .max(50),
       enabled: z.boolean().optional(),
+      trustReadOnly: z.boolean().optional(),
     }),
     replacing: mcpServerName.nullable().optional(),
   }),
@@ -500,6 +536,36 @@ export const contract = {
     createdAt: z.number().optional(),
   }),
   'crews:remove': z.strictObject({ id: uuidId }),
+  'quickAsk:getSettings': none,
+  'quickAsk:setSettings': z.strictObject({
+    shortcut: z.string().max(80).optional(),
+    defaultMode: z.enum(['overlay', 'chat']).optional(),
+  }),
+  'quickAsk:open': none,
+  'quickAsk:hide': none,
+  'quickAsk:targets': none,
+  'quickAsk:startCapture': none,
+  'quickAsk:snipData': none,
+  'quickAsk:snipComplete': z.strictObject({
+    rect: z
+      .strictObject({
+        x: z.number().finite(),
+        y: z.number().finite(),
+        width: z.number().finite(),
+        height: z.number().finite(),
+      })
+      .nullable(),
+  }),
+  'quickAsk:submit': z.strictObject({
+    text: z.string().max(200_000),
+    chatId: id.nullable(),
+    projectId: id.optional(),
+    provider: z.enum(PROVIDER_IDS).optional(),
+    profileId: uuidId.nullable().optional(),
+    mode: z.enum(['overlay', 'chat']),
+    screenshotId: uuidId.nullable().optional(),
+  }),
+  'quickAsk:openChat': z.strictObject({ chatId: id }),
 } as const;
 
 export type Channel = keyof typeof contract;

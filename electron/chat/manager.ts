@@ -2,9 +2,17 @@
 // events to the renderer. One live provider session per open chat.
 import { canEdit } from '../editors';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { ApiTarget } from '../providers/api-chat';
 import type { Logger } from '../log';
-import type { ChatEvent, PermissionAnswer, Provider, ProviderSession, SessionSkills } from '../providers/types';
+import type {
+  ChatEvent,
+  PermissionAnswer,
+  Provider,
+  ProviderSession,
+  SendAttachment,
+  SessionSkills,
+} from '../providers/types';
 import type { Tier2ToolDeps } from '../providers/tier2';
 import { PROVIDER_NAMES, authorOf, isReplyAuthor } from '../shared/types';
 import type {
@@ -28,6 +36,10 @@ import { Store, UserError } from '../store/repo';
 import type { ChatFolders } from './folders';
 import { parseProposal, type Proposal } from './proposal';
 import { TaskBoard } from './tasks';
+import { addAlwaysAllowed, isAlwaysAllowed, requestFile } from './always-allow';
+import { stepFiles } from './made-files';
+import { touchesMemory } from './memory-guard';
+import { CREW_TOOLS } from './crew';
 
 interface Live {
   chatId: number;
@@ -50,6 +62,12 @@ interface Live {
   forcedStop?: boolean;
 }
 
+/** An MCP tool (mcp__<server>__<tool>) of a server not in `trusted`. */
+export function isUntrustedMcp(tool: string, trusted: readonly string[]): boolean {
+  const m = /^mcp__(.+?)__/.exec(tool);
+  return Boolean(m && !trusted.includes(m[1]!));
+}
+
 export interface ManagerDeps {
   store: Store;
   history: History;
@@ -63,6 +81,16 @@ export interface ManagerDeps {
   notify(title: string, body: string): void;
   /** Tests only: how long an idle chat waits for Claude to wake after its last background task. */
   wakeGraceMs?: number;
+  /** My about-me and rules, absolute: a change to one always asks (memory-guard.ts). */
+  memoryFiles?(): string[];
+  /**
+   * MCP servers Auto may answer for: Nightport's own and the Settings servers I've trusted. Any
+   * other server's tool (mcp__<server>__<tool>, from Settings, Claude's own config or a project's
+   * .mcp.json) waits for me, Auto included. Left out (tests): no MCP rule.
+   */
+  trustedMcpServers?(): string[];
+  /** A chat's step wrote these files: the memory files among them that changed (vault paths). */
+  memoryWritten?(files: string[]): string[];
   /** How long Stop waits before the chat counts as stopped anyway (tests shorten it). */
   stopGraceMs?: number;
   /** Optional: a tool call worth recording outside the database (the Wazuh JSONL log). */
@@ -330,6 +358,16 @@ export class ChatManager {
     return this.live.get(chatId)?.busy ?? false;
   }
 
+  /** A turn, or background work (subagents, commands) that can wake the chat again when it ends. */
+  isWorking(chatId: number): boolean {
+    return this.isBusy(chatId) || this.board.hasRunning(chatId);
+  }
+
+  /** Every chat with a turn or background work going: closing or updating now would cut them off. */
+  workingChats(): number[] {
+    return [...this.live.keys()].filter((id) => this.isWorking(id));
+  }
+
   /**
    * The chat's live session, started if needed. `sending` is a stored message of mine that this
    * turn sends: it stays out of the history a stateless provider is started with, or it would get
@@ -410,6 +448,7 @@ export class ChatManager {
         scope: { projectId: chat.projectId, chatId },
         preamble,
         skills: this.deps.skills?.(chat.provider),
+        memoryFiles: this.deps.memoryFiles?.() ?? [],
         onEvent: (e) => {
           // A session whose Stop was forced, and that has since been replaced, is no longer heard.
           if (live.forcedStop && this.live.get(chatId) !== live) return;
@@ -491,15 +530,52 @@ export class ChatManager {
       item = this.deps.history.getMessage(chatId, item.id) ?? item;
     }
     this.deps.emit(chatId, { kind: 'item', item });
-    live.lastReply = undefined;
-    this.setBusy(live, true);
-    this.deps.store.setRunning(chatId, true);
-    live.session.send(
+    this.startTurn(
+      live,
       text,
       messageId,
       files.map((f) => ({ name: f.name, path: f.absPath, mime: f.mime, size: f.size })),
     );
     return item;
+  }
+
+  /** The turn for a stored message: busy until it's done, and free again if the session refuses it. */
+  private startTurn(live: Live, text: string, messageId: string, files: SendAttachment[]): void {
+    live.lastReply = undefined;
+    this.setBusy(live, true);
+    this.deps.store.setRunning(live.chatId, true);
+    try {
+      live.session.send(text, messageId, files);
+    } catch (e) {
+      this.setBusy(live, false);
+      this.deps.store.setRunning(live.chatId, false);
+      throw e;
+    }
+  }
+
+  /**
+   * A message of mine stored without a turn yet (Nightport's own, such as a huddle's review request):
+   * sendStored gives it its turn, as often as it takes, without storing it again.
+   */
+  record(chatId: number, text: string): HistoryItem {
+    const item = this.deps.history.addMessage({
+      chatId,
+      author: 'affluent',
+      kind: 'text',
+      text,
+      providerMessageId: randomUUID(),
+    });
+    this.deps.emit(chatId, { kind: 'item', item });
+    return item;
+  }
+
+  /** The turn for a message recorded earlier (record), when the chat is free and not paused. */
+  sendStored(chatId: number, itemId: number): void {
+    if (this.isBusy(chatId)) throw new UserError('Wait for the current turn to finish.');
+    if (this.deps.store.getChat(chatId).pausedAt) throw new UserError('This chat is paused.');
+    const item = this.deps.history.getMessage(chatId, itemId);
+    if (!item || item.type !== 'message' || item.author !== 'affluent') throw new UserError('That message is gone.');
+    this.startTurn(this.ensure(chatId), item.text, item.providerMessageId ?? randomUUID(), []);
   }
 
   /** Models with a turn running in some chat. */
@@ -627,8 +703,29 @@ export class ChatManager {
 
   answerPermission(chatId: number, requestId: string, answer: PermissionAnswer): void {
     const live = this.live.get(chatId);
+    const asked = live?.pending.get(requestId);
     if (!live || !live.session.answerPermission(requestId, answer)) {
-      throw new UserError('That request is no longer waiting for an answer.');
+      // Its session ended or started again (a stop, new settings): the card goes, whatever happens.
+      if (live) live.pending.delete(requestId);
+      this.deps.emit(chatId, { kind: 'permission-resolved', requestId });
+      throw new UserError(
+        "That request had already ended (its session stopped or restarted), so it's gone. Ask again if it still needs doing.",
+      );
+    }
+    // A provider that never says it was answered still loses its card.
+    if (live.pending.delete(requestId)) this.deps.emit(chatId, { kind: 'permission-resolved', requestId });
+    if (answer.allow && answer.always && asked?.file) {
+      addAlwaysAllowed(this.deps.store, asked.file);
+      this.deps.log.info('permission_always_allowed', { chatId, tool: asked.tool });
+      // Other cards waiting on that same file, in any chat, are a yes too.
+      for (const other of this.live.values())
+        for (const p of [...other.pending.values()])
+          if (p.file && isAlwaysAllowed(this.deps.store, p.file))
+            try {
+              this.answerPermission(other.chatId, p.requestId, { allow: true });
+            } catch {
+              // That one had already ended; its card is gone.
+            }
     }
   }
 
@@ -867,6 +964,9 @@ export class ChatManager {
     const live = this.live.get(chatId);
     if (!live) return;
     clearTimeout(live.freeTimer);
+    // Its cards go with it: nothing can answer them now.
+    for (const requestId of live.pending.keys()) this.deps.emit(chatId, { kind: 'permission-resolved', requestId });
+    live.pending.clear();
     live.session.close();
     this.live.delete(chatId);
     this.board.turnEnded(chatId, 'stopped');
@@ -983,13 +1083,62 @@ export class ChatManager {
         this.board.activity(chatId, { kind: 'thinking' });
         const item = h.updateToolEvent(chatId, e.toolUseId, { result: e.output, ok: e.ok });
         if (item) emit({ kind: 'item', item });
+        // It changed my about-me or rules: the version before is kept, and the chat says so.
+        if (item?.type === 'tool' && e.ok && this.deps.memoryWritten) {
+          const cwd = this.cwd(this.deps.store.getChat(chatId));
+          const files = stepFiles(item.tool, item.input).map((f) => path.resolve(cwd, f));
+          const changed = files.length ? this.deps.memoryWritten(files) : [];
+          if (changed.length)
+            emit({
+              kind: 'notice',
+              text: `${PROVIDER_NAMES[provider]} changed ${changed.join(' and ')}. The version before is kept in .history, in case you want it back.`,
+            });
+        }
         return;
       }
       case 'permission': {
-        live.pending.set(e.request.requestId, e.request);
-        this.board.activity(chatId, { kind: 'waiting', tool: e.request.tool });
-        emit({ kind: 'permission', request: e.request });
-        const title = this.deps.store.getChat(chatId).title;
+        const chat = this.deps.store.getChat(chatId);
+        const cwd = this.cwd(chat);
+        // A change to my about-me or rules always waits for me: in every mode, with no "Always
+        // allow" and no "Allow for this chat" (memory-guard.ts).
+        const memory = touchesMemory(e.request.tool, e.request.input, this.deps.memoryFiles?.() ?? [], cwd);
+        // A huddle a chat asks for spends the other models' time and my plans: it waits for me too,
+        // in every mode, never remembered (chat-huddle.ts).
+        const huddle = e.request.tool === CREW_TOOLS.huddle;
+        const trusted = this.deps.trustedMcpServers?.();
+        const untrusted = !memory && trusted !== undefined && isUntrustedMcp(e.request.tool, trusted);
+        // An untrusted server's tool never rides on a file I said "Always allow" for.
+        const file = memory || huddle || untrusted ? undefined : (requestFile(e.request.input, cwd) ?? undefined);
+        // Auto: every other card is a yes (the deny rules still refuse before any card). A file I
+        // said "Always allow" for: a yes in any mode. Answered just after, once the session waits.
+        const why =
+          memory || huddle
+            ? null
+            : chat.permissionMode === 'auto' && !untrusted
+              ? 'auto'
+              : file && isAlwaysAllowed(this.deps.store, file)
+                ? 'file'
+                : null;
+        if (why) {
+          this.deps.log.info('permission_auto_allowed', { chatId, tool: e.request.tool, why });
+          queueMicrotask(() => live.session.answerPermission(e.request.requestId, { allow: true }));
+          return;
+        }
+        const request = memory
+          ? {
+              ...e.request,
+              canRemember: false,
+              description: `This changes your memory (about-me or rules), which every chat reads. It always asks.${e.request.description ? ` ${e.request.description}` : ''}`,
+            }
+          : huddle
+            ? { ...e.request, canRemember: false }
+            : file
+              ? { ...e.request, file }
+              : e.request;
+        live.pending.set(request.requestId, request);
+        this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
+        emit({ kind: 'permission', request });
+        const title = chat.title;
         this.deps.notify(
           'Nightport needs your OK',
           `${title}: ${PROVIDER_NAMES[provider]} wants to use ${e.request.tool}.`,

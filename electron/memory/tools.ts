@@ -363,7 +363,7 @@ export const MEMORY_EDIT_TOOL_DEFS = [
   {
     name: 'update_memory',
     description:
-      "Change affluent's memory, which every Nightport chat starts with: about-me (who he is, how he works) or rules (how he wants every model to work). mode replace writes the whole text; append adds to the end. Only when affluent asks for it. The version before is kept.",
+      "Change affluent's memory, which every Nightport chat starts with: about-me (who they are, how they work) or rules (how they want every model to work). mode replace writes the whole text; append adds to the end. Only when affluent asks for it. affluent approves each change on a card first, and the version before is kept.",
     inputSchema: {
       type: 'object',
       properties: {

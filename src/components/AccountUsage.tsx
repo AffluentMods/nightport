@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AccountUsage, PlanWindow, UsageReport } from '../../electron/shared/types';
+import type { AccountUsage, PlanUsage, PlanWindow, UsageReport } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useClaudeAccounts } from '../claudeAccounts';
+import { useProfilesStore } from '../public-ui/profilesStore';
 import { contextLevel, resetWords } from '../words';
 import { Icon, MODEL_NAMES, ModelIcon, isModelId } from './Icon';
 
 // Account & Usage, as Claude's own panel shows it: who's signed in, the plan's windows with when
 // each resets, what's been using them (Claude Code's scan of this PC's chats), and Nightport's own
-// count by model. One Claude account at a time; a chat opens it on its own account.
+// count by model. One tab per Claude account (Personal, Work), then Gemini and Codex: each with its
+// own plan's windows, as that tool reports them. A chat opens it on its own account.
 
 const level = (pct: number) => ({ ok: '', warn: 'is-warn', danger: 'is-danger' })[contextLevel(pct)];
 
@@ -23,9 +25,88 @@ const planName = (p: string | null) => (p ? `Claude ${p[0]!.toUpperCase()}${p.sl
 const compact = (n: number) =>
   new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 
+type Other = 'gemini' | 'codex';
+
+/** A plan's windows: name, share used, a bar, and when it resets. */
+function Windows({ plan }: { plan: PlanUsage }) {
+  if (!plan.available) return <p className="au-note">{plan.note ?? 'No plan limits to show.'}</p>;
+  return (
+    <>
+      {plan.windows.map((w) => {
+        const pct = Math.round(w.usedPercent);
+        const reset = resetWords(w.resetsAt);
+        return (
+          <div key={w.id} className="au-window" data-testid={`au-window-${w.id}`}>
+            <div className="au-window-head">
+              <span>{windowName(w)}</span>
+              <span className={level(pct)}>{pct}%</span>
+            </div>
+            <div
+              className="limit-bar"
+              role="meter"
+              aria-label={windowName(w)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={pct}
+            >
+              <span className={`limit-fill ${level(pct)}`} style={{ width: `${Math.min(100, pct)}%` }} />
+            </div>
+            {reset && <div className="au-sub">{reset[0]!.toUpperCase() + reset.slice(1)}</div>}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+const OTHER_NAMES: Record<Other, string> = { gemini: 'Gemini', codex: 'Codex' };
+const OTHER_PLAN: Record<Other, (p: string) => string> = {
+  gemini: (p) => `Google AI ${p[0]!.toUpperCase()}${p.slice(1)}`,
+  codex: (p) => `ChatGPT ${p[0]!.toUpperCase()}${p.slice(1)}`,
+};
+
+/** Gemini's or Codex's tab: its plan's windows as that tool reports them. */
+function OtherUsage({ provider }: { provider: Other }) {
+  const [plan, setPlan] = useState<PlanUsage | null | undefined>(undefined);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setPlan(undefined);
+    setFailed(null);
+    unwrap(api.providers.limits({ provider }))
+      .then((p) => live && setPlan(p))
+      .catch((e: unknown) => live && setFailed(e instanceof Error ? e.message : String(e)));
+    return () => {
+      live = false;
+    };
+  }, [provider]);
+  const name = OTHER_NAMES[provider];
+  return (
+    <section className="au-section" aria-labelledby="au-usage" data-testid={`au-${provider}`}>
+      <h3 id="au-usage" className="au-label">
+        Usage{plan?.plan ? `: ${OTHER_PLAN[provider](plan.plan)}` : ''}
+      </h3>
+      {failed ? (
+        <p className="au-note is-danger">{failed}</p>
+      ) : plan === undefined ? (
+        <p className="au-note" role="status">
+          Asking {name}...
+        </p>
+      ) : plan === null ? (
+        <p className="au-note">{name} doesn't report its plan's limits.</p>
+      ) : (
+        <Windows plan={plan} />
+      )}
+    </section>
+  );
+}
+
 export function AccountUsageDialog({ accountId, onClose }: { accountId: string | null; onClose(): void }) {
   const accounts = useClaudeAccounts();
+  const { edition } = useProfilesStore();
   const [account, setAccount] = useState<string | null>(accountId);
+  /** Gemini's or Codex's tab is open (null: a Claude account's). */
+  const [other, setOther] = useState<Other | null>(null);
   const [data, setData] = useState<AccountUsage | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [period, setPeriod] = useState<'day' | 'week'>('day');
@@ -101,39 +182,57 @@ export function AccountUsageDialog({ accountId, onClose }: { accountId: string |
           </button>
         </div>
 
-        {accounts.length > 1 && (
-          <div className="segmented au-accounts" role="group" aria-label="Claude account">
-            {accounts.map((a) => {
-              const on = account ? a.id === account : a.isDefault;
+        {(accounts.length > 1 || edition === 'private') && (
+          <div className="segmented au-accounts" role="group" aria-label="Account">
+            {(accounts.length > 1 ? accounts : accounts.slice(0, 1)).map((a) => {
+              const on = !other && (account ? a.id === account : a.isDefault);
               return (
                 <button
                   key={a.id}
                   type="button"
                   aria-pressed={on}
                   className={on ? 'active' : ''}
-                  onClick={() => setAccount(a.isDefault ? null : a.id)}
+                  onClick={() => {
+                    setOther(null);
+                    setAccount(a.isDefault ? null : a.id);
+                  }}
                   data-testid={`au-account-${a.id}`}
                 >
-                  {a.name}
+                  {accounts.length > 1 ? a.name : 'Claude'}
                 </button>
               );
             })}
+            {edition === 'private' &&
+              (['gemini', 'codex'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  aria-pressed={other === p}
+                  className={other === p ? 'active' : ''}
+                  onClick={() => setOther(p)}
+                  data-testid={`au-tab-${p}`}
+                >
+                  {OTHER_NAMES[p]}
+                </button>
+              ))}
           </div>
         )}
 
-        {!data && !failed && (
+        {other && <OtherUsage provider={other} />}
+
+        {!other && !data && !failed && (
           <p className="au-note" role="status">
             Asking Claude Code{who ? ` (${who})` : ''}...
           </p>
         )}
-        {failed && <p className="au-note is-danger">{failed}</p>}
-        {data && checking && (
+        {!other && failed && <p className="au-note is-danger">{failed}</p>}
+        {!other && data && checking && (
           <p className="au-note au-checking" role="status" data-testid="au-checking">
             Checking with Claude Code...
           </p>
         )}
 
-        {data && (
+        {!other && data && (
           <>
             <section className="au-section" aria-labelledby="au-account">
               <h3 id="au-account" className="au-label">
@@ -163,33 +262,7 @@ export function AccountUsageDialog({ accountId, onClose }: { accountId: string |
               <h3 id="au-usage" className="au-label">
                 Usage
               </h3>
-              {data.plan.available ? (
-                data.plan.windows.map((w) => {
-                  const pct = Math.round(w.usedPercent);
-                  const reset = resetWords(w.resetsAt);
-                  return (
-                    <div key={w.id} className="au-window" data-testid={`au-window-${w.id}`}>
-                      <div className="au-window-head">
-                        <span>{windowName(w)}</span>
-                        <span className={level(pct)}>{pct}%</span>
-                      </div>
-                      <div
-                        className="limit-bar"
-                        role="meter"
-                        aria-label={windowName(w)}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={pct}
-                      >
-                        <span className={`limit-fill ${level(pct)}`} style={{ width: `${Math.min(100, pct)}%` }} />
-                      </div>
-                      {reset && <div className="au-sub">{reset[0]!.toUpperCase() + reset.slice(1)}</div>}
-                    </div>
-                  );
-                })
-              ) : (
-                <p className="au-note">{data.plan.note ?? 'No plan limits to show.'}</p>
-              )}
+              <Windows plan={data.plan} />
               <button
                 type="button"
                 className="ghost small au-link"

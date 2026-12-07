@@ -4,9 +4,9 @@ import { MakerZIP } from '@electron-forge/maker-zip';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
-import { cpSync, existsSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { EDITION } from './edition.config';
+import { EDITION, resolveRuntimePackages } from './edition.config';
 
 const ROOT = process.cwd();
 
@@ -14,24 +14,7 @@ const ROOT = process.cwd();
 // their native binaries relative to their own folders, and the Gemini CLI runs under the system Node.
 // The public edition (edition.config.ts) has no subscription models, so it ships neither SDK.
 const RUNTIME_PACKAGES = EDITION === 'private' ? ['@anthropic-ai/claude-agent-sdk', '@openai/codex-sdk'] : [];
-
-/** Every installed package the given ones need (dependencies, peers, and installed optional ones). */
-function closure(roots: string[]): string[] {
-  const seen = new Set<string>();
-  const queue = [...roots];
-  while (queue.length) {
-    const name = queue.shift()!;
-    if (seen.has(name)) continue;
-    const manifest = path.join(ROOT, 'node_modules', name, 'package.json');
-    if (!existsSync(manifest)) continue;
-    seen.add(name);
-    const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as Record<string, Record<string, string> | undefined>;
-    queue.push(...Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies }));
-  }
-  return [...seen].sort();
-}
-
-const runtime = closure(RUNTIME_PACKAGES);
+const runtime = resolveRuntimePackages(ROOT, RUNTIME_PACKAGES);
 // Anything another program runs or reads must be outside the asar archive: native binaries and the
 // memory server (system Node).
 const unpack = ['**/.vite/build/stdio-server.cjs', '**/*.exe', '**/*.node'];
@@ -52,8 +35,14 @@ const config: ForgeConfig = {
   hooks: {
     // The Vite plugin packages only its bundles; copy the runtime packages in beside them.
     packageAfterCopy: async (_config, buildPath) => {
-      for (const name of runtime) {
-        cpSync(path.join(ROOT, 'node_modules', name), path.join(buildPath, 'node_modules', name), { recursive: true });
+      for (const [name, sourceDir] of runtime) {
+        cpSync(sourceDir, path.join(buildPath, 'node_modules', name), { recursive: true });
+      }
+      for (const name of RUNTIME_PACKAGES) {
+        const copied = path.join(buildPath, 'node_modules', name, 'package.json');
+        if (!existsSync(copied)) {
+          throw new Error(`Runtime package "${name}" was not copied into ${buildPath}`);
+        }
       }
     },
   },

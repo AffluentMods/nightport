@@ -14,22 +14,24 @@ import {
 import type { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
+import { huddleOutput, setDownloadsFolder } from './providers/attachments';
 import started from 'electron-squirrel-startup';
 import { configureUserData, switchboardFolder } from './paths';
 import { createLogger, type Logger } from './log';
-import { hardenSession, installContentsGuards, registerAppScheme, serveRenderer } from './security';
+import { hardenSession, installContentsGuards, registerAppScheme, servePreviews, serveRenderer } from './security';
 import { APP_ENTRY, isAppUrl } from './security-policy';
 import { openDatabase } from './store/db';
 import { Store, UserError } from './store/repo';
 import { History } from './store/history';
 import { MessageQueue } from './store/queue';
 import { GENERAL_PROJECT_KEY, registerIpc } from './ipc/handlers';
+import { workWords } from './chat/busy-guard';
 import { spentThisMonth } from './brain/assistant';
 import { graphNote, otherProjectFolders, projectsNote } from './projects-note';
 import { ChatManager } from './chat/manager';
 import { WINDOW_KEY, denyRules, providerDefaults, savedWindowBounds, tier2Cap, toolEventLogEnabled } from './settings';
 import { redactValue } from './store/redact';
-import { appendFileSync, chmodSync, renameSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { UpdateError, Updater } from './update/updater';
 import { FakeProvider } from './providers/fake';
@@ -51,6 +53,7 @@ import { ApiProvider } from './providers/api-chat';
 import { providerStatuses } from './providers/status';
 import { createMemoryService, type MemoryService } from './memory/service';
 import type { Provider } from './providers/types';
+import { MemoryHistory } from './vault/memory-history';
 import { Vault } from './vault/vault';
 import { VaultIndexer } from './vault/indexer';
 import {
@@ -90,6 +93,7 @@ import { LAB_FOR_CLAUDE_KEY, McpServers } from './mcp/servers';
 import { claudeConfig, connectMcp } from './mcp/connect';
 import { RemoteService } from './remote/service';
 import { LinkService } from './link/service';
+import { QuickAskManager } from './quick-ask/manager';
 
 /** What every chat model can call on, whatever it may edit. */
 const CREW_LINE =
@@ -143,6 +147,8 @@ function createMainWindow(store: Store): BrowserWindow {
       experimentalFeatures: false,
       navigateOnDragDrop: false,
       spellcheck: false,
+      // Chromium's own PDF viewer, the only plugin Electron has: PDFs preview in the Files panel.
+      plugins: true,
       devTools: !app.isPackaged,
     },
   });
@@ -153,6 +159,47 @@ function createMainWindow(store: Store): BrowserWindow {
   });
   void win.loadURL(devServerUrl ?? APP_ENTRY);
   return win;
+}
+
+/**
+ * Closing the window quits Nightport and stops every chat that's working: if one is, it asks first
+ * ("Keep Nightport open" is the default). Windows shutting down or signing out closes it anyway.
+ * `testAnswer` (fake providers only) answers in place of the dialog: keep or close (tests that
+ * close mid-turn get close unless they ask for keep, so no real dialog ever waits on a test).
+ */
+function guardClose(win: BrowserWindow, busy: () => string | null, log: Logger, testAnswer?: string): void {
+  let closing = false;
+  win.on('session-end', () => {
+    closing = true;
+  });
+  win.on('close', (e) => {
+    if (closing) return;
+    const words = busy();
+    if (!words) return;
+    e.preventDefault();
+    log.info('close_held', {});
+    const decide =
+      testAnswer === 'keep' || testAnswer === 'close'
+        ? Promise.resolve(testAnswer === 'close' ? 1 : 0)
+        : dialog
+            .showMessageBox(win, {
+              type: 'warning',
+              title: 'Nightport',
+              message: 'Close Nightport while chats are working?',
+              detail: `${words} Closing stops them.`,
+              buttons: ['Keep Nightport open', 'Close anyway'],
+              defaultId: 0,
+              cancelId: 0,
+              noLink: true,
+            })
+            .then((r) => r.response);
+    void decide.then((choice) => {
+      if (choice !== 1 || win.isDestroyed()) return;
+      log.info('close_anyway', {});
+      closing = true;
+      win.close();
+    });
+  });
 }
 
 /** Files inside app.asar that other programs run are unpacked next to it (see forge.config.mts). */
@@ -272,6 +319,7 @@ function main(): void {
   let chats: ChatManager | null = null;
   let indexer: VaultIndexer | null = null;
   let lab: LabApi | null = null;
+  let memoryHistory: MemoryHistory | null = null;
   /** ComfyUI, when Nightport started it for an image: stopped on the way out. */
   let comfy: Comfy | null = null;
   let crewBridge: CrewBridge | null = null;
@@ -286,6 +334,8 @@ function main(): void {
   let link: LinkService | null = null;
   /** The public edition's updater (electron/update): its timers stop on the way out. */
   let updater: Updater | null = null;
+  /** Global Quick-Ask overlay and shortcut manager. */
+  let quickAsk: QuickAskManager | null = null;
 
   app.on('second-instance', () => {
     log.info('second_instance');
@@ -295,7 +345,10 @@ function main(): void {
   });
 
   app.on('window-all-closed', () => app.quit());
+  // The overlay hides instead of closing; on the way out it must close, or it would cancel the quit.
+  app.on('before-quit', () => quickAsk?.dispose());
   app.on('will-quit', () => {
+    quickAsk?.dispose();
     void remote?.stop();
     void link?.close();
     updater?.stop();
@@ -304,6 +357,7 @@ function main(): void {
     void lab?.dispose();
     comfy?.stop();
     indexer?.close();
+    memoryHistory?.close();
     chats?.closeAll();
     removeHuddleChats?.();
     finalStatus?.();
@@ -323,6 +377,7 @@ function main(): void {
     }
 
     hardenSession(session.defaultSession, log, devServerUrl);
+    servePreviews(log);
     if (!devServerUrl) serveRenderer(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}`), log);
     if (app.isPackaged) Menu.setApplicationMenu(null);
 
@@ -371,6 +426,13 @@ function main(): void {
         const dir = c.folder?.startsWith('.huddles/') ? folders.existing(c)?.dir : undefined;
         try {
           chats?.closeChat(c.id);
+          // Anything a model still put in the temporary artifacts folder goes to my Downloads first.
+          const left = dir ? path.join(dir, 'artifacts') : null;
+          const out = dir ? huddleOutput(dir) : null;
+          if (left && out && existsSync(left) && readdirSync(left).length)
+            cpSync(left, out, { recursive: true, force: false });
+          // A huddle that made nothing leaves nothing in Downloads.
+          if (out && existsSync(out) && !readdirSync(out).length) rmSync(out, { recursive: true, force: true });
           store.purgeTempChat(c.id);
           if (dir) rmSync(dir, { recursive: true, force: true });
         } catch (e) {
@@ -378,10 +440,17 @@ function main(): void {
         }
       }
     };
+    // A huddle's models save what they make for me in Downloads (providers/attachments.ts). Tests
+    // with the stand-in models use a Downloads of their own, never mine.
+    setDownloadsFolder(fakeProviders ? path.join(app.getPath('userData'), 'Downloads') : app.getPath('downloads'));
     // Left from last time (Nightport closed mid-huddle, or crashed).
     removeHuddleChats();
     const theVault = vault;
     theVault.init();
+    // My about-me and rules: any chat may change them; the version before each change is kept.
+    const memHistory = new MemoryHistory(root, log);
+    memHistory.start();
+    memoryHistory = memHistory;
     // Chat folders named by the UTC date (before local dates) take their local names, once, now,
     // while no session is running. A folder Windows won't let go of is tried again next time.
     try {
@@ -483,6 +552,7 @@ function main(): void {
     let statusWriter: StatusWriter | null = null;
     const emitChat = (chatId: number, event: UiEvent) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('chat:event', { chatId, event });
+      quickAsk?.forwardChatEvent(chatId, event);
       remote?.broadcast('chat:event', { chatId, event });
       link?.chatEvent(chatId, event);
       statusWriter?.schedule();
@@ -546,7 +616,7 @@ function main(): void {
       localAiTools,
       crew,
       mcpLink,
-      { bridge, link: crew, hub },
+      { bridge, link: crew, hub, editMemory: (args) => memory.editMemory('update_memory', args) },
       path.join(userData, 'agy'),
     );
     // No model reads or changes Nightport's keys or a Claude account's sign-in.
@@ -570,6 +640,26 @@ function main(): void {
         ...excludedReadRules(root, excludedFolders(database)),
       ],
       claudeConfigDir: (chat) => claudeAccounts.configDir(chat.claudeAccount),
+      memoryFiles: () => [path.join(root, 'memory', 'about-me.md'), path.join(root, 'memory', 'rules.md')],
+      trustedMcpServers: () => [
+        'switchboard',
+        'lab',
+        ...mcpServers
+          .list()
+          .filter((s) => s.trustReadOnly)
+          .map((s) => s.name),
+      ],
+      memoryWritten: (files) => {
+        const dir = path.resolve(root, 'memory').toLowerCase();
+        return files.some((f) =>
+          path
+            .resolve(f)
+            .toLowerCase()
+            .startsWith(dir + path.sep),
+        )
+          ? memHistory.check()
+          : [];
+      },
       apiTarget: (chat) => apiTargetFor(profiles, secrets, chat.profileId),
       workspaceRoot: (chat, cwd) => grantedWorkspace(store, profiles, chat, cwd),
       reviewDiff: (cwd, base) => git.reviewDiff(cwd, base),
@@ -865,8 +955,20 @@ ${CREW_LINE}`
     });
     updater.start();
 
-    registerIpc({
+    quickAsk = new QuickAskManager({
+      store,
+      preloadPath: path.join(__dirname, 'preload.cjs'),
+      devServerUrl,
+      mainWindow: () => mainWindow,
+      log,
+      fakeScreenshot: fakeProviders && process.env.NIGHTPORT_FAKE_SCREENSHOT === '1',
+      disableGlobalShortcut: fakeProviders && process.env.NIGHTPORT_DISABLE_GLOBAL_SHORTCUT === '1',
+    });
+    quickAsk.init();
+
+    const ipc = registerIpc({
       updater,
+      quickAsk,
       link,
       ...(fakeProviders && process.env.NIGHTPORT_HUDDLE_LIMIT_MS
         ? { huddleLimitMs: Number(process.env.NIGHTPORT_HUDDLE_LIMIT_MS) }
@@ -966,7 +1068,14 @@ ${CREW_LINE}`
     // Dark only: the page's prefers-color-scheme and native menus and dialogs follow this, not Windows.
     nativeTheme.themeSource = 'dark';
     mainWindow = createMainWindow(store);
+    guardClose(
+      mainWindow,
+      () => workWords(ipc.workNow()),
+      log,
+      fakeProviders ? (process.env.NIGHTPORT_CLOSE_ANSWER ?? 'close') : undefined,
+    );
     mainWindow.on('closed', () => {
+      quickAsk?.dispose();
       mainWindow = null;
     });
   });

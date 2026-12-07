@@ -3,9 +3,10 @@ import ReactMarkdown, { defaultUrlTransform, type Components, type Options } fro
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import { Icon } from './Icon';
-import { OpenLinkContext, SaveSnippetContext } from './snippetContext';
+import { MermaidDiagram } from './MermaidDiagram';
+import { LinkMenuContext, OpenLinkContext, SaveSnippetContext } from './snippetContext';
 
-/** A web page (or mail): the browser, after main asks. Anything else is a file or folder. */
+/** A web page (or mail): opens in the browser. Anything else is a file or folder. */
 const isWeb = (href: string) => /^(https?|mailto):/i.test(href);
 
 function textOf(node: ReactNode): string {
@@ -35,8 +36,9 @@ function CodeBlock({ children }: { children?: ReactNode }) {
     });
   };
   const lang = langOf(children);
+  const rawCode = textOf(children).replace(/\n$/, '');
   // Its own header, so the buttons never sit on top of a long line of code.
-  return (
+  const block = (
     <div className="code-block">
       <div className="code-head">
         <span className="code-lang">{lang ?? 'text'}</span>
@@ -46,7 +48,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
               type="button"
               className="ghost small"
               title="Save this block as a file in the chat's artifacts folder"
-              onClick={() => save(lang, textOf(children).replace(/\n$/, ''))}
+              onClick={() => save(lang, rawCode)}
             >
               <Icon name="file" size={14} />
               Save as file
@@ -61,14 +63,22 @@ function CodeBlock({ children }: { children?: ReactNode }) {
       <pre>{children}</pre>
     </div>
   );
+  if (lang?.toLowerCase() === 'mermaid') {
+    return <MermaidDiagram code={rawCode} fallback={block} onSave={save ? () => save('mmd', rawCode) : undefined} />;
+  }
+  return block;
 }
 
 function Link({ href, children }: { href?: string; children?: ReactNode }) {
   const openLink = useContext(OpenLinkContext);
+  const linkMenu = useContext(LinkMenuContext);
   return (
     <a
       href={href}
       title={href}
+      onContextMenu={(e) => {
+        if (href && !href.startsWith('#') && !isWeb(href) && linkMenu) linkMenu(e, href);
+      }}
       onClick={(e) => {
         e.preventDefault();
         if (!href || href.startsWith('#')) return;
@@ -91,9 +101,9 @@ const COMPONENTS: Components = {
 };
 const REMARK = [remarkGfm];
 const REHYPE: Options['rehypePlugins'] = [[rehypeHighlight, { detect: false, ignoreMissing: true }]];
-// file: links stay (main checks where they point before opening anything); javascript: and the like
-// are still dropped.
-const urlTransform = (url: string) => (/^file:/i.test(url) ? url : defaultUrlTransform(url));
+// file: links and Windows paths (C:/...) stay (main checks where they point before opening anything);
+// javascript: and the like are still dropped.
+const urlTransform = (url: string) => (/^(file:|[a-zA-Z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url));
 
 /**
  * Model output as Markdown. Raw HTML is never rendered (react-markdown escapes it), remote images

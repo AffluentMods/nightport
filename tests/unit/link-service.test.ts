@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import https from 'node:https';
 import type { Result } from '../../electron/shared/types';
-import { LinkService, LINK_DEVICES_KEY } from '../../electron/link/service';
+import { LinkService, LINK_DEVICES_KEY, PHONE_NODES } from '../../electron/link/service';
 
 // The Desktop link as the app runs it: settings, the certificate kept across runs, pairing, and
 // each v1 call mapped onto the desktop's own handlers (here a fake table of them).
@@ -90,6 +90,7 @@ beforeEach(() => {
     },
     'connections:list': () => [{ id: 'c', kind: 'anthropic', label: 'Mine', hasKey: true }],
     'crews:list': () => [],
+    'chats:create': (i) => chat(9, { provider: (i as { provider?: string }).provider ?? 'api' }),
   };
   service = make();
 });
@@ -285,6 +286,22 @@ describe('Desktop link service', () => {
     });
   });
 
+  it("makes a chat with a profile or with one of the PC's own providers, never both or neither", async () => {
+    const { port, key } = await paired();
+    const made = await post(port, '/api/v1/chats', { projectId: '1', provider: 'claude' }, key);
+    expect(made).toMatchObject({ ok: true, data: { id: '9', kind: 'subscription' } });
+    expect(calls.find((c) => c.channel === 'chats:create')!.input).toEqual({ projectId: 1, provider: 'claude' });
+    expect((await post(port, '/api/v1/chats', { projectId: '1', profileId: PROFILE }, key)).ok).toBe(true);
+    for (const bad of [
+      { projectId: '1' },
+      { projectId: '1', profileId: PROFILE, provider: 'claude' },
+      { projectId: '1', provider: 'api' },
+      { projectId: '1', provider: 'ollama' },
+      { projectId: 'x', provider: 'claude' },
+    ])
+      expect((await post(port, '/api/v1/chats', bad, key)).code, JSON.stringify(bad)).toBe('invalid');
+  });
+
   it('turns drafts into deltas and history items into contract events', async () => {
     await paired();
     const out: Record<string, unknown>[] = [];
@@ -304,6 +321,65 @@ describe('Desktop link service', () => {
       { chatId: '7', kind: 'busy', busy: false },
       { chatId: '7', kind: 'reload' },
     ]);
+  });
+
+  it('the Brain: a capped graph with its edges, a node without its disk path, and the assistant', async () => {
+    const node = (id: string, type: string, degree = 0) => ({ id, type, label: id, time: 1, size: 1, degree });
+    const many = Array.from({ length: PHONE_NODES + 50 }, (_, i) => node(`c:${i}`, 'chat', i));
+    handlers['graph:snapshot'] = () => ({
+      nodes: [node('p:1', 'project'), ...many],
+      edges: [
+        { from: 'c:649', to: 'p:1', kind: 'in', weight: 1 },
+        { from: 'c:0', to: 'p:1', kind: 'in', weight: 1 },
+      ],
+      generatedAt: 5,
+    });
+    handlers['brain:activity'] = () => ({ 1: [0, 2] });
+    handlers['brain:info'] = () => ({ hasKey: true, spent: 0.2, cap: 5 });
+    handlers['graph:node'] = (i) => ({
+      node: node((i as { id: string }).id, 'doc'),
+      excerpt: 'Read me',
+      outline: [],
+      absPath: 'C:/Users/someone/repo/README.md',
+      neighbors: [],
+    });
+    handlers['brain:ask'] = (i) => ({
+      text: `About: ${(i as { question: string }).question}`,
+      model: 'haiku',
+      costUsd: 0.001,
+      spentThisMonth: 0.201,
+    });
+    const { port, key } = await paired();
+    const brain = (await get(port, key, '/api/v1/brain')).data as {
+      nodes: { id: string }[];
+      edges: { from: string }[];
+      activity: unknown;
+      assistant: unknown;
+    };
+    expect(brain.nodes).toHaveLength(PHONE_NODES);
+    // Every project stays; then the best linked.
+    expect(brain.nodes[0]!.id).toBe('p:1');
+    expect(brain.nodes[1]!.id).toBe(`c:${PHONE_NODES + 49}`);
+    // An edge to a node left out goes too.
+    expect(brain.edges.map((e) => e.from)).toEqual(['c:649']);
+    expect(brain.activity).toEqual({ 1: [0, 2] });
+    expect(brain.assistant).toEqual({ hasKey: true, spent: 0.2, cap: 5 });
+    const d = (await get(port, key, `/api/v1/brain/node?id=${encodeURIComponent('d:1:README.md')}`)).data as Record<
+      string,
+      unknown
+    >;
+    expect(d.excerpt).toBe('Read me');
+    expect(d).not.toHaveProperty('absPath');
+    expect(calls.find((c) => c.channel === 'graph:node')?.input).toEqual({ id: 'd:1:README.md' });
+    expect((await get(port, key, '/api/v1/brain/node?id=')).code).toBe('invalid');
+    const a = await post(port, '/api/v1/brain/ask', { question: "What's going on?", history: [] }, key);
+    expect(a.data).toMatchObject({ text: "About: What's going on?", model: 'haiku' });
+    expect(calls.find((c) => c.channel === 'brain:ask')?.input).toEqual({
+      question: "What's going on?",
+      history: [],
+      model: 'haiku',
+    });
+    expect((await post(port, '/api/v1/brain/ask', { question: 'x', model: 'opus' }, key)).code).toBe('invalid');
   });
 
   it('turning it off stops listening and refuses a removed phone', async () => {

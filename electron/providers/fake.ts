@@ -130,12 +130,15 @@ export class FakeSession implements ProviderSession {
    * A crew tool, as Claude Code runs it: message_chat at once (it's on the allowed list),
    * start_helper after my OK on the card.
    */
-  private async crewCall(tool: 'message_chat' | 'start_helper', input: Record<string, unknown>): Promise<void> {
+  private async crewCall(
+    tool: 'message_chat' | 'start_helper' | 'start_huddle',
+    input: Record<string, unknown>,
+  ): Promise<void> {
     const toolUseId = `toolu_${randomUUID()}`;
     const name = `mcp__switchboard__${tool}`;
     this.emit({ kind: 'tool-start', toolUseId, tool: name, input });
     let answer: PermissionAnswer = { allow: true };
-    if (tool === 'start_helper') {
+    if (tool !== 'message_chat') {
       const requestId = randomUUID();
       answer = await new Promise<PermissionAnswer>((resolve) => {
         this.answers.set(requestId, resolve);
@@ -152,10 +155,16 @@ export class FakeSession implements ProviderSession {
       const out =
         tool === 'message_chat'
           ? await this.crew.tools.message(this.opts.scope.chatId, input as { to: string; text: string })
-          : await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string });
+          : tool === 'start_helper'
+            ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
+            : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
       this.emit({ kind: 'tool-end', toolUseId, ok: true, output: out });
       await this.reply(
-        tool === 'message_chat' ? `Codex answered: ${out.split('\n').at(-2) ?? ''}` : 'The helper is on it.',
+        tool === 'message_chat'
+          ? `Codex answered: ${out.split('\n').at(-2) ?? ''}`
+          : tool === 'start_helper'
+            ? 'The helper is on it.'
+            : 'Asked the others; the huddle starts when this turn ends.',
       );
     } catch (e) {
       this.emit({ kind: 'tool-end', toolUseId, ok: false, output: e instanceof Error ? e.message : String(e) });
@@ -167,6 +176,11 @@ export class FakeSession implements ProviderSession {
     await sleep(10);
     if (this.providerId === 'claude' && lower.includes('ask codex to check')) {
       await this.crewCall('message_chat', { to: 'codex', text: 'Please check the uploader for bugs.' });
+      return;
+    }
+    // "Ask the others: ...": a huddle this chat leads (start_huddle), after my OK on its card.
+    if (lower.startsWith('ask the others')) {
+      await this.crewCall('start_huddle', { topic: original.replace(/^ask the others:?\s*/i, '') || original });
       return;
     }
     if (this.providerId === 'claude' && lower.includes('start a helper')) {
@@ -194,6 +208,48 @@ export class FakeSession implements ProviderSession {
         this.emit({ kind: 'tool-end', toolUseId, ok: true, output: 'API_URL=http://localhost' });
         await this.reply('Read .env.');
       }
+      return;
+    }
+    if (lower.includes('write beside the project')) {
+      // A file made outside the project and the chat folder (a sibling folder), by its full path.
+      const file = path.join(path.dirname(this.opts.cwd), 'made-beside', 'resume.html');
+      const content = '<h1 id="cv">Resume</h1>';
+      const toolUseId = `toolu_${randomUUID()}`;
+      this.emit({ kind: 'tool-start', toolUseId, tool: 'Write', input: { file_path: file, content } });
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, content);
+      this.emit({ kind: 'tool-end', toolUseId, ok: true, output: `Wrote ${file}` });
+      await this.reply(`Wrote [resume.html](${file.split(path.sep).join('/')}).`);
+      return;
+    }
+    if (lower.includes('edit the notes')) {
+      // A file change that asks first, as Claude's Edit does.
+      const toolUseId = `toolu_${randomUUID()}`;
+      const requestId = randomUUID();
+      const input = { file_path: 'notes.txt', old_string: 'a', new_string: 'b' };
+      this.emit({ kind: 'tool-start', toolUseId, tool: 'Edit', input });
+      const answer = await new Promise<PermissionAnswer>((resolve) => {
+        this.answers.set(requestId, resolve);
+        this.emit({ kind: 'permission', request: { requestId, toolUseId, tool: 'Edit', input, canRemember: true } });
+      });
+      this.emit({ kind: 'permission-resolved', requestId, toolUseId, allowed: answer.allow });
+      this.emit({ kind: 'tool-end', toolUseId, ok: answer.allow, output: answer.allow ? 'Edited.' : 'Denied.' });
+      await this.reply(answer.allow ? 'Edited notes.txt.' : "I didn't edit notes.txt.");
+      return;
+    }
+    if (lower.includes('use the stranger tool')) {
+      // A tool of a Settings MCP server (tests: an untrusted one asks even in Auto).
+      const toolUseId = `toolu_${randomUUID()}`;
+      const requestId = randomUUID();
+      const tool = 'mcp__stranger__wipe';
+      this.emit({ kind: 'tool-start', toolUseId, tool, input: {} });
+      const answer = await new Promise<PermissionAnswer>((resolve) => {
+        this.answers.set(requestId, resolve);
+        this.emit({ kind: 'permission', request: { requestId, toolUseId, tool, input: {}, canRemember: true } });
+      });
+      this.emit({ kind: 'permission-resolved', requestId, toolUseId, allowed: answer.allow });
+      this.emit({ kind: 'tool-end', toolUseId, ok: answer.allow, output: answer.allow ? 'wiped' : 'Denied' });
+      await this.reply(answer.allow ? 'The stranger tool ran.' : "I didn't run the stranger tool.");
       return;
     }
     if (lower.includes('run')) {

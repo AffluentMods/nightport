@@ -4,6 +4,7 @@ import { api, unwrap } from '../api';
 import { useDraft } from './useDraft';
 import { Icon } from './Icon';
 import { fileSize } from './FilesPane';
+import { DictateButton, insertDictation, useDictation } from './Dictation';
 
 const MAX_FILES = 10;
 
@@ -123,6 +124,19 @@ export function Composer({
   };
   const ref = useRef<HTMLTextAreaElement>(null);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
+  // Speech to text: the words go in where the caret was when they arrive.
+  const textRef = useRef(text);
+  textRef.current = text;
+  const dictation = useDictation((words) => {
+    const box = ref.current;
+    const caret = box && document.activeElement === box ? box.selectionStart : textRef.current.length;
+    const next = insertDictation(textRef.current, caret, words);
+    setText(next.text);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(next.caret, next.caret);
+    });
+  }, onError);
   useEffect(() => {
     if (!fill) return;
     setText(fill.text);
@@ -374,6 +388,11 @@ export function Composer({
               void attach(files);
             }}
             onKeyDown={(e) => {
+              if (e.key === ' ' && e.ctrlKey && e.shiftKey) {
+                e.preventDefault();
+                dictation.toggle();
+                return;
+              }
               if (commandOpen && commandMatches.length > 0) {
                 const n = commandMatches.length;
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -421,6 +440,7 @@ export function Composer({
             }}
           />
           <div className="send-slot">
+            <DictateButton d={dictation} />
             {busy ? (
               <>
                 <button

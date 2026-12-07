@@ -111,6 +111,10 @@ const api: NightportApi = {
     get: (input) => call('huddle:get', input),
     list: () => call('huddle:list'),
     members: (input) => call('huddle:members', input),
+    files: (input) => call('huddle:files', input),
+    filePreview: (input) => call('huddle:filePreview', input),
+    fileOpen: (input) => call('huddle:fileOpen', input),
+    fileReveal: (input) => call('huddle:fileReveal', input),
   },
   tiers: {
     list: () => call('tiers:list'),
@@ -170,11 +174,20 @@ const api: NightportApi = {
     pick: (input) => call('attachments:pick', input),
     remove: (input) => call('attachments:remove', input),
   },
+  voice: {
+    get: () => call('voice:get'),
+    set: (input) => call('voice:set', input),
+    transcribe: (input) => call('voice:transcribe', input),
+  },
+  preview: {
+    page: (input) => call('preview:page', input),
+  },
   chatFiles: {
     list: (input) => call('chatFiles:list', input),
     preview: (input) => call('chatFiles:preview', input),
     open: (input) => call('chatFiles:open', input),
     reveal: (input) => call('chatFiles:reveal', input),
+    saveAs: (input) => call('chatFiles:saveAs', input),
     saveSnippet: (input) => call('chatFiles:saveSnippet', input),
     moveToLibrary: (input) => call('chatFiles:moveToLibrary', input),
     openInObsidian: (input) => call('chatFiles:openInObsidian', input),
@@ -235,6 +248,7 @@ const api: NightportApi = {
   settings: {
     get: () => call('settings:get'),
     setDenyRules: (input) => call('settings:setDenyRules', input),
+    setAlwaysAllowedFiles: (input) => call('settings:setAlwaysAllowedFiles', input),
     setDefaults: (input) => call('settings:setDefaults', input),
     setToolEventLog: (input) => call('settings:setToolEventLog', input),
     setApiKey: (input) => call('settings:setApiKey', input),
@@ -301,6 +315,32 @@ const api: NightportApi = {
     list: () => call('crews:list'),
     save: (input) => call('crews:save', input),
     remove: (input) => call('crews:remove', input),
+  },
+  quickAsk: {
+    getSettings: () => call('quickAsk:getSettings'),
+    setSettings: (input) => call('quickAsk:setSettings', input),
+    open: () => call('quickAsk:open'),
+    hide: () => call('quickAsk:hide'),
+    targets: () => call('quickAsk:targets'),
+    startCapture: () => call('quickAsk:startCapture'),
+    snipData: () => call('quickAsk:snipData'),
+    snipComplete: (input) => call('quickAsk:snipComplete', input),
+    submit: (input) => call('quickAsk:submit', input),
+    openChat: (input) => call('quickAsk:openChat', input),
+    onShown: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on('quickAsk:shown', handler);
+      return () => {
+        ipcRenderer.removeListener('quickAsk:shown', handler);
+      };
+    },
+    onFocusChat: (listener) => {
+      const handler = (_event: IpcRendererEvent, payload: { chatId: number }) => listener(payload.chatId);
+      ipcRenderer.on('quickAsk:focusChat', handler);
+      return () => {
+        ipcRenderer.removeListener('quickAsk:focusChat', handler);
+      };
+    },
   },
 };
 

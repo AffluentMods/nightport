@@ -1,19 +1,28 @@
-// A huddle as a group chat: the folder's Claude, Codex and Gemini chats in one room with me, Nightport
-// passing each round's answers on until they all AGREE or 30 minutes are up. Each AI's avatar is its
-// icon; under the conversation each one's strip shows what it's doing right now (open it to follow
-// its steps and writing, stop it if it's stuck). No usage or model menus: those live in each chat.
+// A huddle as a group chat, laid out like one: every message on the left under its sender's face, name
+// and time (mine too), a sender's messages in a row grouped under one header, rounds as thin dividers,
+// and a Members column on the right saying what each one is doing (open one for its steps and
+// writing, stop it if it's stuck). Nightport passes each round's answers on until they all AGREE or
+// 30 minutes are up. No usage or model menus here: those live in each chat.
 import { HuddleControls } from './HuddleControls';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import type { ModelProfile } from '../../electron/shared/profiles';
-import type { Chat, HistoryItem, HuddleEntry, HuddleState, ProjectFolder } from '../../electron/shared/types';
+import type {
+  Chat,
+  FilePreview,
+  HistoryItem,
+  HuddleEntry,
+  HuddleFile,
+  HuddleState,
+  ProjectFolder,
+} from '../../electron/shared/types';
 import { HUDDLE_TEXT_MAX, PROVIDER_NAMES } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
-import { borderTint, softTint } from '../public-ui/catalog';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { toolWords } from '../words';
 import { Icon, ModelIcon } from './Icon';
 import { ProfileGlyph } from './ProfileGlyph';
 import { useIsClaudeWork } from '../workAccount';
+import { initial, useProfile } from '../profile';
 import { Markdown } from './Markdown';
 import {
   HUDDLE_EXTEND_WINDOW_MS,
@@ -25,6 +34,8 @@ import {
 import { workAccount } from '../../electron/chat/trio';
 import { toolSummary } from './ToolCard';
 import { useDraft } from './useDraft';
+import { FullView, fileSize } from './FilesPane';
+import { formatWhen } from '../format';
 
 interface Props {
   /** A folder's huddle: its chats. */
@@ -103,7 +114,8 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-/** A member's face: its profile icon/color for API chats, else its model's icon on its model's color. */
+/** A member's face: its profile's shape in its color for API chats, else its model's icon in the model's
+ * color. Just the mark, no circle behind it (only my own face is a circle). */
 function Avatar({
   chat,
   profile,
@@ -123,15 +135,10 @@ function Avatar({
     return (
       <span
         className={`room-avatar api-profile ${dim ? 'dim' : ''}`}
-        style={{
-          width: size,
-          height: size,
-          backgroundColor: softTint(resolved.color),
-          borderColor: borderTint(resolved.color),
-        }}
+        style={{ width: size, height: size }}
         aria-hidden="true"
       >
-        <ProfileGlyph icon={resolved.icon} color={resolved.color} size={Math.round(size * 0.55)} />
+        <ProfileGlyph icon={resolved.icon} color={resolved.color} size={Math.round(size * 0.8)} />
       </span>
     );
   }
@@ -142,10 +149,61 @@ function Avatar({
       style={{ width: size, height: size }}
       aria-hidden="true"
     >
-      <ModelIcon provider={provider} account={chat?.claudeAccount ?? null} size={Math.round(size * 0.55)} />
+      <ModelIcon provider={provider} account={chat?.claudeAccount ?? null} size={Math.round(size * 0.8)} />
     </span>
   );
 }
+
+/** A message's time, as a chat app shows it: "Today at 9:47 PM", or the date before today. */
+function whenOf(at: number): string {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const day = new Date();
+  if (d.toDateString() === day.toDateString()) return `Today at ${time}`;
+  day.setDate(day.getDate() - 1);
+  if (d.toDateString() === day.toDateString()) return `Yesterday at ${time}`;
+  return `${d.toLocaleDateString()} ${time}`;
+}
+const timeOnly = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** Messages from one sender this close together share one header. */
+const GROUP_MS = 10 * 60_000;
+
+/** Below this width the Members column becomes a panel opened from the header. */
+const NARROW_PX = 760;
+
+/** What the log shows: a divider (a round, the end), or one sender's messages in a row. */
+type LogRow =
+  | { kind: 'divider'; key: number; label: string; end: boolean }
+  | { kind: 'group'; key: number; from: number | 'affluent'; items: { e: HuddleEntry; i: number }[] };
+
+function rowsOf(entries: readonly HuddleEntry[]): LogRow[] {
+  const rows: LogRow[] = [];
+  entries.forEach((e, i) => {
+    if (e.from === 'nightport') {
+      rows.push({
+        kind: 'divider',
+        key: i,
+        label: e.to !== undefined ? `Round ${e.round}` : e.text,
+        end: e.to === undefined,
+      });
+      return;
+    }
+    const last = rows.at(-1);
+    if (last?.kind === 'group' && last.from === e.from && e.at - last.items.at(-1)!.e.at < GROUP_MS)
+      last.items.push({ e, i });
+    else rows.push({ kind: 'group', key: i, from: e.from, items: [{ e, i }] });
+  });
+  return rows;
+}
+
+/** A member's name color: its profile's, else its model's. */
+const PROVIDER_COLOR: Partial<Record<Chat['provider'], string>> = {
+  claude: 'var(--color-claude)',
+  codex: 'var(--color-codex)',
+  gemini: 'var(--color-gemini)',
+  ollama: 'var(--color-ollama)',
+};
 
 /** What a huddle says about a topic or message too long to send. */
 const lengthWords = (n: number, running = false) =>
@@ -165,6 +223,28 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
   const [state, setState] = useState<HuddleState | null>(null);
   const [live, setLive] = useState<Record<number, Live>>({});
   const [open, setOpen] = useState<Set<number>>(new Set());
+  const me = useProfile();
+  // The Members column: beside the log when there's room; a panel from the header when narrow.
+  const roomRef = useRef<HTMLElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const [peopleHidden, setPeopleHidden] = useState(false);
+  // Narrow, the column is a panel over the conversation that stops above the message box.
+  const composerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = roomRef.current;
+    const box = composerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      setNarrow(el.clientWidth < NARROW_PX);
+      if (box) el.style.setProperty('--room-composer-h', `${box.offsetHeight}px`);
+    });
+    ro.observe(el);
+    if (box) ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+  const showPeople = narrow ? peopleOpen : !peopleHidden;
+  const togglePeople = () => (narrow ? setPeopleOpen((v) => !v) : setPeopleHidden((v) => !v));
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -237,6 +317,37 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
     [state, members],
   );
   const byId = useMemo(() => new Map((members ?? []).map((c) => [c.id, c])), [members]);
+
+  // What its models made (a mockup, a document, a picture), listed under Members and opened in the
+  // same viewer as a chat's Files panel. Looked at again as the huddle moves, and every few seconds
+  // while it runs (a guest can save a file mid-turn).
+  const [made, setMade] = useState<HuddleFile[]>([]);
+  const [viewed, setViewed] = useState<{ file: HuddleFile; preview: FilePreview } | null>(null);
+  const huddleNow = state?.id;
+  const madeKey = `${huddleNow ?? ''}:${state?.entries.length ?? 0}:${state?.status ?? ''}`;
+  useEffect(() => {
+    if (huddleNow === undefined) {
+      setMade([]);
+      return;
+    }
+    let alive = true;
+    const load = () =>
+      void unwrap(api.huddle.files({ id: huddleNow }))
+        .then((f) => alive && setMade(f))
+        .catch(() => undefined);
+    load();
+    const t = running ? setInterval(load, 4000) : null;
+    return () => {
+      alive = false;
+      if (t) clearInterval(t);
+    };
+  }, [madeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openMade = (file: HuddleFile) => {
+    if (huddleNow === undefined) return;
+    void unwrap(api.huddle.filePreview({ id: huddleNow, path: file.path }))
+      .then((preview) => setViewed({ file, preview }))
+      .catch(report);
+  };
   /** The chat a member's huddle work happens in: its own huddle chat (fresh, unlisted), not mine. */
   const runIn = state?.runIn ?? {};
   const workIn = (id: number) => runIn[id] ?? id;
@@ -454,7 +565,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
   const colorOf = (id: number): string | undefined => {
     const c = byId.get(id);
     if (c?.provider === 'api' && c.profileId) return profileById.get(c.profileId)?.color;
-    return undefined;
+    return c ? PROVIDER_COLOR[c.provider] : undefined;
   };
 
   const subOnCount = edition === 'private' ? guests.filter((g) => g.on).length : 0;
@@ -494,10 +605,27 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
   };
 
   const shown = entries.filter((e) => e.from !== 'nightport' || e.to === undefined || e.to === state?.members[0]);
+  const rows = rowsOf(shown);
+  const myName = me?.name ?? 'You';
+
+  /** My face: my picture, or my name's first letter. */
+  const myFace = (size: number) => (
+    <span className="room-avatar me" style={{ width: size, height: size }} aria-hidden="true">
+      {me?.picture ? <img src={me.picture} alt="" /> : initial(myName)}
+    </span>
+  );
+
+  /** The dot on a member's face: working, waiting for my OK, agreed, or quiet. */
+  const presenceOf = (id: number): string => {
+    if (running && state?.waitingOn.includes(id)) return live[id]?.asking ? 'asking' : 'busy';
+    const v = state?.verdicts[id];
+    return v === 'agree' ? 'agree' : v === 'disagree' ? 'disagree' : 'idle';
+  };
 
   return (
     <section
-      className="room"
+      ref={roomRef}
+      className={`room${narrow ? ' narrow' : ''}`}
       aria-label={folder ? `Huddle in ${folder.name}` : `Huddle on ${chat?.title ?? 'a chat'}`}
       data-testid="huddle"
       onDragOver={(e) => e.preventDefault()}
@@ -515,17 +643,6 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
           <h2>{folder ? folder.name : chat?.title}</h2>
           <span className="room-sub">{folder ? 'Huddle' : 'Huddle on this chat'}</span>
         </div>
-        {running && state && (
-          <div className="room-members" role="group" aria-label="Who takes part">
-            {(members ?? [])
-              .filter((m) => state.members.includes(m.id))
-              .map((m) => (
-                <span key={m.id} className="room-member on" title={nameOf(m.id)} data-testid={`huddle-member-${m.id}`}>
-                  <Avatar chat={m} size={28} />
-                </span>
-              ))}
-          </div>
-        )}
         <span className="spacer" />
         {state && (
           <span className={`room-status ${state.status}`} data-testid="huddle-status">
@@ -597,415 +714,546 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
             Stop all
           </button>
         )}
+        {state && inRoom.length > 0 && (
+          <button
+            type="button"
+            className={`ghost small icon-only room-people-toggle${showPeople ? ' on' : ''}`}
+            aria-pressed={showPeople}
+            aria-label={showPeople ? 'Hide members' : 'Show members'}
+            title={showPeople ? 'Hide members' : 'Show members'}
+            onClick={togglePeople}
+            data-testid="huddle-people-toggle"
+          >
+            <Icon name="users" size={16} />
+          </button>
+        )}
       </header>
 
-      <div className="room-log" data-testid="huddle-log">
-        {!state && (
-          <div className="room-empty">
-            <div className="room-empty-faces">
-              {(members ?? []).map((m) => (
-                <Avatar key={m.id} chat={m} size={44} />
-              ))}
-            </div>
-            <h3>Start a huddle</h3>
-            {folder ? (
-              <p>
-                Write what they should work out. Each one answers, sees the others' answers, and they go round until all
-                of them agree, for up to 30 minutes (with more when it's nearly up). Each one works in a fresh chat on
-                the same model, so your chats aren't interrupted or filled with the huddle. Copy the answer you want
-                into the chat you go on in.
-              </p>
-            ) : (
-              <p>
-                Write what they should work out. {chat?.title} takes part itself, with everything it knows from your
-                conversation; the others join as fresh chats on the same project. They go round until all of them agree,
-                for up to 30 minutes (with more when it's nearly up). The huddle's messages go into {chat?.title}; the
-                fresh chats are gone when Nightport closes.
-              </p>
-            )}
-            {folder && members && members.length < 2 && (
-              <p className="muted">This folder needs at least two Claude, Codex or Gemini chats.</p>
-            )}
-          </div>
-        )}
-        {shown.map((e: HuddleEntry, i) => {
-          if (e.from === 'affluent')
-            return (
-              <div key={i} className="room-msg mine">
-                <div className="room-bubble">
-                  <p>{e.text}</p>
+      <div className="room-body">
+        <div className="room-main">
+          <div className="room-log" data-testid="huddle-log">
+            {!state && (
+              <div className="room-empty">
+                <div className="room-empty-faces">
+                  {(members ?? []).map((m) => (
+                    <Avatar key={m.id} chat={m} size={44} />
+                  ))}
                 </div>
-              </div>
-            );
-          if (e.from === 'nightport')
-            return e.to !== undefined ? (
-              <div key={i} className="room-divider" role="separator">
-                <span>Round {e.round}</span>
-              </div>
-            ) : (
-              <div key={i} className="room-divider end" role="status">
-                <span>{e.text}</span>
-              </div>
-            );
-          const c = byId.get(e.from);
-          const v = verdictOf(e.text);
-          return (
-            <div key={i} className="room-msg">
-              {c && <Avatar chat={c} />}
-              <div className="room-bubble">
-                <div className="room-who">
-                  <button
-                    type="button"
-                    className="link"
-                    style={colorOf(e.from) ? { color: colorOf(e.from) } : undefined}
-                    onClick={() => onOpenChat(workIn(e.from as number))}
-                  >
-                    {nameOf(e.from)}
-                  </button>
-                  {v && <span className={`room-verdict ${v}`}>{v === 'agree' ? 'AGREE' : 'DISAGREE'}</span>}
-                  <CopyButton text={e.text} />
-                </div>
-                <Markdown text={e.text} />
-              </div>
-            </div>
-          );
-        })}
-        <div ref={end} />
-      </div>
-
-      {state && inRoom.length > 0 && (
-        <div className="room-live" data-testid="huddle-live">
-          {inRoom.map((m) => {
-            const l = live[m.id];
-            const answering = running && state.waitingOn.includes(m.id);
-            const expanded = open.has(m.id);
-            const steps = stepsOf(m.id);
-            return (
-              <div
-                key={m.id}
-                className={`room-strip ${answering ? 'active' : ''}`}
-                data-testid={`huddle-strip-${m.id}`}
-              >
-                <div className="room-strip-head">
-                  <button
-                    type="button"
-                    className="room-strip-toggle"
-                    aria-expanded={expanded}
-                    onClick={() => toggleOpen(m.id)}
-                  >
-                    <Avatar chat={m} size={22} />
-                    <span className="room-strip-name">{nameOf(m.id)}</span>
-                    <span className="room-strip-doing">
-                      {answering && <span className="room-dots" aria-hidden="true" />}
-                      {doingOf(m.id)}
-                    </span>
-                    <Icon name="chevronDown" size={14} className={expanded ? 'flip-y' : ''} />
-                  </button>
-                  {answering && (
-                    <button
-                      type="button"
-                      className="ghost small"
-                      onClick={() => void unwrap(api.huddle.stopMember({ id: state.id, chatId: m.id })).catch(report)}
-                      title="Stop this one's turn; the huddle goes on"
-                      data-testid={`huddle-stop-${m.id}`}
-                    >
-                      <Icon name="stop" size={12} />
-                      Stop
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="ghost small icon-only"
-                    aria-label={`Open ${nameOf(m.id)}'s huddle chat`}
-                    onClick={() => onOpenChat(workIn(m.id))}
-                  >
-                    <Icon name="external" size={13} />
-                  </button>
-                </div>
-                {expanded && (
-                  <div className="room-strip-body">
-                    {steps.length === 0 && !l?.draft && <p className="muted">Nothing yet this round.</p>}
-                    {steps.length > 0 && (
-                      <ol className="room-steps">
-                        {steps.map((s) =>
-                          s.type === 'tool' ? (
-                            <li key={s.id} className={s.ok === false ? 'failed' : s.ok === null ? 'running' : ''}>
-                              <span className="room-step-what">{toolWords(s.tool)}</span>
-                              <span className="room-step-detail">{toolSummary(s.tool, s.input)}</span>
-                            </li>
-                          ) : null,
-                        )}
-                      </ol>
-                    )}
-                    {l?.draft && <pre className="room-draft">{l.draft.slice(-1500)}</pre>}
-                  </div>
+                <h3>Start a huddle</h3>
+                {folder ? (
+                  <p>
+                    Write what they should work out. Each one answers, sees the others' answers, and they go round until
+                    all of them agree, for up to 30 minutes (with more when it's nearly up). Each one works in a fresh
+                    chat on the same model, so your chats aren't interrupted or filled with the huddle. Copy the answer
+                    you want into the chat you go on in.
+                  </p>
+                ) : (
+                  <p>
+                    Write what they should work out. {chat?.title} takes part itself, with everything it knows from your
+                    conversation; the others join as fresh chats on the same project. They go round until all of them
+                    agree, for up to 30 minutes (with more when it's nearly up). The huddle's messages go into{' '}
+                    {chat?.title}; the fresh chats are gone when Nightport closes.
+                  </p>
+                )}
+                {folder && members && members.length < 2 && (
+                  <p className="muted">This folder needs at least two Claude, Codex or Gemini chats.</p>
                 )}
               </div>
-            );
-          })}
-        </div>
-      )}
-
-      {!state && !folder && chat && ((edition === 'private' && guests.length > 0) || profiles.length > 0) && (
-        <div className="room-who" role="group" aria-labelledby="room-who-label" data-testid="huddle-who">
-          <div className="room-who-head">
-            <span id="room-who-label" className="room-who-label">
-              Who joins {chat.title}
-            </span>
-            <span className="room-who-count" data-testid="huddle-who-count">
-              {totalInvited} joining
-            </span>
-            <span className="muted room-who-hint">
-              {atGuestCap
-                ? 'At most 7 extra models can join a huddle.'
-                : edition === 'private'
-                  ? chat.provider === 'claude'
-                    ? 'One Claude per huddle, and this chat is it.'
-                    : 'One Claude per huddle: pick its account, or pick a crew.'
-                  : 'Pick a saved crew or up to 7 profiles in order.'}
-            </span>
-          </div>
-
-          {crewCapNote && (
-            <p className="pub-hint" role="status">
-              {crewCapNote}
-            </p>
-          )}
-
-          {crews.length > 0 && (
-            <div className="room-crew-row" role="group" aria-label="Crews">
-              <span className="room-crew-label">Crews</span>
-              {crews.map((crew) => {
-                const crewTargets = crew.profileIds
-                  .filter((pid) => pid !== chat.profileId && profileById.has(pid))
-                  .slice(0, 7);
-                const active =
-                  crewTargets.length > 0 &&
-                  crewTargets.length === profileGuestIds.length &&
-                  crewTargets.every((pid, idx) => profileGuestIds[idx] === pid) &&
-                  subOnCount === 0;
+            )}
+            {rows.map((r) => {
+              if (r.kind === 'divider')
                 return (
-                  <button
-                    key={crew.id}
-                    type="button"
-                    className={`pub-filter-chip${active ? ' active' : ''}`}
-                    aria-pressed={active}
-                    disabled={crewTargets.length === 0}
-                    onClick={() => applyCrew(crew.name, crew.profileIds)}
-                    data-testid={`huddle-crew-${crew.id}`}
+                  <div
+                    key={r.key}
+                    className={`room-divider${r.end ? ' end' : ''}`}
+                    role={r.end ? 'status' : 'separator'}
                   >
-                    {crew.name} ({crewTargets.length})
-                  </button>
+                    <span>{r.label}</span>
+                  </div>
                 );
-              })}
+              const mine = r.from === 'affluent';
+              const id = r.from === 'affluent' ? null : r.from;
+              const c = id !== null ? byId.get(id) : undefined;
+              const first = r.items[0]!.e;
+              return (
+                <div key={r.key} className={`room-msg ${mine ? 'mine' : 'answer'}`}>
+                  <div className="room-msg-face">{mine ? myFace(40) : c && <Avatar chat={c} size={40} />}</div>
+                  <div className="room-msg-main">
+                    <div className="room-msg-head">
+                      {mine || id === null ? (
+                        <span className="room-msg-name">{myName}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="room-msg-name"
+                          style={colorOf(id) ? { color: colorOf(id) } : undefined}
+                          onClick={() => onOpenChat(workIn(id))}
+                          title="Open its huddle chat"
+                        >
+                          {nameOf(id)}
+                        </button>
+                      )}
+                      <time className="room-time" dateTime={new Date(first.at).toISOString()}>
+                        {whenOf(first.at)}
+                      </time>
+                    </div>
+                    {r.items.map(({ e, i }, n) => {
+                      const v = mine ? null : verdictOf(e.text);
+                      return (
+                        <div key={i} className="room-line">
+                          {n > 0 && (
+                            <time className="room-line-time" dateTime={new Date(e.at).toISOString()}>
+                              {timeOnly(e.at)}
+                            </time>
+                          )}
+                          <div className="room-answer-body">
+                            {mine ? <p className="room-plain">{e.text}</p> : <Markdown text={e.text} />}
+                          </div>
+                          {v && (
+                            <span className={`room-verdict ${v}`}>
+                              <Icon name={v === 'agree' ? 'check' : 'x'} size={11} />
+                              {v === 'agree' ? 'Agrees' : 'Disagrees'}
+                            </span>
+                          )}
+                          {!mine && (
+                            <div className="room-line-tools">
+                              <CopyButton text={e.text} />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+            <div ref={end} />
+          </div>
+          {!state && !folder && chat && ((edition === 'private' && guests.length > 0) || profiles.length > 0) && (
+            <div className="room-who" role="group" aria-labelledby="room-who-label" data-testid="huddle-who">
+              <div className="room-who-head">
+                <span id="room-who-label" className="room-who-label">
+                  Who joins {chat.title}
+                </span>
+                <span className="room-who-count" data-testid="huddle-who-count">
+                  {totalInvited} joining
+                </span>
+                <span className="muted room-who-hint">
+                  {atGuestCap
+                    ? 'At most 7 extra models can join a huddle.'
+                    : edition === 'private'
+                      ? chat.provider === 'claude'
+                        ? 'One Claude per huddle, and this chat is it.'
+                        : 'One Claude per huddle: pick its account, or pick a crew.'
+                      : 'Pick a saved crew or up to 7 profiles in order.'}
+                </span>
+              </div>
+
+              {crewCapNote && (
+                <p className="pub-hint" role="status">
+                  {crewCapNote}
+                </p>
+              )}
+
+              {crews.length > 0 && (
+                <div className="room-crew-row" role="group" aria-label="Crews">
+                  <span className="room-crew-label">Crews</span>
+                  {crews.map((crew) => {
+                    const crewTargets = crew.profileIds
+                      .filter((pid) => pid !== chat.profileId && profileById.has(pid))
+                      .slice(0, 7);
+                    const active =
+                      crewTargets.length > 0 &&
+                      crewTargets.length === profileGuestIds.length &&
+                      crewTargets.every((pid, idx) => profileGuestIds[idx] === pid) &&
+                      subOnCount === 0;
+                    return (
+                      <button
+                        key={crew.id}
+                        type="button"
+                        className={`pub-filter-chip${active ? ' active' : ''}`}
+                        aria-pressed={active}
+                        disabled={crewTargets.length === 0}
+                        onClick={() => applyCrew(crew.name, crew.profileIds)}
+                        data-testid={`huddle-crew-${crew.id}`}
+                      >
+                        {crew.name} ({crewTargets.length})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="room-who-list">
+                <span className="room-who-chip in lead" title={`${chat.title}: takes part as itself`}>
+                  <Avatar chat={chat} size={22} />
+                  <span className="room-who-name">
+                    {chat.provider === 'api' && chat.profileId
+                      ? (profileById.get(chat.profileId)?.name ?? chat.title)
+                      : chat.title}
+                  </span>
+                  <span className="room-who-state">This chat</span>
+                </span>
+
+                {profiles
+                  .filter((p) => p.id !== chat.profileId)
+                  .map((prof) => {
+                    const orderIdx = profileGuestIds.indexOf(prof.id);
+                    const on = orderIdx >= 0;
+                    const blocked = !on && atGuestCap;
+                    return (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        className={`room-who-chip ${on ? 'in' : 'out'}`}
+                        aria-pressed={on}
+                        disabled={blocked}
+                        title={
+                          blocked
+                            ? 'At most 7 extra models can join a huddle'
+                            : `${prof.name} (${prof.model}): ${on ? `joining (#${orderIdx + 1})` : 'left out'}`
+                        }
+                        onClick={() => toggleProfileGuest(prof.id)}
+                        data-testid={`huddle-profile-${prof.id}`}
+                      >
+                        <Avatar profile={prof} size={22} dim={!on} />
+                        <span className="room-who-name">{prof.name}</span>
+                        <span className="room-who-state">{on ? `#${orderIdx + 1}` : 'Out'}</span>
+                      </button>
+                    );
+                  })}
+
+                {edition === 'private' &&
+                  guests.map((g) => {
+                    const blocked = !g.on && atGuestCap;
+                    return (
+                      <button
+                        key={g.key}
+                        type="button"
+                        className={`room-who-chip ${g.on ? 'in' : 'out'}`}
+                        aria-pressed={g.on}
+                        disabled={blocked}
+                        title={
+                          blocked
+                            ? 'At most 7 extra models can join a huddle'
+                            : `${g.label}, fresh: ${g.on ? 'joining' : 'left out'}`
+                        }
+                        onClick={() => toggleSubGuest(g.key)}
+                        data-testid={`huddle-guest-${g.key}`}
+                      >
+                        <Avatar chat={g} size={22} dim={!g.on} />
+                        <span className="room-who-name">{g.label}</span>
+                        <span className="room-who-state">{g.on ? 'In' : 'Out'}</span>
+                      </button>
+                    );
+                  })}
+              </div>
             </div>
           )}
 
-          <div className="room-who-list">
-            <span className="room-who-chip in lead" title={`${chat.title}: takes part as itself`}>
-              <Avatar chat={chat} size={22} />
-              <span className="room-who-name">
-                {chat.provider === 'api' && chat.profileId
-                  ? (profileById.get(chat.profileId)?.name ?? chat.title)
-                  : chat.title}
-              </span>
-              <span className="room-who-state">This chat</span>
-            </span>
+          {!state && folder && members && members.length > 0 && (
+            <div className="room-who" role="group" aria-labelledby="room-who-label" data-testid="huddle-who">
+              <div className="room-who-head">
+                <span id="room-who-label" className="room-who-label">
+                  Who joins
+                </span>
+                <span className="room-who-count" data-testid="huddle-who-count">
+                  {[...picked].filter((id) => byId.has(id)).length} of {members.length} joining
+                </span>
+                <span className="muted room-who-hint">Click a chat to leave it out or bring it in. At least two.</span>
+              </div>
+              <div className="room-who-list">
+                {members.map((m) => {
+                  const inIt = picked.has(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className={`room-who-chip ${inIt ? 'in' : 'out'}`}
+                      aria-pressed={inIt}
+                      title={`${nameOf(m.id)}: ${inIt ? 'joining' : 'left out'}`}
+                      onClick={() =>
+                        setPicked((p) => {
+                          const n = new Set(p);
+                          if (n.has(m.id)) n.delete(m.id);
+                          else n.add(m.id);
+                          return n;
+                        })
+                      }
+                      data-testid={`huddle-member-${m.id}`}
+                    >
+                      <Avatar chat={m} size={22} dim={!inIt} />
+                      <span className="room-who-name">{m.title}</span>
+                      <span className="room-who-state">{inIt ? 'In' : 'Out'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-            {profiles
-              .filter((p) => p.id !== chat.profileId)
-              .map((prof) => {
-                const orderIdx = profileGuestIds.indexOf(prof.id);
-                const on = orderIdx >= 0;
-                const blocked = !on && atGuestCap;
-                return (
-                  <button
-                    key={prof.id}
-                    type="button"
-                    className={`room-who-chip ${on ? 'in' : 'out'}`}
-                    aria-pressed={on}
-                    disabled={blocked}
-                    title={
-                      blocked
-                        ? 'At most 7 extra models can join a huddle'
-                        : `${prof.name} (${prof.model}): ${on ? `joining (#${orderIdx + 1})` : 'left out'}`
-                    }
-                    onClick={() => toggleProfileGuest(prof.id)}
-                    data-testid={`huddle-profile-${prof.id}`}
-                  >
-                    <Avatar profile={prof} size={22} dim={!on} />
-                    <span className="room-who-name">{prof.name}</span>
-                    <span className="room-who-state">{on ? `#${orderIdx + 1}` : 'Out'}</span>
-                  </button>
-                );
-              })}
-
-            {edition === 'private' &&
-              guests.map((g) => {
-                const blocked = !g.on && atGuestCap;
-                return (
-                  <button
-                    key={g.key}
-                    type="button"
-                    className={`room-who-chip ${g.on ? 'in' : 'out'}`}
-                    aria-pressed={g.on}
-                    disabled={blocked}
-                    title={
-                      blocked
-                        ? 'At most 7 extra models can join a huddle'
-                        : `${g.label}, fresh: ${g.on ? 'joining' : 'left out'}`
-                    }
-                    onClick={() => toggleSubGuest(g.key)}
-                    data-testid={`huddle-guest-${g.key}`}
-                  >
-                    <Avatar chat={g} size={22} dim={!g.on} />
-                    <span className="room-who-name">{g.label}</span>
-                    <span className="room-who-state">{g.on ? 'In' : 'Out'}</span>
-                  </button>
-                );
-              })}
+          <div className="room-composer" ref={composerRef}>
+            {files.length > 0 && (
+              <ul className="room-files" aria-label="Files to send">
+                {files.map((f, i) => (
+                  <li key={i}>
+                    <Icon name={f.type.startsWith('image/') ? 'image' : 'file'} size={13} />
+                    {f.name || 'pasted image'}
+                    <button
+                      type="button"
+                      className="ghost small icon-only"
+                      aria-label={`Remove ${f.name || 'pasted image'}`}
+                      onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
+                    >
+                      <Icon name="x" size={11} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="room-input">
+              <button
+                type="button"
+                className="ghost icon-only room-plus"
+                aria-label="Add files or images"
+                title="Add files or images"
+                onClick={() => fileInput.current?.click()}
+                data-testid="huddle-attach"
+              >
+                <Icon name="plus" size={18} />
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  addFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <textarea
+                ref={box}
+                rows={1}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onPaste={onPaste}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
+                placeholder={
+                  running
+                    ? 'Message the huddle'
+                    : state
+                      ? 'Carry on: the same ones, with everything said so far'
+                      : 'What should they work out? They go until all agree, up to 30 min'
+                }
+                aria-label={running ? 'Message the huddle' : state ? 'Carry on the huddle' : 'Start a huddle'}
+                data-testid="huddle-topic"
+                autoFocus
+              />
+              <button
+                type="button"
+                className="room-send"
+                aria-label={running ? 'Send to the huddle' : state ? 'Carry on the huddle' : 'Start the huddle'}
+                disabled={
+                  !text.trim() ||
+                  tooLong ||
+                  sending ||
+                  (!state && (folder ? [...picked].filter((id) => byId.has(id)).length < 2 : totalInvited === 0))
+                }
+                onClick={() => void send()}
+                data-testid="huddle-start"
+              >
+                <Icon name="send" size={16} />
+              </button>
+            </div>
+            {text.trim().length > HUDDLE_TEXT_MAX * 0.8 && (
+              <p
+                className={`room-length ${tooLong ? 'over' : ''}`}
+                role={tooLong ? 'alert' : undefined}
+                data-testid="huddle-length"
+              >
+                {tooLong
+                  ? lengthWords(text.trim().length, running)
+                  : `${text.trim().length.toLocaleString('en-US')} of ${HUDDLE_TEXT_MAX.toLocaleString('en-US')} characters`}
+              </p>
+            )}
+            <HuddleControls
+              members={(members ?? []).filter((m) => (state ? state.members.includes(m.id) : picked.has(m.id)))}
+              onChanged={(chat) => setMembers((cur) => (cur ?? []).map((m) => (m.id === chat.id ? chat : m)))}
+              onError={onError}
+              refreshKey={`${state?.round ?? 0}:${state?.status ?? ''}`}
+            />
           </div>
         </div>
-      )}
 
-      {!state && folder && members && members.length > 0 && (
-        <div className="room-who" role="group" aria-labelledby="room-who-label" data-testid="huddle-who">
-          <div className="room-who-head">
-            <span id="room-who-label" className="room-who-label">
-              Who joins
-            </span>
-            <span className="room-who-count" data-testid="huddle-who-count">
-              {[...picked].filter((id) => byId.has(id)).length} of {members.length} joining
-            </span>
-            <span className="muted room-who-hint">Click a chat to leave it out or bring it in. At least two.</span>
-          </div>
-          <div className="room-who-list">
-            {members.map((m) => {
-              const inIt = picked.has(m.id);
+        {state && inRoom.length > 0 && showPeople && (
+          <aside className="room-people" aria-label="Members" data-testid="huddle-live">
+            <h3 className="room-people-head">
+              Members <span className="room-people-count">{inRoom.length + 1}</span>
+            </h3>
+            <div className="room-person me">
+              <span className="room-face">
+                {myFace(32)}
+                <span className="room-presence idle" aria-hidden="true" />
+              </span>
+              <span className="room-strip-text">
+                <span className="room-strip-name">{myName}</span>
+                <span className="room-strip-doing">{running ? 'Watching' : 'Here'}</span>
+              </span>
+            </div>
+            {inRoom.map((m) => {
+              const l = live[m.id];
+              const answering = running && state.waitingOn.includes(m.id);
+              const expanded = open.has(m.id);
+              const steps = stepsOf(m.id);
+              const presence = presenceOf(m.id);
               return (
-                <button
+                <div
                   key={m.id}
-                  type="button"
-                  className={`room-who-chip ${inIt ? 'in' : 'out'}`}
-                  aria-pressed={inIt}
-                  title={`${nameOf(m.id)}: ${inIt ? 'joining' : 'left out'}`}
-                  onClick={() =>
-                    setPicked((p) => {
-                      const n = new Set(p);
-                      if (n.has(m.id)) n.delete(m.id);
-                      else n.add(m.id);
-                      return n;
-                    })
-                  }
-                  data-testid={`huddle-member-${m.id}`}
+                  className={`room-strip${answering ? ' active' : ''}${expanded ? ' open' : ''}`}
+                  data-testid={`huddle-strip-${m.id}`}
                 >
-                  <Avatar chat={m} size={22} dim={!inIt} />
-                  <span className="room-who-name">{m.title}</span>
-                  <span className="room-who-state">{inIt ? 'In' : 'Out'}</span>
-                </button>
+                  <div className="room-strip-head">
+                    <button
+                      type="button"
+                      className="room-strip-toggle"
+                      aria-expanded={expanded}
+                      onClick={() => toggleOpen(m.id)}
+                      title={expanded ? 'Hide its steps' : 'Show its steps and writing'}
+                    >
+                      <span className="room-face">
+                        <Avatar chat={m} size={32} />
+                        <span className={`room-presence ${presence}`} aria-hidden="true" />
+                      </span>
+                      <span className="room-strip-text">
+                        <span className="room-strip-name" style={colorOf(m.id) ? { color: colorOf(m.id) } : undefined}>
+                          {nameOf(m.id)}
+                        </span>
+                        <span className="room-strip-doing">{doingOf(m.id)}</span>
+                      </span>
+                    </button>
+                    <span className="room-strip-tools">
+                      {answering && (
+                        <button
+                          type="button"
+                          className="ghost small icon-only"
+                          onClick={() =>
+                            void unwrap(api.huddle.stopMember({ id: state.id, chatId: m.id })).catch(report)
+                          }
+                          aria-label={`Stop ${nameOf(m.id)}'s turn`}
+                          title="Stop this one's turn; the huddle goes on"
+                          data-testid={`huddle-stop-${m.id}`}
+                        >
+                          <Icon name="stop" size={12} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="ghost small icon-only"
+                        aria-label={`Open ${nameOf(m.id)}'s huddle chat`}
+                        title="Open its huddle chat"
+                        onClick={() => onOpenChat(workIn(m.id))}
+                      >
+                        <Icon name="external" size={13} />
+                      </button>
+                    </span>
+                  </div>
+                  {expanded && (
+                    <div className="room-strip-body">
+                      {steps.length === 0 && !l?.draft && <p className="muted">Nothing yet this round.</p>}
+                      {steps.length > 0 && (
+                        <ol className="room-steps">
+                          {steps.map((s) =>
+                            s.type === 'tool' ? (
+                              <li key={s.id} className={s.ok === false ? 'failed' : s.ok === null ? 'running' : ''}>
+                                <span className="room-step-what">{toolWords(s.tool)}</span>
+                                <span className="room-step-detail">{toolSummary(s.tool, s.input)}</span>
+                              </li>
+                            ) : null,
+                          )}
+                        </ol>
+                      )}
+                      {l?.draft && <pre className="room-draft">{l.draft.slice(-1500)}</pre>}
+                    </div>
+                  )}
+                </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      <div className="room-composer">
-        {files.length > 0 && (
-          <ul className="room-files" aria-label="Files to send">
-            {files.map((f, i) => (
-              <li key={i}>
-                <Icon name={f.type.startsWith('image/') ? 'image' : 'file'} size={13} />
-                {f.name || 'pasted image'}
+            {made.length > 0 && (
+              <section className="room-made" aria-labelledby="room-made-head" data-testid="huddle-files">
+                <h3 id="room-made-head" className="room-people-head">
+                  Made in this huddle <span className="room-people-count">{made.length}</span>
+                </h3>
+                <ul className="room-made-list">
+                  {made.map((f) => (
+                    <li key={f.path}>
+                      <button
+                        type="button"
+                        className="room-file"
+                        onClick={() => openMade(f)}
+                        title={f.path}
+                        data-testid={`huddle-file-${f.name}`}
+                      >
+                        <Icon name={/\.(png|jpe?g|gif|webp|svg)$/i.test(f.name) ? 'image' : 'file'} size={14} />
+                        <span className="room-strip-text">
+                          <span className="room-file-name">{f.name}</span>
+                          <span className="room-strip-doing">
+                            {f.by.length ? f.by.map((id) => nameOf(id)).join(', ') : 'In its Downloads folder'}
+                            {' · '}
+                            {formatWhen(f.modifiedAt.replace('T', ' ').slice(0, 19))}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </aside>
+        )}
+      </div>
+      {viewed && huddleNow !== undefined && (
+        <FullView
+          name={viewed.file.name}
+          size={fileSize(viewed.preview.size)}
+          preview={viewed.preview}
+          onError={onError}
+          onClose={() => setViewed(null)}
+          actions={
+            <>
+              {/\.(pdf|png|jpe?g|gif|webp|md|txt|csv|json|docx|xlsx|pptx)$/i.test(viewed.file.name) && (
                 <button
                   type="button"
-                  className="ghost small icon-only"
-                  aria-label={`Remove ${f.name || 'pasted image'}`}
-                  onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
+                  className="ghost small"
+                  onClick={() =>
+                    void unwrap(api.huddle.fileOpen({ id: huddleNow, path: viewed.file.path })).catch(report)
+                  }
+                  data-testid="huddle-file-open"
                 >
-                  <Icon name="x" size={11} />
+                  <Icon name="external" size={13} />
+                  Open
                 </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="room-input">
-          <button
-            type="button"
-            className="ghost icon-only room-plus"
-            aria-label="Add files or images"
-            title="Add files or images"
-            onClick={() => fileInput.current?.click()}
-            data-testid="huddle-attach"
-          >
-            <Icon name="plus" size={18} />
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              addFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          <textarea
-            ref={box}
-            rows={1}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onPaste={onPaste}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void send();
-              }
-            }}
-            placeholder={
-              running
-                ? 'Message the huddle: everyone gets it next round'
-                : state
-                  ? 'Carry on: the same ones, with everything said so far'
-                  : 'What should they work out? They go until all agree, up to 30 min'
-            }
-            aria-label={running ? 'Message the huddle' : state ? 'Carry on the huddle' : 'Start a huddle'}
-            data-testid="huddle-topic"
-            autoFocus
-          />
-          <button
-            type="button"
-            className="room-send"
-            aria-label={running ? 'Send to the huddle' : state ? 'Carry on the huddle' : 'Start the huddle'}
-            disabled={
-              !text.trim() ||
-              tooLong ||
-              sending ||
-              (!state && (folder ? [...picked].filter((id) => byId.has(id)).length < 2 : totalInvited === 0))
-            }
-            onClick={() => void send()}
-            data-testid="huddle-start"
-          >
-            <Icon name="send" size={16} />
-          </button>
-        </div>
-        {text.trim().length > HUDDLE_TEXT_MAX * 0.8 && (
-          <p
-            className={`room-length ${tooLong ? 'over' : ''}`}
-            role={tooLong ? 'alert' : undefined}
-            data-testid="huddle-length"
-          >
-            {tooLong
-              ? lengthWords(text.trim().length, running)
-              : `${text.trim().length.toLocaleString('en-US')} of ${HUDDLE_TEXT_MAX.toLocaleString('en-US')} characters`}
-          </p>
-        )}
-        <HuddleControls
-          members={(members ?? []).filter((m) => (state ? state.members.includes(m.id) : picked.has(m.id)))}
-          onChanged={(chat) => setMembers((cur) => (cur ?? []).map((m) => (m.id === chat.id ? chat : m)))}
-          onError={onError}
-          refreshKey={`${state?.round ?? 0}:${state?.status ?? ''}`}
+              )}
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() =>
+                  void unwrap(api.huddle.fileReveal({ id: huddleNow, path: viewed.file.path })).catch(report)
+                }
+                data-testid="huddle-file-reveal"
+              >
+                <Icon name="folder" size={13} />
+                Show in folder
+              </button>
+            </>
+          }
         />
-      </div>
+      )}
     </section>
   );
 }

@@ -830,12 +830,15 @@ describe('deny rules for the vault', () => {
     expect(rulePath('C:\\Users\\odd (name)\\Nightport')).toBeNull();
   });
 
-  it('keeps Claude out of .obsidian and from writing anything but artifacts', () => {
+  it('keeps Claude out of .obsidian and from writing anything but artifacts and my about-me and rules', () => {
     const rules = vaultDenyRules('C:\\Users\\me\\Nightport');
     expect(rules).toContain('Read(**/.obsidian/**)');
     expect(rules).toContain('Read(//c/Users/me/Nightport/.obsidian/**)');
-    for (const dir of ['memory', 'library', 'research', 'projects', 'skills', 'claude.ai'])
+    for (const dir of ['library', 'research', 'projects', 'skills', 'claude.ai'])
       expect(rules).toContain(`Edit(//c/Users/me/Nightport/${dir}/**)`);
+    // My about-me and rules are a chat's to change; notes.md is rebuilt by Nightport.
+    expect(rules).not.toContain('Edit(//c/Users/me/Nightport/memory/**)');
+    expect(rules).toContain('Edit(//c/Users/me/Nightport/memory/notes.md)');
     expect(rules).toContain('Edit(//c/Users/me/Nightport/chats/*/*.md)');
     expect(rules).toContain('Edit(//c/Users/me/Nightport/chats/*/files/**)');
     expect(rules.some((r) => r.includes('artifacts'))).toBe(false);

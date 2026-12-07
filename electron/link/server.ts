@@ -133,6 +133,12 @@ export interface LinkApi {
   huddleSay(id: string, body: unknown): Promise<unknown>;
   startHuddle(chatId: string, body: unknown): Promise<unknown>;
   profiles(): Promise<unknown>;
+  /** The Brain: the knowledge graph (trimmed for a phone), each project's last two weeks, the assistant's budget. */
+  brain(): Promise<unknown>;
+  /** One node of the graph: the start of its text, its outline, what it links to. */
+  brainNode(id: string): Promise<unknown>;
+  /** A question for the Brain's assistant (on the PC's Claude API key). */
+  brainAsk(body: unknown): Promise<unknown>;
 }
 
 export interface LinkServerDeps {
@@ -525,6 +531,7 @@ export class LinkServer {
       if (post && a === 'chats') return api.createChat(await readJson(req));
       if (get && a === 'huddles') return api.huddles();
       if (get && a === 'profiles') return api.profiles();
+      if (get && a === 'brain') return api.brain();
       if (post && a === 'attachments') return this.upload(req, url, deviceId, stillPaired);
     }
     if (parts.length === 3 && a === 'chats') {
@@ -542,6 +549,15 @@ export class LinkServer {
       if (post && c === 'huddle') return api.startHuddle(chatId, await readJson(req));
     }
     if (parts.length === 3 && a === 'huddles' && post && c === 'say') return api.huddleSay(id(b), await readJson(req));
+    if (parts.length === 2 && a === 'brain') {
+      if (get && b === 'node') {
+        // Graph ids carry paths (d:3:README.md): any printable text up to 1200 characters.
+        const nodeId = q('id') ?? '';
+        if (!nodeId || nodeId.length > 1200 || /[\u0000-\u001f\u007f]/.test(nodeId)) throw invalid('Say which node.');
+        return api.brainNode(nodeId);
+      }
+      if (post && b === 'ask') return api.brainAsk(await readJson(req));
+    }
     throw notFound();
   }
 

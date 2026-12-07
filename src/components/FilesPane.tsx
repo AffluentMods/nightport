@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { AttachmentInfo, ChatFileEntry, ChatFiles, FilePreview, LinkedNote } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
@@ -7,6 +7,7 @@ import { KIND_LABELS, isoForFormat } from '../vault';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
 import { Menu, type MenuItem } from './Menu';
+import { isRemote } from '../remote/bridge';
 
 export { SaveSnippetContext } from './snippetContext';
 
@@ -19,6 +20,198 @@ const BINARY_FILE =
 
 function isTextPreview(p: FilePreview): p is Extract<FilePreview, { kind: 'markdown' | 'text' | 'html' }> {
   return p.kind === 'markdown' || p.kind === 'text' || p.kind === 'html';
+}
+
+/** A file's name from its viewer path (artifacts/x.md, or a full Windows or POSIX path). */
+export const fileName = (p: string) => p.split(/[\\/]/).pop() || p;
+
+/**
+ * A file's menu, the same everywhere (a step's file card, a link in a message, the Files panel).
+ * `where` gives the viewer path (relative in the chat's folder, else absolute), found when picked.
+ */
+export function fileMenuItems(opts: {
+  chatId: number;
+  name: string;
+  where(): Promise<string>;
+  /** Shown in Nightport's own viewer (left out in the Files panel, where a click does that). */
+  onView?(path: string): void;
+  /** What "Copy path" copies, if not the viewer path. */
+  fullPath?: string;
+  onCopied?(): void;
+  onError(message: string): void;
+  testId?: string;
+}): MenuItem[] {
+  const { chatId, name, where, onView, onError } = opts;
+  const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
+  const t = (id: string) => (opts.testId ? `${opts.testId}-${id}` : undefined);
+  const items: MenuItem[] = [];
+  if (onView)
+    items.push({
+      id: 'view',
+      label: 'Open in Nightport',
+      icon: 'eye',
+      testId: t('view'),
+      run: () => void where().then(onView).catch(report),
+    });
+  if (!BINARY_FILE.test(name))
+    items.push({
+      id: 'copy',
+      label: 'Copy contents',
+      icon: 'copy',
+      testId: t('copy'),
+      run: () =>
+        void where()
+          .then((p) => unwrap(api.chatFiles.preview({ chatId, path: p })))
+          .then(async (p) => {
+            if (!isTextPreview(p)) throw new Error(`Can't copy text from ${name}.`);
+            await navigator.clipboard.writeText(p.text);
+            opts.onCopied?.();
+          })
+          .catch(report),
+    });
+  items.push(
+    {
+      id: 'save',
+      label: 'Save a copy...',
+      icon: 'importIcon',
+      testId: t('save'),
+      run: () =>
+        void where()
+          .then((p) => unwrap(api.chatFiles.saveAs({ chatId, path: p })))
+          .catch(report),
+    },
+    {
+      id: 'path',
+      label: 'Copy path',
+      icon: 'copy',
+      testId: t('path'),
+      run: () =>
+        void where()
+          .then((p) => navigator.clipboard.writeText(opts.fullPath ?? p))
+          .catch(report),
+    },
+  );
+  if (OPENABLE.test(name))
+    items.push({
+      id: 'open',
+      label: 'Open in its app',
+      icon: 'external',
+      testId: t('open'),
+      run: () =>
+        void where()
+          .then((p) => unwrap(api.chatFiles.open({ chatId, path: p })))
+          .catch(report),
+    });
+  items.push({
+    id: 'reveal',
+    label: 'Show in folder',
+    icon: 'folder',
+    testId: t('reveal'),
+    run: () =>
+      void where()
+        .then((p) => unwrap(api.chatFiles.reveal({ chatId, path: p })))
+        .catch(report),
+  });
+  return items;
+}
+
+/**
+ * An HTML page a chat made. Still by default (scripts and network off, as it was). "Run its scripts"
+ * shows it from the PC's nppreview: scheme in a frame sandboxed without same-origin: its own scripts
+ * run, it can't reach the app, and the network stays off (security.ts). Not on the phone, which
+ * can't load that scheme.
+ */
+export function HtmlFrame({
+  name,
+  html,
+  className,
+  testId = 'html-preview',
+  scripts,
+  onScripts,
+}: {
+  name: string;
+  html: string;
+  className: string;
+  testId?: string;
+  scripts: boolean;
+  onScripts(on: boolean): void;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    setUrl(null);
+    if (!scripts || isRemote) return;
+    let alive = true;
+    void unwrap(api.preview.page({ html }))
+      .then((u) => alive && setUrl(u))
+      .catch((e: unknown) => {
+        if (!alive) return;
+        setFailed(e instanceof Error ? e.message : String(e));
+        onScripts(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [html, scripts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const live = scripts && url !== null;
+  return (
+    <>
+      {live ? (
+        <iframe
+          key={url}
+          className={className}
+          title={`${name}, with its scripts running`}
+          sandbox="allow-scripts"
+          src={url}
+          data-testid={`${testId}-live`}
+        />
+      ) : (
+        <iframe
+          key="still"
+          className={className}
+          title={`Preview of ${name}`}
+          sandbox=""
+          srcDoc={html}
+          data-testid={testId}
+        />
+      )}
+      <div className="html-frame-bar">
+        {!isRemote && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={scripts}
+              onChange={(e) => {
+                setFailed(null);
+                onScripts(e.target.checked);
+              }}
+              data-testid={`${testId}-scripts`}
+            />
+            <span>Run its scripts</span>
+          </label>
+        )}
+        <span className="small-label">
+          {failed
+            ? failed
+            : scripts
+              ? "Its scripts run here with the network off, so anything it loads from the web won't load."
+              : 'Scripts and network are off in this preview.'}
+        </span>
+      </div>
+    </>
+  );
+}
+
+/** A PDF in Chromium's own viewer, from memory (a blob: URL made here and dropped when it goes). */
+function PdfFrame({ data, name, className }: { data: string; name: string; className: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const made = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [data]);
+  return url ? <iframe className={className} title={`PDF: ${name}`} src={url} data-testid="pdf-preview" /> : null;
 }
 
 export function fileSize(bytes: number): string {
@@ -76,6 +269,14 @@ export function AttachmentChip({
   );
 }
 
+const absolute = (p: string) => /^([a-zA-Z]:[\\/]|\/)/.test(p);
+/** The folder a file is in, kept short: its last two folders. */
+const shortFolder = (p: string) => {
+  const sep = p.includes('\\') ? '\\' : '/';
+  const parts = p.split(/[\\/]/).slice(0, -1);
+  return parts.length > 2 ? `...${sep}${parts.slice(-2).join(sep)}` : parts.join(sep);
+};
+
 function FileList({
   chatId,
   entries,
@@ -86,6 +287,7 @@ function FileList({
   testId,
 }: {
   chatId: number;
+  /** Entries whose path is absolute (made outside the chat's folder) show their folder too. */
   entries: ChatFileEntry[];
   selected: string | null;
   empty: string;
@@ -119,37 +321,24 @@ function FileList({
     }
   };
 
-  /** A file's own menu: Show in folder first (11.6), then Copy contents and Open in its app. */
-  const menu = (e: ChatFileEntry): MenuItem[] => [
-    {
-      id: 'reveal',
-      label: 'Show in folder',
-      icon: 'folder',
-      testId: `file-reveal-${e.name}`,
-      run: () => void unwrap(api.chatFiles.reveal({ chatId, path: e.path })).catch(report),
-    },
-    ...(!BINARY_FILE.test(e.name)
-      ? [
-          {
-            id: 'copy',
-            label: 'Copy contents',
-            icon: 'copy' as const,
-            testId: `file-menu-copy-${e.name}`,
-            run: () => void copyEntry(e),
-          },
-        ]
-      : []),
-    ...(OPENABLE.test(e.name)
-      ? [
-          {
-            id: 'open',
-            label: 'Open in its app',
-            icon: 'external' as const,
-            run: () => void unwrap(api.chatFiles.open({ chatId, path: e.path })).catch(report),
-          },
-        ]
-      : []),
-  ];
+  /** A file's own menu, as everywhere else (fileMenuItems), with Show in folder first here (11.6);
+   * a click on the row shows it. */
+  const menu = (e: ChatFileEntry): MenuItem[] => {
+    const items = fileMenuItems({
+      chatId,
+      name: e.name,
+      where: async () => e.path,
+      onError,
+      testId: `file-menu-${e.name}`,
+    }).map((i) =>
+      i.id === 'copy'
+        ? { ...i, run: () => void copyEntry(e) }
+        : i.id === 'reveal'
+          ? { ...i, testId: `file-reveal-${e.name}` }
+          : i,
+    );
+    return [...items.filter((i) => i.id === 'reveal'), ...items.filter((i) => i.id !== 'reveal')];
+  };
   return (
     <ul className="file-list" data-testid={testId}>
       {entries.map((e) => {
@@ -164,7 +353,10 @@ function FileList({
               title={`${e.path}\n${fileSize(e.size)}, changed ${formatWhen(e.modifiedAt.replace('T', ' ').slice(0, 19)).toLowerCase()}`}
             >
               <Icon name={IMAGE.test(e.name) ? 'image' : 'file'} size={14} />
-              <span className="label">{e.path.split('/').slice(1).join('/')}</span>
+              <span className="label">
+                {absolute(e.path) ? e.name : e.path.split('/').slice(1).join('/')}
+                {absolute(e.path) && <span className="file-where"> {shortFolder(e.path)}</span>}
+              </span>
               <span className="file-size">{fileSize(e.size)}</span>
             </button>
             <span className="row-action">
@@ -185,7 +377,7 @@ function FileList({
           </li>
         );
       })}
-      {entries.length === 0 && <li className="hint">{empty}</li>}
+      {entries.length === 0 && empty && <li className="hint">{empty}</li>}
     </ul>
   );
 }
@@ -194,20 +386,27 @@ function FileList({
  * A file over the whole window: an image fitted (click for actual size), or a document, text or
  * page at reading width. Esc or the close button returns.
  */
-function FullView({
+export function FullView({
   name,
   size,
   preview,
   onError,
   onClose,
+  actions,
+  scripts: scriptsAtFirst = false,
 }: {
   name: string;
   size: string;
   preview: FilePreview;
   onError(message: string): void;
   onClose(): void;
+  /** More buttons for its header (the huddle room's Open and Show in folder). */
+  actions?: ReactNode;
+  /** An HTML page with its scripts already on (they were in the preview). */
+  scripts?: boolean;
 }) {
   const [actual, setActual] = useState(false);
+  const [scripts, setScripts] = useState(scriptsAtFirst);
   const [copiedText, setCopiedText] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const copyTimer = useRef<number | null>(null);
@@ -255,6 +454,7 @@ function FullView({
         <span className="label mono">{name}</span>
         <span className="small-label">{size}</span>
         <span className="spacer" />
+        {actions}
         {preview.kind === 'image' && (
           <button type="button" className="ghost small" onClick={() => setActual((a) => !a)}>
             <Icon name="fit" size={13} />
@@ -297,7 +497,19 @@ function FullView({
           </div>
         )}
         {preview.kind === 'text' && <pre className="fullview-doc fullview-text">{preview.text}</pre>}
-        {preview.kind === 'html' && <iframe className="fullview-frame" title={name} sandbox="" srcDoc={preview.text} />}
+        {preview.kind === 'html' && (
+          <div className="fullview-page">
+            <HtmlFrame
+              name={name}
+              html={preview.text}
+              className="fullview-frame"
+              testId="fullview-html"
+              scripts={scripts}
+              onScripts={setScripts}
+            />
+          </div>
+        )}
+        {preview.kind === 'pdf' && <PdfFrame data={preview.data} name={name} className="fullview-frame" />}
       </div>
     </div>,
     document.body,
@@ -317,17 +529,25 @@ function Preview({
   onOpenNote(path: string): void;
   onError(message: string): void;
 }) {
-  const name = path.split('/').pop() ?? path;
+  const name = fileName(path);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
   const [copied, setCopied] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState(false);
   const [full, setFull] = useState(false);
+  const [scripts, setScripts] = useState(false);
   const copyTimer = useRef<number | null>(null);
   useEffect(() => {
     setCopied(null);
+    setSaved(null);
     setCopiedText(false);
     setFull(false);
+    setScripts(false);
   }, [path]);
+  const saveCopy = () =>
+    void unwrap(api.chatFiles.saveAs({ chatId, path }))
+      .then((f) => f && setSaved(f))
+      .catch(report);
   useEffect(
     () => () => {
       if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
@@ -335,7 +555,11 @@ function Preview({
     [],
   );
   const canFull =
-    preview.kind === 'image' || preview.kind === 'markdown' || preview.kind === 'text' || preview.kind === 'html';
+    preview.kind === 'image' ||
+    preview.kind === 'markdown' ||
+    preview.kind === 'text' ||
+    preview.kind === 'html' ||
+    preview.kind === 'pdf';
   const canCopyText = isTextPreview(preview);
   const copyPreviewText = () => {
     if (!isTextPreview(preview)) return;
@@ -392,6 +616,16 @@ function Preview({
             Move to library
           </button>
         )}
+        <button
+          type="button"
+          className="ghost small"
+          onClick={saveCopy}
+          title="Save a copy where you pick (a download)"
+          data-testid="file-save"
+        >
+          <Icon name="importIcon" size={13} />
+          Save a copy
+        </button>
         {OPENABLE.test(name) && (
           <button
             type="button"
@@ -412,6 +646,16 @@ function Preview({
           Show in folder
         </button>
       </div>
+      {absolute(path) && (
+        <p className="small-label file-full-path" title={path}>
+          {path}
+        </p>
+      )}
+      {saved && (
+        <p className="small-label" data-testid="file-saved">
+          Saved a copy to {saved}.
+        </p>
+      )}
       {copied && (
         <p className="small-label" data-testid="library-copied">
           Copied to{' '}
@@ -467,17 +711,9 @@ function Preview({
         </button>
       )}
       {preview.kind === 'html' && (
-        <>
-          <iframe
-            className="preview-frame"
-            title={`Preview of ${name}`}
-            sandbox=""
-            srcDoc={preview.text}
-            data-testid="html-preview"
-          />
-          <p className="small-label">Scripts and network are off in this preview.</p>
-        </>
+        <HtmlFrame name={name} html={preview.text} className="preview-frame" scripts={scripts} onScripts={setScripts} />
       )}
+      {preview.kind === 'pdf' && <PdfFrame data={preview.data} name={name} className="preview-frame preview-pdf" />}
       {preview.kind === 'none' && <p className="muted">{preview.reason}</p>}
       {full && (
         <FullView
@@ -486,6 +722,7 @@ function Preview({
           preview={preview}
           onError={onError}
           onClose={() => setFull(false)}
+          scripts={scripts}
         />
       )}
     </section>
@@ -576,18 +813,33 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
 
       <div className="section-title">
         <span>
-          Made in this chat <span className="count">{listing.artifacts.length}</span>
+          Made in this chat <span className="count">{listing.artifacts.length + listing.made.length}</span>
         </span>
       </div>
-      <FileList
-        entries={listing.artifacts}
-        selected={selected}
-        onSelect={setSelected}
-        empty="Nothing yet. Documents, mockups and diagrams the model makes for you land here."
-        testId="artifact-list"
-        chatId={chatId}
-        onError={onError}
-      />
+      {(listing.artifacts.length > 0 || listing.made.length === 0) && (
+        <FileList
+          entries={listing.artifacts}
+          selected={selected}
+          onSelect={setSelected}
+          empty={
+            listing.made.length ? '' : 'Nothing yet. Documents, mockups and diagrams the model makes for you land here.'
+          }
+          testId="artifact-list"
+          chatId={chatId}
+          onError={onError}
+        />
+      )}
+      {listing.made.length > 0 && (
+        <FileList
+          entries={listing.made}
+          selected={selected}
+          onSelect={setSelected}
+          empty=""
+          testId="made-list"
+          chatId={chatId}
+          onError={onError}
+        />
+      )}
 
       <div className="section-title">
         <span>

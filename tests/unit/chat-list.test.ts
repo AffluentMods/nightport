@@ -57,10 +57,12 @@ describe('the list follows activity, not opening', () => {
 });
 
 describe('new chats', () => {
-  it('a new Claude chat starts in Auto; the others stay read-only as before', () => {
+  it('a new Claude, Gemini or Codex chat starts in Auto; the ones that only answer in Ask first', () => {
     const p = store.addProject('C:\\code\\a', 'a');
     expect(store.createChat(p.id, 'c', 'claude').permissionMode).toBe('auto');
-    expect(store.createChat(p.id, 'x', 'codex').permissionMode).toBe('default');
+    expect(store.createChat(p.id, 'x', 'codex').permissionMode).toBe('auto');
+    expect(store.createChat(p.id, 'g', 'gemini').permissionMode).toBe('auto');
+    expect(store.createChat(p.id, 'o', 'ollama').permissionMode).toBe('default');
   });
 
   it('before its first message, a chat changes where it works and who answers', () => {
@@ -75,7 +77,7 @@ describe('new chats', () => {
       claudeAccount: null,
       model: null,
       effort: null,
-      permissionMode: 'default',
+      permissionMode: 'auto',
     });
     expect(store.retargetChat(chat.id, { projectId: b.id, provider: 'claude', claudeAccount: 'work' })).toMatchObject({
       provider: 'claude',

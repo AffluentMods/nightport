@@ -6,7 +6,8 @@
 // of this in process. No Electron imports.
 import { randomUUID } from 'node:crypto';
 import type { ChatEvent, PermissionAnswer } from '../providers/types';
-import { messageArgs, type CrewLink } from './crew';
+import { huddleArgs, messageArgs, type CrewLink } from './crew';
+import { MEMORY_TOOL } from './memory-guard';
 import type { CrewBridge } from './crew-bridge';
 import type { McpHub } from '../mcp/hub';
 
@@ -16,6 +17,8 @@ export interface PipeAccess {
   link: CrewLink;
   /** The MCP servers from Settings; absent when there are none to give. */
   hub?: McpHub | null;
+  /** update_memory, run once I've said yes on its card. */
+  editMemory?(args: Record<string, unknown>): string;
 }
 
 /** The pipe's own requests, besides the crew tools: the Settings servers' tools, and one call. */
@@ -67,9 +70,27 @@ export class ChatSeat {
       return JSON.stringify(defs);
     }
     if (tool === PIPE_CALL_TOOL) return this.settingsTool(args);
+    if (tool === 'update_memory') {
+      // My about-me or rules: always my OK first, never remembered (memory-guard.ts).
+      if (!this.access.editMemory) throw new Error("Nightport can't change memory from this chat.");
+      const answer = await this.ask(MEMORY_TOOL, args, false);
+      if (!answer.allow)
+        throw new Error(
+          `affluent said no to that memory change.${answer.message ? ` They said: ${answer.message}` : ''}`,
+        );
+      return this.access.editMemory(args);
+    }
     const crew = this.access.link.tools;
     if (!crew) throw new Error('Other chats are only reachable from a chat.');
     if (tool === 'list_chats') return crew.list(this.chatId);
+    if (tool === 'start_huddle') {
+      // A huddle spends the other models' time and my plans: I approve each one on a card.
+      const input = huddleArgs(args);
+      const answer = await this.ask('mcp__switchboard__start_huddle', input, false);
+      if (!answer.allow)
+        throw new Error(`affluent said no to the huddle.${answer.message ? ` They said: ${answer.message}` : ''}`);
+      return crew.startHuddle(this.chatId, input);
+    }
     if (tool !== 'message_chat') throw new Error(`Unknown tool: ${tool}`);
     return crew.message(this.chatId, messageArgs(args));
   };
@@ -93,13 +114,13 @@ export class ChatSeat {
     return r.text;
   }
 
-  private ask(tool: string, input: unknown): Promise<PermissionAnswer> {
+  private ask(tool: string, input: unknown, canRemember = true): Promise<PermissionAnswer> {
     const requestId = randomUUID();
     return new Promise((resolve) => {
       this.asking.set(requestId, resolve);
       this.onEvent({
         kind: 'permission',
-        request: { requestId, toolUseId: requestId, tool, input, canRemember: true },
+        request: { requestId, toolUseId: requestId, tool, input, canRemember },
       });
     });
   }

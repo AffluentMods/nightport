@@ -29,6 +29,7 @@ import {
 } from '../shared/types';
 import { Attachments } from '../store/attachments';
 import type { History } from '../store/history';
+import { isWritten, madeEntries, writtenPaths } from './made-files';
 import { redactValue } from '../store/redact';
 import { type Store, UserError } from '../store/repo';
 import {
@@ -53,6 +54,7 @@ export const LIMITS = {
   previewText: 512 * 1024,
   previewHtml: 1024 * 1024,
   previewImage: 10 * 1024 * 1024,
+  previewPdf: 30 * 1024 * 1024,
   snippet: 2 * 1024 * 1024,
   toolLog: 5 * 1024 * 1024,
 } as const;
@@ -669,11 +671,51 @@ export class ChatFolders {
       this.walk(path.join(dir, sub), sub, out);
       return out.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
     };
-    return { folder: dir, artifacts: read('artifacts'), files: read('files') };
+    const made = madeEntries(this.written(chatId), [path.join(dir, 'artifacts'), path.join(dir, 'files')]).filter(
+      (e) => !this.refused(e.path),
+    );
+    return { folder: dir, artifacts: read('artifacts'), files: read('files'), made };
+  }
+
+  /** The chat's working folder: its worktree, or its project. */
+  private cwdOf(chatId: number): string {
+    const chat = this.deps.store.getChat(chatId);
+    return chat.worktreePath ?? this.deps.store.getProject(chat.projectId).path;
+  }
+
+  /** Every file the chat's steps wrote (since: from then on, a SQLite UTC time), absolute, newest first. */
+  written(chatId: number, since?: string): string[] {
+    const items = this.deps.history.list(chatId);
+    return writtenPaths(since ? items.filter((i) => i.createdAt >= since) : items, this.cwdOf(chatId));
+  }
+
+  /** Why a file is never shown or copied out (a key, a sign-in, .env), or null. */
+  refused(abs: string): string | null {
+    return refusedSource(abs, undefined, this.deps.secretDirs, this.deps.accountDirs);
+  }
+
+  /**
+   * The full path of a file the viewer may show: relative, in the chat's folder; absolute, in its
+   * project, its folder or the Nightport folder, or one the chat wrote. Never a key, sign-in or .env.
+   */
+  viewable(chatId: number, given: string): string {
+    if (!path.isAbsolute(given)) return this.resolve(chatId, given);
+    const abs = path.resolve(given);
+    const roots = [this.cwdOf(chatId), this.ensure(chatId), this.deps.root];
+    if (!roots.some((r) => insideFolder(r, abs)) && !isWritten(this.written(chatId), abs))
+      throw new UserError(
+        "Nightport shows files in this chat's project, its own folder and the Nightport folder, or ones the chat made.",
+      );
+    if (this.refused(abs)) throw new UserError('That file may hold a key or a sign-in, so Nightport keeps it closed.');
+    return abs;
   }
 
   preview(chatId: number, rel: string): FilePreview {
-    const abs = this.resolve(chatId, rel);
+    return this.previewFile(this.resolve(chatId, rel));
+  }
+
+  /** A preview of any file (the caller has checked it may be shown). */
+  previewFile(abs: string): FilePreview {
     let size: number;
     try {
       const st = statSync(abs);
@@ -687,6 +729,11 @@ export class ChatFolders {
       if (size > LIMITS.previewImage) return { kind: 'none', reason: 'Too big to preview.', size };
       return { kind: 'image', dataUrl: `data:${mimeOf(abs)};base64,${readFileSync(abs).toString('base64')}`, size };
     }
+    if (ext === '.pdf') {
+      if (size > LIMITS.previewPdf)
+        return { kind: 'none', reason: 'Too big to preview. Save a copy or open it in its app.', size };
+      return { kind: 'pdf', data: readFileSync(abs).toString('base64'), size };
+    }
     const kind = ext === '.md' || ext === '.markdown' ? 'markdown' : ext === '.html' || ext === '.htm' ? 'html' : null;
     if (kind || TEXT_EXT.has(ext)) {
       const max = kind === 'html' ? LIMITS.previewHtml : LIMITS.previewText;
@@ -698,7 +745,7 @@ export class ChatFolders {
 
   /** The full path for "Open", only for documents and images. */
   openable(chatId: number, rel: string): string {
-    const abs = this.resolve(chatId, rel);
+    const abs = this.viewable(chatId, rel);
     if (!OPENABLE.has(path.extname(abs).toLowerCase()))
       throw new UserError('Nightport only opens documents and images. Use "Show in folder" for this one.');
     return abs;

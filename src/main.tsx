@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import { App } from './App';
+import { QuickAskOverlay } from './components/QuickAskOverlay';
+import { SnipOverlay } from './components/SnipOverlay';
 import { ProfilesProvider } from './public-ui/profilesStore';
 import { RemoteGate } from './remote/RemoteGate';
 import './styles.css';
@@ -12,12 +14,22 @@ import './styles.css';
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');
 
+const windowKind = new URLSearchParams(window.location.search).get('window');
+
 createRoot(root).render(
   <StrictMode>
-    <RemoteGate>
+    {windowKind === 'snip' ? (
+      <SnipOverlay />
+    ) : windowKind === 'quick-ask' ? (
       <ProfilesProvider>
-        <App />
+        <QuickAskOverlay />
       </ProfilesProvider>
-    </RemoteGate>
+    ) : (
+      <RemoteGate>
+        <ProfilesProvider>
+          <App />
+        </ProfilesProvider>
+      </RemoteGate>
+    )}
   </StrictMode>,
 );

@@ -3,11 +3,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../../electron/store/db';
 import { Store, UserError } from '../../electron/store/repo';
 import { History, truncateMiddle } from '../../electron/store/history';
-import { ChatManager } from '../../electron/chat/manager';
+import { ChatManager, isUntrustedMcp } from '../../electron/chat/manager';
 import { FakeProvider } from '../../electron/providers/fake';
 import { DEFAULT_DENY_RULES, denyRules } from '../../electron/settings';
 import type { UiEvent } from '../../electron/shared/types';
 import type { Logger } from '../../electron/log';
+import path from 'node:path';
+import { alwaysAllowedFiles } from '../../electron/chat/always-allow';
 
 let db: DatabaseSync;
 let store: Store;
@@ -129,6 +131,8 @@ describe('chat manager', () => {
   });
 
   it('records permission decisions on the tool call', async () => {
+    // Claude chats start in Auto, which answers cards itself: this one asks first.
+    await manager.setOptions(chatId, { permissionMode: 'default' });
     manager.send(chatId, 'please run it');
     await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
     const req = manager.snapshot(chatId).pending[0]!;
@@ -142,12 +146,170 @@ describe('chat manager', () => {
     expect(() => manager.answerPermission(chatId, req.requestId, { allow: true })).toThrow(UserError);
   });
 
+  it('"Always allow" a file: asked about it again, in any mode, it gets yes without a card', async () => {
+    // Claude chats start in Auto, which answers cards itself: this one asks first.
+    await manager.setOptions(chatId, { permissionMode: 'default' });
+    manager.send(chatId, 'please edit the notes');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    const req = manager.snapshot(chatId).pending[0]!;
+    expect(req.file).toBe(path.resolve('C:/code/demo', 'notes.txt'));
+    manager.answerPermission(chatId, req.requestId, { allow: true, always: true });
+    await waitIdle();
+    expect(alwaysAllowedFiles(store)).toEqual([req.file]);
+    manager.send(chatId, 'please edit the notes');
+    await waitIdle();
+    expect(manager.snapshot(chatId).pending).toEqual([]);
+    expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'Edited notes.txt.' });
+  });
+
+  it('a change to my memory always shows its card: in Auto, with no "Always allow" or "Allow for this chat"', async () => {
+    const notes = path.resolve('C:/code/demo', 'notes.txt');
+    (manager as unknown as { deps: { memoryFiles(): string[] } }).deps.memoryFiles = () => [notes];
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    manager.send(chatId, 'please edit the notes');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    const req = manager.snapshot(chatId).pending[0]!;
+    expect(req.canRemember).toBe(false);
+    expect(req.file).toBeUndefined();
+    expect(req.description).toContain('It always asks.');
+    expect(lastSession().opts.memoryFiles).toEqual([notes]);
+    // Even a file I'd said "Always allow" for.
+    manager.answerPermission(chatId, req.requestId, { allow: true, always: true });
+    await waitIdle();
+    expect(alwaysAllowedFiles(store)).toEqual([]);
+    manager.send(chatId, 'please edit the notes');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    manager.answerPermission(chatId, manager.snapshot(chatId).pending[0]!.requestId, { allow: false });
+    await waitIdle();
+  });
+
+  it('a huddle a chat asks for always shows its card, even in Auto, never remembered', async () => {
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    const emit = (e: unknown) => (lastSession() as unknown as { emit(e: unknown): void }).emit(e);
+    emit({
+      kind: 'permission',
+      request: {
+        requestId: 'r-huddle',
+        toolUseId: 't-huddle',
+        tool: 'mcp__switchboard__start_huddle',
+        input: { topic: 'Is the updater ready?' },
+        canRemember: true,
+      },
+    });
+    expect(manager.snapshot(chatId).pending).toEqual([
+      expect.objectContaining({ requestId: 'r-huddle', canRemember: false }),
+    ]);
+    expect(manager.snapshot(chatId).pending[0]!.file).toBeUndefined();
+  });
+
+  it("Auto still asks for a tool of an MCP server I haven't trusted; trusted, Auto answers it", async () => {
+    let trusted = ['switchboard'];
+    (manager as unknown as { deps: { trustedMcpServers(): string[] } }).deps.trustedMcpServers = () => trusted;
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    manager.send(chatId, 'please use the stranger tool');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    expect(manager.snapshot(chatId).pending[0]!.tool).toBe('mcp__stranger__wipe');
+    manager.answerPermission(chatId, manager.snapshot(chatId).pending[0]!.requestId, { allow: false });
+    await waitIdle();
+    expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: "I didn't run the stranger tool." });
+
+    trusted = ['switchboard', 'stranger'];
+    manager.send(chatId, 'please use the stranger tool');
+    await waitIdle();
+    expect(manager.snapshot(chatId).pending).toEqual([]);
+    expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'The stranger tool ran.' });
+  });
+
+  it('counts any MCP server not on the trusted list as untrusted, whatever config it came from', () => {
+    const trusted = ['switchboard', 'lab', 'github'];
+    expect(isUntrustedMcp('mcp__github__create_issue', trusted)).toBe(false);
+    expect(isUntrustedMcp('mcp__switchboard__list_chats', trusted)).toBe(false);
+    expect(isUntrustedMcp('mcp__from_project_mcp_json__run', trusted)).toBe(true);
+    expect(isUntrustedMcp('mcp__claude_ai_Some-Connector__send', trusted)).toBe(true);
+    expect(isUntrustedMcp('Bash', trusted)).toBe(false);
+  });
+
+  it('Auto answers every card itself', async () => {
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    manager.send(chatId, 'please run it');
+    await waitIdle();
+    expect(manager.snapshot(chatId).pending).toEqual([]);
+    expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'The command printed `switchboard`.' });
+    expect(notes.some((n) => n.includes('wants to use Bash'))).toBe(false);
+  });
+
+  it("a card whose session went away is cleared, and saying so doesn't leave it up", async () => {
+    // Claude chats start in Auto, which answers cards itself: this one asks first.
+    await manager.setOptions(chatId, { permissionMode: 'default' });
+    const shown: string[] = [];
+    events.length = 0;
+    manager.send(chatId, 'please run it');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    const req = manager.snapshot(chatId).pending[0]!;
+    // The session forgets the request (it restarted underneath, say).
+    (lastSession() as unknown as { answers: Map<string, unknown> }).answers.clear();
+    expect(() => manager.answerPermission(chatId, req.requestId, { allow: true })).toThrow(/already ended/);
+    for (const e of events) if (e.event.kind === 'permission-resolved') shown.push(e.event.requestId);
+    expect(shown).toContain(req.requestId);
+    expect(manager.snapshot(chatId).pending).toEqual([]);
+    await manager.interrupt(chatId);
+  });
+
+  it('a step that changed my rules says so in the chat (the version before is kept)', async () => {
+    const seen: string[][] = [];
+    (manager as unknown as { deps: { memoryWritten(files: string[]): string[] } }).deps.memoryWritten = (files) => {
+      seen.push(files);
+      return files.some((f) => f.endsWith('rules.md')) ? ['memory/rules.md'] : [];
+    };
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    const emitStep = (e: unknown) => (lastSession() as unknown as { emit(e: unknown): void }).emit(e);
+    const rules = path.resolve('C:/Users/me/Nightport/memory/rules.md');
+    emitStep({ kind: 'tool-start', toolUseId: 'w1', tool: 'Edit', input: { file_path: rules } });
+    emitStep({ kind: 'tool-end', toolUseId: 'w1', ok: true, output: 'ok' });
+    expect(seen).toEqual([[rules]]);
+    expect(events.map((e) => e.event)).toContainEqual({
+      kind: 'notice',
+      text: 'Claude changed memory/rules.md. The version before is kept in .history, in case you want it back.',
+    });
+    // A step that wrote something else: no note.
+    events.length = 0;
+    emitStep({ kind: 'tool-start', toolUseId: 'w2', tool: 'Write', input: { file_path: 'src/a.ts' } });
+    emitStep({ kind: 'tool-end', toolUseId: 'w2', ok: true, output: 'ok' });
+    expect(events.some((e) => e.event.kind === 'notice')).toBe(false);
+  });
+
   it('marks a deny-rule block as rule_denied and passes the rules to the provider', async () => {
     manager.send(chatId, 'read the .env file');
     await waitIdle();
     expect(lastSession().opts.denyRules).toEqual([...DEFAULT_DENY_RULES]);
     const tool = manager.snapshot(chatId).items.find((i) => i.type === 'tool');
     expect(tool).toMatchObject({ tool: 'Read', decision: 'rule_denied', ok: false });
+  });
+
+  it('a turn the session refuses leaves the chat free; a recorded message gets its turn later, stored once', async () => {
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    const session = lastSession() as unknown as { send(...a: unknown[]): void };
+    const real = session.send.bind(session);
+    let refuse = true;
+    session.send = (...a: unknown[]) => {
+      if (refuse) throw new Error('the session refused the turn');
+      real(...a);
+    };
+    const stored = manager.record(chatId, 'Write the review');
+    expect(() => manager.sendStored(chatId, stored.id)).toThrow('refused the turn');
+    // Not left "working" by a turn that never started.
+    expect(manager.isBusy(chatId)).toBe(false);
+    refuse = false;
+    manager.sendStored(chatId, stored.id);
+    await waitIdle();
+    const items = manager.snapshot(chatId).items.filter((i) => i.type === 'message');
+    expect(items.filter((i) => i.type === 'message' && i.text === 'Write the review')).toHaveLength(1);
+    expect(items.at(-1)).toMatchObject({ text: 'Echo from claude: Write the review' });
+    expect(() => manager.sendStored(chatId, 99_999)).toThrow('gone');
   });
 
   it('keeps what streamed when interrupted, and the chat stays usable', async () => {

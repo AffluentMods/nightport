@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Logger } from '../log';
+import { artifactsOf } from '../providers/attachments';
 import type { ImageMaker, ImageSettings, MadeImage } from '../shared/types';
 import type { History } from '../store/history';
 import { type Store, UserError } from '../store/repo';
@@ -238,7 +239,7 @@ export class LocalAi {
       made = { ...r, model: 'comfyui', costUsd: 0 };
     }
     const now = this.deps.now?.() ?? new Date();
-    const dir = path.join(this.deps.chatFolder(o.chatId), 'artifacts');
+    const dir = artifactsOf(this.deps.chatFolder(o.chatId));
     mkdirSync(dir, { recursive: true });
     const file = path.join(dir, imageFileName(prompt, made.mime, now));
     writeFileSync(file, made.bytes);

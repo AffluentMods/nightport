@@ -10,6 +10,7 @@ import { ImageSettings } from './ImageSettings';
 import { McpSettings } from './McpSettings';
 import { PhoneSettings } from './PhoneSettings';
 import { ProfileSettings } from './ProfileSettings';
+import { QuickAskSettings } from './QuickAskSettings';
 import { SettingsEditors } from './SettingsEditors';
 import { VaultSettings } from './VaultSettings';
 
@@ -130,6 +131,7 @@ export function WorkspaceSection({
 
       {desktop ? (
         <div className="pub-legacy-group">
+          <QuickAskSettings onError={onError} />
           <ProfileSettings onError={onError} />
           <VaultSettings onError={onError} onEditNote={onEditNote} />
           <SettingsEditors onError={onError} />

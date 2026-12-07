@@ -72,7 +72,7 @@ describe('huddle chats', () => {
       claudeAccount: 'work',
     });
     // An account only means something for Claude.
-    expect(x).toMatchObject({ provider: 'codex', claudeAccount: null, permissionMode: 'default' });
+    expect(x).toMatchObject({ provider: 'codex', claudeAccount: null, permissionMode: 'auto' });
     expect(store.listChats(p.id).map((k) => k.id)).toEqual([mine.id]);
     expect(store.tempChats().map((k) => k.id)).toEqual([c.id, x.id]);
   });

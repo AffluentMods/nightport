@@ -8,6 +8,7 @@ import {
   toggleGuest,
   roundMessage,
   verdictOf,
+  isUsageLimit,
   type HuddleDeps,
 } from '../../electron/chat/huddle';
 
@@ -68,6 +69,45 @@ describe('huddles', () => {
     expect(r2claude.text).toContain('Locks are fine.');
     expect(r2claude.text).not.toContain('Use a queue.');
     expect(end.entries.at(-1)!.text).toBe('Everyone agreed in round 2.');
+  });
+
+  it('a member out of usage leaves with a line saying so; the rest go on and can agree without it', async () => {
+    const w = world({
+      1: ['Use a queue.\nDISAGREE', 'Queue it is.\nAGREE'],
+      2: ['Agreed on a queue.\nDISAGREE', 'Yes.\nAGREE'],
+    });
+    // Codex's first turn ends with its plan's limit reached.
+    w.deps.usageError = (id) => (id === 3 ? "You've hit your usage limit. Try again at 3:40 PM." : null);
+    const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Sync?', memberIds: [1, 2, 3] }).run();
+    expect(end.status).toBe('agreed');
+    expect(end.out).toEqual({ 3: "You've hit your usage limit. Try again at 3:40 PM." });
+    expect(end.entries.some((e) => e.from === 'nightport' && /Codex \("DemoApp"\) is out of usage/.test(e.text))).toBe(
+      true,
+    );
+    // It was only sent round 1; the others never hear about it as a voice.
+    expect(w.sent.filter((s) => s.to === 3)).toHaveLength(1);
+    expect(w.sent.filter((s, i) => i >= 3).every((s) => !s.text.includes('Codex ("DemoApp") said'))).toBe(true);
+  });
+
+  it('when only one model has usage left, the huddle ends and says why', async () => {
+    const w = world({ 1: ['Mine.\nDISAGREE'] });
+    w.deps.usageError = (id) => (id === 2 ? "Gemini: your plan's limit is reached for now (quota)." : null);
+    const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2] }).run();
+    expect(end.status).toBe('stopped');
+    expect(end.entries.at(-1)!.text).toBe('Only Claude ("DemoApp 1") has usage left, so the huddle ended.');
+  });
+
+  it("knows a usage limit from the tools' own words, and not from other errors", () => {
+    for (const e of [
+      'Claude usage limit reached. Your limit will reset at 5pm.',
+      "You've hit your usage limit.",
+      "Gemini: your plan's limit is reached for now (RESOURCE_EXHAUSTED quota).",
+      'Rate limit exceeded (429).',
+      'Your credit balance is too low to access the Anthropic API.',
+    ])
+      expect(isUsageLimit(e)).toBe(true);
+    for (const e of ['Gemini: stopped with an error.', 'Codex could not start: ENOENT', 'Timeout after 4290 ms'])
+      expect(isUsageLimit(e)).toBe(false);
   });
 
   it('a wrong topic (2+2=5) is settled in round 2: they agree with each other that it is wrong', async () => {

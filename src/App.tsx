@@ -40,6 +40,7 @@ import { isNarrow, useNarrow } from './remote/useNarrow';
 import { SidebarStatus, UsageLine } from './components/StatusBar';
 import { Icon, MODEL_NAMES } from './components/Icon';
 import HomePane from './components/HomePane';
+import { roomKey } from './rooms';
 import { TextMenu } from './components/TextMenu';
 import { AccountUsageDialog } from './components/AccountUsage';
 
@@ -62,6 +63,9 @@ type View =
 /** The same page or chat (where in a chat it was scrolled to doesn't count). */
 const sameView = (a: View, b: View) =>
   JSON.stringify({ ...a, focusMessageId: undefined }) === JSON.stringify({ ...b, focusMessageId: undefined });
+
+/** How long the error banner at the top stays before it goes by itself. */
+export const ERROR_SHOWN_MS = 6000;
 
 export function App() {
   const profilesStore = useProfilesStore();
@@ -153,6 +157,16 @@ export function App() {
     };
   }, [loadSchedules]);
   const scheduleByChat = new Map(schedules.map((s) => [s.chatId, s]));
+  /** A chat's room (rooms.ts): the same-named chats of its sidebar folder, schedules aside. */
+  const roomOf = (chat: Chat): Chat[] =>
+    chat.listFolderId === null || scheduleByChat.has(chat.id)
+      ? []
+      : allChats.filter(
+          (c) =>
+            c.listFolderId === chat.listFolderId &&
+            !scheduleByChat.has(c.id) &&
+            roomKey(c.title) === roomKey(chat.title),
+        );
   const [pinned, setPinned] = useState<{ starred: Chat[]; recent: Chat[] }>({ starred: [], recent: [] });
   const [chats, setChats] = useState<Record<number, Chat[]>>({});
   // Nightport opens on the Brain, its neural core: what's going on, at a glance.
@@ -181,6 +195,16 @@ export function App() {
     setHistoryTick((t) => t + 1);
   }, [view]);
   const [error, setError] = useState<string | null>(null);
+  // The banner goes by itself after a few seconds; not while the pointer or focus is on it.
+  const [errorHeld, setErrorHeld] = useState(false);
+  useEffect(() => {
+    if (!error || errorHeld) return;
+    const t = setTimeout(() => setError(null), ERROR_SHOWN_MS);
+    return () => clearTimeout(t);
+  }, [error, errorHeld]);
+  useEffect(() => {
+    if (!error) setErrorHeld(false);
+  }, [error]);
   const [activity, setActivity] = useState<Record<number, ChatActivity>>({});
   const [tasksOpen, setTasksOpen] = useState(false);
   const [tasks, setTasks] = useState<TasksSnapshot>({ turns: [], tasks: [], finished: [] });
@@ -364,6 +388,15 @@ export function App() {
       }),
     [loadProjects, loadChats, loadPinned],
   );
+
+  // Quick-Ask overlay asking the main window to focus a chat it just sent to.
+  useEffect(() => {
+    if (isRemote || !api.quickAsk?.onFocusChat) return;
+    return api.quickAsk.onFocusChat((chatId) => {
+      void loadProjects().then((list) => Promise.all([loadPinned(), ...list.map((p) => loadChats(p.id))]));
+      setView({ kind: 'chat', chatId });
+    });
+  }, [loadProjects, loadChats, loadPinned]);
 
   // Recents: opening a chat is noted, and the list follows.
   const openedChatId = view.kind === 'chat' ? view.chatId : null;
@@ -713,8 +746,6 @@ export function App() {
       await Promise.all([loadChats(chat.projectId), loadPinned()]);
     });
 
-  const currentProjectId = currentChat?.projectId ?? projects[0]?.id;
-
   const openPalette = () =>
     void run(async () => {
       // Fetched now, not taken from what has loaded so far: Ctrl+K right after start would miss them.
@@ -1030,7 +1061,15 @@ export function App() {
             }
           />
           {error && (
-            <div className="banner" role="alert" data-testid="error-banner">
+            <div
+              className="banner"
+              role="alert"
+              data-testid="error-banner"
+              onMouseEnter={() => setErrorHeld(true)}
+              onMouseLeave={() => setErrorHeld(false)}
+              onFocus={() => setErrorHeld(true)}
+              onBlur={() => setErrorHeld(false)}
+            >
               <Icon name="alert" />
               <span className="spacer">{error}</span>
               <button type="button" className="ghost small" onClick={() => setError(null)}>
@@ -1200,6 +1239,7 @@ export function App() {
                 <ChatPane
                   key={currentChat.id}
                   chatId={currentChat.id}
+                  roomMates={roomOf(currentChat)}
                   schedule={scheduleByChat.get(currentChat.id) ?? null}
                   onEditSchedule={(s) => setScheduleForm({ folderId: null, projectId: null, editing: s })}
                   onSchedulesChanged={loadSchedules}

@@ -10,6 +10,7 @@ import { Menu, type MenuItem } from './Menu';
 import { isMenuKey, useContextMenu } from './ContextMenu';
 import { initial, useProfile } from '../profile';
 import { api, unwrap } from '../api';
+import { groupRooms, roomLead, type FolderItem } from '../rooms';
 
 /** Drag payloads: a project or a folder, by id. */
 /** A chat being dragged onto one of my folders, or back to the list. */
@@ -337,6 +338,124 @@ function ChatRow({
 }
 
 /**
+ * A room: a folder's chats that are the same work on different models, as one row (rooms.ts).
+ * Its name opens the one I was in last; each face opens that model's chat (right-click for its
+ * menu, drag it like a chat row) with its own working or waiting dot. The chevron shows them as
+ * ordinary rows.
+ */
+function RoomRow({
+  room,
+  selectedChatId,
+  activity,
+  rows,
+  open,
+  onToggle,
+  onOpenChat,
+}: {
+  room: Extract<FolderItem, { kind: 'room' }>;
+  selectedChatId: number | null;
+  activity: Record<number, ChatActivity>;
+  rows: RowTools;
+  open: boolean;
+  onToggle(): void;
+  onOpenChat(chatId: number): void;
+}) {
+  const { profileById } = useProfilesStore();
+  const lead = roomLead(room.chats, selectedChatId);
+  const selected = room.chats.some((c) => c.id === selectedChatId);
+  const nameOf = (c: Chat) => {
+    const p = c.provider === 'api' && c.profileId ? profileById.get(c.profileId) : null;
+    return p ? p.name : MODEL_NAMES[c.provider];
+  };
+  const some = (k: 'busy' | 'waiting' | 'unseen' | 'background') => room.chats.some((c) => activity[c.id]?.[k]);
+  const first = room.chats[0]!.id;
+  return (
+    <div className={`row chat-line room-line ${selected ? 'selected' : ''}`}>
+      <span className="room-faces" role="group" aria-label={`${room.title}: one chat per model`}>
+        {room.chats.map((c) => {
+          const a = activity[c.id];
+          const profile = c.provider === 'api' && c.profileId ? (profileById.get(c.profileId) ?? null) : null;
+          const state = a?.waiting
+            ? 'waiting'
+            : a?.busy
+              ? 'busy'
+              : a?.background
+                ? 'background'
+                : a?.unseen
+                  ? 'unseen'
+                  : '';
+          const menu = (e: React.MouseEvent | React.KeyboardEvent) =>
+            rows.openMenu(e, `Chat ${c.title}`, rows.chatMenu(c));
+          return (
+            <button
+              key={c.id}
+              type="button"
+              className={`room-face ${c.id === selectedChatId ? 'on' : ''}`}
+              aria-current={c.id === selectedChatId ? 'page' : undefined}
+              aria-label={`${c.title} on ${nameOf(c)}${state ? `, ${state === 'busy' ? 'working' : state === 'waiting' ? 'waiting for your OK' : state === 'unseen' ? 'finished, not opened yet' : 'running in the background'}` : ''}`}
+              title={`${c.title} on ${nameOf(c)}`}
+              draggable
+              onDragStart={(e) => lift(e, CHAT_DRAG, c.id)}
+              onClick={() => onOpenChat(c.id)}
+              onContextMenu={menu}
+              onKeyDown={(e) => {
+                if (isMenuKey(e)) menu(e);
+              }}
+              data-testid={open ? undefined : `chat-${c.id}`}
+            >
+              {profile ? (
+                <ProfileGlyph icon={profile.icon} color={profile.color} size={14} />
+              ) : (
+                <ModelIcon provider={c.provider} account={c.claudeAccount} size={14} />
+              )}
+              {state && (
+                <span
+                  className={`room-face-dot ${state}`}
+                  aria-hidden="true"
+                  data-testid={
+                    open
+                      ? undefined
+                      : state === 'busy' || state === 'waiting' || state === 'unseen'
+                        ? `${state}-${c.id}`
+                        : undefined
+                  }
+                />
+              )}
+            </button>
+          );
+        })}
+      </span>
+      <button
+        type="button"
+        className={`row-main chat-row room-row ${selected ? 'selected' : ''}`}
+        aria-current={selected ? 'page' : undefined}
+        title={`${room.title}: ${room.chats.map(nameOf).join(', ')}. Opens ${nameOf(lead)}, the one you were in last; a face opens that model.`}
+        onClick={() => onOpenChat(lead.id)}
+        data-testid={`room-${first}`}
+      >
+        <span className="label">{room.title}</span>
+        {!open && some('waiting') ? (
+          <span className="visually-hidden">, one is waiting for your OK</span>
+        ) : !open && some('busy') ? (
+          <span className="visually-hidden">, one is working</span>
+        ) : null}
+      </button>
+      <button
+        type="button"
+        className="room-toggle"
+        aria-expanded={open}
+        aria-label={open ? `Show ${room.title} as one row` : `Show ${room.title}'s chats`}
+        title={open ? 'Show as one row' : 'Show its chats'}
+        onClick={onToggle}
+        data-testid={`room-toggle-${first}`}
+      >
+        <Icon name="chevronRight" size={13} className={open ? 'room-toggle-open' : ''} />
+      </button>
+    </div>
+  );
+}
+
+/**
  * A row that takes drops above, below or into it, and shows where (a line, or a highlight). The
  * innermost row that takes a drag wins: it stops the drag reaching the rows around it.
  */
@@ -573,6 +692,23 @@ function ChatFolder({
     return rest[rest.findIndex((c) => c.id === target.id) + 1]?.id ?? null;
   };
   const open = !f.collapsed;
+  // Rooms I've opened out into their chats, kept per folder across restarts.
+  const roomsKey = `nightport:rooms-open:${f.id}`;
+  const [openRooms, setOpenRooms] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(roomsKey) ?? '[]') as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const toggleRoom = (key: string) =>
+    setOpenRooms((cur) => {
+      const next = new Set(cur);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      localStorage.setItem(roomsKey, JSON.stringify([...next]));
+      return next;
+    });
   const some = (k: 'busy' | 'waiting' | 'unseen' | 'background') => inside.some((c) => activity[c.id]?.[k]);
   const { crews, edition } = useProfilesStore();
   // The same rule main uses: grey when there's nothing to add, or no one repo to add it to.
@@ -726,8 +862,8 @@ function ChatFolder({
       )}
       {open && (
         <ul className={`tree nested ${tail.at ? 'drop-into' : ''}`} {...tail.props}>
-          {inside.map((c) => (
-            <li key={c.id}>
+          {groupRooms(inside, (c) => !!rows.scheduleOf(c.id)).map((item) => {
+            const chatLine = (c: Chat) => (
               <FolderChatRow
                 chat={c}
                 selected={selectedChatId === c.id}
@@ -739,8 +875,31 @@ function ChatFolder({
                   if (moving && id !== c.id) onPlaceChat(moving, f.id, beforeFor(c, w, id));
                 }}
               />
-            </li>
-          ))}
+            );
+            if (item.kind === 'chat') return <li key={item.chat.id}>{chatLine(item.chat)}</li>;
+            // Renaming one of its chats shows them, so the name box has a row to sit in.
+            const shown = openRooms.has(item.key) || item.chats.some((c) => rows.renamingChat === c.id);
+            return (
+              <li key={`room-${item.key}`} className="room-group">
+                <RoomRow
+                  room={item}
+                  selectedChatId={selectedChatId}
+                  activity={activity}
+                  rows={rows}
+                  open={shown}
+                  onToggle={() => toggleRoom(item.key)}
+                  onOpenChat={onOpenChat}
+                />
+                {shown && (
+                  <ul className="tree nested room-members">
+                    {item.chats.map((c) => (
+                      <li key={c.id}>{chatLine(c)}</li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
           {huddles.map((h) => (
             <li key={`huddle-${h.id}`}>
               <HuddleRow

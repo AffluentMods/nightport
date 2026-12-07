@@ -11,6 +11,10 @@ import type {
 } from '../shared/types';
 import { FOLDER_COLORS, folderColorOf } from '../shared/types';
 
+/** The mode a new chat starts in: Auto for Claude, Gemini and Codex; Ask first otherwise. */
+const startMode = (provider: ProviderId): ChatPermissionMode =>
+  provider === 'claude' || provider === 'gemini' || provider === 'codex' ? 'auto' : 'default';
+
 /**
  * An error whose message is safe and useful to show in the UI. A guard that refuses something sets
  * `code` to its name (sb_paused, sb_handoff_must_go_up and the like, as in Phase 10's source).
@@ -343,8 +347,8 @@ export class Store {
         provider,
         provider === 'claude' ? (extra.claudeAccount ?? null) : null,
         extra.helperOf ?? null,
-        // New Claude chats start in Auto (affluent, 2026-12-01); the others are read-only anyway.
-        provider === 'claude' ? 'auto' : 'default',
+        // New Claude, Gemini and Codex chats start in Auto (affluent, 2026-12-01 and 2026-12-04).
+        startMode(provider),
       ) as unknown as ChatRow;
     return toChat(row);
   }
@@ -385,7 +389,7 @@ export class Store {
             title,
             as.provider,
             as.provider === 'claude' ? as.claudeAccount : null,
-            as.provider === 'claude' ? 'auto' : 'default',
+            startMode(as.provider),
             folder,
             as.provider === 'api' ? (as.profileId ?? null) : null,
             of,
@@ -466,7 +470,7 @@ export class Store {
   retargetChat(chatId: number, to: { projectId: number; provider: ProviderId; claudeAccount: string | null }): Chat {
     const chat = this.getChat(chatId);
     this.getProject(to.projectId);
-    const mode = to.provider === chat.provider ? chat.permissionMode : to.provider === 'claude' ? 'auto' : 'default';
+    const mode = to.provider === chat.provider ? chat.permissionMode : startMode(to.provider);
     this.db
       .prepare(
         'UPDATE chats SET project_id = ?, provider = ?, claude_account = ?, model = NULL, effort = NULL, permission_mode = ? WHERE id = ?',

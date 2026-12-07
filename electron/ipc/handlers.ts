@@ -1,4 +1,5 @@
 import {
+  app,
   clipboard,
   dialog,
   ipcMain,
@@ -28,13 +29,14 @@ import {
 import { PROVIDER_NAMES } from '../shared/types';
 import { cityWork } from '../city-work';
 import { graphOf, invalidateGraph } from '../graph/build';
-import { checkTrio, trioOrder } from '../chat/trio';
+import { checkTrio, trioOrder, workAccount } from '../chat/trio';
 import { Schedules, runMessage } from '../chat/schedules';
 import { isEditableRel, readForEdit, saveNote } from '../vault/editing';
-import { Huddle, huddleMembers } from '../chat/huddle';
+import { Huddle, huddleGuests, huddleMembers } from '../chat/huddle';
+import { ChatHuddles, type HuddleExtra } from '../chat/chat-huddle';
 import { absPathOf, graphMapTool, graphNodeTool, nodeDetail, projectBriefTool, resolveNode } from '../graph/tools';
 import { AssistantError, ask as askAssistant, spentThisMonth } from '../brain/assistant';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { listNotes, searchMessages } from '../memory/tools';
@@ -68,6 +70,7 @@ import { chatToMarkdown, safeFileName } from '../memory/export';
 import type { Logger } from '../log';
 import type {
   AppInfo,
+  VoiceSettings,
   Chat,
   ClaudeCatalog,
   DiffStat,
@@ -87,6 +90,9 @@ import type { History } from '../store/history';
 import type { ChatManager } from '../chat/manager';
 import type { Worktrees } from '../chat/worktrees';
 import { type ChatFolders, OPENABLE, insideFolder } from '../chat/folders';
+import { huddleFiles as madeInHuddle, isListed } from '../chat/huddle-files';
+import { huddleOutput } from '../providers/attachments';
+import { addPreviewPage } from '../security';
 import { discardIfEmpty } from '../chat/discard';
 import { LAB_FOR_CLAUDE_KEY, type McpServers } from '../mcp/servers';
 import { probeMcp } from '../mcp/connect';
@@ -99,9 +105,15 @@ import { checkBaseUrl } from '../store/profiles';
 import type { Edition, ModelProfileInput } from '../shared/profiles';
 import { grantedWorkspace, setWorkspaceGrant } from '../chat/workspace-grant';
 import { listModels } from '../providers/api-catalog';
-import type { ProviderStatus } from '../shared/types';
+import { alwaysAllowedFiles, setAlwaysAllowedFiles } from '../chat/always-allow';
+import { BASE_WORDS, keywordsFor, transcribe, transcriptionUrl, wordsFromText } from '../voice/transcribe';
+import { canTranscribe, getVoice, setVoice, voiceConnection } from '../voice/settings';
+import type { HuddleState, ProviderStatus } from '../shared/types';
 import { type Channel, type Input, describeIssues, parseInput } from './contract';
 import { type Updater, UpdateError, unavailableStatus } from '../update/updater';
+import { type WorkNow, workWords } from '../chat/busy-guard';
+import { isUsageLimit } from '../chat/huddle';
+import type { QuickAskManager } from '../quick-ask/manager';
 
 export interface IpcDeps {
   store: Store;
@@ -175,12 +187,22 @@ export interface IpcDeps {
   huddleLimitMs?: number;
   /** The public edition's updater (absent in tests that don't need it). */
   updater?: Updater;
+  /** Global Quick-Ask overlay and shortcut manager (desktop only). */
+  quickAsk?: QuickAskManager;
 }
 
 /** The project chats go to when they aren't about one of mine ("Chats"). */
 export const GENERAL_PROJECT_KEY = 'generalProjectId';
 
-export function registerIpc(deps: IpcDeps): void {
+/** How the viewer names a file: relative inside the chat's folder (files/, artifacts/), else absolute. */
+function viewerPath(own: string, abs: string): string {
+  const rel = path.relative(own, abs);
+  const inside = rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  const posix = rel.split(path.sep).join('/');
+  return inside && /^(files|artifacts|logs)\//.test(posix) ? posix : abs;
+}
+
+export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   const { store, history, chats, worktrees, git, log, vault } = deps;
 
   /**
@@ -254,7 +276,7 @@ export function registerIpc(deps: IpcDeps): void {
   // "Chats": where a chat goes when it isn't about a project. Made the first time it's needed: a
   // git repository of its own in a hidden folder inside the Nightport folder (Obsidian, the vault
   // index and the City skip dot folders), so everything a project chat has (changes, files) works.
-  handle('projects:general', async () => {
+  const ensureGeneralProject = async () => {
     const saved = store.getSetting<number | null>(GENERAL_PROJECT_KEY, null);
     if (saved) {
       try {
@@ -289,7 +311,8 @@ export function registerIpc(deps: IpcDeps): void {
     vault.writeProjectIndex(project.id);
     vault.writeHome();
     return placed;
-  });
+  };
+  handle('projects:general', ensureGeneralProject);
 
   handle('projects:pickFolder', async () => {
     const options: OpenDialogOptions = { title: 'Choose a folder to work in', properties: ['openDirectory'] };
@@ -833,6 +856,7 @@ export function registerIpc(deps: IpcDeps): void {
         if (!reply || reply.type !== 'message') return `"${target.title}" finished without an answer.`;
         return replyText(target, reply.model ?? PROVIDER_NAMES[target.provider], reply.text);
       },
+      startHuddle: (fromId, args) => ledHuddles.ask(fromId, args.topic, args.with),
       startHelper: async (fromId, { task }) => {
         const from = store.getChat(fromId);
         // One level: a helper works on its task and doesn't start helpers of its own.
@@ -1076,8 +1100,8 @@ export function registerIpc(deps: IpcDeps): void {
     return null;
   });
 
-  handle('chats:answerPermission', ({ chatId, requestId, allow, message, remember }) => {
-    chats.answerPermission(chatId, requestId, { allow, message, remember });
+  handle('chats:answerPermission', ({ chatId, requestId, allow, message, remember, always }) => {
+    chats.answerPermission(chatId, requestId, { allow, message, remember, always });
     return null;
   });
 
@@ -1151,10 +1175,24 @@ export function registerIpc(deps: IpcDeps): void {
     return ran;
   });
 
+  /** After a chat's background work ends, how long its wake-up turn may take to start. */
+  const WAKE_SETTLE_MS = 5_000;
   // Huddles: one per folder at a time, started by me, at most 5 minutes (electron/chat/huddle.ts).
   const huddles = new Map<number, Huddle>();
   // Huddles on one chat (right-click Huddle), by that chat: one at a time each.
   const chatHuddles = new Map<number, Huddle>();
+  /** What's working now, for closing and updating (busy-guard.ts). */
+  const workNow = (): WorkNow => ({
+    chats: chats.workingChats().map((id) => {
+      try {
+        return store.getChat(id).title;
+      } catch {
+        return `chat ${id}`;
+      }
+    }),
+    huddles: [...new Set([...huddles.values(), ...chatHuddles.values()])].filter((h) => h.state.status === 'running')
+      .length,
+  });
   /** For each huddle: the chats made for it, and where it's kept as the folder's (or chat's) one going. */
   const huddleRuns = new Map<number, { made: number[]; keep: Map<number, Huddle>; key: number }>();
   // Every huddle this session, oldest first: the sidebar lists them under their folders.
@@ -1193,20 +1231,42 @@ export function registerIpc(deps: IpcDeps): void {
     key: number,
   ) => {
     const at = (cid: number) => runIn[cid] ?? cid;
+    /** When each chat was last seen with background work: its wake-up turn may take a moment. */
+    const backgroundAt = new Map<number, number>();
     const h = new Huddle(
       {
         getChat: (cid) => store.getChat(cid),
-        isBusy: (cid) => chats.isBusy(at(cid)),
+        // Background work (a guest's 12-minute research in subagents) counts as still answering:
+        // the answer is the turn that wakes when it ends, not the "started it" before.
+        isBusy: (cid) => {
+          const c = at(cid);
+          if (chats.isBusy(c)) return true;
+          if (chats.isWorking(c)) {
+            backgroundAt.set(c, Date.now());
+            return true;
+          }
+          return Date.now() - (backgroundAt.get(c) ?? 0) < WAKE_SETTLE_MS;
+        },
         send: (cid, text, ids) => {
           const item = chats.send(at(cid), text, ids);
           return { id: item.id, ord: item.ord };
         },
+        // The answer to that message: what came after it and before my next message in that chat,
+        // so the lead's reply to me (I can write to it while it leads) isn't taken as its huddle answer.
         replyAfter: (cid, after) => {
-          const r = chats
-            .snapshot(at(cid))
-            .items.filter((i) => i.type === 'message' && i.id > after && i.author !== 'affluent' && i.author !== 'app')
+          const items = chats.snapshot(at(cid)).items.filter((i) => i.type === 'message' && i.id > after);
+          const next = items.findIndex((i) => i.type === 'message' && i.author === 'affluent');
+          const r = (next < 0 ? items : items.slice(0, next))
+            .filter((i) => i.type === 'message' && i.author !== 'affluent' && i.author !== 'app')
             .at(-1);
           return r && r.type === 'message' ? r.text : null;
+        },
+        usageError: (cid, after) => {
+          const e = chats
+            .snapshot(at(cid))
+            .items.filter((i) => i.type === 'message' && i.id > after && i.author === 'app' && i.kind === 'error')
+            .at(-1);
+          return e && e.type === 'message' && isUsageLimit(e.text) ? e.text.replace(/\s+/g, ' ').trim() : null;
         },
         interrupt: (cid) => chats.interrupt(at(cid)),
         changed: () => undefined,
@@ -1228,8 +1288,19 @@ export function registerIpc(deps: IpcDeps): void {
     return h.state;
   };
   /** Runs a huddle (again, after Carry on) until it ends; then the sessions of its own chats close. */
+  /** How many times each huddle has run (Carry on runs it again): its lead's review is once per run. */
+  const huddleRunCount = new Map<number, number>();
   const go = (h: Huddle) => {
     const made = huddleRuns.get(h.state.id)?.made ?? [];
+    const run = (huddleRunCount.get(h.state.id) ?? 0) + 1;
+    huddleRunCount.set(h.state.id, run);
+    // Older runs' reviews not sent yet are stale from now on.
+    ledHuddles.began(h.state.id, run);
+    // A chat's huddle ends with its lead's overall review, in the lead's own chat (chat-huddle.ts).
+    const review = () =>
+      void ledHuddles
+        .ended(h.state, run, h.answers(), h.state.entries.at(-1)?.text ?? '')
+        .catch((e: unknown) => log.error('huddle_review_error', { id: h.state.id, run, error: String(e) }));
     void h
       .run()
       .then((end) => {
@@ -1237,12 +1308,14 @@ export function registerIpc(deps: IpcDeps): void {
         // Their sessions end with the huddle; the chats stay (the room can open them, and Carry on
         // picks their sessions up again, context and all) until quit.
         for (const t of made) chats.closeChat(t);
+        review();
       })
       .catch((e: unknown) => {
         log.error('huddle_failed', { id: h.state.id, error: String(e) });
         // It must not stay "running" with nothing driving it: it ends, saying so, and Carry on works.
         h.fail("This huddle stopped: one of its chats couldn't take its message. Carry on to try again.");
         for (const t of made) chats.closeChat(t);
+        review();
       });
   };
   handle('huddle:start', ({ folderId, topic, memberIds, attachments }) => {
@@ -1274,14 +1347,15 @@ export function registerIpc(deps: IpcDeps): void {
    * it already knows, and fresh chats on the other models join it (same project and worktree, never
    * listed, gone when Nightport quits). One Claude at most: a Claude chat gets Codex and Gemini.
    */
-  handle('huddle:startChat', ({ chatId, topic, extras, attachments }) => {
+  /** What a huddle on one chat needs, short of the chat being free (both ways of starting one). */
+  const checkChatHuddle = (chatId: number, extras: HuddleExtra[]) => {
     const lead = store.getChat(chatId);
+    if (lead.helperOf || store.tempChats().some((t) => t.id === chatId))
+      throw new UserError("A helper or a huddle's own chat can't lead a huddle.");
     if (huddleMembers([lead]).length === 0)
       throw new UserError('A huddle takes a Claude, Codex, Gemini or model-profile chat.');
     if (chatHuddles.get(chatId)?.state.status === 'running')
       throw new UserError('This chat already has a huddle going.');
-    // It takes part as itself, so it can't be busy with something else.
-    if (chats.isBusy(chatId)) throw new UserError("This chat is working: huddle when it's done, or stop it first.");
     // Each model, or each model profile, joins once besides the chat itself. Two subscription
     // models at most (one Claude), like before; profiles fill the rest.
     const joinKey = (x: { provider: string; profileId?: string | null }) =>
@@ -1299,6 +1373,20 @@ export function registerIpc(deps: IpcDeps): void {
       )
         throw new UserError('That Claude account is gone: pick another.');
     // A removed profile is refused here, before any chat is made.
+    for (const x of extras) if (x.provider === 'api') deps.profiles.getProfile(x.profileId);
+    return lead;
+  };
+  /** Starts a huddle on one chat, which must be free: it takes part as itself. */
+  const startChatHuddle = (
+    chatId: number,
+    topic: string,
+    extras: HuddleExtra[],
+    attachments?: number[],
+  ): HuddleState => {
+    if (ledHuddles.isWaiting(chatId)) throw new UserError('This chat already has a huddle about to start.');
+    const lead = checkChatHuddle(chatId, extras);
+    // It takes part as itself, so it can't be busy with something else.
+    if (chats.isBusy(chatId)) throw new UserError("This chat is working: huddle when it's done, or stop it first.");
     const profileName = new Map(
       extras.flatMap((x) => (x.provider === 'api' ? [[x.profileId, deps.profiles.getProfile(x.profileId).name]] : [])),
     );
@@ -1335,6 +1423,29 @@ export function registerIpc(deps: IpcDeps): void {
       chatHuddles,
       chatId,
     );
+  };
+  handle('huddle:startChat', ({ chatId, topic, extras, attachments }) =>
+    startChatHuddle(chatId, topic, extras, attachments),
+  );
+  /*
+   * A chat's own huddles: asked for by the chat (start_huddle, after my OK on its card), started
+   * when its turn ends; and for every huddle on a chat, the lead's review when it ends.
+   */
+  const ledHuddles: ChatHuddles = new ChatHuddles({
+    getChat: (cid) => store.getChat(cid),
+    isWorking: (cid) => chats.isWorking(cid),
+    defaultGuests: (lead) => {
+      const accounts = deps.claudeAccounts.list();
+      return huddleGuests(lead, accounts, workAccount(accounts))
+        .filter((g) => g.on)
+        .map((g) => ({ provider: g.provider, claudeAccount: g.claudeAccount }));
+    },
+    check: (cid, extras) => void checkChatHuddle(cid, extras),
+    start: (cid, topic, extras) => startChatHuddle(cid, topic, extras),
+    record: (cid, text) => chats.record(cid, text).id,
+    deliver: (cid, mid) => chats.sendStored(cid, mid),
+    note: (cid, text) => chats.note(cid, text),
+    log: (event, data) => log.info(event, data),
   });
   const huddleById = (hid: number) => huddleList.find((h) => h.state.id === hid);
   handle('huddle:say', ({ id: hid, text, attachments }) => {
@@ -1370,8 +1481,6 @@ export function registerIpc(deps: IpcDeps): void {
       }
     });
     if (missing.length) throw new UserError("A chat in this huddle is gone, so it can't carry on. Start a new one.");
-    if (h.state.chatId !== null && chats.isBusy(h.state.chatId))
-      throw new UserError("Its chat is working: carry on when it's done, or stop it first.");
     const files: Record<number, number[]> = {};
     for (const [k, ids] of Object.entries(huddleFiles(h.state.members, attachments)))
       files[Number(k)] = h.state.runIn[Number(k)] ? copyFiles(Number(k), h.state.runIn[Number(k)]!, ids) : ids;
@@ -1389,6 +1498,8 @@ export function registerIpc(deps: IpcDeps): void {
   handle('huddle:delete', ({ id: hid }) => {
     const h = huddleById(hid);
     if (!h) return null;
+    // Deleted: its lead isn't asked for a review.
+    ledHuddles.drop(hid);
     if (h.state.status === 'running') {
       h.stop();
       h.fail('Deleted by affluent.');
@@ -1442,6 +1553,61 @@ export function registerIpc(deps: IpcDeps): void {
       });
     }
     return folderId !== undefined ? huddleMembers(store.listChatsInListFolder(folderId)) : [];
+  });
+  // What a huddle's models made, for the room's Files strip: its folder in Downloads, what each
+  // guest's hidden chat left in its own folder, and what each member wrote during the huddle.
+  const filesOf = (hid: number) => {
+    const h = huddleById(hid);
+    if (!h) throw new UserError('That huddle is gone.');
+    const run = (m: number) => {
+      const r = h.state.runIn[m];
+      return r !== undefined && r !== m ? r : undefined;
+    };
+    const runFolder = (m: number) => {
+      const r = run(m);
+      return r === undefined ? undefined : deps.folders.ensure(r);
+    };
+    const guest = h.state.members.map(runFolder).find((d) => d !== undefined);
+    const since = new Date(h.state.startedAt - 1000).toISOString().slice(0, 19).replace('T', ' ');
+    return madeInHuddle({
+      members: h.state.members,
+      output: guest ? huddleOutput(guest) : null,
+      written: (m) => deps.folders.written(run(m) ?? m, run(m) === undefined ? since : undefined),
+      runFolder,
+      refused: (abs) => deps.folders.refused(abs) !== null,
+    });
+  };
+  /** One of the huddle's files, checked against its list (nothing else is opened through the room). */
+  const huddleFile = (hid: number, given: string) => {
+    const abs = path.resolve(given);
+    if (!path.isAbsolute(given) || !isListed(filesOf(hid), abs))
+      throw new UserError("That file isn't one this huddle made.");
+    return abs;
+  };
+  handle('huddle:files', ({ id: hid }) => filesOf(hid));
+  handle('huddle:filePreview', ({ id: hid, path: given }) => deps.folders.previewFile(huddleFile(hid, given)));
+  handle('huddle:fileOpen', async ({ id: hid, path: given }) => {
+    const abs = huddleFile(hid, given);
+    if (!OPENABLE.has(path.extname(abs).toLowerCase()))
+      throw new UserError('Nightport only opens documents and images. Use "Show in folder" for this one.');
+    if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
+    else {
+      const err = await shell.openPath(abs);
+      if (err) throw new UserError(`Couldn't open it: ${err}`);
+    }
+    return null;
+  });
+  handle('huddle:fileReveal', async ({ id: hid, path: given }) => {
+    let target: string;
+    if (given) target = huddleFile(hid, given);
+    else {
+      const first = filesOf(hid)[0];
+      if (!first) throw new UserError('This huddle has made nothing yet.');
+      target = first.path;
+    }
+    if (deps.recordOpenForTests) deps.recordOpenForTests('folder', target);
+    else shell.showItemInFolder(target);
+    return null;
   });
   handle('huddle:list', () =>
     huddleList.map((h) => ({
@@ -1584,14 +1750,15 @@ export function registerIpc(deps: IpcDeps): void {
     const cwd = worktrees.cwd(store.getChat(chatId));
     const own = folders.ensure(chatId);
     const abs = linkTarget(target, cwd);
-    // Where a chat's links may point: its project, its own folder, and the Nightport folder (other
-    // chats' artifacts, notes).
-    if (!abs || ![cwd, own, vault.root].some((root) => insideFolder(root, abs)))
-      throw new UserError(
-        "Nightport opens links to this chat's project, its own folder and the Nightport folder only.",
-      );
+    if (!abs) throw new UserError("That link doesn't point to a file or folder that's there.");
     const stat = statSync(abs);
     if (stat.isDirectory()) {
+      // A folder opens in Explorer only in the chat's own places: its project, its folder, and the
+      // Nightport folder (other chats' artifacts, notes).
+      if (![cwd, own, vault.root].some((root) => insideFolder(root, abs)))
+        throw new UserError(
+          "Nightport opens folders in this chat's project, its own folder and the Nightport folder only.",
+        );
       if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
       else {
         const err = await shell.openPath(abs);
@@ -1599,49 +1766,25 @@ export function registerIpc(deps: IpcDeps): void {
       }
       return { kind: 'opened' as const };
     }
-    if (insideFolder(own, abs))
-      return { kind: 'chatFile' as const, path: path.relative(own, abs).split(path.sep).join('/') };
-    const ext = path.extname(abs).toLowerCase();
-    if (OPENABLE.has(ext)) {
-      if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
-      else {
-        const err = await shell.openPath(abs);
-        if (err) throw new UserError(`Couldn't open it: ${err}`);
-      }
-      return { kind: 'opened' as const };
-    }
-    // Code and anything else: never run by Windows; shown as text, if it is text.
-    if (stat.size > 1_000_000) throw new UserError('That file is too big to show here. Use Show in folder.');
-    const text = readFileSync(abs, 'utf8');
-    if (text.includes('\0')) throw new UserError("That file isn't text, so Nightport won't open it.");
-    return { kind: 'text' as const, path: abs, text };
+    // A file: Nightport's own viewer (preview, copy, save a copy, open, show in folder), for the
+    // same places plus files the chat made anywhere (folders.viewable).
+    folders.viewable(chatId, abs);
+    return { kind: 'chatFile' as const, path: viewerPath(own, abs) };
   });
 
   handle('chats:openPath', async ({ chatId, path: given, reveal }) => {
     const cwd = worktrees.cwd(store.getChat(chatId));
     const own = folders.ensure(chatId);
-    const abs = path.resolve(cwd, given);
-    const inOwn = insideFolder(own, abs);
-    if (!inOwn && !insideFolder(cwd, abs))
-      throw new UserError("Nightport opens files in this chat's project or its own folder only.");
+    // Its project, its folder, the Nightport folder, or a file it wrote anywhere (folders.viewable).
+    const abs = folders.viewable(chatId, path.resolve(cwd, given));
     if (!existsSync(abs) || !statSync(abs).isFile()) throw new UserError("That file isn't there anymore.");
     if (reveal) {
       if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
       else shell.showItemInFolder(abs);
       return { chatFile: null };
     }
-    if (inOwn) return { chatFile: path.relative(own, abs).split(path.sep).join('/') };
-    const ext = path.extname(abs).toLowerCase();
-    if (!OPENABLE.has(ext))
-      throw new UserError(
-        `Nightport opens documents and images, not ${ext || 'files without an extension'}, since Windows might run it. Use Show in folder.`,
-      );
-    if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
-    else {
-      const err = await shell.openPath(abs);
-      if (err) throw new UserError(`Couldn't open it: ${err}`);
-    }
-    return { chatFile: null };
+    // Opened in Nightport's own viewer, never handed to Windows from here.
+    return { chatFile: viewerPath(own, abs) };
   });
 
   handle('git:diff', ({ chatId, path: rel }) => git.diff(worktrees.cwd(store.getChat(chatId)), rel));
@@ -1709,21 +1852,54 @@ export function registerIpc(deps: IpcDeps): void {
     folders.removeAttachment(id);
     return null;
   });
+  handle('preview:page', ({ html }) => addPreviewPage(html));
   handle('chatFiles:list', ({ chatId }) => {
     const listing = folders.list(chatId);
     const rel = path.relative(vault.root, listing.folder).split(path.sep).join('/');
     return rel.startsWith('..') ? listing : { ...listing, notesRel: `${rel}/notes.md` };
   });
-  handle('chatFiles:preview', ({ chatId, path: rel }) => folders.preview(chatId, rel));
-  handle('chatFiles:open', async ({ chatId, path: rel }) => {
-    const err = await shell.openPath(folders.openable(chatId, rel));
-    if (err) throw new UserError(`Couldn't open it: ${err}`);
+  handle('chatFiles:preview', ({ chatId, path: given }) => folders.previewFile(folders.viewable(chatId, given)));
+  handle('chatFiles:open', async ({ chatId, path: given }) => {
+    const abs = folders.openable(chatId, given);
+    if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
+    else {
+      const err = await shell.openPath(abs);
+      if (err) throw new UserError(`Couldn't open it: ${err}`);
+    }
     return null;
+  });
+  // "Save a copy": the file copied where I pick (a download, for one the chat made).
+  handle('chatFiles:saveAs', async ({ chatId, path: given }) => {
+    const abs = folders.viewable(chatId, given);
+    if (!existsSync(abs) || !statSync(abs).isFile()) throw new UserError("That file isn't there anymore.");
+    const name = path.basename(abs);
+    let file: string | null;
+    if (deps.saveDirForTests) file = path.join(deps.saveDirForTests, name);
+    else {
+      const win = deps.window();
+      const ext = path.extname(name).slice(1);
+      const options = {
+        title: 'Save a copy',
+        defaultPath: path.join(app.getPath('downloads'), name),
+        filters: ext
+          ? [
+              { name: ext.toUpperCase(), extensions: [ext] },
+              { name: 'All files', extensions: ['*'] },
+            ]
+          : [],
+      };
+      const r = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+      file = r.canceled ? null : (r.filePath ?? null);
+    }
+    if (!file) return null;
+    copyFileSync(abs, file);
+    log.info('chat_file_saved', { chatId });
+    return file;
   });
   handle('chatFiles:reveal', async ({ chatId, path: rel }) => {
     if (deps.recordOpenForTests)
-      deps.recordOpenForTests('folder', rel ? folders.resolve(chatId, rel) : folders.ensure(chatId));
-    else if (rel) shell.showItemInFolder(folders.resolve(chatId, rel));
+      deps.recordOpenForTests('folder', rel ? folders.viewable(chatId, rel) : folders.ensure(chatId));
+    else if (rel) shell.showItemInFolder(folders.viewable(chatId, rel));
     else {
       const err = await shell.openPath(folders.ensure(chatId));
       if (err) throw new UserError(`Couldn't open the folder: ${err}`);
@@ -2055,7 +2231,14 @@ export function registerIpc(deps: IpcDeps): void {
     toolEventLog: toolEventLogEnabled(store),
     toolEventLogFile: deps.toolEventLogFile,
     vaultExcluded: excludedFolders(deps.db),
+    alwaysAllowedFiles: alwaysAllowedFiles(store),
   }));
+
+  handle('settings:setAlwaysAllowedFiles', ({ files }) => {
+    const kept = setAlwaysAllowedFiles(store, files);
+    log.info('always_allowed_changed', { count: kept.length });
+    return { files: kept };
+  });
 
   handle('settings:setVaultExcluded', ({ folders }) => {
     const clean = folders.map((f) => ({ f, c: cleanFolder(f) }));
@@ -2246,12 +2429,59 @@ export function registerIpc(deps: IpcDeps): void {
   const profiles = () => deps.profiles;
   handle('app:edition', () => deps.edition);
 
+  // Speech to text (electron/voice). The recording goes to the voice connection with its key and
+  // nowhere else; the text isn't logged. Desktop only (wire.ts).
+  const voiceSettings = (): VoiceSettings => ({
+    ...getVoice(store),
+    connections: profiles()
+      .listConnections()
+      .filter(canTranscribe)
+      .map((c) => ({ id: c.id, label: c.label, kind: c.kind, hasKey: c.hasKey })),
+  });
+  handle('voice:get', () => voiceSettings());
+  handle('voice:set', (input) => {
+    setVoice(store, input);
+    log.info('voice_settings_changed', { model: input.model, words: wordsFromText(input.words).length });
+    return voiceSettings();
+  });
+  handle('voice:transcribe', async ({ data, mime }) => {
+    const v = getVoice(store);
+    const conn = voiceConnection(v.connectionId, profiles().listConnections());
+    if (!conn)
+      throw new UserError(
+        'Speech to text needs an OpenAI connection with an API key (or a server that speaks its API). Add one in Settings, Connections.',
+      );
+    const key = deps.secrets.getConnection(conn.id);
+    if (!key && conn.kind === 'openai')
+      throw new UserError(`The connection "${conn.label}" has no API key. Add one in Settings, Connections.`);
+    const names = [...store.listProjects().map((p) => p.name), ...store.listFolders().map((f) => f.name)];
+    const started = Date.now();
+    const text = await transcribe({
+      url: transcriptionUrl(conn),
+      key,
+      model: v.model,
+      audio: data,
+      mime,
+      keywords: keywordsFor([...BASE_WORDS, ...names, ...wordsFromText(v.words)]),
+      label: conn.label,
+      fetch: (url, init) => fetch(url, init),
+    });
+    log.info('voice_transcribed', { bytes: data.byteLength, ms: Date.now() - started, chars: text.length });
+    return text;
+  });
+
   // The updater (electron/update). The phone can't reach these (wire.ts DESKTOP_ONLY).
   const noUpdater = () => unavailableStatus(deps.info.version, 'Updates are checked in the public edition only.');
   handle('update:status', () => deps.updater?.status() ?? noUpdater());
   handle('update:check', () => deps.updater?.check() ?? noUpdater());
   handle('update:install', async () => {
     if (!deps.updater) throw new UserError('Updates are checked in the public edition only.');
+    // Installing restarts Nightport: not while a chat or huddle is in the middle of something.
+    const busy = workWords(workNow());
+    if (busy) {
+      log.info('update_install_waiting', { chats: workNow().chats.length });
+      throw new UserError(`${busy} Install the update once they're done, or stop them first.`);
+    }
     try {
       return await deps.updater.install();
     } catch (e) {
@@ -2329,4 +2559,135 @@ export function registerIpc(deps: IpcDeps): void {
     profiles().removeCrew(cid);
     return null;
   });
+
+  // Global Quick-Ask overlay, shortcut, and screen region screenshot capture (desktop only).
+  const requireQuickAsk = () => {
+    if (!deps.quickAsk) throw new UserError('Quick-Ask is only available in the desktop app.');
+    return deps.quickAsk;
+  };
+  handle('quickAsk:getSettings', () => requireQuickAsk().status());
+  handle('quickAsk:setSettings', (input) => requireQuickAsk().updateSettings(input));
+  handle('quickAsk:open', () => {
+    requireQuickAsk().open();
+    return null;
+  });
+  handle('quickAsk:hide', () => {
+    requireQuickAsk().hide();
+    return null;
+  });
+  handle('quickAsk:targets', () => {
+    const qa = requireQuickAsk();
+    const status = qa.status();
+    const projects = store.listProjects();
+    const projectById = new Map(projects.map((p) => [p.id, p.name]));
+    const { recent } = store.pinnedChats(25);
+    const seen = new Set<number>();
+    const ordered: Chat[] = [];
+    for (const c of recent) {
+      if (!seen.has(c.id)) {
+        seen.add(c.id);
+        ordered.push(c);
+      }
+    }
+    const allOthers: Chat[] = [];
+    for (const p of projects) {
+      for (const c of store.listChats(p.id)) {
+        if (!seen.has(c.id)) {
+          seen.add(c.id);
+          allOthers.push(c);
+        }
+      }
+    }
+    allOthers.sort((a, b) => (b.activeAt ?? b.createdAt).localeCompare(a.activeAt ?? a.createdAt));
+    const combined = [...ordered, ...allOthers].slice(0, 40);
+    const savedLast = qa.lastChatId();
+    const lastChatId =
+      (savedLast && combined.some((c) => c.id === savedLast) ? savedLast : null) ??
+      recent[0]?.id ??
+      combined[0]?.id ??
+      null;
+    const profileList = deps.profiles.listProfiles();
+    const defaultProfileId = deps.edition === 'public' ? (profileList[0]?.id ?? null) : null;
+    const defaultProvider: ProviderId = defaultProfileId ? 'api' : 'claude';
+    const generalId = store.getSetting<number | null>(GENERAL_PROJECT_KEY, null);
+    const defaultProjectId = (generalId && projectById.has(generalId) ? generalId : null) ?? projects[0]?.id ?? null;
+    return {
+      lastChatId,
+      defaultMode: status.defaultMode,
+      shortcut: status.shortcut,
+      chats: combined.map((c) => ({
+        id: c.id,
+        title: c.title,
+        projectId: c.projectId,
+        projectName: projectById.get(c.projectId) ?? 'Chats',
+        provider: c.provider,
+        profileId: c.profileId,
+        updatedAt: c.activeAt ?? c.createdAt,
+      })),
+      projects: projects.map((p) => ({ id: p.id, name: p.name })),
+      defaultProjectId,
+      defaultProvider,
+      defaultProfileId,
+    };
+  });
+  handle('quickAsk:startCapture', () => requireQuickAsk().startCapture());
+  handle('quickAsk:snipData', () => requireQuickAsk().snipData());
+  handle('quickAsk:snipComplete', ({ rect }) => {
+    requireQuickAsk().finishSnip(rect);
+    return null;
+  });
+  handle('quickAsk:submit', async ({ text, chatId, projectId, provider, profileId, mode, screenshotId }) => {
+    const qa = requireQuickAsk();
+    const trimmed = text.trim();
+    if (!trimmed && !screenshotId) {
+      throw new UserError('Type a question or attach a screenshot first.');
+    }
+    let target: Chat;
+    if (chatId !== null) {
+      target = store.getChat(chatId);
+    } else {
+      const pid = projectId ?? (await ensureGeneralProject()).id;
+      const title = trimmed ? titleFrom(trimmed) : 'Screenshot';
+      if (profileId) {
+        const profile = deps.profiles.getProfile(profileId);
+        const made = await createChat(pid, title || profile.name, 'api', false);
+        target = store.setChatProfile(made.id, profile.id);
+      } else {
+        const chosenProvider = provider ?? (deps.edition === 'public' ? 'api' : 'claude');
+        if (chosenProvider === 'api') {
+          const firstProfile = deps.profiles.listProfiles()[0];
+          if (!firstProfile) throw new UserError('Add a model profile in Settings first.');
+          const made = await createChat(pid, title || firstProfile.name, 'api', false);
+          target = store.setChatProfile(made.id, firstProfile.id);
+        } else {
+          target = await createChat(pid, title, chosenProvider, false);
+        }
+      }
+    }
+    const attachmentIds: number[] = [];
+    if (screenshotId) {
+      const shot = qa.takeScreenshot(screenshotId);
+      const att = folders.importData(target.id, shot.name, shot.png);
+      attachmentIds.push(att.id);
+    }
+    const prompt = trimmed || 'Look at this screenshot.';
+    const sent = await routeAndSend(sendDeps, target.id, prompt, attachmentIds);
+    const finalChatId = sent.chatId;
+    store.markOpened(finalChatId);
+    qa.rememberChat(finalChatId);
+    log.info('quick_ask_submitted', { chatId: finalChatId, mode, hasScreenshot: attachmentIds.length > 0 });
+    if (mode === 'chat') {
+      qa.focusChatInMain(finalChatId);
+    }
+    return { chatId: finalChatId, title: store.getChat(finalChatId).title, mode };
+  });
+  handle('quickAsk:openChat', ({ chatId }) => {
+    const qa = requireQuickAsk();
+    store.getChat(chatId);
+    store.markOpened(chatId);
+    qa.rememberChat(chatId);
+    qa.focusChatInMain(chatId);
+    return null;
+  });
+  return { workNow };
 }

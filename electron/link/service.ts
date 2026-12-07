@@ -5,7 +5,19 @@
 import os from 'node:os';
 import { X509Certificate, createPrivateKey, randomUUID } from 'node:crypto';
 import QRCode from 'qrcode';
-import type { Chat, HistoryItem, HuddleState, LinkPairing, LinkStatus, Result, UiEvent } from '../shared/types';
+import type {
+  Chat,
+  GraphEdge,
+  GraphNode,
+  GraphNodeDetail,
+  HistoryItem,
+  HuddleState,
+  KnowledgeGraph,
+  LinkPairing,
+  LinkStatus,
+  Result,
+  UiEvent,
+} from '../shared/types';
 import { PROVIDER_NAMES } from '../shared/types';
 import type { Connection, Crew, ModelProfile } from '../shared/profiles';
 import { UserError } from '../store/repo';
@@ -75,6 +87,9 @@ const ms = (sqlite: string) => {
 };
 
 /** The kinds of chat the phone tells apart. */
+/** The PC's own providers a phone may start a chat with (a profile chat is the other way). */
+const PHONE_PROVIDERS = ['claude', 'codex', 'gemini'] as const;
+
 const kindOf = (c: Chat): 'profile' | 'subscription' | 'local' =>
   c.provider === 'api' ? 'profile' : c.provider === 'ollama' ? 'local' : 'subscription';
 
@@ -542,11 +557,15 @@ export class LinkService {
       },
       createChat: async (raw) => {
         const b = body(raw);
-        if (typeof b.projectId !== 'string' || !/^\d{1,15}$/.test(b.projectId) || typeof b.profileId !== 'string')
-          throw invalid();
+        if (typeof b.projectId !== 'string' || !/^\d{1,15}$/.test(b.projectId)) throw invalid();
+        // A model-profile chat, or one of the PC's own (a Claude, Codex or Gemini chat): one of the two.
+        const byProfile = typeof b.profileId === 'string';
+        const byProvider =
+          typeof b.provider === 'string' && (PHONE_PROVIDERS as readonly unknown[]).includes(b.provider);
+        if (byProfile === byProvider || (b.provider !== undefined && !byProvider)) throw invalid();
         const chat = await this.run<Chat>('chats:create', {
           projectId: num(b.projectId),
-          profileId: b.profileId,
+          ...(byProfile ? { profileId: b.profileId } : { provider: b.provider }),
           ...(b.title !== undefined ? { title: text(b.title, 200) } : {}),
         });
         return (await this.summaries([chat]))[0];
@@ -599,6 +618,58 @@ export class LinkService {
         profiles: await this.run<ModelProfile[]>('profiles:list'),
         crews: await this.run<Crew[]>('crews:list'),
       }),
+      brain: async () => {
+        const g = await this.run<KnowledgeGraph>('graph:snapshot');
+        const [activity, info] = await Promise.all([
+          this.run<Record<number, number[]>>('brain:activity'),
+          this.run<{ hasKey: boolean; spent: number; cap: number | null }>('brain:info'),
+        ]);
+        return { ...phoneGraph(g), activity, assistant: info };
+      },
+      brainNode: async (nodeId) => {
+        const d = await this.run<GraphNodeDetail>('graph:node', { id: nodeId });
+        // Where it is on the PC's disk stays on the PC.
+        return {
+          node: d.node,
+          excerpt: d.excerpt,
+          outline: d.outline.slice(0, 40),
+          neighbors: d.neighbors.slice(0, PHONE_NEIGHBORS),
+        };
+      },
+      brainAsk: async (raw) => {
+        const b = body(raw);
+        if (typeof b.question !== 'string' || (b.model !== undefined && b.model !== 'haiku' && b.model !== 'sonnet'))
+          throw invalid();
+        const history = Array.isArray(b.history) ? b.history : [];
+        const a = await this.run<{ text: string; model: string; costUsd: number; spentThisMonth: number }>(
+          'brain:ask',
+          {
+            question: text(b.question, 2000),
+            history: history.slice(-8).map((t) => {
+              const turn = body(t);
+              if (turn.role !== 'user' && turn.role !== 'assistant') throw invalid();
+              return { role: turn.role, text: text(turn.text, 4000) };
+            }),
+            model: b.model ?? 'haiku',
+          },
+        );
+        return { text: a.text, model: a.model, costUsd: a.costUsd, spentThisMonth: a.spentThisMonth };
+      },
     };
   }
+}
+
+/** At most this many nodes go to a phone: every project and folder, then the best-linked and newest. */
+export const PHONE_NODES = 600;
+const PHONE_NEIGHBORS = 40;
+
+/** The graph as a phone gets it: capped, and the edges between what's kept. */
+export function phoneGraph(g: KnowledgeGraph): { nodes: GraphNode[]; edges: GraphEdge[]; generatedAt: number } {
+  const always = g.nodes.filter((n) => n.type === 'project' || n.type === 'folder');
+  const rest = g.nodes
+    .filter((n) => n.type !== 'project' && n.type !== 'folder')
+    .sort((x, y) => (y.degree ?? 0) - (x.degree ?? 0) || y.time - x.time);
+  const nodes = [...always, ...rest].slice(0, PHONE_NODES);
+  const kept = new Set(nodes.map((n) => n.id));
+  return { nodes, edges: g.edges.filter((e) => kept.has(e.from) && kept.has(e.to)), generatedAt: g.generatedAt };
 }
