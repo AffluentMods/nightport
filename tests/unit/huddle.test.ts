@@ -9,6 +9,8 @@ import {
   roundMessage,
   verdictOf,
   isUsageLimit,
+  isBare,
+  planHandout,
   type HuddleDeps,
 } from '../../electron/chat/huddle';
 
@@ -437,7 +439,8 @@ describe('carry on', () => {
     expect(third.map((m) => m.to)).toEqual([1, 2]);
     expect(third[0]!.text).toContain('round 3');
     expect(third[0]!.text).toContain('What about retries?');
-    expect(third[0]!.text).toContain('Queue.');
+    // Its last answer was only AGREE: one line, not the whole answer again.
+    expect(third[0]!.text).toContain('Gemini ("DemoApp") agrees and has nothing new to add.');
     expect(third[0]!.text).not.toContain('started a huddle');
     // The room shows it all, one conversation.
     expect(end.entries.filter((e) => e.from === 'affluent').map((e) => e.text)).toEqual([
@@ -457,5 +460,114 @@ describe('carry on', () => {
     const end = await h.run();
     expect(end.status).not.toBe('stopped');
     expect(end.round).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('only what is new', () => {
+  it('a reply that is only AGREE is a line, not a quote', () => {
+    expect(isBare('AGREE')).toBe(true);
+    expect(isBare('Fine.\n\n**AGREE**')).toBe(true);
+    expect(isBare('The retry needs a cap of 3, or a stuck upload loops for ever.\nAGREE')).toBe(false);
+    expect(isBare('DISAGREE: no locks')).toBe(false);
+    const msg = roundMessage(
+      claude,
+      3,
+      [
+        { from: gemini, text: 'AGREE' },
+        { from: codex, text: 'Cap retries at 3, or a stuck upload loops for ever.\nAGREE' },
+      ],
+      60_000,
+    );
+    expect(msg).toContain('Gemini ("DemoApp") agrees and has nothing new to add.');
+    expect(msg).toContain('Codex ("DemoApp") said:');
+    expect(msg).toContain('if you have nothing new, your whole reply is the one line AGREE');
+  });
+
+  it('a member that agreed gets no round with nothing new for it; one that disagreed hears back', async () => {
+    // Round 2: Claude and Gemini just agree, Codex raises a point. Round 3: the two answer Codex's
+    // point (Codex sat out: nothing new for it yet). Round 4: only Codex, who now agrees.
+    const w = world({
+      1: ['Use a queue.', 'AGREE', 'Fine with no locks.\nAGREE'],
+      2: ['A queue.', 'AGREE', 'AGREE'],
+      3: [
+        'A queue, with locks.',
+        'Locks are needed: two writers can race on the same row.\nDISAGREE: add locks',
+        'AGREE',
+      ],
+    });
+    const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Sync?', memberIds: [1, 2, 3] }).run();
+    expect(end.status).toBe('agreed');
+    expect(end.round).toBe(4);
+    const turns = (round: number) =>
+      end.entries.filter((e) => e.from === 'nightport' && e.round === round && e.to !== undefined).map((e) => e.to);
+    expect(turns(2)).toEqual([1, 2, 3]);
+    expect(turns(3)).toEqual([1, 2]);
+    expect(turns(4)).toEqual([3]);
+    // 9 messages, not 12.
+    expect(w.sent).toHaveLength(9);
+  });
+
+  it('ends when nobody has anything new to answer, even without agreement', async () => {
+    const w = world({
+      1: ['Queue.', 'DISAGREE: queue'],
+      2: ['Locks.', 'DISAGREE: locks'],
+    });
+    const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Sync?', memberIds: [1, 2] }).run();
+    // Round 3 carries each one's round-2 point to the other; they answer nothing (none scripted),
+    // so round 4 would have nothing new in it for anyone: it ends there, not after 8 rounds.
+    expect(end.status).toBe('timeout');
+    expect(end.round).toBe(3);
+    expect(end.entries.at(-1)!.text).toBe("Nobody had anything new to add, and they didn't all agree.");
+  });
+});
+
+describe('plan, then work', () => {
+  it('tells everyone to plan only and split the work, every round', () => {
+    const first = firstMessage(claude, [gemini], 'Add retries', 30, undefined, 'plan');
+    expect(first).toContain('This huddle is for planning only.');
+    expect(first).toContain("don't edit files, run builds or start the work");
+    expect(first).toContain('who does which part');
+    expect(roundMessage(claude, 2, [], 60_000, [], 'plan')).toContain('planning only');
+    expect(firstMessage(claude, [gemini], 'Add retries', 30)).not.toContain('planning only');
+    // Led by a chat: only that chat carries on afterwards.
+    expect(firstMessage(gemini, [claude], 'Add retries', 30, claude, 'plan')).toContain(
+      'only Claude ("DemoApp 1") carries on and does it',
+    );
+  });
+
+  it("ends with one member (Claude) writing the plan up for the room, with each member's part", async () => {
+    const w = world({
+      1: ['Split it.', 'AGREE', '## Plan\nClaude: parser. Gemini: tests.'],
+      2: ['Split it too.', 'AGREE'],
+    });
+    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Add retries', memberIds: [2, 1], mode: 'plan' });
+    const end = await h.run();
+    expect(end.status).toBe('agreed');
+    const plan = await h.conclude(end.entries.at(-1)!.text);
+    expect(plan).toBe('## Plan\nClaude: parser. Gemini: tests.');
+    const ask = w.sent.at(-1)!;
+    expect(ask.to).toBe(1);
+    expect(ask.text).toContain('the huddle has ended: everyone agreed in round 2');
+    expect(ask.text).toContain('a section headed with each member\'s name (Gemini ("DemoApp"), Claude ("DemoApp 1"))');
+    expect(ask.text).toContain('Gemini ("DemoApp")\'s last answer:');
+    expect(h.outcome()).toEqual({ by: 1, text: '## Plan\nClaude: parser. Gemini: tests.' });
+    expect(h.state.entries.at(-1)).toMatchObject({ from: 'nightport', kind: 'outcome', by: 1 });
+    expect(h.state.concluding).toBe(false);
+  });
+
+  it('a stopped huddle gets no write-up', async () => {
+    const w = world({ 1: ['a'], 2: ['b'] });
+    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2] });
+    h.stop();
+    await h.run();
+    expect(await h.conclude('Stopped.')).toBeNull();
+  });
+
+  it("each member's own chat gets the plan, its part and who else is working", () => {
+    const text = planHandout(codex, [claude], 'Add retries', '## Codex\nTests.', claude);
+    expect(text).toContain('Start on your part now, in this chat');
+    expect(text).toContain('the section under your name, Codex ("DemoApp")');
+    expect(text).toContain('Claude ("DemoApp 1") is working on theirs');
+    expect(text).toContain('<huddle_plan>\n## Codex\nTests.\n</huddle_plan>');
   });
 });

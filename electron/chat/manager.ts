@@ -79,6 +79,10 @@ export interface ManagerDeps {
   emit(chatId: number, event: UiEvent): void;
   /** Shown only when the app window isn't focused. */
   notify(title: string, body: string): void;
+  /** A message as the model gets it: a go-ahead's ticket swapped for this chat's code (go-ahead.ts). */
+  forModel?(chatId: number, text: string): string;
+  /** This chat's go-ahead code, for its instructions. */
+  goAheadCode?(chatId: number): string;
   /** Tests only: how long an idle chat waits for Claude to wake after its last background task. */
   wakeGraceMs?: number;
   /** My about-me and rules, absolute: a change to one always asks (memory-guard.ts). */
@@ -459,6 +463,7 @@ export class ChatManager {
         chatFolder,
         // Read after ensure(): a new chat's folder is made inside its sidebar folder's directory.
         listFolder: this.deps.folders?.listFolderOf(this.deps.store.getChat(chatId)) ?? undefined,
+        goAheadCode: this.deps.goAheadCode?.(chatId),
         projectFolders: this.deps.projectFolders?.(chat),
         scope: { projectId: chat.projectId, chatId },
         preamble,
@@ -560,7 +565,7 @@ export class ChatManager {
     this.setBusy(live, true);
     this.deps.store.setRunning(live.chatId, true);
     try {
-      live.session.send(text, messageId, files);
+      live.session.send(this.deps.forModel?.(live.chatId, text) ?? text, messageId, files);
     } catch (e) {
       this.setBusy(live, false);
       this.deps.store.setRunning(live.chatId, false);

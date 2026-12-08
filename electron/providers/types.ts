@@ -128,6 +128,8 @@ export interface StartOptions {
    * folders sit side by side), and the README.md there listing them. Readable by the session.
    */
   listFolder?: ListFolderInfo;
+  /** This chat's code for affluent's go-ahead in messages from other chats (go-ahead.ts). */
+  goAheadCode?: string;
   /** My other projects' folders: readable without asking, so "check zestssh" works from any chat. */
   projectFolders?: string[];
   /** API chats (provider 'api'): the profile's connection, key and model, resolved for this session. */

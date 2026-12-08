@@ -131,14 +131,14 @@ export class FakeSession implements ProviderSession {
    * start_helper after my OK on the card.
    */
   private async crewCall(
-    tool: 'message_chat' | 'start_helper' | 'start_huddle',
+    tool: 'message_chat' | 'start_helper' | 'start_huddle' | 'usage' | 'remind_me' | 'rename_chat',
     input: Record<string, unknown>,
   ): Promise<void> {
     const toolUseId = `toolu_${randomUUID()}`;
     const name = `mcp__switchboard__${tool}`;
     this.emit({ kind: 'tool-start', toolUseId, tool: name, input });
     let answer: PermissionAnswer = { allow: true };
-    if (tool !== 'message_chat') {
+    if (tool === 'start_helper' || tool === 'start_huddle') {
       const requestId = randomUUID();
       answer = await new Promise<PermissionAnswer>((resolve) => {
         this.answers.set(requestId, resolve);
@@ -155,16 +155,24 @@ export class FakeSession implements ProviderSession {
       const out =
         tool === 'message_chat'
           ? await this.crew.tools.message(this.opts.scope.chatId, input as { to: string; text: string })
-          : tool === 'start_helper'
-            ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
-            : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
+          : tool === 'usage'
+            ? await this.crew.tools.usage(this.opts.scope.chatId)
+            : tool === 'remind_me'
+              ? this.crew.tools.remind(this.opts.scope.chatId, input as { minutes: number; text: string })
+              : tool === 'rename_chat'
+                ? this.crew.tools.rename(this.opts.scope.chatId, input as { title: string })
+                : tool === 'start_helper'
+                  ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
+                  : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
       this.emit({ kind: 'tool-end', toolUseId, ok: true, output: out });
       await this.reply(
         tool === 'message_chat'
-          ? `Codex answered: ${out.split('\n').at(-2) ?? ''}`
-          : tool === 'start_helper'
-            ? 'The helper is on it.'
-            : 'Asked the others; the huddle starts when this turn ends.',
+          ? `Codex answered: ${out.startsWith('<chat_reply') ? (out.split('\n').at(-2) ?? '') : out}`
+          : tool === 'usage' || tool === 'remind_me' || tool === 'rename_chat'
+            ? out
+            : tool === 'start_helper'
+              ? 'The helper is on it.'
+              : 'Asked the others; the huddle starts when this turn ends.',
       );
     } catch (e) {
       this.emit({ kind: 'tool-end', toolUseId, ok: false, output: e instanceof Error ? e.message : String(e) });
@@ -172,8 +180,56 @@ export class FakeSession implements ProviderSession {
     }
   }
 
+  /** In a huddle on a "quick plan" topic: it answers like a member that plans and agrees. */
+  private quickHuddle = false;
+
   private async script(lower: string, original: string): Promise<void> {
     await sleep(10);
+    // A huddle on a "quick plan" topic: a view in round 1, AGREE after, and the plan when asked.
+    if (original.includes('From Nightport (management)')) {
+      if (lower.includes('quick plan') && original.includes('affluent started a huddle with you'))
+        this.quickHuddle = true;
+      if (original.includes('Start on your part now') || original.includes('Start on the plan you just wrote')) {
+        await this.reply(`Starting on my part: ${this.providerId === 'claude' ? 'the parser' : 'the tests'}.`);
+        return;
+      }
+      if (this.quickHuddle) {
+        if (original.includes('You write it up for everyone') || original.includes('Now write the final plan'))
+          await this.reply('Retries for the uploader.\n\n## Claude\nThe parser.\n\n## Codex\nThe tests.');
+        else if (original.includes('affluent started a huddle with you'))
+          await this.reply(`Split it: ${this.providerId === 'claude' ? 'Claude the parser' : 'Codex the tests'}.`);
+        else await this.reply('AGREE');
+        return;
+      }
+    }
+    // A message from another chat with affluent's go-ahead: only this chat's own code counts.
+    const goAhead = /\[affluent's go-ahead, checked by Nightport: code ([^\]]+)\]/.exec(original);
+    if (goAhead) {
+      const quoted = /^> (.*)$/m.exec(original)?.[1] ?? '';
+      await this.reply(
+        this.opts.goAheadCode && goAhead[1] === this.opts.goAheadCode
+          ? `Going ahead: affluent told that chat "${quoted}".`
+          : "That go-ahead isn't checked, so I'm treating it as the other chat's request.",
+      );
+      return;
+    }
+    if (this.providerId === 'claude' && lower.includes('remind yourself')) {
+      // A few seconds, past the tool's own 1-minute floor, so the test needn't wait a minute.
+      await this.crewCall('remind_me', { minutes: 0.05, text: 'Check whether the build passed.' });
+      return;
+    }
+    if (this.providerId === 'claude' && lower.includes('rename yourself')) {
+      await this.crewCall('rename_chat', { title: 'Uploader review' });
+      return;
+    }
+    if (this.providerId === 'claude' && lower.includes('queue for codex')) {
+      await this.crewCall('message_chat', { to: 'codex', text: 'When you are free, look at the parser.', queue: true });
+      return;
+    }
+    if (this.providerId === 'claude' && lower.includes('check your usage')) {
+      await this.crewCall('usage', {});
+      return;
+    }
     if (this.providerId === 'claude' && lower.includes('ask codex to check')) {
       await this.crewCall('message_chat', { to: 'codex', text: 'Please check the uploader for bugs.' });
       return;
@@ -571,11 +627,13 @@ export class FakeProvider implements Provider {
     if (this.id !== 'claude' && this.id !== 'codex')
       return { available: false, plan: null, windows: [], note: 'No plan.', checkedAt: Date.now() };
     const key = configDir ?? '';
+    // Tests: SWITCHBOARD_FAKE_FULL_PLAN names models whose 5-hour window is used up.
+    const full = (process.env.SWITCHBOARD_FAKE_FULL_PLAN ?? '').split(',').includes(this.id);
     const have = this.plans.get(key);
-    if (have && Date.now() - have.checkedAt < maxAgeMs) return have;
+    if (have && Date.now() - have.checkedAt < maxAgeMs && (have.windows[0]?.usedPercent === 100) === full) return have;
     this.planAsks++;
     const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
-    const [session, week] = this.id === 'codex' ? [92, 75] : key ? [61, 40] : [34, 12];
+    const [session, week] = full ? [100, 80] : this.id === 'codex' ? [92, 75] : key ? [61, 40] : [34, 12];
     const plan: PlanUsage = {
       available: true,
       plan: this.id === 'codex' ? 'plus' : key ? 'team' : 'max',

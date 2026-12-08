@@ -24,6 +24,7 @@ import { useChat } from '../chat/useChat';
 import { Markdown } from './Markdown';
 import { formatWhen } from '../format';
 import { type StepFiles, StepFilesContext, ToolGroup } from './ToolCard';
+import { HuddleFold, huddlePromptOf, huddleTopicOf } from './HuddleFold';
 import { PermissionCard } from './PermissionCard';
 import { Composer } from './Composer';
 import { ContextRing } from './ContextRing';
@@ -898,37 +899,77 @@ export function ChatPane({
 
   // The transcript, as in Claude's app: steps between replies fold into one line, and each answer
   // ends with its tools (copy, retry on the last) and which model wrote it.
-  const rendered: ReactNode[] = [];
   let runText: string[] = [];
   const lastMine = snap.items.findLastIndex((i) => i.type === 'message' && i.author === 'affluent');
-  for (let n = 0; n < snap.items.length; n++) {
+  /** The items from `from` up to `to`, as the transcript shows them. */
+  const renderRange = (from: number, to: number): ReactNode[] => {
+    const out: ReactNode[] = [];
+    for (let n = from; n < to; n++) {
+      const item = snap.items[n]!;
+      if (item.type === 'tool') {
+        const group = [item];
+        while (n + 1 < to && snap.items[n + 1]?.type === 'tool') group.push(snap.items[++n] as typeof item);
+        out.push(<ToolGroup key={`g${item.id}`} items={group} />);
+        continue;
+      }
+      if (item.author === 'affluent') {
+        runText = [];
+        out.push(
+          <UserMessage
+            key={`m${item.id}`}
+            item={item}
+            latest={n === lastMine}
+            canRewind={claude}
+            canEdit={!snap.busy && !chat.pausedAt}
+            later={snap.items.filter((i) => i.ord > item.ord).length}
+            providerName={providerName}
+            onEdit={(text) => void unwrap(api.chats.editResend({ chatId, messageId: item.id, text })).catch(report)}
+            onRewind={() => void rewind(item.id)}
+            onOpenFile={openFile}
+            onChangeRoute={changeRoute}
+          />,
+        );
+        continue;
+      }
+      out.push(renderOther(item, n));
+    }
+    return out;
+  };
+  // A huddle's rounds fold into one line, so the chat isn't filled with them; the write-up after a
+  // huddle (its reply to Nightport's last request) stays in view.
+  const rendered: ReactNode[] = [];
+  for (let n = 0; n < snap.items.length; ) {
     const item = snap.items[n]!;
-    if (item.type === 'tool') {
-      const group = [item];
-      while (snap.items[n + 1]?.type === 'tool') group.push(snap.items[++n] as typeof item);
-      rendered.push(<ToolGroup key={`g${item.id}`} items={group} />);
+    if (!(item.type === 'message' && huddlePromptOf(item) === 'round')) {
+      const next = snap.items.findIndex((i, k) => k > n && i.type === 'message' && huddlePromptOf(i) === 'round');
+      const to = next < 0 ? snap.items.length : next;
+      rendered.push(...renderRange(n, to));
+      n = to;
       continue;
     }
-    if (item.author === 'affluent') {
-      runText = [];
-      rendered.push(
-        <UserMessage
-          key={`m${item.id}`}
-          item={item}
-          latest={n === lastMine}
-          canRewind={claude}
-          canEdit={!snap.busy && !chat.pausedAt}
-          later={snap.items.filter((i) => i.ord > item.ord).length}
-          providerName={providerName}
-          onEdit={(text) => void unwrap(api.chats.editResend({ chatId, messageId: item.id, text })).catch(report)}
-          onRewind={() => void rewind(item.id)}
-          onOpenFile={openFile}
-          onChangeRoute={changeRoute}
-        />,
-      );
-      continue;
+    // The huddle runs until a message of mine that isn't one of its prompts.
+    let end = n + 1;
+    while (end < snap.items.length) {
+      const i = snap.items[end]!;
+      if (i.type === 'message' && i.author === 'affluent' && !huddlePromptOf(i)) break;
+      end++;
     }
-    rendered.push(renderOther(item, n));
+    const block = snap.items.slice(n, end);
+    const ask = block.findLastIndex((i) => i.type === 'message' && huddlePromptOf(i) === 'ask');
+    const foldEnd = ask < 0 ? end : n + ask + 1;
+    const rounds = block.filter((i) => i.type === 'message' && huddlePromptOf(i) === 'round').length;
+    rendered.push(
+      <HuddleFold
+        key={`h${item.id}`}
+        topic={huddleTopicOf(item.type === 'message' ? item.text : '')}
+        rounds={rounds}
+        live={snap.busy && foldEnd === snap.items.length}
+      >
+        {renderRange(n, foldEnd)}
+      </HuddleFold>,
+    );
+    rendered.push(...renderRange(foldEnd, end));
+    n = end;
   }
 
   /** A model's reply, a second opinion, an error or a note from the app. */

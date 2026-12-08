@@ -1927,6 +1927,48 @@ button.msg-tool:hover {
   border-left: 2px solid var(--color-border-subtle);
 }
 
+/* A huddle's rounds in a chat that took part: one quiet line that opens to show them. */
+.huddle-fold-head {
+  justify-content: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  margin-left: -8px;
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: var(--text-nav);
+  font-weight: 400;
+  border-radius: var(--radius-md);
+}
+
+.huddle-fold-head:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.huddle-fold-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.huddle-fold-meta {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--color-text-3);
+}
+
+.huddle-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 6px 0 4px 2px;
+  padding-left: 14px;
+  border-left: 2px solid var(--color-border-subtle);
+}
+
 /* A step's buttons, at the top of its card: open, show in folder, copy. */
 .step-actions {
   display: flex;
@@ -5419,17 +5461,23 @@ button.context-ring {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
   padding: 12px 14px;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-raised);
 }
 
-.skill-main {
+/* A vault skill's first line: its name (opens its SKILL.md), whether Claude has it, when it was used. */
+.skill-head {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+button.skill-main {
+  min-width: 0;
   min-height: 0;
   padding: 0;
   border: none;
@@ -5437,7 +5485,11 @@ button.context-ring {
   color: var(--color-text);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  white-space: normal;
+}
+
+button.skill-main:hover {
+  background: none;
 }
 
 button.skill-main:hover .skill-name {
@@ -5446,12 +5498,9 @@ button.skill-main:hover .skill-name {
   text-underline-offset: 2px;
 }
 
-.skill-main.is-static {
-  cursor: default;
-}
-
 .skill-name {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .skill-name.mono {
@@ -5464,16 +5513,140 @@ button.skill-main:hover .skill-name {
   font-weight: 400;
 }
 
-.skill-desc {
+.skill-chip {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-control);
   color: var(--color-text-2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.skill-chip.on {
+  background: var(--color-ok-soft);
+  color: var(--color-ok);
+}
+
+/* A description: a few lines until I ask for More, never one endless line. */
+.skill-desc-wrap {
+  display: block;
+  min-width: 0;
+}
+
+.skill-desc {
+  display: block;
+  color: var(--color-text-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.skill-desc.clamp-1,
+.skill-desc.clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.skill-desc.clamp-1 {
+  -webkit-line-clamp: 1;
+}
+
+.skill-desc.clamp-2 {
+  -webkit-line-clamp: 2;
+}
+
+button.link-button.inline.skill-more {
+  min-height: 0;
+  padding: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+button.link-button.inline.skill-more:hover {
+  color: var(--color-text);
 }
 
 .skill-meta {
-  display: flex;
+  flex: none;
+  display: inline-flex;
   flex-wrap: wrap;
   gap: 4px 14px;
   font-size: var(--text-xs);
   color: var(--color-text-3);
+  white-space: nowrap;
+}
+
+/* What Claude Code loaded, by where it's from: mine, then each plugin, each one opening and closing. */
+.skill-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.skill-group {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+
+button.skill-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: none;
+  color: var(--color-text);
+  font-weight: 400;
+  text-align: left;
+}
+
+button.skill-group-head:hover {
+  background: var(--color-hover);
+}
+
+.skill-group-head > .icon {
+  flex: none;
+  color: var(--color-text-3);
+  transition: transform var(--dur-fast) ease;
+}
+
+.skill-group-head > .skill-group-open {
+  transform: rotate(90deg);
+}
+
+.skill-group-name {
+  font-weight: 600;
+}
+
+.skill-group-name.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.skill-group-head .count {
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+}
+
+/* Inside a group: plain rows with a hairline between them, not a card each. */
+.skill-list.compact {
+  gap: 0;
+  padding: 0 14px 6px;
+}
+
+.skill-list.compact .skill-row {
+  gap: 1px;
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  background: none;
 }
 
 button.link-button.inline {
@@ -8200,6 +8373,49 @@ button.room-people-toggle.on {
 }
 
 /* A huddle before it starts: who joins, by name, In or Out, and how many. */
+/* What the huddle is for: talk it through, or plan and then work. */
+.room-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.room-mode-hint {
+  font-size: var(--text-sm);
+}
+
+/* The final plan or outcome, written up by one member for everyone. */
+.room-outcome {
+  margin: 12px 20px 8px 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-left: 3px solid var(--color-brand);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+}
+
+.room-outcome-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 6px;
+}
+
+.room-outcome-head h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.room-outcome-by {
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
 .room-who {
   display: flex;
   flex-direction: column;

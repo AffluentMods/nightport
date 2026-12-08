@@ -1,7 +1,7 @@
 // A pipe from Codex's tool server (stdio-server.cjs, a Node process Codex starts) back to Nightport,
 // so a Codex chat can list the chats it can reach and message one, as a Claude chat does in
 // process. Each Codex session registers a random key and passes it to its own tool server; a call
-// names the key and acts as that chat only. Only list_chats and message_chat go through here, and
+// names the key and acts as that chat only. Only list_chats, message_chat, usage and start_huddle go through here, and
 // a message still waits for my OK on a card in the Codex chat. No Electron imports.
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';

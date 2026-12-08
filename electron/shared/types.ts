@@ -1197,6 +1197,8 @@ export interface NightportApi {
       topic: string;
       memberIds: number[];
       attachments?: Record<string, number[]>;
+      /** Talk it through (the default), or plan only and then each one works on its part. */
+      mode?: HuddleMode;
     }): Promise<Result<HuddleState>>;
     /**
      * A huddle on one chat (its right-click Huddle): the chat takes part as itself, and a fresh chat
@@ -1212,6 +1214,7 @@ export interface NightportApi {
         | { provider: 'api'; profileId: string }
       )[];
       attachments?: number[];
+      mode?: HuddleMode;
     }): Promise<Result<HuddleState>>;
     /** Something I write while it runs: everyone gets it with the next round. */
     say(input: { id: number; text: string; attachments?: Record<string, number[]> }): Promise<Result<null>>;
@@ -1757,7 +1760,16 @@ export interface HuddleEntry {
   round: number;
   text: string;
   at: number;
+  /**
+   * Nightport's wrap-up: `outcome-ask` is the request for the final plan or outcome (to the member
+   * writing it), `outcome` that plan or outcome as written (`by` wrote it), shown to everyone.
+   */
+  kind?: 'outcome-ask' | 'outcome';
+  by?: number;
 }
+
+/** Talk it through (they may build things as they go), or plan only and then each go and work. */
+export type HuddleMode = 'talk' | 'plan';
 
 /** A huddle in the sidebar: under its folder, by its topic, with its state or time. */
 /** An API chat's project access (electron/chat/workspace-grant.ts). */
@@ -1814,6 +1826,10 @@ export interface HuddleState {
   runIn: Record<number, number>;
   /** Members that ran out of usage, with what their tool said: no more rounds, no vote. */
   out?: Record<number, string>;
+  /** Talk it through, or plan only and then each member works on its part (absent: talk). */
+  mode?: HuddleMode;
+  /** A member is writing the final plan or outcome now. */
+  concluding?: boolean;
 }
 
 // ---- Schedules: a chat Nightport sends my instructions into on a cadence ----

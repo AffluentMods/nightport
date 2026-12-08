@@ -11,6 +11,7 @@ import {
   session,
   shell,
 } from 'electron';
+import { GO_AHEAD_SECRET_KEY, GoAhead, newSecret } from './chat/go-ahead';
 import type { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
@@ -107,7 +108,7 @@ import { QuickAskManager } from './quick-ask/manager';
 
 /** What every chat model can call on, whatever it may edit. */
 const CREW_LINE =
-  'Quick text jobs a small local model does well (summaries, rewording, sorting) can go to ask_local. You can work with the other chats in this project or sidebar folder: list_chats shows them and message_chat asks one and waits for its answer.';
+  'Quick text jobs a small local model does well (summaries, rewording, sorting) can go to ask_local. You can work with the other chats in this project or sidebar folder: list_chats shows them and message_chat asks one and waits for its answer. usage shows how much of each plan is used. remind_me wakes this chat later, rename_chat retitles it.';
 
 const devServerUrl =
   !app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === 'string' && MAIN_WINDOW_VITE_DEV_SERVER_URL
@@ -676,7 +677,16 @@ function main(): void {
     ];
     const database = db;
     const pluginDir = path.join(userData, 'vault-plugin');
+    // affluent's go-ahead for messages between chats: one secret for this install, each chat's code from it.
+    let goAheadSecret = store.getSetting<string>(GO_AHEAD_SECRET_KEY, '');
+    if (!/^[a-f0-9]{64}$/.test(goAheadSecret)) {
+      goAheadSecret = newSecret();
+      store.setSetting(GO_AHEAD_SECRET_KEY, goAheadSecret);
+    }
+    const goAhead = new GoAhead(goAheadSecret);
     chats = new ChatManager({
+      forModel: (chatId, text) => goAhead.reveal(chatId, text),
+      goAheadCode: (chatId) => goAhead.code(chatId),
       store,
       history,
       queue: new MessageQueue(db),
@@ -1031,6 +1041,8 @@ ${CREW_LINE}`
       ...(fakeProviders && process.env.NIGHTPORT_HUDDLE_LIMIT_MS
         ? { huddleLimitMs: Number(process.env.NIGHTPORT_HUDDLE_LIMIT_MS) }
         : {}),
+      goAhead,
+      ...(fakeProviders && process.env.NIGHTPORT_TICK_MS ? { tickMs: Number(process.env.NIGHTPORT_TICK_MS) } : {}),
       profiles,
       edition: EDITION,
       remoteCalls,

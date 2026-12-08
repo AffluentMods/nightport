@@ -6,7 +6,7 @@
 // of this in process. No Electron imports.
 import { randomUUID } from 'node:crypto';
 import type { ChatEvent, PermissionAnswer } from '../providers/types';
-import { huddleArgs, messageArgs, type CrewLink } from './crew';
+import { huddleArgs, messageArgs, remindArgs, renameArgs, type CrewLink } from './crew';
 import { MEMORY_TOOL } from './memory-guard';
 import type { CrewBridge } from './crew-bridge';
 import type { McpHub } from '../mcp/hub';
@@ -83,6 +83,9 @@ export class ChatSeat {
     const crew = this.access.link.tools;
     if (!crew) throw new Error('Other chats are only reachable from a chat.');
     if (tool === 'list_chats') return crew.list(this.chatId);
+    if (tool === 'usage') return crew.usage(this.chatId);
+    if (tool === 'remind_me') return crew.remind(this.chatId, remindArgs(args));
+    if (tool === 'rename_chat') return crew.rename(this.chatId, renameArgs(args));
     if (tool === 'start_huddle') {
       // A huddle spends the other models' time and my plans: I approve each one on a card.
       const input = huddleArgs(args);

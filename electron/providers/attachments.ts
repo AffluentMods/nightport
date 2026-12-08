@@ -89,9 +89,7 @@ export function listFolderNote(f: ListFolderInfo | undefined, canMessage: boolea
     `This chat is one of affluent's "${f.name}" chats: they all work on the same thing. ${f.note} lists them, ` +
     `with who answers each and where it works, and each one's folder in ${f.dir} holds its transcript. ` +
     "Read another chat's transcript when its work matters here, instead of asking affluent to repeat it." +
-    (canMessage
-      ? ' To ask one of them something or hand it a task, use message_chat (list_chats shows them; affluent approves each message).'
-      : '')
+    (canMessage ? ' To ask one of them something or hand it a task, use message_chat (list_chats shows them).' : '')
   );
 }
 

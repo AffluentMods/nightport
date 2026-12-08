@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createInterface } from 'node:readline';
 import { ASK_LOCAL_DEF, ASK_LOCAL_MAX, askLocal, firstLocalModel, localAnswerText } from '../local-ai/ask';
 import { crewRequest } from '../chat/crew-bridge';
-import { CREW_TOOL_DEFS } from '../chat/crew';
+import { CREW_TOOL_DEFS, PIPE_CREW_TOOLS } from '../chat/crew';
 import { PIPE_CALL_TOOL, PIPE_LIST_TOOLS, type PipeToolDef } from '../chat/seat';
 import {
   MEMORY_TOOL_DEFS,
@@ -205,7 +205,8 @@ export function handle(state: ServerState, msg: Request): object | Promise<objec
   if (
     msg.method === 'tools/call' &&
     crew &&
-    (crewTool === 'list_chats' || crewTool === 'message_chat' || crewTool === 'start_huddle')
+    typeof crewTool === 'string' &&
+    (PIPE_CREW_TOOLS as readonly string[]).includes(crewTool)
   )
     return crewCallTool(crew, msg.id, crewTool, (msg.params?.arguments ?? {}) as Record<string, unknown>);
   // With the pipe, the list adds the Settings servers' tools, and a call to one goes to Nightport.

@@ -20,7 +20,9 @@ function crewTitle(tool: string, input: unknown): string | null {
     return 'start a helper on your helper account, in its own worktree, with this task';
   if (tool === 'mcp__switchboard__start_huddle') {
     const who = Array.isArray(i.with) && i.with.length ? i.with.join(' and ') : 'the other models';
-    return `ask the others: a huddle it leads, with fresh ${who}, once this turn ends, on this brief`;
+    return i.mode === 'plan'
+      ? `ask the others to plan: a huddle it leads, with fresh ${who}, once this turn ends, on this brief; no changes until the plan is agreed, then it does the work`
+      : `ask the others: a huddle it leads, with fresh ${who}, once this turn ends, on this brief`;
   }
   return null;
 }

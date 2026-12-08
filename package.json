@@ -1,7 +1,7 @@
 {
   "name": "nightport",
   "productName": "Nightport",
-  "version": "1.2.22",
+  "version": "1.2.29",
   "private": true,
   "description": "A desktop app for chatting with language models on your own API keys, with your projects and notes in one place.",
   "license": "GPL-3.0-only",

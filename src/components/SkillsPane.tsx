@@ -5,11 +5,58 @@ import { formatWhen } from '../format';
 import { checkedWords } from '../words';
 import { Icon } from './Icon';
 
-const SOURCE_WORDS: Record<ClaudeSkill['source'], string> = {
-  own: 'Your skill or command',
-  plugin: 'From a plugin',
-  vault: 'From the vault',
-};
+/** A description longer than this is cut to a few lines until I open it. */
+const LONG = 150;
+/** A group with more skills than this starts closed, so 50 plugin skills aren't a wall of text. */
+const OPEN_UP_TO = 8;
+
+interface SkillGroup {
+  key: string;
+  title: string;
+  note: string;
+  skills: ClaudeSkill[];
+}
+
+/** Claude Code's skills in groups: mine first, then each plugin by name ("design:ux-copy" is design's). */
+function groupsOf(skills: readonly ClaudeSkill[]): SkillGroup[] {
+  const out = new Map<string, SkillGroup>();
+  for (const s of skills) {
+    const plugin = s.source === 'plugin' ? (s.name.includes(':') ? s.name.split(':')[0]! : 'plugins') : '';
+    const key = plugin ? `plugin:${plugin}` : 'own';
+    const g = out.get(key) ?? {
+      key,
+      title: plugin ? plugin : 'Your skills and commands',
+      note: plugin ? 'From a plugin' : 'Your skill or command',
+      skills: [],
+    };
+    g.skills.push(s);
+    out.set(key, g);
+  }
+  return [...out.values()].sort((a, b) =>
+    a.key === 'own' ? -1 : b.key === 'own' ? 1 : a.title.localeCompare(b.title),
+  );
+}
+
+/** A description, cut to a few lines with More when it's long. */
+function Description({ text, lines }: { text: string; lines: 1 | 2 }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > (lines === 1 ? LONG / 2 : LONG);
+  return (
+    <span className="skill-desc-wrap">
+      <span className={`skill-desc ${open ? '' : `clamp-${lines}`}`}>{text}</span>
+      {long && (
+        <button
+          type="button"
+          className="link-button inline skill-more"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Less' : 'More'}
+        </button>
+      )}
+    </span>
+  );
+}
 
 const matches = (q: string, ...fields: string[]) => {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -31,6 +78,8 @@ export function SkillsPane({ projects, onOpenNote, onOpenChat, onError }: Props)
   const [making, setMaking] = useState(false);
   const [checking, setChecking] = useState(false);
   const [made, setMade] = useState<string | null>(null);
+  /** Groups I've opened or closed myself; the rest follow their size (and open while I search). */
+  const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
   const fail = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
 
   const load = useCallback(() => {
@@ -68,31 +117,45 @@ export function SkillsPane({ projects, onOpenNote, onOpenChat, onError }: Props)
 
   const vaultRow = (s: VaultSkill) => {
     const key = s.folder.split('/').pop()!;
+    const loaded = loadedNames.has(key) || loadedNames.has(s.name);
     return (
       <li key={s.folder} className="skill-row" data-testid={`vault-skill-${key}`}>
-        <button
-          type="button"
-          className="skill-main"
-          onClick={() => onOpenNote(`${s.folder}/SKILL.md`)}
-          title={`Read ${s.folder}/SKILL.md`}
-        >
-          <span className="skill-name">{s.name}</span>
-          <span className="skill-desc">{s.description || 'No description yet.'}</span>
-        </button>
-        <div className="skill-meta">
-          <span>
-            {loadedNames.has(key) || loadedNames.has(s.name)
-              ? 'Claude loaded it. The other models are told about it.'
-              : 'Claude loads it in new chats. The other models are told about it.'}
+        <div className="skill-head">
+          <button
+            type="button"
+            className="skill-main"
+            onClick={() => onOpenNote(`${s.folder}/SKILL.md`)}
+            title={`Read ${s.folder}/SKILL.md`}
+          >
+            <span className="skill-name">{s.name}</span>
+          </button>
+          <span
+            className={`skill-chip ${loaded ? 'on' : ''}`}
+            title={
+              loaded
+                ? 'Claude has it loaded. The other models are told about it.'
+                : 'Claude loads it in new chats. The other models are told about it.'
+            }
+          >
+            {loaded ? 'Loaded' : 'In new chats'}
           </span>
-          {s.lastUsedAt && s.lastChatId ? (
-            <button type="button" className="link-button inline" onClick={() => onOpenChat(s.lastChatId!)}>
-              Last used {formatWhen(s.lastUsedAt).toLowerCase()}
-            </button>
-          ) : (
-            <span>Not used yet</span>
-          )}
+          <span className="spacer" />
+          <span className="skill-meta">
+            {s.lastUsedAt && s.lastChatId ? (
+              <button
+                type="button"
+                className="link-button inline"
+                onClick={() => onOpenChat(s.lastChatId!)}
+                title="Open the chat that used it last"
+              >
+                Last used {formatWhen(s.lastUsedAt).toLowerCase()}
+              </button>
+            ) : (
+              <span>Not used yet</span>
+            )}
+          </span>
         </div>
+        <Description text={s.description || 'No description yet.'} lines={2} />
       </li>
     );
   };
@@ -188,30 +251,47 @@ export function SkillsPane({ projects, onOpenNote, onOpenChat, onError }: Props)
             : 'Claude Code reports these when a Claude chat starts. Check now asks it directly.'}
         </p>
         {catalog && (
-          <ul className="skill-list" data-testid="claude-skills">
-            {claude.map((s) => (
-              <li key={s.name} className="skill-row" data-testid={`claude-skill-${s.name}`}>
-                <div className="skill-main is-static">
-                  <span className="skill-name mono">
-                    /{s.name}
-                    {s.argumentHint && <span className="skill-hint"> {s.argumentHint}</span>}
-                  </span>
-                  <span className="skill-desc">{s.description || 'No description.'}</span>
-                </div>
-                <div className="skill-meta">
-                  <span>{SOURCE_WORDS[s.source]}</span>
-                  <span>Claude only</span>
-                </div>
-              </li>
-            ))}
+          <div className="skill-groups" data-testid="claude-skills">
+            {groupsOf(claude).map((g) => {
+              const open = query.trim() ? true : (groupOpen[g.key] ?? g.skills.length <= OPEN_UP_TO);
+              return (
+                <section key={g.key} className="skill-group" data-testid={`skill-group-${g.key}`}>
+                  <button
+                    type="button"
+                    className="skill-group-head"
+                    aria-expanded={open}
+                    onClick={() => setGroupOpen((cur) => ({ ...cur, [g.key]: !open }))}
+                  >
+                    <Icon name="chevronRight" size={13} className={open ? 'skill-group-open' : ''} />
+                    <span className={g.key === 'own' ? 'skill-group-name' : 'skill-group-name mono'}>{g.title}</span>
+                    <span className="count">{g.skills.length}</span>
+                    <span className="spacer" />
+                    <span className="skill-meta">{g.note} · Claude only</span>
+                  </button>
+                  {open && (
+                    <ul className="skill-list compact">
+                      {g.skills.map((s) => (
+                        <li key={s.name} className="skill-row" data-testid={`claude-skill-${s.name}`}>
+                          <span className="skill-name mono">
+                            /{s.name}
+                            {s.argumentHint && <span className="skill-hint"> {s.argumentHint}</span>}
+                          </span>
+                          <Description text={s.description || 'No description.'} lines={1} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              );
+            })}
             {claude.length === 0 && (
-              <li className="muted">
+              <p className="muted">
                 {catalog.skills.some((s) => s.source !== 'vault')
                   ? 'Nothing from Claude Code matches that search.'
                   : 'Claude Code loaded no skills of its own beyond the vault.'}
-              </li>
+              </p>
             )}
-          </ul>
+          </div>
         )}
       </div>
     </section>

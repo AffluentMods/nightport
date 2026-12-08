@@ -4,9 +4,9 @@
 // chat's turn ends (the tool answers at once, so the chat can finish its turn). When it ends, the
 // lead gets one message asking for the overall review, in its own chat: once per run, whenever the
 // lead is free (it can be answering me meanwhile). No Electron imports.
-import type { Chat, HuddleState } from '../shared/types';
+import type { Chat, HuddleMode, HuddleState } from '../shared/types';
 import { UserError } from '../store/repo';
-import { reviewRequest } from './huddle';
+import { START_PLAN, reviewRequest } from './huddle';
 
 /** A model that joins a chat's huddle fresh (the right-click picker's choices). */
 export type HuddleExtra =
@@ -23,13 +23,17 @@ export interface ChatHuddleDeps {
    * mine, not a huddle's own (it throws UserError). */
   check(chatId: number, extras: HuddleExtra[]): void;
   /** The right-click start: the chat must be free. */
-  start(chatId: number, topic: string, extras: HuddleExtra[]): HuddleState;
+  start(chatId: number, topic: string, extras: HuddleExtra[], mode?: HuddleMode): HuddleState;
   /** Stores a message of Nightport's in the chat, without a turn yet; its id. */
   record(chatId: number, text: string): number;
   /** Gives a stored message its turn (it throws when the chat can't take it now). */
   deliver(chatId: number, messageId: number): void;
   /** A line in the chat from Nightport that no model reads. */
   note(chatId: number, text: string): void;
+  /** The chat's answer after message `afterId` (its last before my next message), or null. */
+  replyAfter?(chatId: number, afterId: number): string | null;
+  /** The lead's review, shown in the huddle room as the final plan or outcome. */
+  outcome?(huddleId: number, by: number, text: string): void;
   log(event: string, data: Record<string, unknown>): void;
   sleep?(ms: number): Promise<void>;
   now?(): number;
@@ -49,7 +53,7 @@ type ReviewState = 'pending' | 'delivered' | 'failed';
 
 export class ChatHuddles {
   /** Huddles asked for from a chat, waiting for its turn to end, by chat id. */
-  private readonly waiting = new Map<number, { topic: string }>();
+  private readonly waiting = new Map<number, { topic: string; mode?: HuddleMode }>();
   /** Each huddle's current run (its generation): a review for an older run is never sent. */
   private readonly runs = new Map<number, number>();
   /** Each run's review, by `<huddle id>:<run>`: once per run, and only marked done once it's sent. */
@@ -74,25 +78,27 @@ export class ChatHuddles {
    * start_huddle from a chat: checked now, started once the chat is free, and the answer is at
    * once. `with` names who joins (the defaults otherwise).
    */
-  ask(chatId: number, topic: string, withModels?: readonly string[]): string {
+  ask(chatId: number, topic: string, withModels?: readonly string[], mode?: HuddleMode): string {
     const lead = this.d.getChat(chatId);
     if (lead.helperOf) throw new UserError("A helper can't start a huddle; ask the main chat.");
     if (this.waiting.has(chatId)) throw new UserError('This chat already has a huddle about to start.');
     const extras = withModels?.length ? pickGuests(lead, withModels) : this.d.defaultGuests(lead);
     if (!extras.length) throw new UserError('Nobody to huddle with: name codex, gemini or claude.');
     this.d.check(chatId, extras);
-    this.waiting.set(chatId, { topic });
-    this.d.log('huddle_asked', { chatId, guests: extras.map((x) => x.provider) });
-    void this.startWhenFree(chatId, topic, extras);
+    this.waiting.set(chatId, { topic, ...(mode ? { mode } : {}) });
+    this.d.log('huddle_asked', { chatId, guests: extras.map((x) => x.provider), mode: mode ?? 'talk' });
+    void this.startWhenFree(chatId, topic, extras, mode);
     const who = extras.map((x) => (x.provider === 'api' ? 'a model profile' : x.provider)).join(' and ');
     return (
       `The huddle with ${who} starts as soon as this turn ends, so finish your turn now (tell affluent in a line). ` +
       'Its rounds come to you in this chat; you take part as yourself, with what you know. When it ends, Nightport ' +
-      'asks you here for the overall review.'
+      (mode === 'plan'
+        ? 'asks you here for the final plan, then tells you to start on it.'
+        : 'asks you here for the overall review.')
     );
   }
 
-  private async startWhenFree(chatId: number, topic: string, extras: HuddleExtra[]): Promise<void> {
+  private async startWhenFree(chatId: number, topic: string, extras: HuddleExtra[], mode?: HuddleMode): Promise<void> {
     const until = this.now() + START_WAIT_MS;
     try {
       // The turn that asked has to end first; a message of mine queued after it goes before the huddle.
@@ -103,7 +109,7 @@ export class ChatHuddles {
         this.d.getChat(chatId);
       }
       this.waiting.delete(chatId);
-      this.d.start(chatId, topic, extras);
+      this.d.start(chatId, topic, extras, mode);
     } catch (e) {
       this.waiting.delete(chatId);
       const why = e instanceof Error ? e.message : String(e);
@@ -190,6 +196,7 @@ export class ChatHuddles {
       if (failed === null) {
         this.reviews.set(key, 'delivered');
         this.d.log('huddle_review_asked', { id: state.id, chatId: lead, run });
+        void this.afterReview(state, run, lead, this.stored.get(key)!);
         return;
       }
       // The lead turned busy at that moment, say: try again once it's free.
@@ -207,6 +214,35 @@ export class ChatHuddles {
       );
     } catch {
       // The chat is gone.
+    }
+  }
+
+  /**
+   * Once the lead has written its review, the room shows it as the final plan or outcome; and after
+   * a plan huddle that agreed, the lead is told to start on the plan.
+   */
+  private async afterReview(state: HuddleState, run: number, lead: number, asked: number): Promise<void> {
+    if (!this.d.replyAfter || !this.d.outcome) return;
+    const until = this.now() + REVIEW_WAIT_MS;
+    await this.sleep(POLL_MS);
+    while (this.d.isWorking(lead)) {
+      if (this.superseded(state.id, run) || this.now() > until) return;
+      await this.sleep(POLL_MS);
+    }
+    if (this.superseded(state.id, run)) return;
+    const text = this.d.replyAfter(lead, asked);
+    if (!text) return;
+    this.d.outcome(state.id, lead, text);
+    if (state.mode !== 'plan' || state.status !== 'agreed') return;
+    try {
+      this.d.deliver(lead, this.d.record(lead, START_PLAN));
+      this.d.log('huddle_plan_started', { id: state.id, chatId: lead, run });
+    } catch (e) {
+      this.d.note(
+        lead,
+        `Nightport couldn't tell this chat to start on the huddle's plan (${e instanceof Error ? e.message : String(e)}). ` +
+          'Tell it to go ahead.',
+      );
     }
   }
 }

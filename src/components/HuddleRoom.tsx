@@ -11,6 +11,7 @@ import type {
   FilePreview,
   HistoryItem,
   HuddleEntry,
+  HuddleMode,
   HuddleFile,
   HuddleState,
   ProjectFolder,
@@ -63,6 +64,9 @@ interface Live {
   /** Permission cards waiting for me in that chat. */
   asking: number;
 }
+
+/** Where the last huddle mode I picked is kept. */
+const MODE_KEY = 'nightport:huddle-mode';
 
 const STATUS: Record<HuddleState['status'], string> = {
   running: 'Live',
@@ -175,11 +179,20 @@ const NARROW_PX = 760;
 /** What the log shows: a divider (a round, the end), or one sender's messages in a row. */
 type LogRow =
   | { kind: 'divider'; key: number; label: string; end: boolean }
+  | { kind: 'outcome'; key: number; e: HuddleEntry }
   | { kind: 'group'; key: number; from: number | 'affluent'; items: { e: HuddleEntry; i: number }[] };
 
-function rowsOf(entries: readonly HuddleEntry[]): LogRow[] {
+function rowsOf(entries: readonly HuddleEntry[], plan: boolean): LogRow[] {
   const rows: LogRow[] = [];
   entries.forEach((e, i) => {
+    if (e.kind === 'outcome') {
+      rows.push({ kind: 'outcome', key: i, e });
+      return;
+    }
+    if (e.kind === 'outcome-ask') {
+      rows.push({ kind: 'divider', key: i, label: plan ? 'Writing up the plan' : 'Writing it up', end: false });
+      return;
+    }
     if (e.from === 'nightport') {
       rows.push({
         kind: 'divider',
@@ -215,6 +228,14 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
   const viewing = useRef<number | null>(huddleId ?? null);
   const [members, setMembers] = useState<Chat[] | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
+  // Talk it through, or plan only and then work: the last one I picked.
+  const [mode, setModeState] = useState<HuddleMode>(() =>
+    localStorage.getItem(MODE_KEY) === 'plan' ? 'plan' : 'talk',
+  );
+  const setMode = (m: HuddleMode) => {
+    setModeState(m);
+    localStorage.setItem(MODE_KEY, m);
+  };
   /** A chat's huddle: the fresh subscription chats that can join it, and which will. */
   const [guests, setGuests] = useState<HuddleGuest[]>([]);
   /** A chat's huddle: ordered model-profile ids to invite (from a crew or picked individually). */
@@ -487,6 +508,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
             chatId: chat.id,
             topic: t,
             extras,
+            mode,
             ...(attachments?.length ? { attachments } : {}),
           }),
         );
@@ -505,6 +527,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
             folderId: folder.id,
             topic: t,
             memberIds: ids,
+            mode,
             ...(attachments ? { attachments } : {}),
           }),
         );
@@ -606,8 +629,11 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
     });
   };
 
-  const shown = entries.filter((e) => e.from !== 'nightport' || e.to === undefined || e.to === state?.members[0]);
-  const rows = rowsOf(shown);
+  const shown = entries.filter(
+    (e) => e.from !== 'nightport' || e.kind || e.to === undefined || e.to === state?.members[0],
+  );
+  const plan = state ? state.mode === 'plan' : mode === 'plan';
+  const rows = rowsOf(shown, plan);
   const myName = me?.name ?? 'You';
 
   /** My face: my picture, or my name's first letter. */
@@ -643,13 +669,16 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
         )}
         <div className="room-title">
           <h2>{folder ? folder.name : chat?.title}</h2>
-          <span className="room-sub">{folder ? 'Huddle' : 'Huddle on this chat'}</span>
+          <span className="room-sub">
+            {folder ? 'Huddle' : 'Huddle on this chat'}
+            {plan && ' · Plan, then work'}
+          </span>
         </div>
         <span className="spacer" />
         {state && (
           <span className={`room-status ${state.status}`} data-testid="huddle-status">
             {running && !state.paused && <span className="room-pulse" aria-hidden="true" />}
-            {running && state.paused ? 'Paused' : STATUS[state.status]}
+            {running && state.paused ? 'Paused' : state.concluding ? 'Writing it up' : STATUS[state.status]}
             {running &&
               (state.paused
                 ? // The clock is stopped while paused: what was left when it paused.
@@ -744,10 +773,10 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                 <h3>Start a huddle</h3>
                 {folder ? (
                   <p>
-                    Write what they should work out. Each one answers, sees the others' answers, and they go round until
-                    all of them agree, for up to 30 minutes (with more when it's nearly up). Each one works in a fresh
-                    chat on the same model, so your chats aren't interrupted or filled with the huddle. Copy the answer
-                    you want into the chat you go on in.
+                    Write what they should work out. Each chat takes part itself, with everything it knows: it answers,
+                    sees the others' answers, and they go round until all of them agree, for up to 30 minutes (with more
+                    when it's nearly up). In each chat the rounds fold into one line, and the write-up at the end shows
+                    in all of them.
                   </p>
                 ) : (
                   <p>
@@ -763,6 +792,20 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
               </div>
             )}
             {rows.map((r) => {
+              if (r.kind === 'outcome')
+                return (
+                  <div key={r.key} className="room-outcome" data-testid="huddle-outcome">
+                    <div className="room-outcome-head">
+                      <h3>{plan ? 'Final plan' : 'Where they landed'}</h3>
+                      <span className="room-outcome-by">
+                        written up by {r.e.by !== undefined ? nameOf(r.e.by) : 'a member'}
+                      </span>
+                      <span className="spacer" />
+                      <CopyButton text={r.e.text} />
+                    </div>
+                    <Markdown text={r.e.text} />
+                  </div>
+                );
               if (r.kind === 'divider')
                 return (
                   <div
@@ -790,7 +833,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                           className="room-msg-name"
                           style={colorOf(id) ? { color: colorOf(id) } : undefined}
                           onClick={() => onOpenChat(workIn(id))}
-                          title="Open its huddle chat"
+                          title="Open its chat"
                         >
                           {nameOf(id)}
                         </button>
@@ -994,6 +1037,36 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
             </div>
           )}
 
+          {!state && (
+            <div className="room-mode" data-testid="huddle-mode">
+              <div className="segmented" role="group" aria-label="What the huddle is for">
+                <button
+                  type="button"
+                  aria-pressed={mode === 'talk'}
+                  onClick={() => setMode('talk')}
+                  data-testid="huddle-mode-talk"
+                >
+                  Talk it through
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === 'plan'}
+                  onClick={() => setMode('plan')}
+                  data-testid="huddle-mode-plan"
+                >
+                  Plan, then work
+                </button>
+              </div>
+              <span className="muted room-mode-hint">
+                {mode === 'plan'
+                  ? folder
+                    ? 'They only plan, with no changes. Once they agree, each chat gets the plan and starts on its part.'
+                    : `They only plan, with no changes. Once they agree, ${chat?.title ?? 'this chat'} gets the plan and starts on it.`
+                  : 'They work it out together, and can check or build things as they go.'}
+              </span>
+            </div>
+          )}
+
           <div className="room-composer" ref={composerRef}>
             {files.length > 0 && (
               <ul className="room-files" aria-label="Files to send">
@@ -1158,7 +1231,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                         type="button"
                         className="ghost small icon-only"
                         aria-label={`Open ${nameOf(m.id)}'s huddle chat`}
-                        title="Open its huddle chat"
+                        title="Open its chat"
                         onClick={() => onOpenChat(workIn(m.id))}
                       >
                         <Icon name="external" size={13} />

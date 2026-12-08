@@ -214,6 +214,8 @@ export const contract = {
     topic: z.string().trim().min(1).max(HUDDLE_TEXT_MAX),
     memberIds: z.array(id).min(2).max(6),
     attachments: z.record(z.string().regex(/^\d+$/), z.array(id).max(20)).optional(),
+    /** Talk it through, or plan only and then each one works on its part. */
+    mode: z.enum(['talk', 'plan']).optional(),
   }),
   'huddle:startChat': z.strictObject({
     chatId: id,
@@ -232,6 +234,7 @@ export const contract = {
       .min(1)
       .max(7),
     attachments: z.array(id).max(20).optional(),
+    mode: z.enum(['talk', 'plan']).optional(),
   }),
   'huddle:say': z.strictObject({
     id,

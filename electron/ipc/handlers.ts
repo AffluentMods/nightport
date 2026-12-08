@@ -9,6 +9,9 @@ import {
   type IpcMainInvokeEvent,
   type OpenDialogOptions,
 } from 'electron';
+import type { HuddleMode } from '../shared/types';
+import { type GoAhead, goAheadBlock, spoil } from '../chat/go-ahead';
+import { redactText } from '../store/redact';
 import { statSync } from 'node:fs';
 import { linkTarget } from '../chat/links';
 import { inVault, obsidianVaults } from '../vault/obsidian';
@@ -26,13 +29,24 @@ import {
   relayText,
   replyText,
 } from '../chat/crew';
+import { Reminders, clock, reminderMessage } from '../chat/reminders';
+import {
+  busyText,
+  inWords,
+  fullWindow,
+  fullestText,
+  modelName,
+  unavailableText,
+  usageText,
+  workingOn,
+} from '../chat/crew-usage';
 import { PROVIDER_NAMES } from '../shared/types';
 import { cityWork } from '../city-work';
 import { graphOf, invalidateGraph } from '../graph/build';
 import { checkTrio, trioOrder, workAccount } from '../chat/trio';
 import { Schedules, runMessage } from '../chat/schedules';
 import { isEditableRel, readForEdit, saveNote } from '../vault/editing';
-import { Huddle, huddleGuests, huddleMembers } from '../chat/huddle';
+import { Huddle, huddleGuests, huddleMembers, memberName, planHandout } from '../chat/huddle';
 import { ChatHuddles, type HuddleExtra } from '../chat/chat-huddle';
 import { absPathOf, graphMapTool, graphNodeTool, nodeDetail, projectBriefTool, resolveNode } from '../graph/tools';
 import { AssistantError, ask as askAssistant, spentThisMonth } from '../brain/assistant';
@@ -186,6 +200,12 @@ export interface IpcDeps {
   link?: LinkService;
   /** Tests only: a huddle's length instead of 30 minutes. */
   huddleLimitMs?: number;
+  /** affluent's go-ahead in messages between chats (go-ahead.ts); absent in tests that don't need it. */
+  goAhead?: GoAhead;
+  /** Tests only: how often reminders and schedules are checked instead of every 30 seconds. */
+  tickMs?: number;
+  /** Tests only: how long a crew tool waits for a fresh plan reading instead of 4 seconds. */
+  crewPlanWaitMs?: number;
   /** The public edition's updater (absent in tests that don't need it). */
   updater?: Updater;
   /** Global Quick-Ask overlay and shortcut manager (desktop only). */
@@ -785,17 +805,76 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   };
   deps.operator.helperStarter = startHelper;
 
+  // A message from one chat to another: what the sending model wrote, with any go-ahead head in it
+  // spoiled, and, when affluent typed into the sending chat lately, their words and a ticket that
+  // becomes the receiving chat's code as its model gets it (go-ahead.ts).
+  const sameText = (typed: string, stored: string) => redactText(typed).value.trim() === stored;
+  const relayFor = (from: Chat, target: Chat, text: string) => {
+    const g = deps.goAhead;
+    const quotes = g ? g.quotes(from.id, chats.snapshot(from.id).items, Date.now(), sameText) : [];
+    const block = g && quotes.length ? `${goAheadBlock(from.id, quotes, g.issue(target.id))}\n\n` : '';
+    if (block) log.info('crew_go_ahead', { from: from.id, to: target.id });
+    return relayText(from, `${block}${spoil(text)}`);
+  };
+  // remind_me's store (sent by the schedules' tick below).
+  const reminders = new Reminders(deps.db);
   // Claude's crew (electron/chat/crew.ts): the other chats in its project. Sending and starting a
   // helper reach here only after I approved them on the card in Claude's chat.
   const relays = new Map<number, number[]>();
-  const describeChat = (c: Chat, from: Chat) => {
-    const model = c.provider === 'claude' ? `Claude (${accountName(c.claudeAccount)})` : PROVIDER_NAMES[c.provider];
+  // A model's plan for a chat, from the reading Nightport keeps (up to 10 minutes old); a fresh one is
+  // waited for only briefly, so a slow answer never holds up the asking chat (it lands for next time).
+  const planOf = async (c: Chat): Promise<PlanUsage | null> => {
+    const p = chats.provider(c.provider);
+    if (!p.planUsage) return null;
+    const reading = p.planUsage(10 * 60_000, c.provider === 'claude' ? configDirOf(c.claudeAccount) : null);
+    return Promise.race([
+      reading.catch(() => null),
+      new Promise<null>((r) => setTimeout(() => r(null), deps.crewPlanWaitMs ?? 4000)),
+    ]);
+  };
+  // The chat's last turn ended on "out of usage" in the last 5 hours, with nothing asked of it since.
+  // A plan reading, when the model gives one, is the better word: it says when the limit has reset.
+  const outOfUsage = (c: Chat, plan: PlanUsage | null): string | null => {
+    if (plan?.available && plan.windows.length) return null;
+    const last = chats
+      .snapshot(c.id)
+      .items.filter((i) => i.type === 'message')
+      .at(-1);
+    if (last?.type !== 'message' || last.author !== 'app' || last.kind !== 'error' || !isUsageLimit(last.text))
+      return null;
+    const at = Date.parse(/[TZ]/.test(last.createdAt) ? last.createdAt : `${last.createdAt.replace(' ', 'T')}Z`);
+    if (Number.isFinite(at) && Date.now() - at > 5 * 3600_000) return null;
+    return last.text.replace(/\s+/g, ' ').trim();
+  };
+  const modelOf = (c: Chat) => modelName(c, accountName);
+  const describeChat = (c: Chat, from: Chat, plan: PlanUsage | null) => {
+    const usage = fullestText(plan);
+    const busy = chats.isBusy(c.id);
+    const doing = busy ? workingOn(chats.snapshot(c.id).items) : null;
     const tags = [
-      chats.isBusy(c.id) ? 'working' : 'idle',
+      fullWindow(plan) || outOfUsage(c, plan)
+        ? 'unavailable (out of usage)'
+        : busy
+          ? `working${doing ? ` on ${doing}` : ''}`
+          : 'idle',
+      ...(usage ? [`usage ${usage}`] : []),
       ...(c.helperOf === from.id ? [`helper of this chat, branch ${c.branch}`] : []),
       ...(c.id === from.id ? ['this chat'] : []),
     ];
-    return `- ${c.id}: "${c.title}", ${model}, ${tags.join(', ')}`;
+    return `- ${c.id}: "${c.title}", ${modelOf(c)}, ${tags.join(', ')}`;
+  };
+  /** Each model's plan once (Claude per account), for a list of chats. */
+  const plansFor = async (list: Chat[]) => {
+    const key = (c: Chat) => (c.provider === 'claude' ? `claude:${c.claudeAccount ?? ''}` : c.provider);
+    const firsts = new Map<string, Chat>();
+    for (const c of list) if (!firsts.has(key(c))) firsts.set(key(c), c);
+    const got = new Map<string, PlanUsage | null>();
+    await Promise.all(
+      [...firsts].map(async ([k, c]) => {
+        got.set(k, await planOf(c).catch(() => null));
+      }),
+    );
+    return (c: Chat) => got.get(key(c)) ?? null;
   };
   // The chats a chat can reach: the ones in its sidebar folder when it's filed in one (whatever
   // folder on disk each works in), else the ones in its project; and its own helpers either way.
@@ -812,12 +891,32 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   };
   if (deps.crew)
     deps.crew.tools = {
-      list: (fromId) => {
+      list: async (fromId) => {
         const from = store.getChat(fromId);
         const list = reachable(from);
-        return `Chats in ${scopeName(from)} (${list.length}):\n${list.map((c) => describeChat(c, from)).join('\n')}`;
+        const plan = await plansFor(list);
+        return `Chats in ${scopeName(from)} (${list.length}):\n${list.map((c) => describeChat(c, from, plan(c))).join('\n')}`;
       },
-      message: async (fromId, { to, text, wait = true }) => {
+      usage: async (fromId) => {
+        const from = store.getChat(fromId);
+        // Every Claude account's plan, then Codex and Gemini: the models a chat might hand work to.
+        const asChats: Chat[] = [
+          ...deps.claudeAccounts
+            .list()
+            .map((a) => ({ ...from, provider: 'claude' as const, claudeAccount: a.isDefault ? null : a.id })),
+          { ...from, provider: 'codex' as const, claudeAccount: null },
+          { ...from, provider: 'gemini' as const, claudeAccount: null },
+        ];
+        const plan = await plansFor(asChats);
+        return usageText({
+          chat: from,
+          model: modelOf(from),
+          own: history.usage(from.id),
+          plans: asChats.map((c) => ({ model: modelOf(c), plan: plan(c) })),
+          periods: usageReport(deps.db).periods,
+        });
+      },
+      message: async (fromId, { to, text, wait = true, queue = false }) => {
         const from = store.getChat(fromId);
         const where = parseTarget(to);
         if (!where)
@@ -840,20 +939,39 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
                   (where.provider !== 'claude' ||
                     (c.claudeAccount ?? null) === (account === 'personal' ? null : account)),
               )
-              .sort((a, b) => b.id - a.id)[0] ?? null;
+              // An idle one first, then the newest.
+              .sort((a, b) => Number(chats.isBusy(a.id)) - Number(chats.isBusy(b.id)) || b.id - a.id)[0] ?? null;
           target ??= await createChat(from.projectId, `From ${from.title}`.slice(0, 60), where.provider, false, {
             ...(account ? { claudeAccount: account } : {}),
             listFolderId: from.listFolderId,
           });
         }
         if (target.id === from.id) throw new UserError("That's this chat.");
-        if (chats.isBusy(target.id)) throw new UserError(`"${target.title}" is working; ask again when it's done.`);
+        // Busy or out of usage: nothing is sent, and the asking chat hears why and the model's usage.
+        const plan = await planOf(target);
+        const full = fullWindow(plan);
+        if (full) return unavailableText(target, modelOf(target), { window: full });
+        const spent = outOfUsage(target, plan);
+        if (spent) return unavailableText(target, modelOf(target), { error: spent });
+        const busy = chats.isBusy(target.id);
+        if (busy && !queue) return busyText(target, modelOf(target), workingOn(chats.snapshot(target.id).items), plan);
         const now = Date.now();
         const recent = (relays.get(from.id) ?? []).filter((t) => now - t < RELAY_WINDOW_MS);
         if (recent.length >= RELAY_LIMIT)
           throw new UserError(`This chat has sent ${RELAY_LIMIT} messages in 10 minutes. Wait a little.`);
         relays.set(from.id, [...recent, now]);
-        const sent = chats.send(target.id, relayText(from, text), []);
+        if (busy) {
+          // queue: it waits behind the busy chat's turn (and anything already queued), as mine do.
+          const doing = workingOn(chats.snapshot(target.id).items);
+          chats.enqueue(target.id, relayFor(from, target, text), []);
+          const place = chats.snapshot(target.id).queue.length;
+          log.info('crew_message_queued', { from: from.id, to: target.id });
+          return (
+            `Chat ${target.id} ("${target.title}") is busy, working on ${doing ?? 'a turn'}. Your message is number ${place} ` +
+            `in its queue and goes when its turn ends. Read the answer later with get_chat (chat_id ${target.id}).`
+          );
+        }
+        const sent = chats.send(target.id, relayFor(from, target, text), []);
         log.info('crew_message', { from: from.id, to: target.id, wait });
         if (!wait)
           return `Sent to "${target.title}" (chat ${target.id}). Read its answer later with get_chat (chat_id ${target.id}).`;
@@ -866,10 +984,31 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
           .snapshot(target.id)
           .items.filter((i) => i.type === 'message' && i.id > sent.id && i.author !== 'affluent')
           .at(-1);
-        if (!reply || reply.type !== 'message') return `"${target.title}" finished without an answer.`;
+        if (!reply || reply.type !== 'message') {
+          const ran = outOfUsage(target, null);
+          if (ran) return unavailableText(target, modelOf(target), { error: ran });
+          return `"${target.title}" finished without an answer.`;
+        }
         return replyText(target, reply.model ?? PROVIDER_NAMES[target.provider], reply.text);
       },
-      startHuddle: (fromId, args) => ledHuddles.ask(fromId, args.topic, args.with),
+      startHuddle: (fromId, args) => ledHuddles.ask(fromId, args.topic, args.with, args.mode),
+      remind: (fromId, { minutes, text }) => {
+        const from = store.getChat(fromId);
+        const r = reminders.add(from.id, spoil(text), minutes);
+        log.info('reminder_set', { chatId: from.id, id: r.id, minutes });
+        const waiting = reminders.pending(from.id).length;
+        return (
+          `Set: at ${clock(r.dueAt)} (${inWords(r.dueAt - Date.now())}) Nightport sends this chat your text as a message. ` +
+          `${waiting} reminder${waiting === 1 ? '' : 's'} waiting here. End your turn now; Nightport has to be open then.`
+        );
+      },
+      rename: (fromId, { title }) => {
+        const from = store.getChat(fromId);
+        if (from.title === title) return `This chat is already called "${title}".`;
+        renameChat(from.id, title);
+        log.info('chat_renamed_by_model', { chatId: from.id });
+        return `Renamed this chat to "${title}".`;
+      },
       startHelper: async (fromId, { task }) => {
         const from = store.getChat(fromId);
         // One level: a helper works on its task and doesn't start helpers of its own.
@@ -914,11 +1053,15 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     };
   };
 
-  handle('chats:send', async ({ chatId, text, attachmentIds }) =>
-    sent(await routeAndSend(sendDeps, chatId, text, attachmentIds ?? []), text),
-  );
+  // What I type (window, phone, Quick Ask) is noted, so a chat I tell to hand work on can carry my
+  // words as my go-ahead (go-ahead.ts). Nothing a model sends comes through these.
+  handle('chats:send', async ({ chatId, text, attachmentIds }) => {
+    deps.goAhead?.noteTyped(chatId, text);
+    return sent(await routeAndSend(sendDeps, chatId, text, attachmentIds ?? []), text);
+  });
 
   handle('chats:sendNow', async ({ chatId, text, attachmentIds }) => {
+    deps.goAhead?.noteTyped(chatId, text);
     // A command or a message for another chat doesn't need this one stopped.
     const decision = deps.router.decide(store.getChat(chatId), text);
     if (decision.kind === 'send' && decision.chat?.id === chatId) await chats.stopAndWait(chatId);
@@ -926,6 +1069,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   });
 
   handle('chats:editResend', ({ chatId, messageId, text }) => {
+    deps.goAhead?.noteTyped(chatId, text);
     chats.editAndResend(chatId, messageId, text);
     return null;
   });
@@ -1156,9 +1300,20 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     } catch (e) {
       log.error('schedules_failed', { error: e instanceof Error ? e.message : String(e) });
     }
+    // A due reminder waits while its chat is working, then goes as a message.
+    for (const r of reminders.due()) {
+      try {
+        if (chats.isBusy(r.chatId)) continue;
+        reminders.remove(r.id);
+        chats.send(r.chatId, reminderMessage(r), []);
+        log.info('reminder_sent', { chatId: r.chatId, id: r.id });
+      } catch (e) {
+        log.warn('reminder_failed', { id: r.id, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
   };
   setTimeout(tickSchedules, 15_000).unref?.();
-  setInterval(tickSchedules, 30_000).unref?.();
+  setInterval(tickSchedules, deps.tickMs ?? 30_000).unref?.();
   handle('schedules:list', () => schedules.list());
   handle('schedules:create', async ({ name, prompt, provider, claudeAccount, projectId, folderId, cadence }) => {
     const chat = await createChat(projectId, name, provider, false, {
@@ -1217,17 +1372,6 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     for (const [k, ids] of Object.entries(files ?? {})) if (members.includes(Number(k))) out[Number(k)] = ids;
     return out;
   };
-  /**
-   * A huddle runs in chats of its own: for each member, a fresh chat on the same model, account and
-   * settings, in a hidden folder (.huddles), never listed. My chats aren't interrupted (one can be
-   * working), get none of the huddle's text, and spend no context on it. The room keeps the text;
-   * these chats are removed when Nightport quits or next starts (removeHuddleChats).
-   */
-  const huddleChat = (hid: number, of: Chat) => {
-    const t = store.createHuddleChat(of.id, `Huddle · ${of.title}`, `.huddles/huddle-${hid}-${of.id}`);
-    deps.folders.ensure(t.id);
-    return t;
-  };
   /** My attachments to one of my chats, copied into the huddle chat standing in for it. */
   const copyFiles = (from: number, to: number, ids: number[]) =>
     ids.length ? deps.folders.forSending(from, ids).map((f) => deps.folders.importFile(to, f.absPath).id) : [];
@@ -1266,14 +1410,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         },
         // The answer to that message: what came after it and before my next message in that chat,
         // so the lead's reply to me (I can write to it while it leads) isn't taken as its huddle answer.
-        replyAfter: (cid, after) => {
-          const items = chats.snapshot(at(cid)).items.filter((i) => i.type === 'message' && i.id > after);
-          const next = items.findIndex((i) => i.type === 'message' && i.author === 'affluent');
-          const r = (next < 0 ? items : items.slice(0, next))
-            .filter((i) => i.type === 'message' && i.author !== 'affluent' && i.author !== 'app')
-            .at(-1);
-          return r && r.type === 'message' ? r.text : null;
-        },
+        replyAfter: (cid, after) => replyIn(at(cid), after),
         usageError: (cid, after) => {
           const e = chats
             .snapshot(at(cid))
@@ -1300,6 +1437,73 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     go(h);
     return h.state;
   };
+  /**
+   * A chat's answer to message `after`: what came after it and before my next message there, so the
+   * lead's reply to me (I can write to it while it leads) isn't taken as its huddle answer.
+   */
+  const replyIn = (chatId: number, after: number): string | null => {
+    const items = chats.snapshot(chatId).items.filter((i) => i.type === 'message' && i.id > after);
+    const next = items.findIndex((i) => i.type === 'message' && i.author === 'affluent');
+    const r = (next < 0 ? items : items.slice(0, next))
+      .filter((i) => i.type === 'message' && i.author !== 'affluent' && i.author !== 'app')
+      .at(-1);
+    return r && r.type === 'message' ? r.text : null;
+  };
+  /**
+   * A folder huddle's write-up, in the chats that didn't write it: a line from Nightport (no model
+   * reads it; they were in the rounds), so the result is there to see without opening the fold.
+   */
+  const shareOutcome = (h: Huddle, out: { by: number; text: string }) => {
+    let by = 'a member';
+    try {
+      by = memberName(store.getChat(out.by));
+    } catch {
+      // The writer's chat is gone.
+    }
+    const title = h.state.mode === 'plan' ? 'Final plan' : 'Where they landed';
+    for (const id of h.state.members) {
+      if (id === out.by) continue;
+      try {
+        chats.note(
+          id,
+          `Huddle on "${h.state.topic.trim().split(/\r?\n/)[0]!.slice(0, 80)}": ${title.toLowerCase()}, written up by ${by}.\n\n${out.text}`,
+        );
+      } catch {
+        // The chat is gone.
+      }
+    }
+  };
+  /**
+   * A plan huddle on a folder that agreed: each member's chat gets the plan and starts on its part;
+   * one that's working gets it queued, after its turn.
+   */
+  const handOut = (h: Huddle, plan: { by: number; text: string }) => {
+    const members = h.state.members.filter((id) => !h.state.out?.[id]).map((id) => store.getChat(id));
+    const by = members.find((m) => m.id === plan.by) ?? store.getChat(plan.by);
+    const sentTo: string[] = [];
+    for (const m of members) {
+      const text = planHandout(
+        m,
+        members.filter((o) => o.id !== m.id),
+        h.state.topic,
+        plan.text,
+        by,
+      );
+      try {
+        if (chats.isBusy(m.id)) chats.enqueue(m.id, text, []);
+        else chats.send(m.id, text, []);
+        sentTo.push(memberName(m));
+      } catch (e) {
+        log.warn('huddle_handout_failed', { id: h.state.id, chatId: m.id, error: String(e) });
+      }
+    }
+    h.note(
+      sentTo.length
+        ? `Sent the plan to ${sentTo.join(', ')}: each starts on its part.`
+        : "Couldn't send the plan to any of the chats. Copy it into them yourself.",
+    );
+    log.info('huddle_handout', { id: h.state.id, to: sentTo.length });
+  };
   /** Runs a huddle (again, after Carry on) until it ends; then the sessions of its own chats close. */
   /** How many times each huddle has run (Carry on runs it again): its lead's review is once per run. */
   const huddleRunCount = new Map<number, number>();
@@ -1316,8 +1520,26 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         .catch((e: unknown) => log.error('huddle_review_error', { id: h.state.id, run, error: String(e) }));
     void h
       .run()
-      .then((end) => {
+      .then(async (end) => {
         log.info('huddle_ended', { id: end.id, folderId: end.folderId, status: end.status, rounds: end.round });
+        // A folder's huddle is written up by one of its members, in its own chat (a chat's huddle
+        // gets its lead's review instead); the others get the write-up as a line, and a plan that
+        // agreed goes out to work.
+        if (end.chatId === null) {
+          const note = end.entries.findLast((e) => e.from === 'nightport' && !e.kind)?.text ?? '';
+          const plan = await h.conclude(note).catch((e: unknown) => {
+            log.warn('huddle_conclude_failed', { id: end.id, error: String(e) });
+            return null;
+          });
+          const out = plan ? h.outcome() : null;
+          // A plan that agreed goes out to work, the plan in it; anything else is a line in each chat.
+          if (out && end.mode === 'plan' && end.status === 'agreed') handOut(h, out);
+          else if (out) {
+            shareOutcome(h, out);
+            if (end.mode === 'plan')
+              h.note("They didn't all agree, so nobody was sent to work: carry on, or send the plan yourself.");
+          }
+        }
         // Their sessions end with the huddle; the chats stay (the room can open them, and Carry on
         // picks their sessions up again, context and all) until quit.
         for (const t of made) chats.closeChat(t);
@@ -1331,26 +1553,30 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         review();
       });
   };
-  handle('huddle:start', ({ folderId, topic, memberIds, attachments }) => {
+  handle('huddle:start', ({ folderId, topic, memberIds, attachments, mode }) => {
     const running = huddles.get(folderId);
     if (running?.state.status === 'running') throw new UserError('This folder already has a huddle going.');
     const allowed = huddleMembers(store.listChatsInListFolder(folderId));
     const members = [...new Set(memberIds)].map((mid) => allowed.find((c) => c.id === mid));
     if (members.some((m) => !m))
       throw new UserError('A huddle takes Claude, Codex and Gemini chats from this folder only.');
+    // Each chat takes part as itself, with everything it knows (affluent, 7 Dec: "folder huddle
+    // SHOULD be using each member's chat"), so it can't be in the middle of something else.
+    const busy = members.filter((m) => chats.isBusy(m!.id));
+    if (busy.length)
+      throw new UserError(
+        `${busy.map((m) => `"${m!.title}"`).join(' and ')} ${busy.length === 1 ? 'is' : 'are'} working: huddle when ${busy.length === 1 ? "it's" : "they're"} done, or stop ${busy.length === 1 ? 'it' : 'them'} first.`,
+      );
     const hid = ++huddleIds;
-    const runIn: Record<number, number> = {};
-    for (const m of members) runIn[m!.id] = huddleChat(hid, m!).id;
+    // My files are already in each chat's own files folder.
     const files = huddleFiles(
       members.map((m) => m!.id),
       attachments,
     );
-    const firstFiles: Record<number, number[]> = {};
-    for (const [k, ids] of Object.entries(files)) firstFiles[Number(k)] = copyFiles(Number(k), runIn[Number(k)]!, ids);
     return runHuddle(
-      { id: hid, folderId, topic, memberIds: members.map((m) => m!.id), attachments: firstFiles },
-      runIn,
-      Object.values(runIn),
+      { id: hid, folderId, topic, memberIds: members.map((m) => m!.id), attachments: files, mode },
+      {},
+      [],
       huddles,
       folderId,
     );
@@ -1395,6 +1621,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     topic: string,
     extras: HuddleExtra[],
     attachments?: number[],
+    mode?: HuddleMode,
   ): HuddleState => {
     if (ledHuddles.isWaiting(chatId)) throw new UserError('This chat already has a huddle about to start.');
     const lead = checkChatHuddle(chatId, extras);
@@ -1430,6 +1657,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         topic,
         memberIds: [chatId, ...made],
         attachments: firstFiles,
+        mode,
       },
       {},
       made,
@@ -1437,8 +1665,8 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
       chatId,
     );
   };
-  handle('huddle:startChat', ({ chatId, topic, extras, attachments }) =>
-    startChatHuddle(chatId, topic, extras, attachments),
+  handle('huddle:startChat', ({ chatId, topic, extras, attachments, mode }) =>
+    startChatHuddle(chatId, topic, extras, attachments, mode),
   );
   /*
    * A chat's own huddles: asked for by the chat (start_huddle, after my OK on its card), started
@@ -1454,10 +1682,12 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         .map((g) => ({ provider: g.provider, claudeAccount: g.claudeAccount }));
     },
     check: (cid, extras) => void checkChatHuddle(cid, extras),
-    start: (cid, topic, extras) => startChatHuddle(cid, topic, extras),
+    start: (cid, topic, extras, mode) => startChatHuddle(cid, topic, extras, undefined, mode),
     record: (cid, text) => chats.record(cid, text).id,
     deliver: (cid, mid) => chats.sendStored(cid, mid),
     note: (cid, text) => chats.note(cid, text),
+    replyAfter: (cid, after) => replyIn(cid, after),
+    outcome: (hid, by, text) => huddleById(hid)?.addOutcome(by, text),
     log: (event, data) => log.info(event, data),
   });
   const huddleById = (hid: number) => huddleList.find((h) => h.state.id === hid);
