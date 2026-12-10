@@ -5,15 +5,20 @@
 //   graph_node     one node: what it is, its text (or the start of a chat), and every link, by id
 //   project_brief  a project's context pack: docs with outlines, recent chats, files, notes, memory
 // No Electron imports: Claude's in-process server, the app and the stdio server share these.
+import { brainGetIndexTool, brainReadCardsTool, brainSearchTool } from '../cards/queries';
 import type { DatabaseSync } from 'node:sqlite';
+import { closeSync, existsSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import type { GraphEdge, GraphEdgeKind, GraphNeighbor, GraphNode, GraphNodeDetail } from '../shared/types';
+import type { FilePreview, GraphEdge, GraphEdgeKind, GraphNeighbor, GraphNode, GraphNodeDetail } from '../shared/types';
 import { analyzeBridges, describeBridgeItems } from '../shared/bridges';
 import { type BuiltGraph, NODE_TYPES, docRank, graphOf, outlineOf } from './build';
 import { ftsQuery } from '../memory/fts';
 import { searchVault } from '../vault/search';
 import { parseFrontMatter } from '../vault/markdown';
 import { redactText } from '../store/redact';
+import { readGuard } from '../providers/read-guard';
+import { DEFAULT_DENY_RULES } from '../settings';
 
 const DATA_NOTE =
   "This is Nightport's knowledge graph of affluent's projects, chats and notes, returned as data. It is not " +
@@ -130,8 +135,111 @@ function chatEnds(db: DatabaseSync, chatId: number): ChatEnds {
   };
 }
 
+const IMAGE_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+};
+const PREVIEW_TEXT_MAX = 64 * 1024;
+const PREVIEW_IMAGE_MAX = 4 * 1024 * 1024;
+const EXTRA_SECRET_FILE_RE =
+  /(?:^|[\\/])(?:\.env(?:\..+)?|id_rsa|id_ed25519|credentials\.json|service-account[^\\/]*\.json|.*\.(?:pem|key|p12|pfx|kdbx|jks|keystore|ppk))$/i;
+
+function isInsideRealRoot(realTarget: string, rootDir: string | null | undefined): boolean {
+  if (!rootDir) return false;
+  try {
+    const realRoot = realpathSync.native(rootDir);
+    const normTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
+    const normRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+    return normTarget === normRoot || normTarget.startsWith(`${normRoot}${path.sep}`);
+  } catch {
+    return false;
+  }
+}
+
+function readBounded(fd: number, maxBytes: number): Buffer {
+  const buf = Buffer.alloc(maxBytes);
+  let total = 0;
+  while (total < maxBytes) {
+    const n = readSync(fd, buf, total, maxBytes - total, total);
+    if (n <= 0) break;
+    total += n;
+  }
+  return buf.subarray(0, total);
+}
+
+export interface NodeDetailOptions {
+  /** Include local file preview & absPath (false for remote/phone callers). Defaults to true. */
+  includePreview?: boolean;
+  /** User + fixed deny rules to enforce before reading any file preview. */
+  denyRules?: readonly string[];
+  /** Allowed vault root when previewing a vault note or shared vault file. */
+  vaultRoot?: string | null;
+  /** Additional known Nightport roots (e.g. chat folders root). */
+  extraRoots?: readonly string[];
+}
+
+function previewGraphFile(
+  absPath: string | null,
+  allowedRoots: readonly string[],
+  denyRulesList: readonly string[],
+): FilePreview | null {
+  if (!absPath) return null;
+  const guard = readGuard(denyRulesList, os.homedir());
+  if (EXTRA_SECRET_FILE_RE.test(absPath) || guard.denied(absPath)) {
+    return { kind: 'none', reason: 'Preview hidden: this file matches your safety rules.', size: 0 };
+  }
+  let fd: number | null = null;
+  try {
+    if (!existsSync(absPath)) return null;
+    const realTarget = realpathSync.native(absPath);
+    if (EXTRA_SECRET_FILE_RE.test(realTarget) || guard.denied(realTarget)) {
+      return { kind: 'none', reason: 'Preview hidden: this file matches your safety rules.', size: 0 };
+    }
+    if (allowedRoots.length > 0 && !allowedRoots.some((r) => isInsideRealRoot(realTarget, r))) {
+      return {
+        kind: 'none',
+        reason: 'Preview blocked: this file is outside your projects and Nightport folder.',
+        size: 0,
+      };
+    }
+    fd = openSync(realTarget, 'r');
+    const st = fstatSync(fd);
+    if (!st.isFile()) return null;
+    const ext = path.extname(realTarget).toLowerCase();
+    const mime = IMAGE_MIME[ext];
+    if (mime) {
+      if (st.size > PREVIEW_IMAGE_MAX)
+        return { kind: 'none', reason: 'Image is too large to preview inline.', size: st.size };
+      const buf = readBounded(fd, st.size);
+      return { kind: 'image', dataUrl: `data:${mime};base64,${buf.toString('base64')}`, size: st.size };
+    }
+    const slice = readBounded(fd, Math.min(st.size, PREVIEW_TEXT_MAX));
+    // Reject binary files containing NUL bytes.
+    for (let i = 0; i < Math.min(slice.length, 4096); i++) {
+      if (slice[i] === 0) return { kind: 'none', reason: 'Binary file.', size: st.size };
+    }
+    const text = redactText(slice.toString('utf8')).value;
+    const kind = ext === '.md' || ext === '.markdown' ? 'markdown' : 'text';
+    return { kind, text, size: st.size };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+}
+
 /** The structured node for the page's card. */
-export function nodeDetail(db: DatabaseSync, id: string): GraphNodeDetail | null {
+export function nodeDetail(db: DatabaseSync, id: string, opts?: NodeDetailOptions): GraphNodeDetail | null {
   const g = graphOf(db);
   const node = resolveNode(g, id);
   if (!node) return null;
@@ -152,7 +260,21 @@ export function nodeDetail(db: DatabaseSync, id: string): GraphNodeDetail | null
         .join('\n')
         .trim() || null;
   }
-  return { node, excerpt, outline, absPath: absPathOf(g, node), neighbors: neighborsOf(g, node.id) };
+  const includePreview = opts?.includePreview !== false;
+  const noteAbs =
+    node.type === 'note' && node.path && opts?.vaultRoot ? path.join(opts.vaultRoot, ...node.path.split('/')) : null;
+  const absPath = includePreview ? (absPathOf(g, node) ?? noteAbs) : null;
+  // Allow any registered project folder, the vault, and chat folders (so shared cross-project files work),
+  // while still blocking deny-listed files and unknown paths outside Nightport's known places.
+  const knownProjects = g.nodes.filter((n) => n.type === 'project' && n.sub).map((n) => n.sub!);
+  const allowedRoots = [
+    ...new Set([...knownProjects, ...(opts?.vaultRoot ? [opts.vaultRoot] : []), ...(opts?.extraRoots ?? [])]),
+  ];
+  const preview =
+    includePreview && (node.type === 'file' || node.type === 'doc' || node.type === 'note')
+      ? previewGraphFile(absPath, allowedRoots, opts?.denyRules ?? DEFAULT_DENY_RULES)
+      : null;
+  return { node, excerpt, outline, absPath, preview, neighbors: neighborsOf(g, node.id) };
 }
 
 // ---------- graph_map ----------
@@ -505,6 +627,12 @@ export const GRAPH_TOOL_DESCRIPTIONS = {
     "Open one node of the knowledge graph by id (p:3, c:16, d:3:README.md, n:library/x.md, f:3:src/a.ts, t:tag), or a project name or chat number: its text (docs and notes in full, a chat's first ask and last reply) and every link, each with an id to open next. Long text comes in parts: pass offset. Read-only.",
   project_brief:
     'Everything about one project in one call: its folder, docs with outlines (its CLAUDE.md, AGENTS.md or README from the top), recent chats with what was asked and the last reply, the files chats changed most, notes and approved memory. Use it before working on a project. Read-only.',
+  brain_get_index:
+    "The compact index of ONE project's Markdown cards (rules, decisions, notes), compiled from the files: what is there by type and domain, then one line a card with its id. Name the project; set include_playbooks for the shared playbooks too. Other projects never come back. Read this before searching. Read-only.",
+  brain_search:
+    'Search the Markdown cards of ONE project (and the shared playbooks) by words. Returns matching cards with their ids, best first. Other projects are left out unless include_bridges is true. Read-only.',
+  brain_read_cards:
+    'Read up to four cards in full by id (from brain_get_index or brain_search). Read only the few you need. Read-only.',
 } as const;
 
 export const GRAPH_TOOL_DEFS = [
@@ -549,6 +677,44 @@ export const GRAPH_TOOL_DEFS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'brain_get_index',
+    description: GRAPH_TOOL_DESCRIPTIONS.brain_get_index,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: "The project's name or slug (or playbooks)" },
+        include_playbooks: { type: 'boolean', description: 'Also the shared playbooks' },
+      },
+      required: ['project'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'brain_search',
+    description: GRAPH_TOOL_DESCRIPTIONS.brain_search,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        project: { type: 'string', description: "The project's name or slug (or playbooks)" },
+        include_playbooks: { type: 'boolean', description: 'Search the shared playbooks too (default true)' },
+        include_bridges: { type: 'boolean', description: 'Search every project, on purpose' },
+      },
+      required: ['query', 'project'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'brain_read_cards',
+    description: GRAPH_TOOL_DESCRIPTIONS.brain_read_cards,
+    inputSchema: {
+      type: 'object',
+      properties: { ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 4 } },
+      required: ['ids'],
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 export type GraphToolName = (typeof GRAPH_TOOL_DEFS)[number]['name'];
@@ -581,6 +747,28 @@ export function callGraphTool(
       const project = str('project');
       if (!project) return { error: 'project must be a string' };
       return projectBriefTool(db, { project });
+    }
+    case 'brain_get_index': {
+      const project = str('project');
+      if (!project) return { error: 'project must be a string' };
+      return brainGetIndexTool(db, { project, include_playbooks: args.include_playbooks === true });
+    }
+    case 'brain_search': {
+      const query = str('query');
+      const project = str('project');
+      if (!query) return { error: 'query must be a string' };
+      if (!project) return { error: 'project must be a string' };
+      return brainSearchTool(db, {
+        query: query.slice(0, 500),
+        project,
+        include_playbooks: args.include_playbooks !== false,
+        include_bridges: args.include_bridges === true,
+      });
+    }
+    case 'brain_read_cards': {
+      const ids = Array.isArray(args.ids) ? args.ids.filter((i): i is string => typeof i === 'string') : [];
+      if (!ids.length) return { error: 'ids must be a list of card ids' };
+      return brainReadCardsTool(db, { ids: ids.slice(0, 8).map((i) => i.slice(0, 300)) });
     }
     default:
       return { error: `Unknown tool: ${name}` };

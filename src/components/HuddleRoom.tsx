@@ -5,7 +5,7 @@
 // 30 minutes are up. No usage or model menus here: those live in each chat.
 import { HuddleControls } from './HuddleControls';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
-import type { ModelProfile } from '../../electron/shared/profiles';
+import type { CrewMemberRole, ModelProfile } from '../../electron/shared/profiles';
 import type {
   Chat,
   FilePreview,
@@ -16,7 +16,7 @@ import type {
   HuddleState,
   ProjectFolder,
 } from '../../electron/shared/types';
-import { HUDDLE_TEXT_MAX, PROVIDER_NAMES } from '../../electron/shared/types';
+import { HUDDLE_TEXT_MAX, MAX_MESSAGE_FILES, PROVIDER_NAMES } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { toolWords } from '../words';
@@ -35,6 +35,7 @@ import {
 import { workAccount } from '../../electron/chat/trio';
 import { toolSummary } from './ToolCard';
 import { useDraft } from './useDraft';
+import { useSmartScroll } from './useSmartScroll';
 import { FullView, fileSize } from './FilesPane';
 import { formatWhen } from '../format';
 
@@ -178,19 +179,34 @@ const NARROW_PX = 760;
 
 /** What the log shows: a divider (a round, the end), or one sender's messages in a row. */
 type LogRow =
-  | { kind: 'divider'; key: number; label: string; end: boolean }
+  | { kind: 'divider'; key: number; label: string; end: boolean; active?: boolean; by?: number }
   | { kind: 'outcome'; key: number; e: HuddleEntry }
   | { kind: 'group'; key: number; from: number | 'affluent'; items: { e: HuddleEntry; i: number }[] };
 
-function rowsOf(entries: readonly HuddleEntry[], plan: boolean): LogRow[] {
+function rowsOf(entries: readonly HuddleEntry[], plan: boolean, concluding: boolean): LogRow[] {
   const rows: LogRow[] = [];
+  let lastAsk = -1;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i]!.kind === 'outcome') break;
+    if (entries[i]!.kind === 'outcome-ask') {
+      lastAsk = i;
+      break;
+    }
+  }
   entries.forEach((e, i) => {
     if (e.kind === 'outcome') {
       rows.push({ kind: 'outcome', key: i, e });
       return;
     }
     if (e.kind === 'outcome-ask') {
-      rows.push({ kind: 'divider', key: i, label: plan ? 'Writing up the plan' : 'Writing it up', end: false });
+      rows.push({
+        kind: 'divider',
+        key: i,
+        label: plan ? 'Writing up the plan' : 'Writing it up',
+        end: false,
+        active: concluding && i === lastAsk,
+        by: typeof e.to === 'number' ? e.to : undefined,
+      });
       return;
     }
     if (e.from === 'nightport') {
@@ -240,6 +256,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
   const [guests, setGuests] = useState<HuddleGuest[]>([]);
   /** A chat's huddle: ordered model-profile ids to invite (from a crew or picked individually). */
   const [profileGuestIds, setProfileGuestIds] = useState<string[]>([]);
+  const [profileGuestRoles, setProfileGuestRoles] = useState<Record<string, CrewMemberRole>>({});
   const [crewCapNote, setCrewCapNote] = useState<string | null>(null);
   const [state, setState] = useState<HuddleState | null>(null);
   const [live, setLive] = useState<Record<number, Live>>({});
@@ -271,7 +288,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
   const [now, setNow] = useState(Date.now());
   const fileInput = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const scroll = useSmartScroll();
   const report = (e: unknown) => onError(errorText(e));
 
   const roomId = folder ? `f${folder.id}` : `c${chat?.id ?? 0}`;
@@ -426,9 +443,36 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
 
   // The conversation: my messages, each member's answers, and Nightport's round markers.
   const entries = state?.entries ?? [];
+  const scribeId = useMemo(() => {
+    if (!state?.concluding) return null;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i]!;
+      if (e.kind === 'outcome') return null;
+      if (e.kind === 'outcome-ask' && typeof e.to === 'number') return e.to;
+    }
+    return null;
+  }, [entries, state?.concluding]);
+  const prevEntries = useRef<{ id: number | null; count: number; concluding: boolean }>({
+    id: null,
+    count: 0,
+    concluding: false,
+  });
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' });
-  }, [entries.length]);
+    const id = state?.id ?? null;
+    const count = entries.length;
+    const concluding = Boolean(state?.concluding);
+    const prev = prevEntries.current;
+    prevEntries.current = { id, count, concluding };
+    if (id !== prev.id) {
+      scroll.toLatest(false);
+      return;
+    }
+    if (!scroll.followingRef.current) {
+      if (count > prev.count || (concluding && !prev.concluding)) scroll.markNew();
+      return;
+    }
+    scroll.syncScroll();
+  }, [state?.id, entries.length, state?.concluding]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** This round's steps for a member: what came after Nightport's message to it. */
   const stepsOf = (id: number) => {
@@ -437,6 +481,10 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
   };
   const doingOf = (id: number): string => {
     const l = live[id];
+    if (state?.concluding && id === scribeId) {
+      if (l?.asking) return 'Waiting for your OK in its chat';
+      return plan ? 'Writing up the plan...' : 'Writing it up...';
+    }
     if (!running || !state?.waitingOn.includes(id)) {
       const v = state?.verdicts[id];
       return v === 'agree' ? 'Agrees' : v === 'disagree' ? 'Disagrees' : running ? 'Waiting for the others' : 'Idle';
@@ -482,6 +530,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
       return;
     }
     setSending(true);
+    scroll.toLatest(false);
     try {
       if (running && state) {
         const attachments = files.length ? await upload(state.members) : undefined;
@@ -494,10 +543,14 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
         const subJoin = edition !== 'public' ? guests.filter((g) => g.on) : [];
         const profileJoin = profileGuestIds.filter((pid) => pid !== chat.profileId && profileById.has(pid));
         const extras: (
-          | { provider: 'claude' | 'codex' | 'gemini'; claudeAccount: string | null }
-          | { provider: 'api'; profileId: string }
+          | { provider: 'claude' | 'codex' | 'gemini'; claudeAccount: string | null; teamRole?: CrewMemberRole | null }
+          | { provider: 'api'; profileId: string; teamRole?: CrewMemberRole | null }
         )[] = [
-          ...profileJoin.map((profileId) => ({ provider: 'api' as const, profileId })),
+          ...profileJoin.map((profileId) => ({
+            provider: 'api' as const,
+            profileId,
+            ...(profileGuestRoles[profileId] ? { teamRole: profileGuestRoles[profileId] } : {}),
+          })),
           ...subJoin.map((g) => ({ provider: g.provider, claudeAccount: g.claudeAccount })),
         ];
         if (!extras.length) throw new Error('Pick a crew or at least one model to join this chat.');
@@ -550,7 +603,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
 
   const addFiles = (list: FileList | File[] | null) => {
     const add = [...(list ?? [])].slice(0, 10);
-    if (add.length) setFiles((cur) => [...cur, ...add].slice(0, 10));
+    if (add.length) setFiles((cur) => [...cur, ...add].slice(0, MAX_MESSAGE_FILES));
   };
   const onPaste = (e: ClipboardEvent) => {
     if (e.clipboardData.files.length) {
@@ -597,10 +650,17 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
   const totalInvited = profileGuestIds.length + subOnCount;
   const atGuestCap = totalInvited >= 7;
 
-  const applyCrew = (crewName: string, profileIds: readonly string[]) => {
+  const applyCrew = (crewName: string, profileIds: readonly string[], roles?: Record<string, CrewMemberRole>) => {
     const eligible = profileIds.filter((pid) => pid !== chat?.profileId && profileById.has(pid));
     const capped = eligible.slice(0, 7);
     setProfileGuestIds(capped);
+    const nextRoles: Record<string, CrewMemberRole> = {};
+    if (roles) {
+      for (const pid of capped) {
+        if (roles[pid]) nextRoles[pid] = roles[pid]!;
+      }
+    }
+    setProfileGuestRoles(nextRoles);
     setCrewCapNote(
       eligible.length > 7 ? `A huddle takes at most 7 extra models; selected the first 7 from "${crewName}".` : null,
     );
@@ -633,7 +693,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
     (e) => e.from !== 'nightport' || e.kind || e.to === undefined || e.to === state?.members[0],
   );
   const plan = state ? state.mode === 'plan' : mode === 'plan';
-  const rows = rowsOf(shown, plan);
+  const rows = rowsOf(shown, plan, Boolean(state?.concluding));
   const myName = me?.name ?? 'You';
 
   /** My face: my picture, or my name's first letter. */
@@ -645,7 +705,8 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
 
   /** The dot on a member's face: working, waiting for my OK, agreed, or quiet. */
   const presenceOf = (id: number): string => {
-    if (running && state?.waitingOn.includes(id)) return live[id]?.asking ? 'asking' : 'busy';
+    if ((running && state?.waitingOn.includes(id)) || (state?.concluding && id === scribeId))
+      return live[id]?.asking ? 'asking' : 'busy';
     const v = state?.verdicts[id];
     return v === 'agree' ? 'agree' : v === 'disagree' ? 'disagree' : 'idle';
   };
@@ -676,9 +737,25 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
         </div>
         <span className="spacer" />
         {state && (
-          <span className={`room-status ${state.status}`} data-testid="huddle-status">
-            {running && !state.paused && <span className="room-pulse" aria-hidden="true" />}
-            {running && state.paused ? 'Paused' : state.concluding ? 'Writing it up' : STATUS[state.status]}
+          <span
+            className={`room-status ${state.concluding ? 'running' : state.status}`}
+            data-testid="huddle-status"
+          >
+            {((running && !state.paused) || state.concluding) && <span className="room-pulse" aria-hidden="true" />}
+            {running && state.paused ? (
+              'Paused'
+            ) : state.concluding ? (
+              <>
+                {plan ? 'Writing up the plan' : 'Writing it up'}
+                <span className="moving-dots" aria-hidden="true">
+                  <span>.</span>
+                  <span>.</span>
+                  <span>.</span>
+                </span>
+              </>
+            ) : (
+              STATUS[state.status]
+            )}
             {running &&
               (state.paused
                 ? // The clock is stopped while paused: what was left when it paused.
@@ -762,7 +839,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
 
       <div className="room-body">
         <div className="room-main">
-          <div className="room-log" data-testid="huddle-log">
+          <div className="room-log" data-testid="huddle-log" ref={scroll.containerRef} {...scroll.scrollProps}>
             {!state && (
               <div className="room-empty">
                 <div className="room-empty-faces">
@@ -810,10 +887,21 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                 return (
                   <div
                     key={r.key}
-                    className={`room-divider${r.end ? ' end' : ''}`}
-                    role={r.end ? 'status' : 'separator'}
+                    className={`room-divider${r.end ? ' end' : ''}${r.active ? ' working' : ''}`}
+                    role={r.end || r.active ? 'status' : 'separator'}
+                    data-testid={r.active ? 'huddle-writing-up' : undefined}
                   >
-                    <span>{r.label}</span>
+                    <span className="room-divider-label">
+                      {r.active && <span className="room-pulse" aria-hidden="true" />}
+                      {r.active && r.by !== undefined ? `${nameOf(r.by)} is ${r.label.toLowerCase()}` : r.label}
+                      {r.active && (
+                        <span className="moving-dots" aria-hidden="true">
+                          <span>.</span>
+                          <span>.</span>
+                          <span>.</span>
+                        </span>
+                      )}
+                    </span>
                   </div>
                 );
               const mine = r.from === 'affluent';
@@ -872,7 +960,21 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                 </div>
               );
             })}
-            <div ref={end} />
+            <div ref={scroll.bottomRef} />
+            {!scroll.isFollowing && (
+              <button
+                type="button"
+                className={`jump-latest${scroll.hasNew ? ' has-new' : ''}`}
+                onClick={() => scroll.toLatest(true)}
+                aria-label={scroll.hasNew ? 'New messages, jump to bottom' : 'Jump to the latest'}
+                title={scroll.hasNew ? 'Jump to new messages' : 'Jump to the latest, and follow the huddle again'}
+                data-testid="jump-latest"
+                data-has-new={scroll.hasNew ? 'true' : undefined}
+              >
+                <Icon name="chevronDown" size={scroll.hasNew ? 15 : 18} />
+                {scroll.hasNew && <span>New messages</span>}
+              </button>
+            )}
           </div>
           {!state && !folder && chat && ((edition === 'private' && guests.length > 0) || profiles.length > 0) && (
             <div className="room-who" role="group" aria-labelledby="room-who-label" data-testid="huddle-who">
@@ -919,7 +1021,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                         className={`pub-filter-chip${active ? ' active' : ''}`}
                         aria-pressed={active}
                         disabled={crewTargets.length === 0}
-                        onClick={() => applyCrew(crew.name, crew.profileIds)}
+                        onClick={() => applyCrew(crew.name, crew.profileIds, crew.roles)}
                         data-testid={`huddle-crew-${crew.id}`}
                       >
                         {crew.name} ({crewTargets.length})
@@ -963,6 +1065,9 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                       >
                         <Avatar profile={prof} size={22} dim={!on} />
                         <span className="room-who-name">{prof.name}</span>
+                        {on && profileGuestRoles[prof.id]?.name && (
+                          <span className="room-who-role">{profileGuestRoles[prof.id]!.name}</span>
+                        )}
                         <span className="room-who-state">{on ? `#${orderIdx + 1}` : 'Out'}</span>
                       </button>
                     );
@@ -1029,6 +1134,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                     >
                       <Avatar chat={m} size={22} dim={!inIt} />
                       <span className="room-who-name">{m.title}</span>
+                      {m.teamRoleName && <span className="room-who-role">{m.teamRoleName}</span>}
                       <span className="room-who-state">{inIt ? 'In' : 'Out'}</span>
                     </button>
                   );
@@ -1122,9 +1228,13 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                 placeholder={
                   running
                     ? 'Message the huddle'
-                    : state
-                      ? 'Carry on: the same ones, with everything said so far'
-                      : 'What should they work out? They go until all agree, up to 30 min'
+                    : state?.concluding
+                      ? plan
+                        ? 'Writing up the plan...'
+                        : 'Writing it up...'
+                      : state
+                        ? 'Carry on: the same ones, with everything said so far'
+                        : 'What should they work out? They go until all agree, up to 30 min'
                 }
                 aria-label={running ? 'Message the huddle' : state ? 'Carry on the huddle' : 'Start a huddle'}
                 data-testid="huddle-topic"
@@ -1183,7 +1293,7 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
             </div>
             {inRoom.map((m) => {
               const l = live[m.id];
-              const answering = running && state.waitingOn.includes(m.id);
+              const answering = (running && state.waitingOn.includes(m.id)) || (Boolean(state.concluding) && m.id === scribeId);
               const expanded = open.has(m.id);
               const steps = stepsOf(m.id);
               const presence = presenceOf(m.id);
@@ -1209,6 +1319,15 @@ export function HuddleRoom({ folder, chat, huddleId, onStarted, onNew, onOpenCha
                         <span className="room-strip-name" style={colorOf(m.id) ? { color: colorOf(m.id) } : undefined}>
                           {nameOf(m.id)}
                         </span>
+                        {m.teamRoleName && (
+                          <span
+                            className="room-strip-role"
+                            title={m.teamRolePrompt || m.teamRoleName}
+                            data-testid={`huddle-member-role-${m.id}`}
+                          >
+                            {m.teamRoleName}
+                          </span>
+                        )}
                         <span className="room-strip-doing">{doingOf(m.id)}</span>
                       </span>
                     </button>

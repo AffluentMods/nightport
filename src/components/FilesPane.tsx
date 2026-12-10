@@ -270,6 +270,12 @@ export function AttachmentChip({
 }
 
 const absolute = (p: string) => /^([a-zA-Z]:[\\/]|\/)/.test(p);
+/** Joins a chat folder's full path with a relative viewer path (or returns an already-absolute path). */
+function resolveDisplayPath(folder: string, p: string): string {
+  if (absolute(p)) return p;
+  const sep = folder.includes('\\') ? '\\' : '/';
+  return `${folder.replace(/[\\/]+$/, '')}${sep}${p.replace(/[\\/]/g, sep)}`;
+}
 /** The folder a file is in, kept short: its last two folders. */
 const shortFolder = (p: string) => {
   const sep = p.includes('\\') ? '\\' : '/';
@@ -279,6 +285,7 @@ const shortFolder = (p: string) => {
 
 function FileList({
   chatId,
+  folder,
   entries,
   selected,
   empty,
@@ -287,6 +294,7 @@ function FileList({
   testId,
 }: {
   chatId: number;
+  folder: string;
   /** Entries whose path is absolute (made outside the chat's folder) show their folder too. */
   entries: ChatFileEntry[];
   selected: string | null;
@@ -328,6 +336,7 @@ function FileList({
       chatId,
       name: e.name,
       where: async () => e.path,
+      fullPath: resolveDisplayPath(folder, e.path),
       onError,
       testId: `file-menu-${e.name}`,
     }).map((i) =>
@@ -518,6 +527,7 @@ export function FullView({
 
 function Preview({
   chatId,
+  folder,
   path,
   preview,
   onOpenNote,
@@ -525,6 +535,7 @@ function Preview({
   onClose,
 }: {
   chatId: number;
+  folder: string;
   path: string;
   preview: FilePreview;
   onOpenNote(path: string): void;
@@ -532,17 +543,21 @@ function Preview({
   onClose(): void;
 }) {
   const name = fileName(path);
+  const fullPath = resolveDisplayPath(folder, path);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
   const [copied, setCopied] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
   const [full, setFull] = useState(false);
   const [scripts, setScripts] = useState(false);
   const copyTimer = useRef<number | null>(null);
+  const pathTimer = useRef<number | null>(null);
   useEffect(() => {
     setCopied(null);
     setSaved(null);
     setCopiedText(false);
+    setCopiedPath(false);
     setFull(false);
     setScripts(false);
   }, [path]);
@@ -553,6 +568,7 @@ function Preview({
   useEffect(
     () => () => {
       if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      if (pathTimer.current !== null) window.clearTimeout(pathTimer.current);
     },
     [],
   );
@@ -574,6 +590,15 @@ function Preview({
       })
       .catch(report);
   };
+  const copyFullPath = () =>
+    void navigator.clipboard
+      .writeText(fullPath)
+      .then(() => {
+        setCopiedPath(true);
+        if (pathTimer.current !== null) window.clearTimeout(pathTimer.current);
+        pathTimer.current = window.setTimeout(() => setCopiedPath(false), 1500);
+      })
+      .catch(report);
   const toLibrary = () => void unwrap(api.chatFiles.moveToLibrary({ chatId, path })).then(setCopied).catch(report);
   return (
     <section className="preview" aria-label={`Preview of ${name}`} data-testid="file-preview">
@@ -605,6 +630,16 @@ function Preview({
             {copiedText ? 'Copied' : 'Copy'}
           </button>
         )}
+        <button
+          type="button"
+          className={`ghost small${copiedPath ? ' is-copied' : ''}`}
+          onClick={copyFullPath}
+          title={`Copy full path: ${fullPath}`}
+          data-testid="file-copy-path"
+        >
+          <Icon name={copiedPath ? 'check' : 'copy'} size={13} />
+          {copiedPath ? 'Path copied' : 'Copy path'}
+        </button>
         {canFull && (
           <button
             type="button"
@@ -836,6 +871,7 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
       {selected && preview && (
         <Preview
           chatId={chatId}
+          folder={listing.folder}
           path={selected}
           preview={preview}
           onOpenNote={onOpenNote}
@@ -859,6 +895,7 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
           }
           testId="artifact-list"
           chatId={chatId}
+          folder={listing.folder}
           onError={onError}
         />
       )}
@@ -870,6 +907,7 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
           empty=""
           testId="made-list"
           chatId={chatId}
+          folder={listing.folder}
           onError={onError}
         />
       )}
@@ -886,6 +924,7 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
         empty="Paste, drop or attach files in the message box."
         testId="attached-list"
         chatId={chatId}
+        folder={listing.folder}
         onError={onError}
       />
 

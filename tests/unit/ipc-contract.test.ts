@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { contract, parseInput } from '../../electron/ipc/contract';
+import { MAX_MESSAGE_FILES } from '../../electron/shared/types';
 
 describe('IPC contract', () => {
   it('accepts well-formed input and applies trimming', () => {
@@ -53,5 +54,22 @@ describe('chats:send text (review fix, 19 Nov)', () => {
     const r = parseInput('chats:send', { chatId: 1, text: ' /src/app.ts is broken' });
     expect(r.success && (r.data as { text: string }).text).toBe(' /src/app.ts is broken');
     expect(parseInput('chats:send', { chatId: 1, text: '   \n ' }).success).toBe(false);
+  });
+});
+
+describe('files on a message (10 Dec: 14 pictures and a PDF were refused as "Invalid input.")', () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+  it('a message, a queued one and a huddle message take up to 30 files', () => {
+    expect(MAX_MESSAGE_FILES).toBe(30);
+    for (const channel of ['chats:send', 'chats:sendNow'] as const) {
+      expect(parseInput(channel, { chatId: 1, text: 'look', attachmentIds: ids(15) }).success).toBe(true);
+      expect(parseInput(channel, { chatId: 1, text: 'look', attachmentIds: ids(30) }).success).toBe(true);
+      expect(parseInput(channel, { chatId: 1, text: 'look', attachmentIds: ids(31) }).success).toBe(false);
+    }
+    const paths = (n: number) => ids(n).map((i) => `C:\demo\picture-${i}.png`);
+    expect(parseInput('attachments:addPaths', { chatId: 1, paths: paths(30) }).success).toBe(true);
+    expect(parseInput('attachments:addPaths', { chatId: 1, paths: paths(31) }).success).toBe(false);
+    expect(parseInput('attachments:unsent', { chatId: 1, ids: ids(30) }).success).toBe(true);
+    expect(parseInput('huddle:say', { id: 1, text: 'look', attachments: { '4': ids(30) } }).success).toBe(true);
   });
 });

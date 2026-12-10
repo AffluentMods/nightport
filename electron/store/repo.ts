@@ -1,4 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { CrewMemberRole } from '../shared/profiles';
+import { normalizeTeamRole } from '../chat/roles';
 import type {
   ArchivedChat,
   Chat,
@@ -74,11 +76,13 @@ interface ChatRow {
   list_folder_id: number | null;
   list_ord: number | null;
   profile_id: string | null;
+  team_role_name: string | null;
+  team_role_prompt: string | null;
   active_at: string | null;
 }
 
 const CHAT_COLUMNS =
-  'id, project_id, title, provider, worktree_path, branch, model, effort, permission_mode, base_branch, allow_edits, group_id, folder, role, paused_at, starred, opened_at, created_at, claude_account, helper_of, list_folder_id, active_at, list_ord, profile_id';
+  'id, project_id, title, provider, worktree_path, branch, model, effort, permission_mode, base_branch, allow_edits, group_id, folder, role, paused_at, starred, opened_at, created_at, claude_account, helper_of, list_folder_id, active_at, list_ord, profile_id, team_role_name, team_role_prompt';
 
 const toProject = (r: ProjectRow): Project => ({
   id: r.id,
@@ -127,6 +131,8 @@ const toChat = (r: ChatRow): Chat => ({
   listFolderId: r.list_folder_id,
   listOrd: r.list_ord,
   profileId: r.profile_id,
+  teamRoleName: r.team_role_name,
+  teamRolePrompt: r.team_role_prompt,
   activeAt: r.active_at,
 });
 
@@ -334,12 +340,13 @@ export class Store {
     projectId: number,
     title: string,
     provider: ProviderId,
-    extra: { claudeAccount?: string | null; helperOf?: number | null } = {},
+    extra: { claudeAccount?: string | null; helperOf?: number | null; teamRole?: CrewMemberRole | null } = {},
   ): Chat {
     this.getProject(projectId);
+    const norm = normalizeTeamRole(extra.teamRole);
     const row = this.db
       .prepare(
-        `INSERT INTO chats (project_id, title, provider, claude_account, helper_of, permission_mode) VALUES (?, ?, ?, ?, ?, ?) RETURNING ${CHAT_COLUMNS}`,
+        `INSERT INTO chats (project_id, title, provider, claude_account, helper_of, permission_mode, team_role_name, team_role_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${CHAT_COLUMNS}`,
       )
       .get(
         projectId,
@@ -349,8 +356,20 @@ export class Store {
         extra.helperOf ?? null,
         // New Claude, Gemini and Codex chats start in Auto (affluent, 2026-12-01 and 2026-12-04).
         startMode(provider),
+        norm?.name ?? null,
+        norm?.instruction ?? null,
       ) as unknown as ChatRow;
     return toChat(row);
+  }
+
+  /** Sets or clears a chat's remembered team role (job description only; never changes permissions). */
+  setChatTeamRole(id: number, role: CrewMemberRole | null): Chat {
+    this.getChat(id);
+    const norm = normalizeTeamRole(role);
+    this.db
+      .prepare('UPDATE chats SET team_role_name = ?, team_role_prompt = ? WHERE id = ?')
+      .run(norm?.name ?? null, norm?.instruction ?? null, id);
+    return this.getChat(id);
   }
 
   /** Puts a chat on a model profile (docs/contracts.md): it then runs through the API engine. */
@@ -374,14 +393,21 @@ export class Store {
      * A fresh chat on another model beside chat `of` (a huddle on one chat): same project and
      * worktree, but this model and account, with its defaults (model, effort, Auto for Claude).
      */
-    as?: { provider: ProviderId; claudeAccount: string | null; profileId?: string | null },
+    as?: {
+      provider: ProviderId;
+      claudeAccount: string | null;
+      profileId?: string | null;
+      teamRole?: CrewMemberRole | null;
+    },
   ): Chat {
+    const norm = as ? normalizeTeamRole(as.teamRole) : null;
     const row = (as
       ? this.db
           .prepare(
             `INSERT INTO chats (project_id, title, provider, claude_account, permission_mode,
-                                  worktree_path, branch, base_branch, folder, temp, huddle_of, profile_id)
-               SELECT project_id, ?, ?, ?, ?, worktree_path, branch, base_branch, ?, 1, id, ?
+                                  worktree_path, branch, base_branch, folder, temp, huddle_of, profile_id,
+                                  team_role_name, team_role_prompt)
+               SELECT project_id, ?, ?, ?, ?, worktree_path, branch, base_branch, ?, 1, id, ?, ?, ?
                  FROM chats WHERE id = ?
                RETURNING ${CHAT_COLUMNS}`,
           )
@@ -392,14 +418,17 @@ export class Store {
             startMode(as.provider),
             folder,
             as.provider === 'api' ? (as.profileId ?? null) : null,
+            norm?.name ?? null,
+            norm?.instruction ?? null,
             of,
           )
       : this.db
           .prepare(
             `INSERT INTO chats (project_id, title, provider, claude_account, model, effort, permission_mode, allow_edits,
-                                  role, worktree_path, branch, base_branch, folder, temp, huddle_of, profile_id)
+                                  role, worktree_path, branch, base_branch, folder, temp, huddle_of, profile_id,
+                                  team_role_name, team_role_prompt)
                SELECT project_id, ?, provider, claude_account, model, effort, permission_mode, allow_edits, role,
-                      worktree_path, branch, base_branch, ?, 1, id, profile_id
+                      worktree_path, branch, base_branch, ?, 1, id, profile_id, team_role_name, team_role_prompt
                  FROM chats WHERE id = ?
                RETURNING ${CHAT_COLUMNS}`,
           )

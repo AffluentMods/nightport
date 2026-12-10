@@ -2,11 +2,15 @@
 // Every connection, profile, and crew mutation goes directly through window.switchboard.* IPC.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  CREW_ROLE_INSTRUCTION_MAX,
+  CREW_ROLE_NAME_MAX,
   isProfileColor,
   type Connection,
   type ConnectionInput,
   type ConnectionKind,
   type Crew,
+  type CrewMemberRole,
+  type CrewSaveInput,
   type Edition,
   type ModelProfile,
   type ModelProfileInput,
@@ -78,6 +82,8 @@ export function validateProfileDraft(draft: ProfileDraft, connections: readonly 
 export interface CrewDraft {
   name: string;
   profileIds: string[];
+  roles?: Record<string, CrewMemberRole>;
+  leadProfileId?: string | null;
 }
 
 export function validateCrewDraft(draft: CrewDraft, profiles: readonly ModelProfile[]): string | null {
@@ -89,6 +95,21 @@ export function validateCrewDraft(draft: CrewDraft, profiles: readonly ModelProf
   if (kept.length === 0) return 'Add at least one model profile to this crew.';
   if (kept.length > 8) return 'A crew can hold at most 8 profiles.';
   if (new Set(kept).size !== kept.length) return 'Each profile can appear once in a crew.';
+  if (draft.leadProfileId && !kept.includes(draft.leadProfileId)) {
+    return 'The crew lead must be one of the profiles in this crew.';
+  }
+  if (draft.roles) {
+    for (const pid of kept) {
+      const role = draft.roles[pid];
+      if (!role) continue;
+      if (role.name.trim().length > CREW_ROLE_NAME_MAX) {
+        return `Role name is too long (at most ${CREW_ROLE_NAME_MAX} characters).`;
+      }
+      if (role.instruction.trim().length > CREW_ROLE_INSTRUCTION_MAX) {
+        return `Role instruction is too long (at most ${CREW_ROLE_INSTRUCTION_MAX} characters).`;
+      }
+    }
+  }
   return null;
 }
 
@@ -131,7 +152,7 @@ export interface ProfilesStoreValue {
   updateProfile(id: string, input: ModelProfileInput): Promise<ModelProfile>;
   removeProfile(id: string): Promise<void>;
   reorderProfiles(ids: string[]): Promise<ModelProfile[]>;
-  saveCrew(input: { id?: string; name: string; profileIds: string[] }): Promise<Crew>;
+  saveCrew(input: CrewSaveInput): Promise<Crew>;
   removeCrew(id: string): Promise<void>;
 }
 
@@ -261,7 +282,7 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
     return next;
   }, []);
 
-  const saveCrew = useCallback(async (input: { id?: string; name: string; profileIds: string[] }): Promise<Crew> => {
+  const saveCrew = useCallback(async (input: CrewSaveInput): Promise<Crew> => {
     const saved = await unwrap(api.crews.save(input));
     setCrews((cur) => {
       const exists = cur.some((c) => c.id === saved.id);

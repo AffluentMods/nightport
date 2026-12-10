@@ -9,8 +9,11 @@
 //   "background job" starts a background shell task that keeps going until it's stopped
 //   "subagent" runs a foreground subagent task that ends with the turn
 //   "read the obsidian settings" tries the vault's .obsidian and is stopped by the vault's rule
+//   "hand in the design doc" saves artifacts/design.md and hands it in with submit_for_review
+//   "hand in the build" saves a playtest screenshot and hands in a build with its checks (one fails)
 //   anything else: echoes the prompt back, streamed in pieces, naming any attached files
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { rulePath } from '../vault/rules';
@@ -36,9 +39,12 @@ import type {
   StartOptions,
 } from './types';
 
-import type { CrewLink } from '../chat/crew';
+import { type CrewLink, submitArgs } from '../chat/crew';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A 1x1 PNG, for a stand-in playtest screenshot. */
+const FAKE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 /** The "design sample" reply: the parts a real answer has, to see them styled. */
 const DESIGN_SAMPLE = [
@@ -131,7 +137,14 @@ export class FakeSession implements ProviderSession {
    * start_helper after my OK on the card.
    */
   private async crewCall(
-    tool: 'message_chat' | 'start_helper' | 'start_huddle' | 'usage' | 'remind_me' | 'rename_chat',
+    tool:
+      | 'message_chat'
+      | 'start_helper'
+      | 'start_huddle'
+      | 'usage'
+      | 'remind_me'
+      | 'rename_chat'
+      | 'submit_for_review',
     input: Record<string, unknown>,
   ): Promise<void> {
     const toolUseId = `toolu_${randomUUID()}`;
@@ -161,14 +174,16 @@ export class FakeSession implements ProviderSession {
               ? this.crew.tools.remind(this.opts.scope.chatId, input as { minutes: number; text: string })
               : tool === 'rename_chat'
                 ? this.crew.tools.rename(this.opts.scope.chatId, input as { title: string })
-                : tool === 'start_helper'
-                  ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
-                  : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
+                : tool === 'submit_for_review'
+                  ? await this.crew.tools.submitForReview(this.opts.scope.chatId, submitArgs(input))
+                  : tool === 'start_helper'
+                    ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
+                    : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
       this.emit({ kind: 'tool-end', toolUseId, ok: true, output: out });
       await this.reply(
         tool === 'message_chat'
           ? `Codex answered: ${out.startsWith('<chat_reply') ? (out.split('\n').at(-2) ?? '') : out}`
-          : tool === 'usage' || tool === 'remind_me' || tool === 'rename_chat'
+          : tool === 'usage' || tool === 'remind_me' || tool === 'rename_chat' || tool === 'submit_for_review'
             ? out
             : tool === 'start_helper'
               ? 'The helper is on it.'
@@ -216,6 +231,55 @@ export class FakeSession implements ProviderSession {
     if (this.providerId === 'claude' && lower.includes('remind yourself')) {
       // A few seconds, past the tool's own 1-minute floor, so the test needn't wait a minute.
       await this.crewCall('remind_me', { minutes: 0.05, text: 'Check whether the build passed.' });
+      return;
+    }
+    if (lower.includes('hand in the design doc') && this.opts.chatFolder) {
+      // A design doc saved in this chat's artifacts, then handed in for review (no card).
+      const file = path.join(this.opts.chatFolder, 'artifacts', 'design.md');
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, '# Stack Market\n\nOne loop: stack crates, sell them, buy a bigger stall.\n');
+      await this.crewCall('submit_for_review', {
+        kind: 'design_doc',
+        title: 'Design doc: Stack Market',
+        summary: 'One-page doc: core loop, first minute, win state, what the slice includes.',
+        files: [file],
+      });
+      return;
+    }
+    if (lower.includes('hand in the build') && this.opts.chatFolder) {
+      // A build of this chat's working folder at its commit, with a playtest whose last check failed.
+      const shot = path.join(this.opts.chatFolder, 'artifacts', 'playtest.png');
+      mkdirSync(path.dirname(shot), { recursive: true });
+      writeFileSync(shot, Buffer.from(FAKE_PNG, 'base64'));
+      let commit: string | undefined;
+      try {
+        commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: this.opts.cwd, encoding: 'utf8' }).trim();
+      } catch {
+        commit = undefined;
+      }
+      await this.crewCall('submit_for_review', {
+        kind: 'build',
+        title: 'Slice build: crates stack and sell',
+        summary: 'Open the place and press Play. Known: restart resets coins.',
+        files: [shot],
+        ...(commit ? { commit } : {}),
+        playtest: {
+          checks: [
+            { name: 'Both players joined', passed: true },
+            { name: 'Crate stacks to 10', passed: true },
+            { name: 'Selling pays coins', passed: true },
+            { name: 'Restart keeps coins', passed: false, detail: 'Coins reset to 0 after a restart' },
+          ],
+          consoleErrors: 1,
+          consoleWarnings: 2,
+          firstError: 'ServerScriptService.Shop:12: attempt to index nil with Coins',
+          players: 2,
+          screenshot: shot,
+          tools: { studio: 'fake-1', rojo: 'fake-7.4' },
+        },
+        // A verdict a model tries to set is never read.
+        status: 'approved',
+      });
       return;
     }
     if (this.providerId === 'claude' && lower.includes('rename yourself')) {
@@ -472,9 +536,13 @@ export class FakeSession implements ProviderSession {
             ? `Skills plugin: ${this.opts.skills.plugin}`
             : ''
           : (this.opts.skills?.note ?? '');
-      const known = [this.opts.preamble, skills].filter(Boolean).join('\n\n');
+      const known = [this.opts.preamble, skills, this.opts.teamRoleNote].filter(Boolean).join('\n\n');
       // A long dump, streamed in big pieces so the tests don't hang on its length.
       await this.reply(known ? `What I was told at the start:\n\n${known}` : 'I was told nothing about you.', 60);
+      return;
+    }
+    if (lower.includes('what is your role')) {
+      await this.reply(this.opts.teamRoleNote || 'No team role assigned.');
       return;
     }
     if (lower.includes('background job')) {
@@ -699,7 +767,7 @@ export class FakeProvider implements Provider {
   }
 
   async models(): Promise<ModelOption[]> {
-    return [
+    const base: ModelOption[] = [
       {
         value: 'fake-large',
         displayName: 'Fake Large',
@@ -710,6 +778,16 @@ export class FakeProvider implements Provider {
       },
       { value: 'fake-small', displayName: 'Fake Small', description: 'Smaller scripted model', efforts: [] },
     ];
+    if (this.id === 'gemini') {
+      base.push({
+        value: 'fake-claude',
+        displayName: 'Fake Claude',
+        description: 'Extra model in More models',
+        efforts: ['low', 'medium', 'high'],
+        group: 'Other models',
+      });
+    }
+    return base;
   }
 
   readonly oneShots: string[] = [];

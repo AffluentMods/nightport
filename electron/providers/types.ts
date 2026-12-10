@@ -130,6 +130,8 @@ export interface StartOptions {
   listFolder?: ListFolderInfo;
   /** This chat's code for affluent's go-ahead in messages from other chats (go-ahead.ts). */
   goAheadCode?: string;
+  /** This chat's remembered team role instruction, delivered on its first turn (never grants permissions). */
+  teamRoleNote?: string;
   /** My other projects' folders: readable without asking, so "check zestssh" works from any chat. */
   projectFolders?: string[];
   /** API chats (provider 'api'): the profile's connection, key and model, resolved for this session. */

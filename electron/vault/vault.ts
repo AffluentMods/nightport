@@ -1,5 +1,6 @@
 // The Nightport folder as an Obsidian vault: its folders, index notes, memory, the library, and
 // reading notes back for the app. Plain Markdown only; no Obsidian API or plugin. No Electron imports.
+import { knowledgeNote } from './knowledge';
 import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
@@ -105,6 +106,11 @@ export class Vault {
   /** What every model is told at the start of a chat in this project. */
   preamble(projectId: number): string {
     return memoryPreamble(readMemory(this.root), approvedNotes(this.deps.db, projectId));
+  }
+
+  /** What every chat is told about the vault's knowledge base ('' when there is none). */
+  knowledgeNote(): string {
+    return knowledgeNote(this.root);
   }
 
   /** The skills list for Codex and Gemini, which read a SKILL.md when a task matches. */

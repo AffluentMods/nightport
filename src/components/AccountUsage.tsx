@@ -101,12 +101,21 @@ function OtherUsage({ provider }: { provider: Other }) {
   );
 }
 
-export function AccountUsageDialog({ accountId, onClose }: { accountId: string | null; onClose(): void }) {
+export function AccountUsageDialog({
+  accountId,
+  tab = null,
+  onClose,
+}: {
+  accountId: string | null;
+  /** Open on Codex's or Gemini's tab instead of a Claude account's. */
+  tab?: Other | null;
+  onClose(): void;
+}) {
   const accounts = useClaudeAccounts();
   const { edition } = useProfilesStore();
   const [account, setAccount] = useState<string | null>(accountId);
   /** Gemini's or Codex's tab is open (null: a Claude account's). */
-  const [other, setOther] = useState<Other | null>(null);
+  const [other, setOther] = useState<Other | null>(tab);
   const [data, setData] = useState<AccountUsage | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [period, setPeriod] = useState<'day' | 'week'>('day');

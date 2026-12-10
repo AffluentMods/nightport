@@ -1,0 +1,307 @@
+// Connect AIs setup: used in Settings and as an on-demand native modal dialog so people can link
+// their local AI tools (Claude Code, Codex, Gemini/Antigravity, local Ollama open models), open
+// API connections/profiles, or copy/paste a 1-step setup prompt into external AIs.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type {
+  SetupClientId,
+  SetupClientInfo,
+  SetupPasteClientId,
+  SetupPasteText,
+} from '../../electron/shared/types';
+import { api, unwrap } from '../api';
+import { useProfilesStore } from '../public-ui/profilesStore';
+import { BrandMark, Icon } from './Icon';
+import { SettingNote, SettingsGroup } from './SettingsKit';
+
+const PASTE_CLIENTS: { id: SetupPasteClientId; label: string }[] = [
+  { id: 'claude', label: 'Claude Code' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'gemini', label: 'Gemini CLI' },
+  { id: 'cursor', label: 'Cursor / IDE' },
+  { id: 'other', label: 'Any other AI' },
+];
+
+export function ConnectAIsSection({
+  onOpenConnections,
+  onError,
+}: {
+  onOpenConnections?: () => void;
+  onError(message: string): void;
+}) {
+  const { connections, profiles } = useProfilesStore();
+  const [tab, setTab] = useState<'link' | 'mcp'>('link');
+  const [clients, setClients] = useState<SetupClientInfo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [connecting, setConnecting] = useState<SetupClientId | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pasteTarget, setPasteTarget] = useState<SetupPasteClientId>('claude');
+  const [paste, setPaste] = useState<SetupPasteText | null>(null);
+  const [copied, setCopied] = useState<'prompt' | 'cmd' | null>(null);
+
+  const refresh = useCallback(() => {
+    setLoading(true);
+    void unwrap(api.setup.detectClients())
+      .then(setClients)
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setLoading(false));
+  }, [onError]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    void unwrap(api.setup.pasteText({ id: pasteTarget }))
+      .then(setPaste)
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+  }, [pasteTarget, onError]);
+
+  const handleConnect = async (id: SetupClientId) => {
+    setConnecting(id);
+    setNotice(null);
+    try {
+      const res = await unwrap(api.setup.connectClient({ id }));
+      setNotice(res.message);
+      refresh();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setConnecting(null);
+    }
+  };
+
+  const copyText = (kind: 'prompt' | 'cmd', text: string) => {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopied(kind);
+        setTimeout(() => setCopied((c) => (c === kind ? null : c)), 1600);
+      })
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+  };
+
+  return (
+    <div className="connect-ais" data-testid="connect-ais-section">
+      <div className="segmented connect-tabs" role="tablist" aria-label="Connect AIs mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'link'}
+          className={tab === 'link' ? 'on' : ''}
+          onClick={() => setTab('link')}
+          data-testid="connect-tab-link"
+        >
+          Link your AIs &amp; open models
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'mcp'}
+          className={tab === 'mcp' ? 'on' : ''}
+          onClick={() => setTab('mcp')}
+          data-testid="connect-tab-mcp"
+        >
+          Copy/paste setup prompt
+        </button>
+      </div>
+
+      {notice && <SettingNote>{notice}</SettingNote>}
+
+      {tab === 'link' ? (
+        <>
+          <SettingsGroup
+            title="Local AI apps & open models"
+            description="Nightport checks for Claude Code, Codex, Gemini/Antigravity, and local Ollama models. Link any of them now or change them later."
+            actions={
+              <button type="button" className="secondary small" disabled={loading} onClick={refresh}>
+                <Icon name="refresh" size={13} />
+                {loading ? 'Checking...' : 'Check again'}
+              </button>
+            }
+          >
+            <ul className="connect-list">
+              {clients.map((c) => (
+                <li key={c.id} className="connect-row" data-testid={`setup-client-${c.id}`}>
+                  <div className="connect-row-main">
+                    <strong>{c.name}</strong>
+                    <small className="muted">{c.detail}</small>
+                  </div>
+                  <div className="connect-row-end">
+                    {c.connected ? (
+                      <span className="badge ok">Connected</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className={c.found ? 'primary small' : 'secondary small'}
+                        disabled={connecting !== null || (!c.found && c.id !== 'ollama')}
+                        onClick={() => void handleConnect(c.id)}
+                        data-testid={`setup-connect-${c.id}`}
+                      >
+                        {connecting === c.id
+                          ? 'Connecting...'
+                          : c.id === 'ollama'
+                            ? 'Check Ollama'
+                            : c.found
+                              ? 'Link tools'
+                              : 'Not found'}
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </SettingsGroup>
+
+          <SettingsGroup
+            title="API keys & custom model profiles"
+            description="Connect Anthropic, OpenAI, Google Gemini, OpenRouter, Ollama, or any OpenAI-compatible server. Add or remove profiles anytime."
+            actions={
+              onOpenConnections && (
+                <button type="button" className="secondary small" onClick={onOpenConnections}>
+                  Manage connections &amp; profiles
+                </button>
+              )
+            }
+          >
+            <div className="connect-summary">
+              <span>
+                <strong>{connections.length}</strong> connection{connections.length === 1 ? '' : 's'}
+              </span>
+              <span>
+                <strong>{profiles.length}</strong> model profile{profiles.length === 1 ? '' : 's'}
+              </span>
+            </div>
+          </SettingsGroup>
+        </>
+      ) : (
+        <SettingsGroup
+          title="Paste into any external AI to connect Nightport"
+          description="Copy this prompt and paste it into Claude Code, Codex, Gemini CLI, Cursor, or any AI that supports MCP tools. Everything stays on this computer."
+        >
+          <div className="connect-paste-tabs" role="tablist" aria-label="Target AI">
+            {PASTE_CLIENTS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="tab"
+                aria-selected={pasteTarget === p.id}
+                className={`pub-filter-chip${pasteTarget === p.id ? ' active' : ''}`}
+                onClick={() => setPasteTarget(p.id)}
+                data-testid={`setup-paste-target-${p.id}`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          {paste && (
+            <div className="connect-paste-box">
+              <div className="connect-paste-head">
+                <span className="muted">Ready-to-paste prompt</span>
+                <div className="connect-paste-actions">
+                  {paste.command && (
+                    <button
+                      type="button"
+                      className="secondary small"
+                      onClick={() => copyText('cmd', paste.command)}
+                    >
+                      <Icon name={copied === 'cmd' ? 'check' : 'copy'} size={13} />
+                      {copied === 'cmd' ? 'Copied command' : 'Copy command'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="primary small"
+                    onClick={() => copyText('prompt', paste.prompt)}
+                    data-testid="setup-copy-prompt"
+                  >
+                    <Icon name={copied === 'prompt' ? 'check' : 'copy'} size={13} />
+                    {copied === 'prompt' ? 'Copied prompt' : 'Copy prompt'}
+                  </button>
+                </div>
+              </div>
+              <pre className="connect-paste-pre" data-testid="setup-paste-prompt">
+                {paste.prompt}
+              </pre>
+            </div>
+          )}
+        </SettingsGroup>
+      )}
+    </div>
+  );
+}
+
+/** Native modal dialog for Connect AIs (focus trap, Esc + backdrop close, focus return). */
+export function ConnectAIsModal({
+  onDone,
+  onOpenConnections,
+  onError,
+}: {
+  onDone(): void;
+  onOpenConnections(): void;
+  onError(message: string): void;
+}) {
+  const ref = useRef<HTMLDialogElement | null>(null);
+  useLayoutEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    return () => {
+      if (d?.open) d.close();
+    };
+  }, []);
+
+  const finish = async () => {
+    await api.setup.markDone({ done: true }).catch(() => undefined);
+    onDone();
+  };
+
+  return (
+    <dialog
+      ref={ref}
+      className="modal-dialog connect-dialog"
+      aria-labelledby="connect-modal-title"
+      onClose={() => void finish()}
+      onClick={(e) => {
+        if (e.target === ref.current) void finish();
+      }}
+      data-testid="connect-ais-modal"
+    >
+      <div className="modal-card connect-modal-card">
+        <header className="modal-head">
+          <div className="connect-modal-brand">
+            <BrandMark size={28} />
+            <div>
+              <h2 id="connect-modal-title">Connect your AIs to Nightport</h2>
+              <p className="muted">
+                Link your local AI apps, open models, or API keys now. You can add or remove any of them later in
+                Settings.
+              </p>
+            </div>
+          </div>
+          <button type="button" className="ghost icon-only" aria-label="Close" onClick={() => void finish()}>
+            <Icon name="x" size={16} />
+          </button>
+        </header>
+
+        <div className="connect-modal-body">
+          <ConnectAIsSection
+            onOpenConnections={() => {
+              void finish();
+              onOpenConnections();
+            }}
+            onError={onError}
+          />
+        </div>
+
+        <footer className="modal-foot">
+          <button type="button" className="ghost" onClick={() => void finish()}>
+            Close
+          </button>
+          <button type="button" className="primary" onClick={() => void finish()} data-testid="connect-ais-done">
+            Done
+          </button>
+        </footer>
+      </div>
+    </dialog>
+  );
+}

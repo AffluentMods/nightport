@@ -16,6 +16,7 @@ export const CREW_TOOLS = {
   usage: 'mcp__switchboard__usage',
   remind: 'mcp__switchboard__remind_me',
   rename: 'mcp__switchboard__rename_chat',
+  review: 'mcp__switchboard__submit_for_review',
 } as const;
 
 /** The crew tools a Codex, Gemini or huddle chat reaches over Nightport's pipe. */
@@ -26,6 +27,7 @@ export const PIPE_CREW_TOOLS = [
   'usage',
   'remind_me',
   'rename_chat',
+  'submit_for_review',
 ] as const;
 
 export const REMIND_ME_DESCRIPTION =
@@ -36,6 +38,48 @@ export const REMIND_ME_DESCRIPTION =
 export const RENAME_CHAT_DESCRIPTION =
   "Rename this chat in affluent's sidebar: a short, plain title (up to 60 characters) saying what the chat is about. " +
   'Use it when the work has clearly changed from what the title says.';
+
+export const SUBMIT_FOR_REVIEW_DESCRIPTION =
+  "Hand finished work in for affluent's review: it shows in their review feed (Needs you). kind: design_doc, " +
+  'build or asset. title: one line. summary: what it is, how to try it, what is known to be wrong. files: paths of ' +
+  "files already saved (relative to this chat's working folder, or absolute inside its project or its own folder). " +
+  'commit: the commit id for a build (its branch is filled in). playtest (builds only, optional): the checks you ran, ' +
+  'each {name, passed, detail}, with console error and warning counts, the first error, players and a screenshot ' +
+  "path. No card: it only records what you hand in, and it never sets the verdict. affluent's approval comes back as " +
+  'a note from Nightport; a change they ask for comes back as their own message. Approval never allows a tool.';
+
+/** submit_for_review's arguments, checked (the files and commit are checked against the disk by Nightport). */
+export function submitArgs(a: Record<string, unknown>): {
+  kind: 'design_doc' | 'build' | 'asset';
+  title: string;
+  summary: string;
+  files: string[];
+  commit?: string;
+  playtest?: Record<string, unknown>;
+} {
+  const { kind, title, summary, files, commit, playtest } = a;
+  if (kind !== 'design_doc' && kind !== 'build' && kind !== 'asset')
+    throw new Error('kind must be design_doc, build or asset.');
+  const t = typeof title === 'string' ? title.replace(/\s+/g, ' ').trim() : '';
+  if (!t || t.length > 200) throw new Error('title must be 1 to 200 characters.');
+  if (summary !== undefined && (typeof summary !== 'string' || summary.length > 4000))
+    throw new Error('summary must be up to 4,000 characters.');
+  if (files !== undefined && (!Array.isArray(files) || files.length > 50 || files.some((f) => typeof f !== 'string')))
+    throw new Error('files must be a list of up to 50 paths.');
+  if (commit !== undefined && typeof commit !== 'string') throw new Error('commit must be a commit id.');
+  if (playtest !== undefined && (playtest === null || typeof playtest !== 'object' || Array.isArray(playtest)))
+    throw new Error('playtest must be an object with checks.');
+  if (playtest !== undefined && kind !== 'build') throw new Error('Only a build carries a playtest.');
+  // Any status or verdict a model sends is not read: a deliverable always starts waiting.
+  return {
+    kind,
+    title: t,
+    summary: typeof summary === 'string' ? summary.trim() : '',
+    files: (files as string[] | undefined) ?? [],
+    ...(commit ? { commit } : {}),
+    ...(playtest ? { playtest: playtest as Record<string, unknown> } : {}),
+  };
+}
 
 /** remind_me's arguments, checked. */
 export function remindArgs(a: Record<string, unknown>): { minutes: number; text: string } {
@@ -159,6 +203,53 @@ export const CREW_TOOL_DEFS = [
     },
   },
   {
+    name: 'submit_for_review',
+    description: SUBMIT_FOR_REVIEW_DESCRIPTION,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['design_doc', 'build', 'asset'], description: 'What it is' },
+        title: { type: 'string', minLength: 1, maxLength: 200, description: 'One line' },
+        summary: { type: 'string', maxLength: 4000, description: 'What it is, how to try it, what is wrong' },
+        files: {
+          type: 'array',
+          maxItems: 50,
+          items: { type: 'string', minLength: 1, maxLength: 1000 },
+          description: 'Files already saved',
+        },
+        commit: { type: 'string', minLength: 7, maxLength: 64, description: 'The commit id (builds)' },
+        playtest: {
+          type: 'object',
+          description: 'Builds only: the checks run, and the console counts',
+          properties: {
+            checks: {
+              type: 'array',
+              maxItems: 100,
+              items: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string', minLength: 1, maxLength: 200 },
+                  passed: { type: 'boolean' },
+                  detail: { type: 'string', maxLength: 2000 },
+                },
+                required: ['name', 'passed'],
+              },
+            },
+            consoleErrors: { type: 'integer', minimum: 0 },
+            consoleWarnings: { type: 'integer', minimum: 0 },
+            firstError: { type: 'string', maxLength: 10_000 },
+            players: { type: 'integer', minimum: 0, maximum: 100 },
+            screenshot: { type: 'string', maxLength: 1000 },
+            tools: { type: 'object', additionalProperties: { type: 'string' } },
+          },
+          required: ['checks'],
+        },
+      },
+      required: ['kind', 'title'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'start_huddle',
     description: START_HUDDLE_DESCRIPTION,
     inputSchema: {
@@ -213,6 +304,8 @@ export interface CrewTools {
   remind(fromChatId: number, args: { minutes: number; text: string }): string;
   /** rename_chat: this chat's own title. */
   rename(fromChatId: number, args: { title: string }): string;
+  /** submit_for_review: a pending deliverable in the review feed; never a verdict. */
+  submitForReview(fromChatId: number, args: ReturnType<typeof submitArgs>): Promise<string>;
   startHelper(fromChatId: number, args: { task: string }): Promise<string>;
   /** start_huddle: checked now, started when the chat's turn ends; answers at once. */
   startHuddle(fromChatId: number, args: { topic: string; with?: string[]; mode?: 'talk' | 'plan' }): string;
@@ -234,9 +327,46 @@ export function parseTarget(to: string): { chatId: number } | { provider: Provid
   return { provider, account: m[2] ?? null };
 }
 
-/** The text the other chat gets: who it's from, then the message. */
-export const relayText = (from: Chat, text: string) =>
-  `From the ${PROVIDER_NAMES[from.provider] ?? 'other'} chat "${from.title}" (chat ${from.id}), sent on its own (affluent lets the chats in a folder message each other):\n\n${text.trim()}`;
+/**
+ * Checks whether `targetId` is already waiting (directly or through a chain) on `fromId`'s reply.
+ * Returns 'direct' when targetId is waiting directly on fromId, 'cycle' for a longer wait chain,
+ * or null when there is no wait conflict.
+ */
+export function waitConflict(
+  waitingOn: ReadonlyMap<number, number>,
+  fromId: number,
+  targetId: number,
+): 'direct' | 'cycle' | null {
+  if (waitingOn.get(targetId) === fromId) return 'direct';
+  let cur: number | undefined = waitingOn.get(targetId);
+  const seen = new Set<number>([targetId]);
+  while (cur !== undefined && !seen.has(cur)) {
+    if (cur === fromId) return 'cycle';
+    seen.add(cur);
+    cur = waitingOn.get(cur);
+  }
+  return null;
+}
+
+/** Plain message when a chat tries to message or queue back to a chat already waiting on it. */
+export function waitConflictText(fromId: number, target: Chat, kind: 'direct' | 'cycle'): string {
+  if (kind === 'direct') {
+    return (
+      `Chat ${target.id} ("${target.title}") is already waiting for your reply from its message_chat call. ` +
+      'Do not call message_chat back or queue a message there: just write your answer in this chat and end your turn, ' +
+      `and Nightport will return your reply to chat ${target.id} automatically.`
+    );
+  }
+  return (
+    `Chat ${target.id} ("${target.title}") is waiting on a chain of chats that leads back to this chat (chat ${fromId}), ` +
+    'so messaging or queueing to it now would deadlock. Finish your current reply first.'
+  );
+}
+
+/** The text the other chat gets: who it's from, whether it is waiting on this turn's reply, then the message. */
+export const relayText = (from: Chat, text: string, waiting = false) =>
+  `From the ${PROVIDER_NAMES[from.provider] ?? 'other'} chat "${from.title}" (chat ${from.id}), sent on its own (affluent lets the chats in a folder message each other)` +
+  `${waiting ? `; chat ${from.id} is waiting for your reply here, so just answer normally and end your turn instead of calling message_chat back to it` : ''}:\n\n${text.trim()}`;
 
 const escapeAttr = (s: string) => s.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 

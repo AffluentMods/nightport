@@ -8,6 +8,7 @@
 // buffers (~6x fewer GPU vertex invocations and ~6x faster CPU lobe-color baking).
 import * as THREE from 'three';
 import icbmUrl from './icbm152.bin?url';
+import type { BrainHull } from './brainLayout';
 
 export interface LoadedBrainMeshes {
   /** Level 5 ultra-dense anatomical wireframe (both hemispheres, indexed, ~61k unique edges). */
@@ -24,6 +25,8 @@ export interface LoadedBrainMeshes {
   subcorticalEdges: THREE.BufferGeometry;
   /** Delicate indexed corpus callosum commissure wireframe. */
   corpusEdges: THREE.BufferGeometry;
+  /** Real ICBM152 radial hull so every 3D graph node stays strictly inside the MRI surface. */
+  hull: BrainHull;
 }
 
 const MAGIC = 0x42524e31; // 'BRN1'
@@ -494,6 +497,98 @@ function buildSubcorticalWireframe(): { subcortical: THREE.BufferGeometry; corpu
   return { subcortical, corpus };
 }
 
+/**
+ * Builds a conservative spherical radial lookup hull from the real ICBM152 left-hemisphere vertices
+ * (mirrored symmetrically for the right hemisphere) so no 3D graph dot ever floats off the brain.
+ */
+function buildBrainHull(posL: Float32Array, nv: number): BrainHull {
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
+  for (let i = 0; i < nv; i++) {
+    sx += posL[i * 3]!;
+    sy += posL[i * 3 + 1]!;
+    sz += posL[i * 3 + 2]!;
+  }
+  const cx = sx / Math.max(1, nv);
+  const cy = sy / Math.max(1, nv);
+  const cz = sz / Math.max(1, nv);
+
+  const AZ = 48;
+  const EL = 24;
+  const grid = new Float32Array(AZ * EL);
+  grid.fill(Infinity);
+
+  for (let i = 0; i < nv; i++) {
+    const dx = posL[i * 3]! - cx;
+    const dy = posL[i * 3 + 1]! - cy;
+    const dz = posL[i * 3 + 2]! - cz;
+    const r = Math.hypot(dx, dy, dz);
+    if (r < 1e-4) continue;
+    const az = Math.atan2(dz, dx); // [-PI, PI]
+    const el = Math.asin(Math.max(-1, Math.min(1, dy / r))); // [-PI/2, PI/2]
+    const ia = Math.min(AZ - 1, Math.max(0, Math.floor(((az + Math.PI) / (2 * Math.PI)) * AZ)));
+    const ie = Math.min(EL - 1, Math.max(0, Math.floor(((el + Math.PI / 2) / Math.PI) * EL)));
+    const idx = ie * AZ + ia;
+    if (r < grid[idx]!) grid[idx] = r;
+  }
+
+  // Fill any sparse/empty angular cells from neighbors, then apply a 3x3 conservative min-blur.
+  for (let pass = 0; pass < 4; pass++) {
+    for (let ie = 0; ie < EL; ie++) {
+      for (let ia = 0; ia < AZ; ia++) {
+        const idx = ie * AZ + ia;
+        if (Number.isFinite(grid[idx]!)) continue;
+        let sum = 0;
+        let cnt = 0;
+        for (let de = -1; de <= 1; de++) {
+          const ne = Math.max(0, Math.min(EL - 1, ie + de));
+          for (let da = -1; da <= 1; da++) {
+            const na = (ia + da + AZ) % AZ;
+            const v = grid[ne * AZ + na]!;
+            if (Number.isFinite(v)) {
+              sum += v;
+              cnt++;
+            }
+          }
+        }
+        if (cnt > 0) grid[idx] = sum / cnt;
+      }
+    }
+  }
+  const safe = new Float32Array(AZ * EL);
+  for (let ie = 0; ie < EL; ie++) {
+    for (let ia = 0; ia < AZ; ia++) {
+      let best = grid[ie * AZ + ia]!;
+      if (!Number.isFinite(best)) best = 0.35;
+      for (let de = -1; de <= 1; de++) {
+        const ne = Math.max(0, Math.min(EL - 1, ie + de));
+        for (let da = -1; da <= 1; da++) {
+          const na = (ia + da + AZ) % AZ;
+          const v = grid[ne * AZ + na]!;
+          if (Number.isFinite(v) && v < best) best = v;
+        }
+      }
+      safe[ie * AZ + ia] = best;
+    }
+  }
+
+  return {
+    cx,
+    cy,
+    cz,
+    maxRadius(side: -1 | 1, ux: number, uy: number, uz: number): number {
+      // Mirror right-hemisphere directions into left-hemisphere space.
+      const lx = side > 0 ? -ux : ux;
+      const az = Math.atan2(uz, lx);
+      const el = Math.asin(Math.max(-1, Math.min(1, uy)));
+      const ia = Math.min(AZ - 1, Math.max(0, Math.floor(((az + Math.PI) / (2 * Math.PI)) * AZ)));
+      const ie = Math.min(EL - 1, Math.max(0, Math.floor(((el + Math.PI / 2) / Math.PI) * EL)));
+      return safe[ie * AZ + ia]!;
+    },
+  };
+}
+
 /** Loads the real MNI ICBM152 brain mesh and constructs all indexed wireframe & plexus layers. */
 export async function loadBrainMeshes(): Promise<LoadedBrainMeshes> {
   const data = await fetchIcbm();
@@ -509,6 +604,7 @@ export async function loadBrainMeshes(): Promise<LoadedBrainMeshes> {
   const plexusStars = buildPlexusStars(data.posL, nrmL, data.curv, 642, 0.028);
   const innerVeil = buildInnerVeil(data.posL, nrmL, data.curv, data.trisL4, 2562);
   const { subcortical, corpus } = buildSubcorticalWireframe();
+  const hull = buildBrainHull(data.posL, data.nv);
 
   return {
     filigreeEdges,
@@ -518,5 +614,6 @@ export async function loadBrainMeshes(): Promise<LoadedBrainMeshes> {
     innerVeil,
     subcorticalEdges: subcortical,
     corpusEdges: corpus,
+    hull,
   };
 }

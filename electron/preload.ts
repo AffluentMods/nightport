@@ -1,7 +1,7 @@
 // The only bridge between the sandboxed renderer and the main process: named functions, one IPC
 // channel each. The main process validates every input (electron/ipc/contract.ts).
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import type { ChatEventEnvelope, NightportApi } from './shared/types';
+import type { AndroidFrameEvent, ChatEventEnvelope, NightportApi, ResourceLockSnapshot } from './shared/types';
 
 const call = (channel: string, input?: unknown) => ipcRenderer.invoke(channel, input);
 
@@ -29,6 +29,7 @@ const api: NightportApi = {
     setColor: (input) => call('projectFolders:setColor', input),
     remove: (input) => call('projectFolders:remove', input),
     addTrio: (input) => call('projectFolders:addTrio', input),
+    createHivemind: (input) => call('projectFolders:createHivemind', input),
     move: (input) => call('projectFolders:move', input),
   },
   chats: {
@@ -73,6 +74,7 @@ const api: NightportApi = {
     setPaused: (input) => call('chats:setPaused', input),
     sendHeld: (input) => call('chats:sendHeld', input),
     setRole: (input) => call('chats:setRole', input),
+    setTeamRole: (input) => call('chats:setTeamRole', input),
     onEvent: (listener) => {
       const handler = (_event: IpcRendererEvent, envelope: ChatEventEnvelope) => listener(envelope);
       ipcRenderer.on('chat:event', handler);
@@ -83,6 +85,14 @@ const api: NightportApi = {
   },
   routes: {
     change: (input) => call('routes:change', input),
+  },
+  deliverables: {
+    list: (input) => call('deliverables:list', input),
+    get: (input) => call('deliverables:get', input),
+    approve: (input) => call('deliverables:approve', input),
+    requestChanges: (input) => call('deliverables:requestChanges', input),
+    attachPlaytest: (input) => call('deliverables:attachPlaytest', input),
+    pendingCards: () => call('deliverables:pendingCards'),
   },
   handoffs: {
     list: (input) => call('handoffs:list', input),
@@ -126,6 +136,7 @@ const api: NightportApi = {
     work: () => call('city:work'),
   },
   graph: {
+    watchActivity: () => call('graph:watchActivity'),
     snapshot: () => call('graph:snapshot'),
     activity: () => call('brain:activity'),
     assistantInfo: () => call('brain:info'),
@@ -133,6 +144,17 @@ const api: NightportApi = {
     node: (input) => call('graph:node', input),
     brief: (input) => call('graph:brief', input),
     reveal: (input) => call('graph:reveal', input),
+  },
+  cards: {
+    list: (input) => call('cards:list', input),
+    get: (input) => call('cards:get', input),
+    save: (input) => call('cards:save', input),
+    create: (input) => call('cards:create', input),
+    cover: (input) => call('cards:cover', input),
+    openExternal: (input) => call('cards:openExternal', input),
+    folders: (input) => call('cards:folders', input),
+    reindex: () => call('cards:reindex'),
+    distill: (input) => call('cards:distill', input),
   },
   skills: {
     list: () => call('skills:list'),
@@ -325,6 +347,87 @@ const api: NightportApi = {
     save: (input) => call('crews:save', input),
     remove: (input) => call('crews:remove', input),
   },
+  locks: {
+    list: () => call('locks:list'),
+    get: (input) => call('locks:get', input),
+    forceRelease: (input) => call('locks:forceRelease', input),
+    onChanged: (listener) => {
+      const handler = (_event: IpcRendererEvent, locks: ResourceLockSnapshot[]) => listener(locks);
+      ipcRenderer.on('locks:changed', handler);
+      return () => {
+        ipcRenderer.removeListener('locks:changed', handler);
+      };
+    },
+  },
+  budgets: {
+    tiers: () => call('budgets:tiers'),
+    setTier: (input) => call('budgets:setTier', input),
+    recheck: (input) => call('budgets:recheck', input),
+    telemetry: (input) => call('budgets:telemetry', input),
+    game: (input) => call('budgets:game', input),
+    setGame: (input) => call('budgets:setGame', input),
+  },
+  orchestrator: {
+    state: () => call('orchestrator:state'),
+    saveRole: (input) => call('orchestrator:saveRole', input),
+    removeRole: (input) => call('orchestrator:removeRole', input),
+    setMatrix: (input) => call('orchestrator:setMatrix', input),
+    setCrossReview: (input) => call('orchestrator:setCrossReview', input),
+    preview: (input) => call('orchestrator:preview', input),
+    delegate: (input) => call('orchestrator:delegate', input),
+    setPaused: (input) => call('orchestrator:setPaused', input),
+  },
+  artworkVault: {
+    listPacks: () => call('artworkVault:listPacks'),
+    pickPack: () => call('artworkVault:pickPack'),
+    installPack: (input) => call('artworkVault:installPack', input),
+    removePack: (input) => call('artworkVault:removePack', input),
+    facets: () => call('artworkVault:facets'),
+    search: (input) => call('artworkVault:search', input),
+    thumbnail: (input) => call('artworkVault:thumbnail', input),
+    modelData: (input) => call('artworkVault:modelData', input),
+    stageToGame: (input) => call('artworkVault:stageToGame', input),
+    listProjectAssets: (input) => call('artworkVault:listProjectAssets', input),
+  },
+  createStudio: {
+    providers: () => call('createStudio:providers'),
+    setProviderKey: (input) => call('createStudio:setProviderKey', input),
+    getSpendCap: (input) => call('createStudio:getSpendCap', input),
+    setSpendCap: (input) => call('createStudio:setSpendCap', input),
+    listJobs: (input) => call('createStudio:listJobs', input),
+    requestJob: (input) => call('createStudio:requestJob', input),
+    approveJob: (input) => call('createStudio:approveJob', input),
+    denyJob: (input) => call('createStudio:denyJob', input),
+  },
+  android: {
+    status: () => call('android:status'),
+    refresh: () => call('android:refresh'),
+    startEmulator: (input) => call('android:startEmulator', input),
+    stopEmulator: (input) => call('android:stopEmulator', input),
+    startStream: (input) => call('android:startStream', input),
+    stopStream: () => call('android:stopStream'),
+    touch: (input) => call('android:touch', input),
+    swipe: (input) => call('android:swipe', input),
+    key: (input) => call('android:key', input),
+    text: (input) => call('android:text', input),
+    rotate: (input) => call('android:rotate', input),
+    screenshot: (input) => call('android:screenshot', input),
+    attachScreenshot: (input) => call('android:attachScreenshot', input),
+    logcat: (input) => call('android:logcat', input),
+    clearLogcat: (input) => call('android:clearLogcat', input),
+    pickApk: () => call('android:pickApk'),
+    installApk: (input) => call('android:installApk', input),
+    launchApp: (input) => call('android:launchApp', input),
+    stopApp: (input) => call('android:stopApp', input),
+    setBridgeEnabled: (input) => call('android:setBridgeEnabled', input),
+    onFrame: (listener) => {
+      const handler = (_event: IpcRendererEvent, frame: AndroidFrameEvent) => listener(frame);
+      ipcRenderer.on('android:frame', handler);
+      return () => {
+        ipcRenderer.removeListener('android:frame', handler);
+      };
+    },
+  },
   quickAsk: {
     getSettings: () => call('quickAsk:getSettings'),
     setSettings: (input) => call('quickAsk:setSettings', input),
@@ -350,6 +453,13 @@ const api: NightportApi = {
         ipcRenderer.removeListener('quickAsk:focusChat', handler);
       };
     },
+  },
+  setup: {
+    state: () => call('setup:state'),
+    markDone: (input) => call('setup:markDone', input),
+    detectClients: () => call('setup:detectClients'),
+    pasteText: (input) => call('setup:pasteText', input),
+    connectClient: (input) => call('setup:connectClient', input),
   },
 };
 

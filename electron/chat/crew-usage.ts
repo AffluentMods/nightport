@@ -18,25 +18,65 @@ export function inWords(ms: number): string {
   return `in ${d} day${d === 1 ? '' : 's'}`;
 }
 
+const resetTime = (w: PlanWindow) => (w.resetsAt ? Date.parse(w.resetsAt) : NaN);
+
 const resets = (w: PlanWindow, now: number) => {
-  const t = w.resetsAt ? Date.parse(w.resetsAt) : NaN;
+  const t = resetTime(w);
   return Number.isFinite(t) && t > now ? ` (resets ${inWords(t - now)})` : '';
 };
+
+/**
+ * A window whose reset time has passed since the reading: what it said no longer holds. Nightport
+ * keeps a reading for minutes, so without this a model that reset 7 minutes ago still read 100%.
+ */
+export const lapsed = (w: PlanWindow, now = Date.now()): boolean => {
+  const t = resetTime(w);
+  return Number.isFinite(t) && t <= now;
+};
+
+/** "5 minutes ago", "2 hours ago". */
+const agoWords = (ms: number) => inWords(ms).replace(/^in (.*)$/, '$1 ago');
 
 /** A plan's windows in one line: "5-hour window 42% (resets in 3 hours), Weekly, all models 12% (...)". */
 export function planLine(plan: PlanUsage | null, now = Date.now()): string | null {
   if (!plan?.available || !plan.windows.length) return null;
-  return plan.windows.map((w) => `${w.label} ${Math.round(w.usedPercent)}%${resets(w, now)}`).join(', ');
+  return plan.windows
+    .map((w) =>
+      lapsed(w, now)
+        ? `${w.label} reset ${agoWords(now - resetTime(w))} (not read since)`
+        : `${w.label} ${Math.round(w.usedPercent)}%${resets(w, now)}`,
+    )
+    .join(', ');
 }
 
-/** The window that is used up, if any. */
-export const fullWindow = (plan: PlanUsage | null): PlanWindow | null =>
-  plan?.available ? (plan.windows.find((w) => w.usedPercent >= 100) ?? null) : null;
+/** The window that is used up, if any; one whose reset time has passed isn't. */
+export const fullWindow = (plan: PlanUsage | null, now = Date.now()): PlanWindow | null =>
+  plan?.available ? (plan.windows.find((w) => w.usedPercent >= 100 && !lapsed(w, now)) ?? null) : null;
 
-/** The window closest to its limit, as "42% (5-hour window)". */
-export function fullestText(plan: PlanUsage | null): string | null {
-  if (!plan?.available || !plan.windows.length) return null;
-  const w = plan.windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+/** How old a reading that says "used up" may be before it's taken again. */
+export const FULL_READING_MAX_AGE_MS = 30_000;
+
+/**
+ * The reading to judge a model by before a chat is told it's out of usage: the kept one, unless it
+ * says a window is used up and it's more than 30 s old; then a fresh one. Limits can reset early
+ * (a free reset, one for everyone) and a kept reading can't know. If no fresh reading comes, the
+ * kept one stands.
+ */
+export async function usablePlan(
+  read: (fresh: boolean) => Promise<PlanUsage | null>,
+  now: () => number = Date.now,
+): Promise<PlanUsage | null> {
+  const plan = await read(false);
+  if (!plan || !fullWindow(plan, now()) || now() - plan.checkedAt <= FULL_READING_MAX_AGE_MS) return plan;
+  return (await read(true)) ?? plan;
+}
+
+/** The window closest to its limit, as "42% (5-hour window)"; windows that have reset since don't count. */
+export function fullestText(plan: PlanUsage | null, now = Date.now()): string | null {
+  if (!plan?.available) return null;
+  const live = plan.windows.filter((w) => !lapsed(w, now));
+  if (!live.length) return null;
+  const w = live.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
   return `${Math.round(w.usedPercent)}% (${w.label})`;
 }
 

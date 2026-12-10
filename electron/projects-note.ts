@@ -38,6 +38,7 @@ export function graphNote(tier: number | undefined): string {
     return 'Before working on one of these projects, call project_brief with its name: its docs, recent chats and the files changed most, in one read.';
   return (
     "Nightport's knowledge graph links every project, chat, project doc, vault note and changed file. To get context fast: " +
-    'project_brief <project> for one project in one call, graph_map for everything, graph_find to search, and graph_node <id> to open a node and follow its links.'
+    'project_brief <project> for one project in one call, graph_map for everything, graph_find to search, and graph_node <id> to open a node and follow its links. ' +
+    "For a project's written rules, decisions and notes (its Markdown cards): brain_get_index <project> for the short index, brain_search to find one, brain_read_cards for the two to four you need. They stay inside that project unless you ask for more."
   );
 }

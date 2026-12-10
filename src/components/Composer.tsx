@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AttachmentInfo, SlashCommandInfo } from '../../electron/shared/types';
+import { MAX_MESSAGE_FILES, type AttachmentInfo, type SlashCommandInfo } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useDraft } from './useDraft';
 import { Icon } from './Icon';
-import { fileSize, useThumb } from './FilesPane';
+import { FullView, fileSize, useThumb } from './FilesPane';
 import { DictateButton, insertDictation, useDictation } from './Dictation';
 
-const MAX_FILES = 10;
+const MAX_FILES = MAX_MESSAGE_FILES;
 
 type Pending = AttachmentInfo;
 
@@ -33,13 +33,40 @@ function savedDraftIds(chatId: number): number[] {
 }
 
 /** A file waiting to go with my next message: its picture, name and size, and a way to take it off. */
-function PendingChip({ chatId, file, onRemove }: { chatId: number; file: Pending; onRemove(): void }) {
+function PendingChip({
+  chatId,
+  file,
+  onPreview,
+  onRemove,
+}: {
+  chatId: number;
+  file: Pending;
+  onPreview(file: Pending, dataUrl: string): void;
+  onRemove(): void;
+}) {
   const thumb = useThumb(chatId, file);
-  return (
-    <li className="attach-chip" title={`${file.name}, ${fileSize(file.size)}`}>
+  const body = (
+    <>
       {thumb ? <img src={thumb} alt="" /> : <Icon name="file" size={14} />}
       <span className="label">{file.name}</span>
       <span className="file-size">{fileSize(file.size)}</span>
+    </>
+  );
+  return (
+    <li className="attach-chip" title={`${file.name}, ${fileSize(file.size)}`}>
+      {thumb ? (
+        <button
+          type="button"
+          className="attach-chip-main"
+          title={`Preview ${file.name}`}
+          onClick={() => onPreview(file, thumb)}
+          data-testid={`pending-preview-${file.id}`}
+        >
+          {body}
+        </button>
+      ) : (
+        body
+      )}
       <button type="button" className="ghost icon-only" aria-label={`Remove ${file.name}`} onClick={onRemove}>
         <Icon name="x" size={12} />
       </button>
@@ -126,6 +153,7 @@ export function Composer({
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
   const [pending, setPendingState] = useState<Pending[]>(() => drafts.get(chatId) ?? []);
+  const [previewing, setPreviewing] = useState<{ file: Pending; dataUrl: string } | null>(null);
   const chatRef = useRef(chatId);
   chatRef.current = chatId;
   /** Changes one chat's waiting files (the one I'm in, or one I left while a file was still copying). */
@@ -205,7 +233,9 @@ export function Composer({
   const attach = async (files: File[]) => {
     if (!files.length) return;
     if (pending.length + files.length > MAX_FILES) {
-      onError(`Attach up to ${MAX_FILES} files to one message.`);
+      onError(
+        `That's ${pending.length + files.length} files: a message takes up to ${MAX_FILES}. Send them in two messages, or zip them.`,
+      );
       return;
     }
     const cid = chatId;
@@ -299,6 +329,13 @@ export function Composer({
         ? `See the attached file${pending.length === 1 ? '' : 's'}.`
         : '';
     if (!t) return;
+    // Files can pile up past the limit (several pastes, or the picker): say so, plainly, before sending.
+    if (pending.length > MAX_FILES) {
+      onError(
+        `That's ${pending.length} files: a message takes up to ${MAX_FILES}. Remove ${pending.length - MAX_FILES}, or send them in two messages.`,
+      );
+      return;
+    }
     if (
       await (now && busy ? onSendNow : onSend)(
         t,
@@ -389,9 +426,24 @@ export function Composer({
         {pending.length > 0 && (
           <ul className="attach-list" aria-label="Files to send" data-testid="pending-attachments">
             {pending.map((a) => (
-              <PendingChip key={a.id} chatId={chatId} file={a} onRemove={() => unattach(a)} />
+              <PendingChip
+                key={a.id}
+                chatId={chatId}
+                file={a}
+                onPreview={(file, dataUrl) => setPreviewing({ file, dataUrl })}
+                onRemove={() => unattach(a)}
+              />
             ))}
           </ul>
+        )}
+        {previewing && (
+          <FullView
+            name={previewing.file.name}
+            size={fileSize(previewing.file.size)}
+            preview={{ kind: 'image', dataUrl: previewing.dataUrl, size: previewing.file.size }}
+            onError={onError}
+            onClose={() => setPreviewing(null)}
+          />
         )}
         <div className="composer-row">
           <textarea

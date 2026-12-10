@@ -15,7 +15,9 @@ import type {
 import { GRAPH_NODE_TYPES } from '../../electron/shared/types';
 import { analyzeBridges, describeBridgeItems, type ProjectBridge } from '../../electron/shared/bridges';
 import { api, unwrap } from '../api';
+import { FullView, fileSize } from '../components/FilesPane';
 import { Icon, ModelIcon } from '../components/Icon';
+import { Markdown } from '../components/Markdown';
 import { colorOf, lobeColorOf, TYPE_NAMES } from '../graph/draw';
 import { NeuralCore, type CoreLens, type ShellMode } from './NeuralCore';
 import './brain.css';
@@ -27,6 +29,8 @@ interface Props {
   onOpenNote(path: string): void;
   onError(message: string): void;
   onShowMap(): void;
+  /** To the cards: my Markdown notes as a table. */
+  onShowCards?(): void;
   /** The Brain's voice assistant docked below the core. */
   assistant?: ReactNode;
 }
@@ -153,6 +157,7 @@ export function BrainView({
   onOpenNote,
   onError,
   onShowMap,
+  onShowCards,
   assistant,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -178,7 +183,11 @@ export function BrainView({
   const [railOpen, setRailOpen] = useState(true);
   const [query, setQuery] = useState('');
   const [searchIdx, setSearchIdx] = useState(0);
-  const [copied, setCopied] = useState<'brief' | 'subgraph' | 'id' | null>(null);
+  const [copied, setCopied] = useState<'brief' | 'subgraph' | 'id' | 'path' | 'content' | null>(null);
+  const [rawPreview, setRawPreview] = useState(false);
+  const [zoomImage, setZoomImage] = useState<{ preview: NonNullable<GraphNodeDetail['preview']>; name: string } | null>(
+    null,
+  );
 
   const [orbit, setOrbit] = useState(() => localStorage.getItem(ORBIT_KEY) !== 'off');
   const [shell, setShell] = useState<ShellMode>(() => {
@@ -432,8 +441,16 @@ export function BrainView({
   const selectNode = useCallback((id: string | null, fly = false, close = false) => {
     setActiveBridgeKey(null);
     setSelectedId(id);
+    setRawPreview(false);
     if (!id) setFocusedId(null);
-    if (fly && id) core.current?.flyToNode(id, close);
+    if (id) {
+      if (fly && close) {
+        core.current?.triggerNodeClick(id);
+        core.current?.flyToNode(id, true);
+      } else {
+        core.current?.triggerNodeClick(id);
+      }
+    }
   }, []);
 
   const focusNode = useCallback((id: string | null) => {
@@ -692,7 +709,9 @@ export function BrainView({
       onSelect: (id) => {
         setActiveBridgeKey(null);
         setSelectedId(id);
+        setRawPreview(false);
         if (!id) setFocusedId(null);
+        else core.current?.triggerNodeClick(id);
       },
       onDoubleClick: (id) => {
         if (!id) {
@@ -931,6 +950,11 @@ export function BrainView({
           <button type="button" role="tab" aria-selected="false" onClick={onShowMap} data-testid="core-show-map">
             Map
           </button>
+          {onShowCards && (
+            <button type="button" role="tab" aria-selected="false" onClick={onShowCards} data-testid="core-show-cards">
+              Cards
+            </button>
+          )}
         </div>
 
         <div className="core-search">
@@ -1289,18 +1313,38 @@ export function BrainView({
               </button>
             )}
             {detail?.absPath && (
-              <button
-                type="button"
-                className="core-btn"
-                onClick={() =>
-                  void unwrap(api.graph.reveal({ id: selNode.id })).catch((e: unknown) =>
-                    onError(e instanceof Error ? e.message : String(e)),
-                  )
-                }
-              >
-                <Icon name="folder" size={13} />
-                Reveal
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="core-btn"
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(detail.absPath!)
+                      .then(() => {
+                        setCopied('path');
+                        setTimeout(() => setCopied((c) => (c === 'path' ? null : c)), 1400);
+                      })
+                      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+                  }
+                  title="Copy full file path"
+                  data-testid="core-copy-path"
+                >
+                  <Icon name={copied === 'path' ? 'check' : 'copy'} size={13} />
+                  {copied === 'path' ? 'Copied' : 'Copy path'}
+                </button>
+                <button
+                  type="button"
+                  className="core-btn"
+                  onClick={() =>
+                    void unwrap(api.graph.reveal({ id: selNode.id })).catch((e: unknown) =>
+                      onError(e instanceof Error ? e.message : String(e)),
+                    )
+                  }
+                >
+                  <Icon name="folder" size={13} />
+                  Reveal
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -1500,11 +1544,93 @@ export function BrainView({
                 </>
               )}
 
-              {(detail?.excerpt || selNode.gist) && (
-                <>
-                  <h4>{selNode.type === 'chat' ? 'First ask & last reply' : 'Preview'}</h4>
-                  <pre className="core-excerpt">{(detail?.excerpt ?? selNode.gist ?? '').slice(0, 1400)}</pre>
-                </>
+              {detail?.preview ? (
+                <div className="core-file-preview" data-testid="core-file-preview">
+                  <div className="core-file-bar">
+                    <h4>
+                      {detail.preview.kind === 'image'
+                        ? 'Image preview'
+                        : detail.preview.kind === 'markdown'
+                          ? 'Document'
+                          : detail.preview.kind === 'text' || detail.preview.kind === 'html'
+                            ? 'File content'
+                            : 'Binary file'}
+                    </h4>
+                    <div className="core-file-tools">
+                      {detail.preview.kind === 'markdown' && (
+                        <button
+                          type="button"
+                          className={`core-btn ${rawPreview ? 'on' : ''}`}
+                          onClick={() => setRawPreview((r) => !r)}
+                        >
+                          {rawPreview ? 'Formatted' : 'Raw'}
+                        </button>
+                      )}
+                      {(detail.preview.kind === 'text' ||
+                        detail.preview.kind === 'markdown' ||
+                        detail.preview.kind === 'html') && (
+                        <button
+                          type="button"
+                          className="core-btn"
+                          onClick={() => {
+                            const txt =
+                              detail.preview &&
+                              (detail.preview.kind === 'text' ||
+                                detail.preview.kind === 'markdown' ||
+                                detail.preview.kind === 'html')
+                                ? detail.preview.text
+                                : '';
+                            void navigator.clipboard
+                              .writeText(txt)
+                              .then(() => {
+                                setCopied('content');
+                                setTimeout(() => setCopied((c) => (c === 'content' ? null : c)), 1400);
+                              })
+                              .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+                          }}
+                        >
+                          <Icon name={copied === 'content' ? 'check' : 'copy'} size={12} />
+                          {copied === 'content' ? 'Copied' : 'Copy'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {detail.preview.kind === 'image' && (
+                    <button
+                      type="button"
+                      className="core-file-image-btn"
+                      onClick={() => setZoomImage({ preview: detail.preview!, name: selNode.label })}
+                      title="Click to inspect full size"
+                    >
+                      <img src={detail.preview.dataUrl} alt={selNode.label} className="core-file-image" />
+                    </button>
+                  )}
+                  {detail.preview.kind === 'markdown' &&
+                    (!rawPreview ? (
+                      <div className="core-file-md">
+                        <Markdown text={detail.preview.text} />
+                      </div>
+                    ) : (
+                      <pre className="core-file-code">{detail.preview.text}</pre>
+                    ))}
+                  {(detail.preview.kind === 'text' || detail.preview.kind === 'html') && (
+                    <pre className="core-file-code">{detail.preview.text}</pre>
+                  )}
+                  {(detail.preview.kind === 'text' ||
+                    detail.preview.kind === 'markdown' ||
+                    detail.preview.kind === 'html') &&
+                    detail.preview.size > 64 * 1024 && <p className="core-more">Showing first 64 KB of file.</p>}
+                  {(detail.preview.kind === 'none' || detail.preview.kind === 'pdf') && (
+                    <p className="core-more">File ({fileSize(detail.preview.size)}). Use Reveal to open on disk.</p>
+                  )}
+                </div>
+              ) : (
+                (detail?.excerpt || selNode.gist) && (
+                  <>
+                    <h4>{selNode.type === 'chat' ? 'First ask & last reply' : 'Preview'}</h4>
+                    <pre className="core-excerpt">{(detail?.excerpt ?? selNode.gist ?? '').slice(0, 1400)}</pre>
+                  </>
+                )
               )}
 
               {neighborGroups.map(([word, list]) => (
@@ -1543,6 +1669,16 @@ export function BrainView({
             ? 'Showing one neighborhood. Click a node to move to it, or double-click empty space to go back.'
             : 'Drag to turn, scroll to zoom, click a node to see its links.'}
       </p>
+
+      {zoomImage && (
+        <FullView
+          preview={zoomImage.preview}
+          name={zoomImage.name}
+          size={fileSize(zoomImage.preview.size)}
+          onError={onError}
+          onClose={() => setZoomImage(null)}
+        />
+      )}
 
       {assistant}
     </section>

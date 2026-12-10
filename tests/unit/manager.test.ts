@@ -261,6 +261,56 @@ describe('chat manager', () => {
     expect(manager.snapshot(chatId).pending.map((p) => p.requestId)).toEqual(['r-b1']);
   });
 
+  it('on Auto my browser asks once per chat: after my yes its steps go on any page; off Auto each asks', async () => {
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    (manager as unknown as { deps: { browserAct(t: string, i: unknown): unknown } }).deps.browserAct = (t) =>
+      t.startsWith('mcp__browser__')
+        ? { allowed: false, description: 'Click button "Send" on mail.example, in your browser, as you.' }
+        : null;
+    const emit = (e: unknown) => (lastSession() as unknown as { emit(e: unknown): void }).emit(e);
+    const card = (id: string, tool = 'mcp__browser__click') => ({
+      kind: 'permission',
+      request: { requestId: id, toolUseId: id, tool, input: { ref: 3 }, canRemember: true },
+    });
+    const waiting = () => manager.snapshot(chatId).pending.map((p) => p.requestId);
+    // These cards are put in by hand, so the stand-in session takes any answer to them.
+    const answered: string[] = [];
+    (lastSession() as unknown as { answerPermission(id: string): boolean }).answerPermission = (id) => {
+      answered.push(id);
+      return true;
+    };
+    // The first step asks, and says what a yes means; a second one asked meanwhile waits too.
+    emit(card('r-o1', 'mcp__browser__open'));
+    emit(card('r-o2'));
+    expect(waiting()).toEqual(['r-o1', 'r-o2']);
+    expect(manager.snapshot(chatId).pending[0]).toEqual(
+      expect.objectContaining({ canRemember: false, description: expect.stringContaining("won't ask again") }),
+    );
+    // My yes opens the browser for this chat: the other card goes, and later steps show none.
+    manager.answerPermission(chatId, 'r-o1', { allow: true });
+    expect(waiting()).toEqual([]);
+    emit(card('r-o3'));
+    emit(card('r-o4', 'mcp__browser__type'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(waiting()).toEqual([]);
+    expect(answered).toEqual(['r-o1', 'r-o2', 'r-o3', 'r-o4']);
+    // Off Auto, each step asks again, and going back to Auto asks once more.
+    await manager.setOptions(chatId, { permissionMode: 'default' });
+    emit(card('r-o5'));
+    expect(waiting()).toEqual(['r-o5']);
+    expect(manager.snapshot(chatId).pending[0]!.description).not.toContain("won't ask again");
+    manager.answerPermission(chatId, 'r-o5', { allow: true });
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    emit(card('r-o6'));
+    expect(waiting()).toEqual(['r-o6']);
+    // A no leaves it asking.
+    manager.answerPermission(chatId, 'r-o6', { allow: false });
+    emit(card('r-o7'));
+    expect(waiting()).toEqual(['r-o7']);
+  });
+
   it('Auto answers every card itself', async () => {
     await manager.setOptions(chatId, { permissionMode: 'auto' });
     manager.send(chatId, 'please run it');

@@ -1,3 +1,12 @@
+import os from 'node:os';
+import { realpathSync } from 'node:fs';
+import { CardIndex, type CardRoot } from '../cards/index';
+import { PLAYBOOKS, slugOf } from '../cards/model';
+import { brainGetIndexTool, cardById, listCards, resolveScope } from '../cards/queries';
+import { distillDraft } from '../brain/distill';
+import { cardFile, cardFolders, createCardFile, saveCardFile } from '../cards/write';
+import { readGuard } from '../providers/read-guard';
+import { parseFrontMatter } from '../vault/markdown';
 import {
   app,
   clipboard,
@@ -9,10 +18,12 @@ import {
   type IpcMainInvokeEvent,
   type OpenDialogOptions,
 } from 'electron';
+import type { CrewMemberRole } from '../shared/profiles';
 import type { HuddleMode } from '../shared/types';
 import { type GoAhead, goAheadBlock, spoil } from '../chat/go-ahead';
 import { redactText } from '../store/redact';
-import { statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
+import { SetupService } from '../setup/service';
 import { linkTarget } from '../chat/links';
 import { inVault, obsidianVaults } from '../vault/obsidian';
 import type { ProfileStore } from '../profile';
@@ -28,21 +39,36 @@ import {
   parseTarget,
   relayText,
   replyText,
+  waitConflict,
+  waitConflictText,
 } from '../chat/crew';
 import { Reminders, clock, reminderMessage } from '../chat/reminders';
+import { BudgetPacerService, type BudgetLink } from '../budgets/pacer';
+import { OrchestratorService, routingNote } from '../orchestrator/service';
+import {
+  Deliverables,
+  approvedMessage,
+  changesNote,
+  checkFiles,
+  commitOf,
+  playtestOf,
+  submittedText,
+} from '../chat/deliverables';
 import {
   busyText,
   inWords,
   fullWindow,
+  usablePlan,
   fullestText,
   modelName,
   unavailableText,
   usageText,
   workingOn,
 } from '../chat/crew-usage';
-import { PROVIDER_NAMES } from '../shared/types';
+import { MAX_MESSAGE_FILES, PROVIDER_IDS, PROVIDER_NAMES } from '../shared/types';
 import { cityWork } from '../city-work';
 import { graphOf, invalidateGraph } from '../graph/build';
+import { watchActivity } from '../graph/watch';
 import { checkTrio, trioOrder, workAccount } from '../chat/trio';
 import { Schedules, runMessage } from '../chat/schedules';
 import { isEditableRel, readForEdit, saveNote } from '../vault/editing';
@@ -64,7 +90,15 @@ import { changeRoute, routeAndSend, titleFrom } from '../router/send';
 import type { Secrets } from '../secrets';
 import type { VaultIndexer } from '../vault/indexer';
 import { VAULT, absOf } from '../vault/layout';
-import { EXCLUDED_KEY, cleanFolder, countIndexed, excludedFolders, linkedNotes, searchVault } from '../vault/search';
+import {
+  EXCLUDED_KEY,
+  cleanFolder,
+  countIndexed,
+  excludedFolders,
+  isExcludedRel,
+  linkedNotes,
+  searchVault,
+} from '../vault/search';
 import { researchBrief, researchUrl } from '../vault/research';
 import { ExportError, importConversations, readExport } from '../vault/claude-export';
 import { ZipError } from '../vault/zip';
@@ -102,6 +136,8 @@ import { writeAtomic } from '../vault/markdown';
 import { Store, UserError } from '../store/repo';
 import type { History } from '../store/history';
 import type { ChatManager } from '../chat/manager';
+import type { ResourceLockManager } from '../chat/resource-lock';
+import type { AndroidService } from '../android/service';
 import type { Worktrees } from '../chat/worktrees';
 import { type ChatFolders, OPENABLE, insideFolder } from '../chat/folders';
 import { huddleFiles as madeInHuddle, isListed } from '../chat/huddle-files';
@@ -113,6 +149,8 @@ import { probeMcp } from '../mcp/connect';
 import type { McpState } from '../shared/mcp';
 import type { GitOps } from '../git-ops';
 import type { LinkService } from '../link/service';
+import type { ArtworkVaultService } from '../assets/vault';
+import { CreateStudioService } from '../create/service';
 import type { BrowserApi } from '../edition-layer';
 import type { RemoteService } from '../remote/service';
 import type { Profiles } from '../store/profiles';
@@ -212,6 +250,16 @@ export interface IpcDeps {
   quickAsk?: QuickAskManager;
   /** My browser through the Nightport extension (private edition; null otherwise). */
   browser?: BrowserApi | null;
+  /** Named singleton resource locks (e.g. "android"), kept in the main process. */
+  locks?: ResourceLockManager;
+  /** How the chat manager reaches the budget pacer made here (electron/budgets/pacer.ts). */
+  budgetLink?: BudgetLink;
+  /** Embedded Android emulator and USB device bridge (desktop only). */
+  android?: AndroidService | null;
+  /** Local Artwork Vault (.rblxpack.zip bundles & staging). */
+  artworkVault?: ArtworkVaultService;
+  /** BYO Create Studio (Meshy, Tripo3D, ElevenLabs, local ComfyUI). */
+  createStudio?: CreateStudioService;
 }
 
 /** The project chats go to when they aren't about one of mine ("Chats"). */
@@ -225,7 +273,7 @@ function viewerPath(own: string, abs: string): string {
   return inside && /^(files|artifacts|logs)\//.test(posix) ? posix : abs;
 }
 
-export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
+export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): void } {
   const { store, history, chats, worktrees, git, log, vault } = deps;
   // What opens a window outside Nightport (Explorer, the browser, Obsidian, a file's app). In tests
   // it is only written down: a test run never opens real windows on the PC.
@@ -261,16 +309,16 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     log.info('obsidian_opened', { path: abs });
   };
 
-  const handle = <C extends Channel>(channel: C, fn: (input: Input<C>) => unknown) => {
+  const handle = <C extends Channel>(channel: C, fn: (input: Input<C>, ctx: { remote: boolean }) => unknown) => {
     /** The handler with its checks: the window's IPC and the phone (electron/remote) both come here. */
-    const run = async (raw: unknown): Promise<Result<unknown>> => {
+    const run = async (raw: unknown, remote: boolean): Promise<Result<unknown>> => {
       const parsed = parseInput(channel, raw);
       if (!parsed.success) {
         log.warn('ipc_invalid', { channel, issues: describeIssues(parsed.error) });
         return { ok: false, error: 'Invalid input.' };
       }
       try {
-        const data = await fn(parsed.data as Input<C>);
+        const data = await fn(parsed.data as Input<C>, { remote });
         deps.changed?.();
         return { ok: true, data: data ?? null };
       } catch (e) {
@@ -285,9 +333,9 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         log.warn('ipc_untrusted_sender', { channel, sender });
         return { ok: false, error: 'Untrusted sender.' };
       }
-      return run(raw);
+      return run(raw, false);
     });
-    deps.remoteCalls?.set(channel, run);
+    deps.remoteCalls?.set(channel, (raw) => run(raw, true));
   };
 
   handle('app:info', () => deps.info);
@@ -463,11 +511,20 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     title: string | undefined,
     p: ProviderId,
     worktree?: boolean,
-    extra: { claudeAccount?: string | null; helperOf?: number | null; listFolderId?: number | null } = {},
+    extra: {
+      claudeAccount?: string | null;
+      helperOf?: number | null;
+      listFolderId?: number | null;
+      teamRole?: CrewMemberRole | null;
+    } = {},
   ) => {
     // A Claude chat's account must be one in Settings; the default one is stored as none.
     const account = p === 'claude' && extra.claudeAccount ? deps.claudeAccounts.get(extra.claudeAccount) : null;
-    const more = { claudeAccount: account && !account.isDefault ? account.id : null, helperOf: extra.helperOf ?? null };
+    const more = {
+      claudeAccount: account && !account.isDefault ? account.id : null,
+      helperOf: extra.helperOf ?? null,
+      teamRole: extra.teamRole ?? null,
+    };
     const chat = worktree
       ? await worktrees.createChat(projectId, title ?? 'Worktree chat', p, more)
       : store.createChat(projectId, title ?? 'New chat', p, more);
@@ -503,11 +560,81 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     return made;
   });
 
-  handle('chats:create', async ({ projectId, title, provider, worktree, claudeAccount, profileId }) => {
-    if (!profileId) return createChat(projectId, title, provider ?? 'claude', worktree, { claudeAccount });
+  // Hivemind: always available. Creates (or reuses) a sidebar folder and starts 1 chat per chosen
+  // model/account/profile on the chosen project directory, neatly sorted by provider order.
+  handle('projectFolders:createHivemind', async ({ projectId, folderId, folderName, members }) => {
+    const project = store.getProject(projectId);
+    let folder = folderId ? store.listFolders().find((f) => f.id === folderId) : undefined;
+    if (folderId && !folder) throw new UserError('That folder no longer exists.');
+
+    // Validate every member before creating a folder or any chat so partial failures leave nothing behind.
+    const resolved = members.map((m) => {
+      if (m.provider === 'api') {
+        if (!m.profileId) throw new UserError('Choose a saved model profile for every API member.');
+        const profile = deps.profiles.getProfile(m.profileId);
+        return { member: m, profile };
+      }
+      if (m.provider === 'claude' && m.claudeAccount) {
+        deps.claudeAccounts.get(m.claudeAccount);
+      }
+      chats.provider(m.provider);
+      return { member: m, profile: null };
+    });
+
+    const createdFolder = !folder;
+    if (!folder) {
+      const baseName = (folderName?.trim() || project.name || 'Hivemind').slice(0, 60);
+      folder = store.createFolder(baseName);
+    }
+    const made: Chat[] = [];
+    let claudeIdx = 0;
+    try {
+      for (const { member: m, profile } of resolved) {
+        if (profile) {
+          const title = (m.title?.trim() || `${project.name} - ${profile.name}`).slice(0, 80);
+          const chat = await createChat(project.id, title, 'api', false, { listFolderId: folder.id });
+          made.push(store.setChatProfile(chat.id, profile.id));
+        } else {
+          if (m.provider === 'claude') claudeIdx++;
+          const defaultTitle = m.provider === 'claude' ? `${project.name} ${claudeIdx}` : project.name;
+          const title = (m.title?.trim() || defaultTitle).slice(0, 80);
+          made.push(
+            await createChat(project.id, title, m.provider, false, {
+              claudeAccount: m.provider === 'claude' ? (m.claudeAccount ?? null) : null,
+              listFolderId: folder.id,
+            }),
+          );
+        }
+      }
+    } catch (e) {
+      for (const c of made) {
+        try {
+          store.deleteChatForever(c.id);
+        } catch {
+          // best effort rollback
+        }
+      }
+      if (createdFolder && folder) {
+        try {
+          store.removeFolder(folder.id);
+        } catch {
+          // best effort rollback
+        }
+      }
+      throw e;
+    }
+    followFolders(made.map((c) => c.id));
+    for (const cid of trioOrder(store.listChatsInListFolder(folder.id), project.id, deps.claudeAccounts.list()))
+      store.placeChat(cid, folder.id, null);
+    log.info('hivemind_created', { folderId: folder.id, projectId: project.id, count: made.length });
+    return { folder, chats: made };
+  });
+
+  handle('chats:create', async ({ projectId, title, provider, worktree, claudeAccount, profileId, teamRole }) => {
+    if (!profileId) return createChat(projectId, title, provider ?? 'claude', worktree, { claudeAccount, teamRole });
     // A model-profile chat: checked first, so no chat is made for a profile that isn't there.
     const profile = deps.profiles.getProfile(profileId);
-    const chat = await createChat(projectId, title ?? profile.name, 'api', worktree);
+    const chat = await createChat(projectId, title ?? profile.name, 'api', worktree, { teamRole });
     return store.setChatProfile(chat.id, profile.id);
   });
   handle('chats:setProfile', ({ id, profileId }) => chats.setProfile(id, deps.profiles.getProfile(profileId).id));
@@ -657,6 +784,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     if (chats.isBusy(id)) throw new UserError('Stop the chat before archiving it.');
     const chat = store.getChat(id);
     chats.closeChat(id);
+    deps.locks?.releaseForChat(id, { force: true });
     await worktrees.remove(chat);
     store.archiveChat(id);
     vault.writeProjectIndex(chat.projectId);
@@ -809,29 +937,75 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
   // spoiled, and, when affluent typed into the sending chat lately, their words and a ticket that
   // becomes the receiving chat's code as its model gets it (go-ahead.ts).
   const sameText = (typed: string, stored: string) => redactText(typed).value.trim() === stored;
-  const relayFor = (from: Chat, target: Chat, text: string) => {
+  const relayFor = (from: Chat, target: Chat, text: string, waiting = false) => {
     const g = deps.goAhead;
     const quotes = g ? g.quotes(from.id, chats.snapshot(from.id).items, Date.now(), sameText) : [];
     const block = g && quotes.length ? `${goAheadBlock(from.id, quotes, g.issue(target.id))}\n\n` : '';
     if (block) log.info('crew_go_ahead', { from: from.id, to: target.id });
-    return relayText(from, `${block}${spoil(text)}`);
+    return relayText(from, `${block}${spoil(text)}`, waiting);
   };
   // remind_me's store (sent by the schedules' tick below).
   const reminders = new Reminders(deps.db);
+  // The review feed (electron/chat/deliverables.ts). A chat hands work in with submit_for_review;
+  // only I decide it. Approve is not Allow: nothing here answers a permission card, touches a file
+  // or reaches outside Nightport.
+  const deliverables = new Deliverables(deps.db);
+  /** Where a chat's deliverable files may be: its working folder (worktree or project) and its own folder. */
+  const deliverableRoots = (chat: Chat) => [worktrees.cwd(chat), deps.folders.ensure(chat.id)];
+  /** A screenshot a playtest names, checked like a deliverable's files (and not a secret). */
+  const checkedScreenshot = (chat: Chat, given: string | null) => {
+    if (!given) return null;
+    const [abs] = checkFiles([given], worktrees.cwd(chat), deliverableRoots(chat));
+    if (deps.folders.refused(abs!))
+      throw new UserError('That file may hold a key or a sign-in, so Nightport leaves it out.');
+    return abs!;
+  };
+  /**
+   * A message into a deliverable's chat: at once when it's free, in its queue when it's busy, held
+   * when it's paused (chats.send holds it). A chat that's gone (archived) gets nothing.
+   */
+  const tellChat = (chatId: number, text: string): 'sent' | 'queued' | 'not_sent' => {
+    try {
+      store.getChat(chatId);
+    } catch {
+      return 'not_sent';
+    }
+    // The verdict is already stored: a chat that can't take the message (its model gone, say) is
+    // logged, and the verdict stands.
+    try {
+      if (chats.isBusy(chatId)) {
+        chats.enqueue(chatId, text, []);
+        return 'queued';
+      }
+      chats.send(chatId, text, []);
+      return 'sent';
+    } catch (e) {
+      log.warn('deliverable_tell_failed', { chatId, error: e instanceof Error ? e.message : String(e) });
+      return 'not_sent';
+    }
+  };
+  const deliverablesChanged = (chatId: number) => deps.emitChat(chatId, { kind: 'deliverables' });
+  /** A model's words for the feed: secrets taken out (as history does) and no go-ahead head left in. */
+  const clean = (text: string) => redactText(spoil(text)).value;
+
   // Claude's crew (electron/chat/crew.ts): the other chats in its project. Sending and starting a
   // helper reach here only after I approved them on the card in Claude's chat.
   const relays = new Map<number, number[]>();
+  /** Chats currently blocked inside message_chat(..., wait: true): askerChatId -> targetChatId. */
+  const waitingOn = new Map<number, number>();
   // A model's plan for a chat, from the reading Nightport keeps (up to 10 minutes old); a fresh one is
   // waited for only briefly, so a slow answer never holds up the asking chat (it lands for next time).
-  const planOf = async (c: Chat): Promise<PlanUsage | null> => {
+  const planOf = async (c: Chat, fresh = false): Promise<PlanUsage | null> => {
     const p = chats.provider(c.provider);
     if (!p.planUsage) return null;
-    const reading = p.planUsage(10 * 60_000, c.provider === 'claude' ? configDirOf(c.claudeAccount) : null);
+    const reading = p.planUsage(fresh ? 0 : 10 * 60_000, c.provider === 'claude' ? configDirOf(c.claudeAccount) : null);
     return Promise.race([
       reading.catch(() => null),
       new Promise<null>((r) => setTimeout(() => r(null), deps.crewPlanWaitMs ?? 4000)),
     ]);
   };
+  // Before a chat is told a model is out of usage, an old "used up" reading is taken again (crew-usage.ts).
+  const usablePlanOf = (c: Chat) => usablePlan((fresh) => planOf(c, fresh));
   // The chat's last turn ended on "out of usage" in the last 5 hours, with nothing asked of it since.
   // A plan reading, when the model gives one, is the better word: it says when the limit has reset.
   const outOfUsage = (c: Chat, plan: PlanUsage | null): string | null => {
@@ -851,11 +1025,12 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     const usage = fullestText(plan);
     const busy = chats.isBusy(c.id);
     const doing = busy ? workingOn(chats.snapshot(c.id).items) : null;
+    const waitingTarget = waitingOn.get(c.id);
     const tags = [
       fullWindow(plan) || outOfUsage(c, plan)
         ? 'unavailable (out of usage)'
         : busy
-          ? `working${doing ? ` on ${doing}` : ''}`
+          ? `working${doing ? ` on ${doing}` : ''}${waitingTarget !== undefined ? ` (waiting for chat ${waitingTarget}'s reply)` : ''}`
           : 'idle',
       ...(usage ? [`usage ${usage}`] : []),
       ...(c.helperOf === from.id ? [`helper of this chat, branch ${c.branch}`] : []),
@@ -947,8 +1122,14 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
           });
         }
         if (target.id === from.id) throw new UserError("That's this chat.");
+        // Refuse messaging or queueing back to a chat already waiting on our reply (direct or cyclic deadlock).
+        const conflict = waitConflict(waitingOn, from.id, target.id);
+        if (conflict) {
+          log.info('crew_wait_conflict', { from: from.id, to: target.id, conflict, queue });
+          return waitConflictText(from.id, target, conflict);
+        }
         // Busy or out of usage: nothing is sent, and the asking chat hears why and the model's usage.
-        const plan = await planOf(target);
+        const plan = await usablePlanOf(target);
         const full = fullWindow(plan);
         if (full) return unavailableText(target, modelOf(target), { window: full });
         const spent = outOfUsage(target, plan);
@@ -971,25 +1152,37 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
             `in its queue and goes when its turn ends. Read the answer later with get_chat (chat_id ${target.id}).`
           );
         }
-        const sent = chats.send(target.id, relayFor(from, target, text), []);
-        log.info('crew_message', { from: from.id, to: target.id, wait });
-        if (!wait)
+        if (!wait) {
+          chats.send(target.id, relayFor(from, target, text, false), []);
+          log.info('crew_message', { from: from.id, to: target.id, wait });
           return `Sent to "${target.title}" (chat ${target.id}). Read its answer later with get_chat (chat_id ${target.id}).`;
-        const until = Date.now() + REPLY_WAIT_MS;
-        await new Promise((r) => setTimeout(r, 500));
-        while (chats.isBusy(target.id) && Date.now() < until) await new Promise((r) => setTimeout(r, 1000));
-        if (chats.isBusy(target.id))
-          return `"${target.title}" is still working after 10 minutes. Read its answer later with get_chat (chat_id ${target.id}).`;
-        const reply = chats
-          .snapshot(target.id)
-          .items.filter((i) => i.type === 'message' && i.id > sent.id && i.author !== 'affluent')
-          .at(-1);
-        if (!reply || reply.type !== 'message') {
-          const ran = outOfUsage(target, null);
-          if (ran) return unavailableText(target, modelOf(target), { error: ran });
-          return `"${target.title}" finished without an answer.`;
         }
-        return replyText(target, reply.model ?? PROVIDER_NAMES[target.provider], reply.text);
+        waitingOn.set(from.id, target.id);
+        try {
+          const sent = chats.send(target.id, relayFor(from, target, text, true), []);
+          log.info('crew_message', { from: from.id, to: target.id, wait });
+          const until = Date.now() + REPLY_WAIT_MS;
+          await new Promise((r) => setTimeout(r, 500));
+          while (chats.isBusy(target.id) && chats.isBusy(from.id) && Date.now() < until)
+            await new Promise((r) => setTimeout(r, 1000));
+          if (!chats.isBusy(from.id)) {
+            return `Stopped waiting for "${target.title}" (chat ${target.id}).`;
+          }
+          if (chats.isBusy(target.id))
+            return `"${target.title}" is still working after 10 minutes. Read its answer later with get_chat (chat_id ${target.id}).`;
+          const reply = chats
+            .snapshot(target.id)
+            .items.filter((i) => i.type === 'message' && i.id > sent.id && i.author !== 'affluent')
+            .at(-1);
+          if (!reply || reply.type !== 'message') {
+            const ran = outOfUsage(target, null);
+            if (ran) return unavailableText(target, modelOf(target), { error: ran });
+            return `"${target.title}" finished without an answer.`;
+          }
+          return replyText(target, reply.model ?? PROVIDER_NAMES[target.provider], reply.text);
+        } finally {
+          if (waitingOn.get(from.id) === target.id) waitingOn.delete(from.id);
+        }
       },
       startHuddle: (fromId, args) => ledHuddles.ask(fromId, args.topic, args.with, args.mode),
       remind: (fromId, { minutes, text }) => {
@@ -1009,6 +1202,47 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         log.info('chat_renamed_by_model', { chatId: from.id });
         return `Renamed this chat to "${title}".`;
       },
+      submitForReview: async (fromId, args) => {
+        const from = store.getChat(fromId);
+        const cwd = worktrees.cwd(from);
+        const roots = deliverableRoots(from);
+        const files = checkFiles(args.files, cwd, roots);
+        const secret = files.find((f) => deps.folders.refused(f));
+        if (secret) throw new UserError(`${path.basename(secret)} may hold a key or a sign-in; leave it out.`);
+        let commitSha = commitOf(args.commit);
+        if (commitSha) {
+          // The commit has to be in this chat's repo; its full id is kept.
+          const full = await git
+            .run(cwd, ['rev-parse', '--verify', '--quiet', `${commitSha}^{commit}`])
+            .then((o) => o.trim())
+            .catch(() => '');
+          if (!/^[0-9a-f]{40,64}$/.test(full))
+            throw new UserError(`Commit ${commitSha} isn't in this chat's repo. Commit first, then hand it in.`);
+          commitSha = full;
+        }
+        const play = args.playtest ? playtestOf(args.playtest) : null;
+        const d = deliverables.create({
+          projectId: from.projectId,
+          chatId: from.id,
+          kind: args.kind,
+          title: clean(args.title),
+          summary: clean(args.summary),
+          files,
+          commitSha,
+          branch: args.kind === 'build' || commitSha ? (from.branch ?? null) : null,
+          checks: play
+            ? {
+                ...play,
+                firstError: play.firstError ? clean(play.firstError) : null,
+                screenshot: checkedScreenshot(from, play.screenshot),
+                at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+              }
+            : null,
+        });
+        log.info('deliverable_submitted', { id: d.id, chatId: from.id, kind: d.kind, files: d.files.length });
+        deliverablesChanged(from.id);
+        return submittedText(d);
+      },
       startHelper: async (fromId, { task }) => {
         const from = store.getChat(fromId);
         // One level: a helper works on its task and doesn't start helpers of its own.
@@ -1021,6 +1255,80 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         );
       },
     };
+
+  // The review feed. Approve marks it approved and tells its chat; Ask for changes sends my note to that
+  // chat as my own message. Neither answers a permission card (Approve is not Allow), touches the disk
+  // or sends anything outside Nightport.
+  handle('deliverables:list', (f) => deliverables.list(f));
+  handle('deliverables:get', ({ id }) => deliverables.get(id));
+  handle('deliverables:approve', ({ id, note }) => {
+    const d = deliverables.decide(id, 'approved', note ? redactText(note).value : null);
+    const told = tellChat(d.chatId, approvedMessage(d));
+    log.info('deliverable_approved', { id, chatId: d.chatId, told });
+    deliverablesChanged(d.chatId);
+    return d;
+  });
+  handle('deliverables:requestChanges', ({ id, note, png }) => {
+    const before = deliverables.get(id);
+    const image = png ? deps.folders.importData(before.chatId, `review-${id}.png`, png) : null;
+    const reviewNote = image ? `${note}\nAnnotated image: ${image.path}` : note;
+    let d: typeof before;
+    try {
+      d = deliverables.decide(id, 'changes_asked', redactText(reviewNote).value);
+    } catch (err) {
+      if (image) deps.folders.removeAttachment(image.id);
+      throw err;
+    }
+    const words = d.reviewerNote ?? note.trim();
+    let told: ReturnType<typeof tellChat> = 'not_sent';
+    try {
+      store.getChat(d.chatId);
+      chats.note(d.chatId, changesNote(d));
+      // My own words, typed by me: they count as typed, as in chats:send (go-ahead.ts).
+      deps.goAhead?.noteTyped(d.chatId, words);
+      told = tellChat(d.chatId, words);
+    } catch (e) {
+      if (!(e instanceof UserError)) throw e;
+    }
+    log.info('deliverable_changes_asked', { id, chatId: d.chatId, told });
+    deliverablesChanged(d.chatId);
+    return d;
+  });
+  handle('deliverables:attachPlaytest', ({ id, ...given }) => {
+    const before = deliverables.get(id);
+    const chat = store.getChat(before.chatId);
+    const play = playtestOf(given);
+    const d = deliverables.attachPlaytest(id, {
+      ...play,
+      firstError: play.firstError ? clean(play.firstError) : null,
+      screenshot: checkedScreenshot(chat, play.screenshot),
+    });
+    log.info('deliverable_playtest', { id, chatId: d.chatId, checks: play.checks.length });
+    deliverablesChanged(d.chatId);
+    return d;
+  });
+  handle('deliverables:pendingCards', () =>
+    chats.pendingCards().flatMap(({ chatId, pending }) => {
+      try {
+        const chat = store.getChat(chatId);
+        const project = store.getProject(chat.projectId);
+        return [
+          {
+            chatId,
+            chatTitle: chat.title,
+            projectId: chat.projectId,
+            projectName: project.name,
+            provider: chat.provider,
+            claudeAccount: chat.claudeAccount,
+            cwd: worktrees.cwd(chat),
+            pending,
+          },
+        ];
+      } catch {
+        return [];
+      }
+    }),
+  );
 
   // A new chat is named from my first message: its first line at once, then a short title from the
   // local model (Tier 1, on this PC) when it answers, unless I renamed the chat meanwhile.
@@ -1174,7 +1482,144 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     const g = graphOf(deps.db);
     return { nodes: g.nodes, edges: g.edges, generatedAt: g.generatedAt };
   });
-  handle('graph:node', ({ id: nodeId }) => nodeDetail(deps.db, nodeId));
+  handle('graph:node', ({ id: nodeId }, ctx) =>
+    nodeDetail(deps.db, nodeId, {
+      includePreview: !ctx.remote,
+      denyRules: [...deps.fixedDenyRules, ...denyRules(store)],
+      vaultRoot: vault.root,
+      extraRoots: [deps.folders.root],
+    }),
+  );
+  // The Brain's cards (electron/cards): an index derived from Markdown files, which stay the only
+  // source of truth. The vault's playbook folders are one shared scope; each project is its own.
+  const cardGuard = () => readGuard([...deps.fixedDenyRules, ...denyRules(store)], os.homedir());
+  const insideVault = (p: string) => {
+    const r = path.relative(vault.root, p);
+    return r === '' || (!r.startsWith('..') && !path.isAbsolute(r));
+  };
+  const cardRoots = (): CardRoot[] => {
+    const hidden = excludedFolders(deps.db);
+    const roots: CardRoot[] = [
+      {
+        scope: PLAYBOOKS,
+        name: 'Playbooks',
+        projectId: null,
+        dir: vault.root,
+        // The vault's knowledge and playbooks, not its chats, memory or generated notes.
+        include: (rel) => /^(knowledge|library|research|\d\d[-_ ][^/]*)\//i.test(rel) && !isExcludedRel(rel, hidden),
+      },
+    ];
+    const used = new Set([PLAYBOOKS]);
+    for (const p of store.listProjects()) {
+      // A project kept inside the vault (General chats) is the vault's own business.
+      if (!existsSync(p.path) || insideVault(p.path)) continue;
+      let scope = slugOf(p.name);
+      if (used.has(scope)) scope = `${scope}-${p.id}`;
+      used.add(scope);
+      roots.push({ scope, name: p.name, projectId: p.id, dir: p.path });
+    }
+    return roots;
+  };
+  const cardDeps = { roots: cardRoots, denied: (abs: string) => cardGuard().denied(abs) };
+  const cardIndex = new CardIndex({ db: deps.db, log, ...cardDeps });
+  let cardRootsSeen = '';
+  /** Scans when the set of projects changed, and re-points the watchers at them. */
+  const cardsCurrent = () => {
+    const sig = cardRoots()
+      .map((r) => `${r.scope}|${r.dir}`)
+      .join('\n');
+    if (sig !== cardRootsSeen) {
+      cardRootsSeen = sig;
+      cardIndex.scan();
+      cardIndex.watch();
+    } else cardIndex.flush();
+  };
+  // The first scan waits a moment so it never slows the window opening.
+  const cardStart = setTimeout(() => {
+    try {
+      cardsCurrent();
+    } catch (e) {
+      log.warn('card_index_failed', { error: e instanceof Error ? e.message : String(e) });
+    }
+  }, 2500);
+  const cardOr = (cardIdGiven: string) => {
+    cardsCurrent();
+    const d = cardById(deps.db, cardIdGiven);
+    if (!d) throw new UserError("That card isn't in the index anymore.");
+    return d;
+  };
+  handle('cards:list', (input) => {
+    cardsCurrent();
+    return listCards(deps.db, input ?? {});
+  });
+  handle('cards:get', ({ id: cardIdGiven }) => {
+    const d = cardOr(cardIdGiven);
+    const abs = cardFile(cardDeps, d.card.scope, d.card.path);
+    // The body as it is on disk (the index keeps a redacted copy for search).
+    const body = existsSync(abs) ? parseFrontMatter(readFileSync(abs, 'utf8')).body.replace(/^\s*\n/, '') : d.text;
+    return { card: d.card, body, absPath: abs, links: d.links, backlinks: d.backlinks };
+  });
+  handle('cards:save', ({ id: cardIdGiven, props, body }) => {
+    const d = cardOr(cardIdGiven);
+    saveCardFile(cardDeps, { scope: d.card.scope, path: d.card.path }, props, body);
+    log.info('card_saved', { scope: d.card.scope });
+    cardIndex.scan(new Set([d.card.scope.toLowerCase()]));
+    return cardById(deps.db, cardIdGiven)?.card ?? d.card;
+  });
+  handle('cards:create', (input) => {
+    cardsCurrent();
+    const rel = createCardFile(cardDeps, input);
+    log.info('card_created', { scope: input.scope });
+    cardIndex.scan(new Set([input.scope.toLowerCase()]));
+    const made = listCards(deps.db, { scope: input.scope, limit: 2000 }).cards.find(
+      (c) => c.path.toLowerCase() === rel.toLowerCase(),
+    );
+    if (!made) throw new UserError('The card was written, but the index did not pick it up. Reload the cards.');
+    return made;
+  });
+  handle('cards:cover', ({ id: cardIdGiven }) => {
+    const d = cardOr(cardIdGiven);
+    if (!d.cover || !/\.(png|jpe?g|webp|gif)$/i.test(d.cover)) return null;
+    const cardAbs = cardFile(cardDeps, d.card.scope, d.card.path);
+    const root = cardRoots().find((r) => r.scope.toLowerCase() === d.card.scope.toLowerCase());
+    if (!root) return null;
+    // Beside the card, or from the root: wherever it is, it stays inside the root for real.
+    for (const candidate of [path.resolve(path.dirname(cardAbs), d.cover), path.resolve(root.dir, d.cover)]) {
+      try {
+        if (!existsSync(candidate)) continue;
+        const real = realpathSync.native(candidate);
+        const r = path.relative(realpathSync.native(root.dir), real);
+        if (r.startsWith('..') || path.isAbsolute(r) || cardGuard().denied(real)) continue;
+        if (statSync(real).size > 20 * 1024 * 1024) continue;
+        const img = nativeImage.createFromPath(real);
+        if (img.isEmpty()) continue;
+        return img.resize({ width: Math.min(480, img.getSize().width) }).toDataURL();
+      } catch {
+        // Not a picture Nightport can show.
+      }
+    }
+    return null;
+  });
+  handle('cards:openExternal', async ({ id: cardIdGiven }) => {
+    const d = cardOr(cardIdGiven);
+    const abs = cardFile(cardDeps, d.card.scope, d.card.path);
+    if (!existsSync(abs)) throw new UserError('That card is no longer on disk.');
+    const err = await opener.openPath(abs);
+    if (err) throw new UserError(`Windows couldn't open it: ${err}`);
+    return null;
+  });
+  handle('cards:folders', ({ scope }) => {
+    cardsCurrent();
+    return cardFolders(cardDeps, scope);
+  });
+  handle('cards:reindex', () => {
+    cardRootsSeen = cardRoots()
+      .map((r) => `${r.scope}|${r.dir}`)
+      .join('\n');
+    const count = cardIndex.rebuild();
+    cardIndex.watch();
+    return count;
+  });
   handle('brain:activity', () => {
     const rows = deps.db
       .prepare(
@@ -1279,6 +1724,8 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     return store.setChatRole(chatId, role);
   });
 
+  handle('chats:setTeamRole', ({ chatId, role }) => store.setChatTeamRole(chatId, role));
+
   // The tier map. Settings is the only caller; nothing a model can reach has a path here.
   handle('tiers:list', () => deps.tiers.list());
 
@@ -1295,17 +1742,29 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     return schedules.ran(s.id);
   };
   const tickSchedules = () => {
+    let dueSchedules: Schedule[] = [];
     try {
-      for (const s of schedules.due()) runSchedule(s);
+      dueSchedules = schedules.due();
     } catch (e) {
       log.error('schedules_failed', { error: e instanceof Error ? e.message : String(e) });
     }
-    // A due reminder waits while its chat is working, then goes as a message.
+    for (const s of dueSchedules) {
+      try {
+        runSchedule(s);
+      } catch (e) {
+        log.warn('schedule_run_failed', {
+          id: s.id,
+          chatId: s.chatId,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+    // A due reminder waits while its chat is working, then goes as a message. Only remove after send succeeds.
     for (const r of reminders.due()) {
       try {
         if (chats.isBusy(r.chatId)) continue;
-        reminders.remove(r.id);
         chats.send(r.chatId, reminderMessage(r), []);
+        reminders.remove(r.id);
         log.info('reminder_sent', { chatId: r.chatId, id: r.id });
       } catch (e) {
         log.warn('reminder_failed', { id: r.id, error: e instanceof Error ? e.message : String(e) });
@@ -1638,8 +2097,8 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
         x.provider === 'api' ? who : `Huddle · ${who} with ${lead.title}`,
         `.huddles/huddle-${hid}-${chatId}-${i}`,
         x.provider === 'api'
-          ? { provider: 'api', claudeAccount: null, profileId: x.profileId }
-          : { provider: x.provider, claudeAccount: x.claudeAccount },
+          ? { provider: 'api', claudeAccount: null, profileId: x.profileId, teamRole: x.teamRole ?? null }
+          : { provider: x.provider, claudeAccount: x.claudeAccount, teamRole: x.teamRole ?? null },
       );
       deps.folders.ensure(t.id);
       return t.id;
@@ -1889,9 +2348,31 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     spent: spentThisMonth(deps.db, monthStart()),
     cap: tier2Cap(store),
   }));
-  handle('brain:ask', async ({ question, history: turns, model }) => {
+  handle('cards:distill', async (input) => {
     try {
+      return await distillDraft(
+        {
+          db: deps.db,
+          key: deps.secrets.get('tier2'),
+          monthStart: monthStart(),
+          budget: { spentElsewhere: deps.tier2Spent(), cap: tier2Cap(store) },
+        },
+        input,
+      );
+    } catch (e) {
+      if (e instanceof AssistantError) throw new UserError(e.message);
+      throw e;
+    }
+  });
+  handle('brain:ask', async ({ question, history: turns, model, scope, includePlaybooks }) => {
+    try {
+      // Locked to a project: only that project's card index goes along (and the playbooks, if kept).
+      const locked = scope ? resolveScope(deps.db, scope) : null;
+      if (locked) cardsCurrent();
       return await askAssistant({
+        cards: locked
+          ? brainGetIndexTool(deps.db, { project: locked, include_playbooks: includePlaybooks !== false })
+          : undefined,
         db: deps.db,
         key: deps.secrets.get('tier2'),
         question,
@@ -2089,7 +2570,8 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     const opts: OpenDialogOptions = { title: 'Attach files', properties: ['openFile', 'multiSelections'] };
     const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     if (r.canceled) return [];
-    if (r.filePaths.length > 10) throw new UserError('Attach up to 10 files at a time.');
+    if (r.filePaths.length > MAX_MESSAGE_FILES)
+      throw new UserError(`Attach up to ${MAX_MESSAGE_FILES} files at a time.`);
     return r.filePaths.map((p) => folders.importFile(chatId, p));
   });
   handle('attachments:remove', ({ id }) => {
@@ -2823,6 +3305,466 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     profiles().removeCrew(cid);
     return null;
   });
+  handle('locks:list', () => deps.locks?.list() ?? []);
+  handle('locks:get', ({ resource }) =>
+    deps.locks
+      ? deps.locks.get(resource)
+      : {
+          resource: resource.trim().toLowerCase(),
+          state: 'free' as const,
+          holderChatId: null,
+          holderLabel: null,
+          gameId: null,
+          gameName: null,
+          worktreePath: null,
+          instanceId: null,
+          note: null,
+          generation: 0,
+          acquiredAt: null,
+          updatedAt: null,
+          holdingThroughCleanup: false,
+          reconcileReason: null,
+          waitingChatIds: [],
+        },
+  );
+  handle('locks:forceRelease', ({ resource, reason }) => {
+    if (!deps.locks) throw new UserError('Resource locks are not initialized.');
+    log.info('resource_lock_force_released', { resource, reason: reason ?? 'owner' });
+    return deps.locks.forceRelease(resource, reason);
+  });
+
+  // Plans, budgets and the orchestrator. The pacer keeps every turn's tokens and projects each plan's
+  // percent between real readings; the orchestrator routes each project's roles inside its budget.
+  // Nothing here answers a permission card or approves a deliverable.
+  const pacer = new BudgetPacerService(deps.db);
+  const projectRecords = () =>
+    store.listProjects().map((p) => {
+      const chatList = store.listChats(p.id);
+      const explicitLead = chatList.find((c) => c.teamRoleName && /lead/i.test(c.teamRoleName));
+      const fallbackLead = chatList.length ? chatList[chatList.length - 1] : null;
+      return {
+        id: String(p.id),
+        name: p.name,
+        projectId: p.id,
+        leadChatId: explicitLead?.id ?? fallbackLead?.id ?? null,
+      };
+    });
+  const projectOfChat = (chatId: number) => {
+    try {
+      const projectId = store.getChat(chatId).projectId;
+      return projectRecords().find((g) => g.projectId === projectId) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const orchestrator = new OrchestratorService(deps.db, pacer, {
+    games: () => projectRecords().map((g) => ({ id: g.id, name: g.name })),
+    connected: () =>
+      PROVIDER_IDS.flatMap((provider) => {
+        try {
+          chats.provider(provider);
+        } catch {
+          return [];
+        }
+        const pct = pacer.projectedProviderPercent(provider);
+        return [{ provider, healthy: pct === null || pct < 100 }];
+      }),
+  });
+  /** A real reading of a provider's plan: its weekly window when it has one, else its fullest. */
+  const probing = new Set<ProviderId>();
+  const lastProbeAttempt = new Map<ProviderId, number>();
+  const PROBE_BACKOFF_MS = 5 * 60_000;
+  const probe = async (
+    provider: ProviderId,
+    configDir: string | null = null,
+    opts?: { force?: boolean },
+  ): Promise<boolean> => {
+    if (probing.has(provider)) return false;
+    const now = Date.now();
+    if (!opts?.force && now - (lastProbeAttempt.get(provider) ?? 0) < PROBE_BACKOFF_MS) return false;
+    let p;
+    try {
+      p = chats.provider(provider);
+    } catch {
+      return false;
+    }
+    if (!p.planUsage) return false;
+    probing.add(provider);
+    lastProbeAttempt.set(provider, now);
+    try {
+      const plan = await p.planUsage(0, provider === 'claude' ? configDir : null);
+      if (!plan.available || !plan.windows.length) return false;
+      const week = plan.windows.find((w) => /week/i.test(`${w.id} ${w.label}`));
+      const w = week ?? plan.windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+      pacer.applyProbeReading(provider, w.usedPercent);
+      log.info('budget_probe', { provider, percent: Math.round(w.usedPercent) });
+      return true;
+    } catch (e) {
+      log.warn('budget_probe_failed', { provider, error: e instanceof Error ? e.message : String(e) });
+      return false;
+    } finally {
+      probing.delete(provider);
+    }
+  };
+  if (deps.budgetLink) {
+    deps.budgetLink.usage = (chatId, usage) => {
+      const r = pacer.recordTurnUsage({ ...usage, chatId, gameId: projectOfChat(chatId)?.id ?? null });
+      if (!r.needsProbe) return;
+      // provider_tiers is one shared row per provider; only probe the default Claude account so
+      // multiple Claude accounts do not overwrite one another's plan estimate.
+      if (usage.provider === 'claude') {
+        try {
+          if (store.getChat(chatId).claudeAccount !== null) return;
+        } catch {
+          return;
+        }
+        void probe('claude', configDirOf(null));
+        return;
+      }
+      void probe(usage.provider, null);
+    };
+    deps.budgetLink.guard = (chatId) => {
+      const proj = projectOfChat(chatId);
+      if (!proj) return null;
+      const chat = store.getChat(chatId);
+      const d = pacer.checkGameBudget(proj.id, chat.provider, chat.effort);
+      if (d.action === 'downgrade_effort' && d.downgradedEffort) {
+        void chats.setOptions(chatId, { effort: d.downgradedEffort }).catch(() => undefined);
+        chats.note(chatId, `Project budget reached: effort lowered to ${d.downgradedEffort}.`);
+        return null;
+      }
+      return !d.allowed ? `${d.reason} Resume it or raise its limit on the Team routing page.` : null;
+    };
+  }
+  handle('budgets:tiers', () => pacer.tiers());
+  handle('budgets:setTier', ({ provider, tierId, ...rest }) => pacer.setTier(provider, tierId, rest));
+  handle('budgets:recheck', async ({ provider }) => {
+    for (const p of provider ? [provider] : PROVIDER_IDS) await probe(p, configDirOf(null), { force: true });
+    return pacer.tiers();
+  });
+  handle('budgets:telemetry', (input) => pacer.telemetry(input));
+  handle('budgets:game', ({ gameId }) => ({
+    budget: pacer.getGameBudget(gameId),
+    usage: pacer.gameUsageSummary(gameId),
+  }));
+  handle('budgets:setGame', (input) => {
+    if (!projectRecords().some((g) => g.id === input.gameId)) throw new UserError('That project no longer exists.');
+    const b = pacer.setGameBudget(input);
+    log.info('game_budget_set', { gameId: b.gameId, policy: b.onLimitReached });
+    return b;
+  });
+  handle('orchestrator:state', () => orchestrator.state());
+  handle('orchestrator:saveRole', (input) => orchestrator.saveRole(input));
+  handle('orchestrator:removeRole', ({ id: roleId }) => {
+    orchestrator.removeRole(roleId);
+    return null;
+  });
+  handle('orchestrator:setMatrix', ({ taskDomain, ranking }) => orchestrator.setMatrix(taskDomain, ranking));
+  handle('orchestrator:setCrossReview', ({ on }) => orchestrator.setCrossModelReview(on));
+  handle('orchestrator:preview', ({ gameId }) => orchestrator.preview(gameId));
+  handle('orchestrator:delegate', ({ gameId, goal, chatId }) => {
+    const rec = projectRecords().find((g) => g.id === gameId);
+    if (!rec) throw new UserError('That project no longer exists.');
+    let targetId: number | null = rec.leadChatId;
+    if (chatId !== undefined) {
+      const explicit = store.getChat(chatId);
+      if (explicit.projectId !== rec.projectId) {
+        throw new UserError('Selected chat does not belong to that project.');
+      }
+      targetId = explicit.id;
+    }
+    const sub = orchestrator.delegate(gameId, goal);
+    let told: string = 'no_lead_chat';
+    if (targetId !== null && sub.status === 'active') {
+      try {
+        store.getChat(targetId);
+        chats.note(targetId, routingNote(sub.gameName, sub.assignments));
+        // The goal is my own words, typed by me: it goes to the chosen chat as my message.
+        deps.goAhead?.noteTyped(targetId, sub.goal);
+        told = tellChat(targetId, sub.goal);
+      } catch (e) {
+        if (!(e instanceof UserError)) throw e;
+        told = 'not_sent';
+      }
+    }
+    log.info('orchestrator_delegated', { gameId, chatId: targetId, status: sub.status, told });
+    return sub;
+  });
+  handle('orchestrator:setPaused', ({ gameId, paused }) => {
+    const sub = orchestrator.setPaused(gameId, paused);
+    log.info('orchestrator_paused', { gameId, paused });
+    return sub;
+  });
+
+  // ---- Local Artwork Vault & BYO Create Studio ----
+  const projectByRef = (ref: string | null | undefined) => {
+    if (!ref) return null;
+    const pid = Number(ref);
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    try {
+      return store.getProject(pid);
+    } catch {
+      return null;
+    }
+  };
+  handle('artworkVault:listPacks', () => (deps.artworkVault ? deps.artworkVault.listPacks() : []));
+  handle('artworkVault:pickPack', async () => {
+    const win = deps.window();
+    const opts = {
+      title: 'Choose an Artwork Pack (.rblxpack.zip)',
+      properties: ['openFile' as const],
+      filters: [{ name: 'Artwork Pack', extensions: ['zip'] }],
+    };
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+  });
+  handle('artworkVault:installPack', ({ zipPath }) => {
+    if (!deps.artworkVault) throw new UserError('Artwork Vault is not initialized.');
+    const pack = deps.artworkVault.installPack(zipPath);
+    log.info('artwork_pack_installed', { id: pack.id, assets: pack.assetCount });
+    return pack;
+  });
+  handle('artworkVault:removePack', ({ packId }) => {
+    if (!deps.artworkVault) throw new UserError('Artwork Vault is not initialized.');
+    return deps.artworkVault.removePack(packId);
+  });
+  handle('artworkVault:facets', () =>
+    deps.artworkVault
+      ? deps.artworkVault.facets()
+      : { totalAssets: 0, packCount: 0, categories: [], styles: [], tiers: [] },
+  );
+  handle('artworkVault:search', (filter) => (deps.artworkVault ? deps.artworkVault.searchAssets(filter ?? {}) : []));
+  handle('artworkVault:thumbnail', ({ assetId }) =>
+    deps.artworkVault ? deps.artworkVault.readThumbnailDataUrl(assetId) : null,
+  );
+  handle('artworkVault:modelData', ({ assetId }) =>
+    deps.artworkVault ? deps.artworkVault.readModelBase64(assetId) : null,
+  );
+  handle('artworkVault:stageToGame', ({ assetId, gameId }) => {
+    if (!deps.artworkVault) throw new UserError('Artwork Vault is not initialized.');
+    const project = projectByRef(gameId);
+    if (!project) throw new UserError('That project no longer exists.');
+    const staged = deps.artworkVault.stageAssetToGame(assetId, project.path);
+    log.info('artwork_asset_staged', { assetId, projectId: project.id, destPath: staged.destPath });
+    return staged;
+  });
+  handle('artworkVault:listProjectAssets', (input) => {
+    const projects = input?.projectId ? [store.getProject(input.projectId)] : store.listProjects();
+    const out: {
+      id: string;
+      projectId: number;
+      projectName: string;
+      name: string;
+      relPath: string;
+      absPath: string;
+      kind: '3d' | 'image' | 'audio';
+      ext: string;
+      bytes: number;
+      mtimeMs: number;
+      source: 'generated' | 'vault' | 'project';
+    }[] = [];
+    const kindOf = (ext: string): '3d' | 'image' | 'audio' | null => {
+      if (ext === '.glb' || ext === '.gltf' || ext === '.fbx' || ext === '.obj') return '3d';
+      if (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.gif' || ext === '.svg')
+        return 'image';
+      if (ext === '.wav' || ext === '.mp3' || ext === '.ogg') return 'audio';
+      return null;
+    };
+    const walk = (projectId: number, projectName: string, rootDir: string, dir: string, depth: number) => {
+      if (depth > 5 || out.length >= 400 || !existsSync(dir)) return;
+      let entries;
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        if (out.length >= 400) break;
+        if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+        const abs = path.join(dir, e.name);
+        if (e.isDirectory()) {
+          walk(projectId, projectName, rootDir, abs, depth + 1);
+        } else if (e.isFile()) {
+          const ext = path.extname(e.name).toLowerCase();
+          const kind = kindOf(ext);
+          if (!kind) continue;
+          try {
+            const st = statSync(abs);
+            const rel = path.relative(rootDir, abs).replaceAll('\\', '/');
+            const source: 'generated' | 'vault' | 'project' = rel.startsWith('assets/generated/')
+              ? 'generated'
+              : rel.startsWith('assets/vault/')
+                ? 'vault'
+                : 'project';
+            out.push({
+              id: `${projectId}:${rel}`,
+              projectId,
+              projectName,
+              name: e.name,
+              relPath: rel,
+              absPath: abs,
+              kind,
+              ext,
+              bytes: st.size,
+              mtimeMs: st.mtimeMs,
+              source,
+            });
+          } catch {
+            // unreadable file
+          }
+        }
+      }
+    };
+    for (const p of projects) {
+      walk(p.id, p.name, p.path, path.join(p.path, 'assets'), 0);
+    }
+    out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return out;
+  });
+
+  handle('createStudio:providers', () => (deps.createStudio ? deps.createStudio.providerStatuses() : []));
+  handle('createStudio:setProviderKey', ({ provider, apiKey }) => {
+    if (!deps.createStudio) throw new UserError('Create Studio is not initialized.');
+    deps.createStudio.setProviderKey(provider, apiKey);
+    return null;
+  });
+  handle('createStudio:getSpendCap', ({ scope }) => {
+    if (!deps.createStudio) throw new UserError('Create Studio is not initialized.');
+    return deps.createStudio.getSpendCap(scope);
+  });
+  handle('createStudio:setSpendCap', async ({ scope, maxUsd }) => {
+    if (!deps.createStudio) throw new UserError('Create Studio is not initialized.');
+    const prev = deps.createStudio.getSpendCap(scope);
+    if (maxUsd > prev.maxUsd && !process.env.SWITCHBOARD_FAKE_PROVIDERS) {
+      const win = deps.window();
+      const opts = {
+        type: 'question' as const,
+        buttons: ['Raise cap', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Raise spend cap',
+        message: `Raise Create Studio spend cap from $${prev.maxUsd.toFixed(2)} to $${maxUsd.toFixed(2)}?`,
+      };
+      const res = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+      if (res.response !== 0) throw new UserError('Spend cap change cancelled.');
+    }
+    return deps.createStudio.setSpendCap(scope, maxUsd);
+  });
+  handle('createStudio:listJobs', (input) =>
+    deps.createStudio ? deps.createStudio.listJobs(input?.limit).map(CreateStudioService.sanitizeForRenderer) : [],
+  );
+  handle('createStudio:requestJob', (input) => {
+    if (!deps.createStudio) throw new UserError('Create Studio is not initialized.');
+    const job = deps.createStudio.requestJob(input);
+    log.info('create_job_requested', { id: job.id, provider: job.provider, estimatedUsd: job.estimatedUsd });
+    return CreateStudioService.sanitizeForRenderer(job);
+  });
+  handle('createStudio:approveJob', async ({ jobId }) => {
+    if (!deps.createStudio) throw new UserError('Create Studio is not initialized.');
+    const job = deps.createStudio.getJob(jobId);
+    if (!job) throw new UserError(`Create job not found: ${jobId}`);
+    if (job.status !== 'pending_approval' || !job.approvalToken) {
+      throw new UserError(`Job ${jobId} is not awaiting approval.`);
+    }
+    if (!process.env.SWITCHBOARD_FAKE_PROVIDERS) {
+      const win = deps.window();
+      const costText = job.estimatedUsd > 0 ? `Estimated cost: $${job.estimatedUsd.toFixed(2)}` : 'Local run ($0)';
+      const opts = {
+        type: 'question' as const,
+        buttons: ['Approve and run', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Approve Create Studio job',
+        message: `Run ${job.provider} (${job.assetKind}) now?`,
+        detail: `${costText}\n\nPrompt: ${job.prompt.slice(0, 240)}`,
+      };
+      const res = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+      if (res.response !== 0) throw new UserError('Approval cancelled.');
+    }
+    const project = projectByRef(job.gameId);
+    const completed = await deps.createStudio.approveAndRun(jobId, job.approvalToken, project?.path ?? null);
+    log.info('create_job_completed', {
+      id: completed.id,
+      provider: completed.provider,
+      actualUsd: completed.actualUsd,
+    });
+    return CreateStudioService.sanitizeForRenderer(completed);
+  });
+  handle('createStudio:denyJob', ({ jobId }) => {
+    if (!deps.createStudio) throw new UserError('Create Studio is not initialized.');
+    const denied = deps.createStudio.denyJob(jobId);
+    log.info('create_job_denied', { id: denied.id, provider: denied.provider });
+    return CreateStudioService.sanitizeForRenderer(denied);
+  });
+
+  // Embedded Android emulator and USB device bridge (desktop only).
+  const requireAndroid = () => {
+    if (!deps.android) throw new UserError('Android device manager is not initialized.');
+    return deps.android;
+  };
+  handle('android:status', () => requireAndroid().status());
+  handle('android:refresh', () => requireAndroid().refresh());
+  handle('android:startEmulator', (input) => requireAndroid().startEmulator(input));
+  handle('android:stopEmulator', ({ serial }) => requireAndroid().stopEmulator(serial));
+  handle('android:startStream', ({ serial }) => requireAndroid().startStream(serial));
+  handle('android:stopStream', () => {
+    requireAndroid().stopStream();
+    return null;
+  });
+  handle('android:touch', async (input) => {
+    await requireAndroid().touch(input);
+    return null;
+  });
+  handle('android:swipe', async ({ serial, x1, y1, x2, y2, durationMs }) => {
+    await requireAndroid().swipe(serial, x1, y1, x2, y2, durationMs);
+    return null;
+  });
+  handle('android:key', async ({ serial, key }) => {
+    await requireAndroid().pressKey(serial, key);
+    return null;
+  });
+  handle('android:text', async ({ serial, text }) => {
+    await requireAndroid().typeText(serial, text);
+    return null;
+  });
+  handle('android:rotate', async ({ serial }) => {
+    await requireAndroid().rotate(serial);
+    return null;
+  });
+  handle('android:screenshot', async ({ serial }) => {
+    const shot = await requireAndroid().screenshot(serial);
+    return { dataUrl: shot.dataUrl, width: shot.width, height: shot.height };
+  });
+  handle('android:attachScreenshot', async ({ chatId, serial }) => {
+    const shot = await requireAndroid().screenshot(serial);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    return folders.importData(chatId, `android-${stamp}.png`, new Uint8Array(shot.png));
+  });
+  handle('android:logcat', (input) => requireAndroid().logcat(input));
+  handle('android:clearLogcat', async ({ serial }) => {
+    await requireAndroid().clearLogcat(serial);
+    return null;
+  });
+  handle('android:pickApk', async () => {
+    const win = deps.window();
+    const opts: OpenDialogOptions = {
+      title: 'Choose an Android APK to install',
+      properties: ['openFile'],
+      filters: [{ name: 'Android Package', extensions: ['apk'] }],
+    };
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  handle('android:installApk', ({ serial, apkPath }) => requireAndroid().installApk(serial, apkPath));
+  handle('android:launchApp', ({ serial, packageName, activity }) =>
+    requireAndroid().launchApp(serial, packageName, activity),
+  );
+  handle('android:stopApp', ({ serial, packageName }) => requireAndroid().stopApp(serial, packageName));
+  handle('android:setBridgeEnabled', async ({ enabled }) => {
+    const st = await requireAndroid().setBridgeEnabled(enabled);
+    deps.mcpChanged?.();
+    return st;
+  });
 
   // Global Quick-Ask overlay, shortcut, and screen region screenshot capture (desktop only).
   const requireQuickAsk = () => {
@@ -2953,5 +3895,44 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow } {
     qa.focusChatInMain(chatId);
     return null;
   });
-  return { workNow };
+  handle('graph:watchActivity', () => watchActivity.recent());
+
+  // Connect AIs & copy/paste local tool setup.
+  const setupService = new SetupService({
+    getServerCommand: () => deps.memory.desktopCommand(vault.root),
+    ...(process.env.SWITCHBOARD_FAKE_PROVIDERS ? { runCommand: async () => ({ ok: true }) } : {}),
+    getSetting: (k, fb) => store.getSetting(k, fb),
+    setSetting: (k, v) => store.setSetting(k, v),
+    hasExistingSetup: () =>
+      Boolean(process.env.SWITCHBOARD_FAKE_PROVIDERS) ||
+      deps.profiles.listProfiles().length > 0 ||
+      store.listProjects().some((p) => store.listChats(p.id).length > 0),
+    confirmConnect: async ({ clientName, commandPreview }) => {
+      if (process.env.SWITCHBOARD_FAKE_PROVIDERS) return true;
+      const win = deps.window();
+      const opts = {
+        type: 'question' as const,
+        buttons: ['Link', 'Cancel'],
+        defaultId: 0,
+        cancelId: 1,
+        title: `Link ${clientName}`,
+        message: `Register Nightport's local tools in ${clientName}?`,
+        detail: `Command:\n${commandPreview}\n\nNothing leaves this computer.`,
+      };
+      const res = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+      return res.response === 0;
+    },
+  });
+  handle('setup:state', () => setupService.state());
+  handle('setup:markDone', (input) => setupService.markDone(input?.done ?? true));
+  handle('setup:detectClients', () => setupService.detectClients());
+  handle('setup:pasteText', ({ id: clientId }) => setupService.pasteText(clientId));
+  handle('setup:connectClient', ({ id: clientId }) => setupService.connectClient(clientId));
+  return {
+    workNow,
+    dispose: () => {
+      clearTimeout(cardStart);
+      cardIndex.close();
+    },
+  };
 }

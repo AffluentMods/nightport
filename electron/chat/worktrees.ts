@@ -2,6 +2,7 @@
 // without touching each other's files until merge-back.
 import path from 'node:path';
 import type { Logger } from '../log';
+import type { CrewMemberRole } from '../shared/profiles';
 import type { ArchiveCheck, Chat, GitCommit, GitStatus, ProviderId } from '../shared/types';
 import { GitOps, slug } from '../git-ops';
 import { Store, UserError } from '../store/repo';
@@ -23,7 +24,7 @@ export class Worktrees {
     projectId: number,
     title: string,
     provider: ProviderId,
-    extra: { claudeAccount?: string | null; helperOf?: number | null } = {},
+    extra: { claudeAccount?: string | null; helperOf?: number | null; teamRole?: CrewMemberRole | null } = {},
   ): Promise<Chat> {
     const project = this.store.getProject(projectId);
     const base = await this.git.currentBranch(project.path);

@@ -2,6 +2,7 @@
 import './remote/bridge';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { installSelectAllArrows } from './selectAllArrows';
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import { App } from './App';
@@ -15,6 +16,8 @@ const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');
 
 const windowKind = new URLSearchParams(window.location.search).get('window');
+
+installSelectAllArrows();
 
 createRoot(root).render(
   <StrictMode>

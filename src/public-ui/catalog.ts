@@ -15,6 +15,7 @@ import {
 import type { IconName } from '../components/Icon';
 
 export type SettingsSectionId =
+  | 'connect'
   | 'connections'
   | 'subscriptions'
   | 'profiles'
@@ -260,6 +261,15 @@ export interface SettingsSectionMeta {
 }
 
 const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
+  {
+    id: 'connect',
+    label: 'Connect AIs & MCP',
+    icon: 'plug',
+    group: 'models',
+    summary:
+      'Link all of your AIs, local open models (Ollama), and copy/paste the MCP setup prompt for external AIs.',
+    desktopOnly: true,
+  },
   {
     id: 'connections',
     label: 'Connections',

@@ -4,14 +4,15 @@
 // chat's turn ends (the tool answers at once, so the chat can finish its turn). When it ends, the
 // lead gets one message asking for the overall review, in its own chat: once per run, whenever the
 // lead is free (it can be answering me meanwhile). No Electron imports.
+import type { CrewMemberRole } from '../shared/profiles';
 import type { Chat, HuddleMode, HuddleState } from '../shared/types';
 import { UserError } from '../store/repo';
 import { START_PLAN, reviewRequest } from './huddle';
 
 /** A model that joins a chat's huddle fresh (the right-click picker's choices). */
 export type HuddleExtra =
-  | { provider: 'claude' | 'codex' | 'gemini'; claudeAccount: string | null }
-  | { provider: 'api'; profileId: string };
+  | { provider: 'claude' | 'codex' | 'gemini'; claudeAccount: string | null; teamRole?: CrewMemberRole | null }
+  | { provider: 'api'; profileId: string; teamRole?: CrewMemberRole | null };
 
 export interface ChatHuddleDeps {
   getChat(id: number): Chat;

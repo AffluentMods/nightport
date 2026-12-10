@@ -1,10 +1,20 @@
 import { z } from 'zod';
 import {
+  BUDGET_TIER_IDS,
+  BUDGET_WINDOWS,
+  LIMIT_POLICIES,
+  TASK_DOMAINS,
   AUTHORS,
   CHAT_ROLES,
+  DELIVERABLE_STATUSES,
   EFFORT_LEVELS,
   HANDOFF_STATUSES,
+  BRAIN_CARD_PRESETS,
+  BRAIN_CARD_SORTS,
+  BRAIN_CARD_STATUSES,
+  BRAIN_CARD_TYPES,
   HUDDLE_TEXT_MAX,
+  MAX_MESSAGE_FILES,
   PERMISSION_MODES,
   PROVIDER_IDS,
   TIER_PROVIDERS,
@@ -71,6 +81,24 @@ const question = z.string().trim().min(1).max(2000);
 /** An MCP server's name as saved (shared/mcp.ts). */
 const mcpServerName = z.string().regex(MCP_NAME);
 
+/** A project/workspace budget target id. */
+const gameId = z.string().trim().min(1).max(120);
+const percent = z.number().min(0).max(100);
+const modelRef = z.strictObject({ provider: z.enum(PROVIDER_IDS), model: z.string().max(200).nullable().optional() });
+
+const cardId = z.string().min(1).max(300);
+const cardScope = z.string().min(1).max(120);
+const cardProps = z.strictObject({
+  type: z.enum(BRAIN_CARD_TYPES),
+  domain: z.string().max(80),
+  status: z.enum(BRAIN_CARD_STATUSES),
+  lastVerified: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+  reviewCycleDays: z.number().int().min(1).max(3650).nullable(),
+});
+
 export const contract = {
   'app:info': none,
   'app:openDataFolder': none,
@@ -98,6 +126,22 @@ export const contract = {
   }),
   'projectFolders:remove': z.strictObject({ id }),
   'projectFolders:addTrio': z.strictObject({ id }),
+  'projectFolders:createHivemind': z.strictObject({
+    projectId: id,
+    folderId: id.nullable().optional(),
+    folderName: folderName.optional(),
+    members: z
+      .array(
+        z.strictObject({
+          provider: z.enum(PROVIDER_IDS),
+          claudeAccount: accountId.nullable().optional(),
+          profileId: uuidId.nullable().optional(),
+          title: z.string().trim().min(1).max(80).optional(),
+        }),
+      )
+      .min(1)
+      .max(12),
+  }),
   'projectFolders:move': z.strictObject({ id, beforeId: id.nullable() }),
   'chats:list': z.strictObject({ projectId: id }),
   'chats:setStarred': z.strictObject({ id, starred: z.boolean() }),
@@ -125,6 +169,14 @@ export const contract = {
     claudeAccount: accountId.optional(),
     /** A model-profile chat: the provider is then 'api'. */
     profileId: uuidId.optional(),
+    /** Optional team role (job description only; never grants permissions). */
+    teamRole: z
+      .strictObject({
+        name: z.string().max(40),
+        instruction: z.string().max(600),
+      })
+      .nullable()
+      .optional(),
   }),
   'chats:setProfile': z.strictObject({ id, profileId: uuidId }),
   'chats:helpers': z.strictObject({ chatId: id }),
@@ -159,7 +211,7 @@ export const contract = {
       .string()
       .max(200_000)
       .refine((s) => s.trim().length > 0, { message: 'empty' }),
-    attachmentIds: z.array(id).max(10).optional(),
+    attachmentIds: z.array(id).max(MAX_MESSAGE_FILES).optional(),
   }),
   // Send now: stop the turn that's running, then send this at once (same rules as chats:send).
   'chats:sendNow': z.strictObject({
@@ -168,7 +220,7 @@ export const contract = {
       .string()
       .max(200_000)
       .refine((s) => s.trim().length > 0, { message: 'empty' }),
-    attachmentIds: z.array(id).max(10).optional(),
+    attachmentIds: z.array(id).max(MAX_MESSAGE_FILES).optional(),
   }),
   'chats:editResend': z.strictObject({ chatId: id, messageId: id, text: z.string().trim().min(1).max(200_000) }),
   'chats:retry': z.strictObject({ chatId: id }),
@@ -196,7 +248,56 @@ export const contract = {
   'chats:setPaused': z.strictObject({ chatId: id, paused: z.boolean() }),
   'chats:sendHeld': z.strictObject({ chatId: id }),
   'chats:setRole': z.strictObject({ chatId: id, role: z.enum(CHAT_ROLES).nullable() }),
+  'chats:setTeamRole': z.strictObject({
+    chatId: id,
+    role: z
+      .strictObject({
+        name: z.string().max(40),
+        instruction: z.string().max(600),
+      })
+      .nullable(),
+  }),
   'routes:change': z.strictObject({ eventId: id, tier: z.union([z.literal(1), z.literal(2), z.literal(3)]) }),
+  'deliverables:list': z.strictObject({
+    projectId: id.optional(),
+    status: z.enum(DELIVERABLE_STATUSES).optional(),
+    chatId: id.optional(),
+  }),
+  'deliverables:get': z.strictObject({ id }),
+  'deliverables:approve': z.strictObject({ id, note: z.string().max(20_000).optional() }),
+  'deliverables:requestChanges': z.strictObject({
+    id,
+    note: z.string().trim().min(1).max(20_000),
+    png: z
+      .instanceof(Uint8Array)
+      .refine(
+        (data) =>
+          data.length >= 24 &&
+          data.length <= 20 * 1024 * 1024 &&
+          [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => data[i] === v),
+        'Expected a review PNG.',
+      )
+      .optional(),
+  }),
+  'deliverables:attachPlaytest': z.strictObject({
+    id,
+    checks: z
+      .array(
+        z.strictObject({
+          name: z.string().trim().min(1).max(200),
+          passed: z.boolean(),
+          detail: z.string().max(2000).optional(),
+        }),
+      )
+      .max(100),
+    consoleErrors: z.number().int().min(0).max(1_000_000).optional(),
+    consoleWarnings: z.number().int().min(0).max(1_000_000).optional(),
+    firstError: z.string().max(10_000).optional(),
+    players: z.number().int().min(0).max(100).optional(),
+    screenshot: z.string().min(1).max(1000).optional(),
+    tools: z.record(z.string().min(1).max(60), z.string().max(100)).optional(),
+  }),
+  'deliverables:pendingCards': none,
   'handoffs:list': z.strictObject({ status: z.enum(HANDOFF_STATUSES).optional(), chatId: id.optional() }),
   'handoffs:get': z.strictObject({ id }),
   'handoffs:send': z.strictObject({
@@ -213,7 +314,7 @@ export const contract = {
     folderId: id,
     topic: z.string().trim().min(1).max(HUDDLE_TEXT_MAX),
     memberIds: z.array(id).min(2).max(6),
-    attachments: z.record(z.string().regex(/^\d+$/), z.array(id).max(20)).optional(),
+    attachments: z.record(z.string().regex(/^\d+$/), z.array(id).max(MAX_MESSAGE_FILES)).optional(),
     /** Talk it through, or plan only and then each one works on its part. */
     mode: z.enum(['talk', 'plan']).optional(),
   }),
@@ -227,24 +328,41 @@ export const contract = {
           z.strictObject({
             provider: z.enum(['claude', 'codex', 'gemini']),
             claudeAccount: z.string().min(1).max(100).nullable(),
+            teamRole: z
+              .strictObject({
+                name: z.string().max(40),
+                instruction: z.string().max(600),
+              })
+              .nullable()
+              .optional(),
           }),
-          z.strictObject({ provider: z.literal('api'), profileId: uuidId }),
+          z.strictObject({
+            provider: z.literal('api'),
+            profileId: uuidId,
+            teamRole: z
+              .strictObject({
+                name: z.string().max(40),
+                instruction: z.string().max(600),
+              })
+              .nullable()
+              .optional(),
+          }),
         ]),
       )
       .min(1)
       .max(7),
-    attachments: z.array(id).max(20).optional(),
+    attachments: z.array(id).max(MAX_MESSAGE_FILES).optional(),
     mode: z.enum(['talk', 'plan']).optional(),
   }),
   'huddle:say': z.strictObject({
     id,
     text: z.string().trim().min(1).max(HUDDLE_TEXT_MAX),
-    attachments: z.record(z.string().regex(/^\d+$/), z.array(id).max(20)).optional(),
+    attachments: z.record(z.string().regex(/^\d+$/), z.array(id).max(MAX_MESSAGE_FILES)).optional(),
   }),
   'huddle:continue': z.strictObject({
     id,
     text: z.string().trim().min(1).max(HUDDLE_TEXT_MAX),
-    attachments: z.record(z.string().regex(/^\d+$/), z.array(id).max(20)).optional(),
+    attachments: z.record(z.string().regex(/^\d+$/), z.array(id).max(MAX_MESSAGE_FILES)).optional(),
   }),
   'huddle:stop': z.strictObject({ id }),
   'huddle:delete': z.strictObject({ id }),
@@ -308,10 +426,45 @@ export const contract = {
     question: z.string().trim().min(1).max(2000),
     history: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text: z.string().max(4000) })).max(8),
     model: z.enum(['haiku', 'sonnet']),
+    /** The project (or playbooks) the prompt bar is locked to: only its cards go with the question. */
+    scope: cardScope.optional(),
+    includePlaybooks: z.boolean().optional(),
   }),
   'graph:node': z.strictObject({ id: z.string().min(1).max(1200) }),
   'graph:brief': z.strictObject({ id: z.string().min(1).max(1200) }),
   'graph:reveal': z.strictObject({ id: z.string().min(1).max(1200) }),
+  // The Brain's cards: Markdown notes with properties, indexed from the files (electron/cards).
+  'cards:list': z
+    .strictObject({
+      scope: cardScope.optional(),
+      includePlaybooks: z.boolean().optional(),
+      preset: z.enum(BRAIN_CARD_PRESETS).optional(),
+      type: z.enum(BRAIN_CARD_TYPES).optional(),
+      status: z.enum(BRAIN_CARD_STATUSES).optional(),
+      domain: z.string().max(80).optional(),
+      query: z.string().max(300).optional(),
+      sort: z.enum(BRAIN_CARD_SORTS).optional(),
+      limit: z.number().int().min(1).max(2000).optional(),
+    })
+    .optional(),
+  'cards:get': z.strictObject({ id: cardId }),
+  'cards:save': z.strictObject({ id: cardId, props: cardProps, body: z.string().max(400_000).optional() }),
+  'cards:create': z.strictObject({
+    scope: cardScope,
+    folder: z.string().max(300),
+    title: z.string().trim().min(1).max(160),
+    props: cardProps,
+    body: z.string().max(400_000),
+  }),
+  'cards:cover': z.strictObject({ id: cardId }),
+  'cards:openExternal': z.strictObject({ id: cardId }),
+  'cards:folders': z.strictObject({ scope: cardScope }),
+  'cards:reindex': none,
+  // A draft card from a chat or some text. It writes nothing: cards:create does, after I look.
+  'cards:distill': z.union([
+    z.strictObject({ chatId: id, kind: z.enum(['rule-card', 'adr']) }),
+    z.strictObject({ text: z.string().trim().min(1).max(60_000), kind: z.enum(['rule-card', 'adr']) }),
+  ]),
   'skills:list': none,
   'skills:refreshClaude': none,
   'skills:create': z.strictObject({
@@ -338,7 +491,10 @@ export const contract = {
   'git:mergeBack': z.strictObject({ chatId: id }),
   'files:list': z.strictObject({ chatId: id }),
   // Paths only ever come from the preload, read off real dropped or picked files.
-  'attachments:addPaths': z.strictObject({ chatId: id, paths: z.array(z.string().min(3).max(1000)).min(1).max(10) }),
+  'attachments:addPaths': z.strictObject({
+    chatId: id,
+    paths: z.array(z.string().min(3).max(1000)).min(1).max(MAX_MESSAGE_FILES),
+  }),
   'attachments:addData': z.strictObject({
     chatId: id,
     name: z.string().trim().min(1).max(200),
@@ -349,7 +505,7 @@ export const contract = {
     temp: z.boolean().optional(),
   }),
   'attachments:pick': z.strictObject({ chatId: id }),
-  'attachments:unsent': z.strictObject({ chatId: id, ids: z.array(id).max(20) }),
+  'attachments:unsent': z.strictObject({ chatId: id, ids: z.array(id).max(MAX_MESSAGE_FILES) }),
   'attachments:remove': z.strictObject({ id }),
   'preview:page': z.strictObject({ html: z.string().max(1024 * 1024) }),
   'chatFiles:list': z.strictObject({ chatId: id }),
@@ -545,9 +701,130 @@ export const contract = {
     id: uuidId.optional(),
     name: z.string().max(200),
     profileIds: z.array(uuidId).max(8),
+    roles: z
+      .record(
+        uuidId,
+        z.strictObject({
+          name: z.string().max(40),
+          instruction: z.string().max(600),
+        }),
+      )
+      .optional(),
+    leadProfileId: uuidId.nullable().optional(),
     createdAt: z.number().optional(),
   }),
   'crews:remove': z.strictObject({ id: uuidId }),
+  'locks:list': none,
+  'locks:get': z.strictObject({ resource: z.string().trim().min(1).max(40) }),
+  'locks:forceRelease': z.strictObject({
+    resource: z.string().trim().min(1).max(40),
+    reason: z.string().max(200).optional(),
+  }),
+  'artworkVault:listPacks': none,
+  'artworkVault:pickPack': none,
+  'artworkVault:installPack': z.strictObject({ zipPath: z.string().trim().min(1).max(1024) }),
+  'artworkVault:removePack': z.strictObject({ packId: z.string().trim().min(1).max(120) }),
+  'artworkVault:facets': none,
+  'artworkVault:search': z
+    .strictObject({
+      query: z.string().max(200).optional(),
+      category: z.string().max(80).optional(),
+      style: z.string().max(80).optional(),
+      tier: z.enum(['low_poly', 'mid_poly', 'high_poly', 'rigged_character', 'pbr_material', 'audio']).optional(),
+      riggedOnly: z.boolean().optional(),
+      packId: z.string().max(120).optional(),
+      maxTriangles: z.number().int().min(0).max(20_000).optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+    })
+    .optional(),
+  'artworkVault:thumbnail': z.strictObject({ assetId: z.string().trim().min(1).max(240) }),
+  'artworkVault:modelData': z.strictObject({ assetId: z.string().trim().min(1).max(240) }),
+  'artworkVault:stageToGame': z.strictObject({
+    assetId: z.string().trim().min(1).max(240),
+    gameId: z.string().trim().min(1).max(120),
+  }),
+  'createStudio:providers': none,
+  'createStudio:setProviderKey': z.strictObject({
+    provider: z.enum(['meshy', 'tripo3d', 'elevenlabs']),
+    apiKey: z.string().max(1000).nullable(),
+  }),
+  'createStudio:getSpendCap': z.strictObject({ scope: z.string().trim().min(1).max(140) }),
+  'createStudio:setSpendCap': z.strictObject({
+    scope: z.string().trim().min(1).max(140),
+    maxUsd: z.number().finite().min(0).max(10_000),
+  }),
+  'createStudio:listJobs': z.strictObject({ limit: z.number().int().min(1).max(200).optional() }).optional(),
+  'createStudio:requestJob': z.strictObject({
+    gameId: z.string().trim().min(1).max(120).nullable().optional(),
+    provider: z.enum(['meshy', 'tripo3d', 'elevenlabs', 'comfyui']),
+    assetKind: z.enum(['3d_model', '3d_kit', 'sfx', 'texture']),
+    prompt: z.string().trim().min(1).max(2000),
+    polyTier: z.enum(['low_poly', 'mid_poly', 'high_poly', 'rigged_character']).optional(),
+  }),
+  'createStudio:approveJob': z.strictObject({
+    jobId: z.string().trim().min(1).max(120),
+  }),
+  'createStudio:denyJob': z.strictObject({ jobId: z.string().trim().min(1).max(120) }),
+  'android:status': none,
+  'android:refresh': none,
+  'android:startEmulator': z.strictObject({
+    avd: z.string().trim().min(1).max(100),
+    visible: z.boolean().optional(),
+    coldBoot: z.boolean().optional(),
+    gpu: z.enum(['host', 'auto', 'swiftshader_indirect']).optional(),
+  }),
+  'android:stopEmulator': z.strictObject({ serial: z.string().trim().min(1).max(100) }),
+  'android:startStream': z.strictObject({ serial: z.string().trim().min(1).max(100).optional() }),
+  'android:stopStream': none,
+  'android:touch': z.strictObject({
+    serial: z.string().trim().min(1).max(100).optional(),
+    action: z.enum(['down', 'move', 'up']),
+    x: z.number().finite().min(0).max(10000),
+    y: z.number().finite().min(0).max(10000),
+  }),
+  'android:swipe': z.strictObject({
+    serial: z.string().trim().min(1).max(100).optional(),
+    x1: z.number().finite().min(0).max(10000),
+    y1: z.number().finite().min(0).max(10000),
+    x2: z.number().finite().min(0).max(10000),
+    y2: z.number().finite().min(0).max(10000),
+    durationMs: z.number().int().min(50).max(3000).optional(),
+  }),
+  'android:key': z.strictObject({
+    serial: z.string().trim().min(1).max(100).optional(),
+    key: z.string().trim().min(1).max(40),
+  }),
+  'android:text': z.strictObject({
+    serial: z.string().trim().min(1).max(100).optional(),
+    text: z.string().min(1).max(300),
+  }),
+  'android:rotate': z.strictObject({ serial: z.string().trim().min(1).max(100).optional() }),
+  'android:screenshot': z.strictObject({ serial: z.string().trim().min(1).max(100).optional() }),
+  'android:attachScreenshot': z.strictObject({
+    chatId: id,
+    serial: z.string().trim().min(1).max(100).optional(),
+  }),
+  'android:logcat': z.strictObject({
+    serial: z.string().trim().min(1).max(100).optional(),
+    level: z.enum(['V', 'D', 'I', 'W', 'E']).optional(),
+    filter: z.string().max(200).optional(),
+  }),
+  'android:clearLogcat': z.strictObject({ serial: z.string().trim().min(1).max(100).optional() }),
+  'android:pickApk': none,
+  'android:installApk': z.strictObject({
+    serial: z.string().trim().min(1).max(100).optional(),
+    apkPath: z.string().trim().min(1).max(2000),
+  }),
+  'android:launchApp': z.strictObject({
+    serial: z.string().trim().min(1).max(100).optional(),
+    packageName: z.string().trim().min(1).max(200),
+    activity: z.string().trim().min(1).max(200).optional(),
+  }),
+  'android:stopApp': z.strictObject({
+    serial: z.string().trim().min(1).max(100).optional(),
+    packageName: z.string().trim().min(1).max(200),
+  }),
+  'android:setBridgeEnabled': z.strictObject({ enabled: z.boolean() }),
   'quickAsk:getSettings': none,
   'quickAsk:setSettings': z.strictObject({
     shortcut: z.string().max(80).optional(),
@@ -577,7 +854,60 @@ export const contract = {
     mode: z.enum(['overlay', 'chat']),
     screenshotId: uuidId.nullable().optional(),
   }),
+  'graph:watchActivity': none,
   'quickAsk:openChat': z.strictObject({ chatId: id }),
+  // Plans and pacing, and the orchestrator (roles, capability matrix, per-project routing and budgets).
+  'budgets:tiers': none,
+  'budgets:setTier': z.strictObject({
+    provider: z.enum(PROVIDER_IDS),
+    tierId: z.enum(BUDGET_TIER_IDS),
+    monthlyUsdCap: z.number().min(0).max(1_000_000).nullable().optional(),
+    probeDeltaTokens: z.number().int().min(0).max(50_000_000_000).optional(),
+    estimatedWindowTokens: z.number().int().min(0).max(50_000_000_000).optional(),
+  }),
+  'budgets:recheck': z.strictObject({ provider: z.enum(PROVIDER_IDS).optional() }),
+  'budgets:telemetry': z
+    .strictObject({
+      gameId: gameId.optional(),
+      chatId: id.optional(),
+    })
+    .optional(),
+  'budgets:game': z.strictObject({ gameId }),
+  'budgets:setGame': z.strictObject({
+    gameId,
+    windowKind: z.enum(BUDGET_WINDOWS),
+    globalMaxPercent: percent.nullable(),
+    perProvider: z.partialRecord(z.enum(PROVIDER_IDS), percent),
+    onLimitReached: z.enum(LIMIT_POLICIES),
+  }),
+  'orchestrator:state': none,
+  'orchestrator:saveRole': z.strictObject({
+    id: z.string().min(1).max(80).optional(),
+    name: z.string().trim().min(1).max(60),
+    taskDomain: z.enum(TASK_DOMAINS),
+    instruction: z.string().max(1200),
+    defaultProvider: z.enum(PROVIDER_IDS).nullable(),
+    defaultModel: z.string().max(200).nullable(),
+    effort: z.enum(EFFORT_LEVELS).nullable(),
+    allowedMcps: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,60}$/)).max(20),
+    fallbackChain: z.array(modelRef).max(8),
+  }),
+  'orchestrator:removeRole': z.strictObject({ id: z.string().min(1).max(80) }),
+  'orchestrator:setMatrix': z.strictObject({ taskDomain: z.enum(TASK_DOMAINS), ranking: z.array(modelRef).max(8) }),
+  'orchestrator:setCrossReview': z.strictObject({ on: z.boolean() }),
+  'orchestrator:preview': z.strictObject({ gameId }),
+  'orchestrator:delegate': z.strictObject({
+    gameId,
+    goal: z.string().trim().min(1).max(8000),
+    chatId: id.optional(),
+  }),
+  'orchestrator:setPaused': z.strictObject({ gameId, paused: z.boolean() }),
+  'artworkVault:listProjectAssets': z.strictObject({ projectId: id.optional() }).optional(),
+  'setup:state': none,
+  'setup:markDone': z.strictObject({ done: z.boolean().optional() }).optional(),
+  'setup:detectClients': none,
+  'setup:pasteText': z.strictObject({ id: z.enum(['claude', 'codex', 'gemini', 'cursor', 'other']) }),
+  'setup:connectClient': z.strictObject({ id: z.enum(['claude', 'codex', 'gemini', 'ollama']) }),
 } as const;
 
 export type Channel = keyof typeof contract;

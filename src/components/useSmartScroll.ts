@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+/** Distance from the bottom (px) at which scrolling up detaches from auto-follow. */
+const DETACH_GAP = 80;
+/** Distance from the bottom (px) at which scrolling back down re-attaches auto-follow. */
+const REATTACH_GAP = 24;
+
+export interface SmartScroll {
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  bottomRef: React.RefObject<HTMLDivElement | null>;
+  isFollowing: boolean;
+  hasNew: boolean;
+  followingRef: React.RefObject<boolean>;
+  follow(on: boolean): void;
+  markNew(): void;
+  toLatest(smooth?: boolean): void;
+  syncScroll(): void;
+  scrollProps: {
+    onScroll: (e: React.UIEvent<HTMLDivElement>) => void;
+    onWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
+    onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+    onPointerDown: () => void;
+  };
+}
+
+/**
+ * Discord-like scroll following for chats and huddles: stays locked to the bottom while you are near
+ * the bottom, keeps your reading position once you scroll up a decent distance (wheel, trackpad,
+ * scrollbar drag/click, or keyboard), and tracks unread arrivals until you jump or scroll back down.
+ */
+export function useSmartScroll(): SmartScroll {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const followingRef = useRef(true);
+  const [isFollowing, setIsFollowing] = useState(true);
+  const [hasNew, setHasNew] = useState(false);
+  const pointerDown = useRef(false);
+  const lastTop = useRef(0);
+  const smoothUntil = useRef(0);
+
+  const follow = useCallback((on: boolean) => {
+    followingRef.current = on;
+    setIsFollowing(on);
+    if (on) setHasNew(false);
+  }, []);
+
+  const markNew = useCallback(() => {
+    if (!followingRef.current) setHasNew(true);
+  }, []);
+
+  const selectingHere = () => {
+    const sel = window.getSelection();
+    return Boolean(sel && !sel.isCollapsed && sel.anchorNode && containerRef.current?.contains(sel.anchorNode));
+  };
+
+  useEffect(() => {
+    const up = () => {
+      pointerDown.current = false;
+    };
+    window.addEventListener('pointerup', up);
+    return () => window.removeEventListener('pointerup', up);
+  }, []);
+
+  const toLatest = useCallback(
+    (smooth = false) => {
+      follow(true);
+      const el = containerRef.current;
+      if (!el) return;
+      if (smooth) {
+        smoothUntil.current = performance.now() + 700;
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      } else {
+        smoothUntil.current = 0;
+        el.scrollTop = el.scrollHeight;
+        lastTop.current = el.scrollTop;
+      }
+    },
+    [follow],
+  );
+
+  const syncScroll = useCallback(() => {
+    if (!followingRef.current || pointerDown.current || selectingHere()) return;
+    const el = containerRef.current;
+    if (!el) return;
+    smoothUntil.current = 0;
+    el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  }, []);
+
+  const onScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      const el = e.currentTarget;
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const scrolledUp = el.scrollTop < lastTop.current;
+      lastTop.current = el.scrollTop;
+      if (gap <= REATTACH_GAP) {
+        smoothUntil.current = 0;
+        if (!followingRef.current) follow(true);
+        else setHasNew(false);
+      } else if (performance.now() > smoothUntil.current && gap >= DETACH_GAP && (scrolledUp || pointerDown.current)) {
+        if (followingRef.current) follow(false);
+      }
+    },
+    [follow],
+  );
+
+  const onWheel = useCallback(
+    (e: React.WheelEvent<HTMLDivElement>) => {
+      const el = e.currentTarget;
+      if (e.deltaY < 0 && el.scrollHeight > el.clientHeight + 2) {
+        smoothUntil.current = 0;
+        const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+        if (gap + Math.abs(e.deltaY) >= DETACH_GAP && followingRef.current) follow(false);
+      }
+    },
+    [follow],
+  );
+
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home') {
+        smoothUntil.current = 0;
+        const el = e.currentTarget;
+        const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+        if (el.scrollHeight > el.clientHeight + DETACH_GAP && (e.key !== 'ArrowUp' || gap >= DETACH_GAP)) {
+          if (followingRef.current) follow(false);
+        }
+      }
+    },
+    [follow],
+  );
+
+  const onPointerDown = useCallback(() => {
+    pointerDown.current = true;
+  }, []);
+
+  return {
+    containerRef,
+    bottomRef,
+    isFollowing,
+    hasNew,
+    followingRef,
+    follow,
+    markNew,
+    toLatest,
+    syncScroll,
+    scrollProps: { onScroll, onWheel, onKeyDown, onPointerDown },
+  };
+}

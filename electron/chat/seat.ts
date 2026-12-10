@@ -6,7 +6,7 @@
 // of this in process. No Electron imports.
 import { randomUUID } from 'node:crypto';
 import type { ChatEvent, PermissionAnswer } from '../providers/types';
-import { huddleArgs, messageArgs, remindArgs, renameArgs, type CrewLink } from './crew';
+import { huddleArgs, messageArgs, remindArgs, renameArgs, submitArgs, type CrewLink } from './crew';
 import { MEMORY_TOOL } from './memory-guard';
 import type { CrewBridge } from './crew-bridge';
 import type { McpHub } from '../mcp/hub';
@@ -86,6 +86,8 @@ export class ChatSeat {
     if (tool === 'usage') return crew.usage(this.chatId);
     if (tool === 'remind_me') return crew.remind(this.chatId, remindArgs(args));
     if (tool === 'rename_chat') return crew.rename(this.chatId, renameArgs(args));
+    // Handing work in needs no card: it only records files already on disk, and never a verdict.
+    if (tool === 'submit_for_review') return crew.submitForReview(this.chatId, submitArgs(args));
     if (tool === 'start_huddle') {
       // A huddle spends the other models' time and my plans: I approve each one on a card.
       const input = huddleArgs(args);
@@ -106,13 +108,14 @@ export class ChatSeat {
       args.arguments && typeof args.arguments === 'object' ? (args.arguments as Record<string, unknown>) : {};
     const t = hub ? await hub.find(name) : null;
     if (!hub || !t) throw new Error(`There's no tool named ${name} (the servers in Settings may have changed).`);
-    // My browser's steps always go to Nightport's rule (a card, or a site I allowed), each time.
-    const browser = t.server === 'browser';
-    if (!t.readOnly && (browser || !this.toolsAllowed.has(t.name))) {
-      const answer = await this.ask(`mcp__${t.server}__${t.tool}`, input, !browser);
+    // My browser's steps and Android's go to Nightport's rule each time, never remembered here.
+    const gated = t.server === 'browser' || t.server === 'android_device';
+    // Android's reading tools go to that rule too: on a phone on USB even looking asks.
+    if ((!t.readOnly || t.server === 'android_device') && (gated || !this.toolsAllowed.has(t.name))) {
+      const answer = await this.ask(`mcp__${t.server}__${t.tool}`, input, !gated);
       if (!answer.allow)
         throw new Error(`affluent said no to ${t.tool}.${answer.message ? ` They said: ${answer.message}` : ''}`);
-      if (answer.remember && !browser) this.toolsAllowed.add(t.name);
+      if (answer.remember && !gated) this.toolsAllowed.add(t.name);
     }
     const r = await hub.call(t, input);
     if (!r.ok) throw new Error(r.text || `${t.tool} failed.`);

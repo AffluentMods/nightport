@@ -44,6 +44,8 @@ export interface StepResult {
   calls: ToolCall[];
   inputTokens: number;
   outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 export interface StepRequest {
@@ -289,15 +291,25 @@ export function anthropicMessages(turns: Turn[]): unknown[] {
 }
 
 export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: Fetch = fetch): Promise<StepResult> {
+  // Static-first prompt caching breakpoint on system prompt and tool schemas.
+  const systemBlocks = req.system
+    ? [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }]
+    : undefined;
   const body: Record<string, unknown> = {
     model: t.model,
     max_tokens: 8192,
     stream: true,
-    system: req.system,
+    ...(systemBlocks ? { system: systemBlocks } : {}),
     messages: anthropicMessages(req.turns),
   };
-  if (req.tools.length)
-    body.tools = req.tools.map((x) => ({ name: x.name, description: x.description, input_schema: x.schema }));
+  if (req.tools.length) {
+    body.tools = req.tools.map((x, idx) => ({
+      name: x.name,
+      description: x.description,
+      input_schema: x.schema,
+      ...(idx === req.tools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
+    }));
+  }
   const res = await providerFetch(fetchImpl, 'https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': t.key ?? '', 'anthropic-version': '2023-06-01' },
@@ -309,18 +321,29 @@ export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: F
   const blocks = new Map<number, { id: string; name: string; json: string }>();
   let inputTokens = 0;
   let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
   for await (const { event, data } of sse(res.body)) {
     const d = data as {
       index?: number;
-      message?: { usage?: { input_tokens?: number } };
+      message?: {
+        usage?: {
+          input_tokens?: number;
+          cache_read_input_tokens?: number;
+          cache_creation_input_tokens?: number;
+        };
+      };
       content_block?: { type?: string; id?: string; name?: string };
       delta?: { type?: string; text?: string; partial_json?: string };
       usage?: { output_tokens?: number };
       error?: { message?: string };
     };
     if (event === 'error' || d.error) throw streamError(t.label);
-    if (event === 'message_start') inputTokens = d.message?.usage?.input_tokens ?? 0;
-    else if (event === 'content_block_start' && d.content_block?.type === 'tool_use') {
+    if (event === 'message_start') {
+      inputTokens = d.message?.usage?.input_tokens ?? 0;
+      cacheReadTokens = d.message?.usage?.cache_read_input_tokens ?? 0;
+      cacheWriteTokens = d.message?.usage?.cache_creation_input_tokens ?? 0;
+    } else if (event === 'content_block_start' && d.content_block?.type === 'tool_use') {
       if (blocks.size >= STREAM_LIMITS.callsPerStep)
         throw new StreamLimitError('asked for too many tool calls at once');
       blocks.set(d.index ?? blocks.size, {
@@ -346,6 +369,8 @@ export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: F
     calls: [...blocks.values()].map((b) => ({ id: b.id, name: b.name, args: parseArgs(b.json) })),
     inputTokens,
     outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
   };
 }
 
@@ -430,7 +455,9 @@ export class ApiSession implements ProviderSession {
   }
 
   private system(): string {
-    return [API_SYSTEM, this.workspace ? WORKSPACE_NOTE : '', this.opts.preamble ?? ''].filter(Boolean).join('\n\n');
+    return [API_SYSTEM, this.workspace ? WORKSPACE_NOTE : '', this.opts.preamble ?? '', this.opts.teamRoleNote ?? '']
+      .filter(Boolean)
+      .join('\n\n');
   }
 
   send(text: string, _messageId?: string, attachments: SendAttachment[] = []): void {
@@ -455,6 +482,8 @@ export class ApiSession implements ProviderSession {
     let shown = '';
     let input = 0;
     let output = 0;
+    let cacheRead = 0;
+    let cacheWrite = 0;
     let callsLeft = MAX_TOOL_CALLS;
     let outputLeft = MAX_TOOL_OUTPUT;
     this.emit({ kind: 'busy', busy: true });
@@ -475,6 +504,8 @@ export class ApiSession implements ProviderSession {
         });
         input += r.inputTokens;
         output += r.outputTokens;
+        cacheRead += r.cacheReadTokens ?? 0;
+        cacheWrite += r.cacheWriteTokens ?? 0;
         if (!r.calls.length || !offered.length) {
           // Calls the model wasn't offered are never run: the turn ends with what it said.
           this.turns.push({ role: 'assistant', text: r.text, calls: [] });
@@ -516,6 +547,8 @@ export class ApiSession implements ProviderSession {
         model: this.model,
         inputTokens: input,
         outputTokens: output,
+        ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
+        ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
         costUsd: 0,
         exact: true,
       });

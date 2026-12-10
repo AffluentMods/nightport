@@ -52,6 +52,16 @@ export interface Vec3 {
   z: number;
 }
 
+/** Real anatomical surface hull (built from icbm152.bin) for exact interior containment. */
+export interface BrainHull {
+  /** Left-hemisphere centroid in brain space (right hemisphere uses -cx, cy, cz). */
+  cx: number;
+  cy: number;
+  cz: number;
+  /** Conservative radial distance from the hemisphere centroid to the real cortical surface. */
+  maxRadius(side: -1 | 1, ux: number, uy: number, uz: number): number;
+}
+
 // ---------- deterministic hashing & smooth value noise ----------
 
 export function hashStr(s: string): number {
@@ -137,8 +147,8 @@ export function hemisphereSurface(
 ): { x: number; y: number; z: number; fold: number; sulcus: number } {
   // Lateral coordinate t in [-1, 1]: -1 faces the midline fissure, +1 faces the outer temple.
   const t = ux * side;
-  const wOut = 0.43;
-  const wIn = 0.315;
+  const wOut = 0.37;
+  const wIn = 0.30;
   // Flat medial wall facing the longitudinal fissure, full convex lateral wall.
   const asym = t >= 0 ? wOut * t : wIn * (Math.tanh(t * 1.95) / TANH_FLAT);
 
@@ -149,7 +159,7 @@ export function hemisphereSurface(
 
   // Keep a crisp, narrow longitudinal fissure (~0.028 per side = 0.056 total gap).
   let absX = 0.028 + Math.max(0, (0.34 + asym) * widthMod);
-  let Z = uz * 1.11;
+  let Z = uz * 0.96;
 
   // Sagittal profile: high arched parietal crown, orbital frontal floor, low temporal belly,
   // and upward-sloping occipital tentorial notch so the cerebellum tucks naturally underneath.
@@ -204,28 +214,32 @@ export function hemisphereSurface(
 }
 
 /**
- * Keeps a 3D point comfortably inside the brain volume (margin scale ~0.88 inside the outer shell).
- * If hemi === 0 (midline/corpus callosum node), constrains to the combined outer hull.
+ * Keeps a 3D point comfortably inside the brain volume. When the real ICBM152 hull is loaded,
+ * clamps strictly against the actual MRI surface vertices so zero dots ever float outside the brain.
  */
-export function clampInsideBrain(p: Vec3, hemi: -1 | 0 | 1, margin = 0.87): void {
+export function clampInsideBrain(p: Vec3, hemi: -1 | 0 | 1, margin = 0.82, hull?: BrainHull | null): void {
   const side: -1 | 1 = hemi !== 0 ? hemi : p.x < 0 ? -1 : 1;
   // Center of the target hemisphere in brain space.
-  const cx = hemi === 0 ? 0 : side * 0.36;
-  const cy = 0.08;
-  const cz = 0;
+  const cx = hemi === 0 ? 0 : hull ? (side < 0 ? hull.cx : -hull.cx) : side * 0.34;
+  const cy = hull ? hull.cy : 0.06;
+  const cz = hull ? hull.cz : 0;
 
-  let dx = p.x - cx;
-  let dy = p.y - cy;
-  let dz = p.z - cz;
+  const dx = p.x - cx;
+  const dy = p.y - cy;
+  const dz = p.z - cz;
   const len = Math.hypot(dx, dy, dz);
   if (len < 1e-4) return;
 
-  // Evaluate smooth shell radius along this direction.
   const ux = dx / len;
   const uy = dy / len;
   const uz = dz / len;
-  const surf = hemisphereSurface(side, ux, uy, uz, false);
-  const maxR = Math.hypot(surf.x - cx, surf.y - cy, surf.z - cz) * margin;
+  let maxR: number;
+  if (hull) {
+    maxR = hull.maxRadius(side, ux, uy, uz) * margin;
+  } else {
+    const surf = hemisphereSurface(side, ux, uy, uz, false);
+    maxR = Math.hypot(surf.x - cx, surf.y - cy, surf.z - cz) * margin;
+  }
   if (len > maxR && maxR > 0.05) {
     const s = maxR / len;
     p.x = cx + dx * s;
@@ -235,15 +249,16 @@ export function clampInsideBrain(p: Vec3, hemi: -1 | 0 | 1, margin = 0.87): void
 
   // Keep lateral-hemisphere nodes cleanly on their side of the longitudinal fissure.
   if (hemi !== 0) {
-    const minAbsX = 0.075;
+    const minAbsX = 0.07;
     if (p.x * hemi < minAbsX) p.x = hemi * minAbsX;
   } else {
-    // Midline / corpus callosum corridor stays neatly centered vertically inside the brain.
-    if (p.y > 0.5) p.y = 0.5;
-    if (p.y < -0.18) p.y = -0.18;
+    // Midline / corpus callosum corridor stays neatly centered inside the real ICBM152 callosum.
+    if (p.y > 0.42) p.y = 0.42;
+    if (p.y < -0.14) p.y = -0.14;
+    if (Math.abs(p.z) > 0.56) p.z = Math.sign(p.z) * 0.56;
   }
   // Never let leaf nodes drop below the brain's inferior sagittal floor (occipital notch / orbital shelf).
-  const floorY = p.z < -0.25 ? -0.16 : p.z > 0.35 ? -0.18 : -0.31;
+  const floorY = p.z < -0.22 ? -0.14 : p.z > 0.32 ? -0.16 : -0.28;
   if (p.y < floorY) p.y = floorY;
 }
 
@@ -338,10 +353,28 @@ export class BrainLayout3D {
   private gridCellX = new Int32Array(0);
   private gridCellY = new Int32Array(0);
   private gridCellZ = new Int32Array(0);
+  private hull: BrainHull | null = null;
 
-  constructor(graph: Pick<KnowledgeGraph, 'nodes' | 'edges'>, prior?: Map<string, Vec3>) {
+  constructor(graph: Pick<KnowledgeGraph, 'nodes' | 'edges'>, prior?: Map<string, Vec3>, hull?: BrainHull | null) {
+    this.hull = hull ?? null;
     this.bridges = analyzeBridges(graph);
     this.set(graph, prior);
+  }
+
+  /** Attaches the real ICBM152 cortical hull and re-clamps every node strictly inside it. */
+  setHull(hull: BrainHull): void {
+    this.hull = hull;
+    for (const n of this.nodes) {
+      const m = n.node.type === 'project' ? 0.72 : 0.78;
+      const anchor = { x: n.ax, y: n.ay, z: n.az };
+      clampInsideBrain(anchor, n.hemi, m, this.hull);
+      n.ax = anchor.x;
+      n.ay = anchor.y;
+      n.az = anchor.z;
+      clampInsideBrain(n, n.hemi, m, this.hull);
+    }
+    this.alpha = Math.max(this.alpha, 0.25);
+    this.settle(60);
   }
 
   /** Updates the layout with fresh graph data, preserving prior coordinates for stability. */
@@ -744,7 +777,7 @@ export class BrainLayout3D {
       n.x += n.vx;
       n.y += n.vy;
       n.z += n.vz;
-      clampInsideBrain(n, n.hemi, n.node.type === 'project' ? 0.76 : 0.83);
+      clampInsideBrain(n, n.hemi, n.node.type === 'project' ? 0.72 : 0.78, this.hull);
     }
 
     this.alpha *= 0.972;

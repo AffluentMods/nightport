@@ -13,6 +13,7 @@ import {
 } from 'electron';
 import { GO_AHEAD_SECRET_KEY, GoAhead, newSecret } from './chat/go-ahead';
 import type { DatabaseSync } from 'node:sqlite';
+import { watchActivity } from './graph/watch';
 import os from 'node:os';
 import path from 'node:path';
 import { huddleOutput, setDownloadsFolder } from './providers/attachments';
@@ -30,6 +31,8 @@ import { workWords } from './chat/busy-guard';
 import { spentThisMonth } from './brain/assistant';
 import { graphNote, otherProjectFolders, projectsNote } from './projects-note';
 import { ChatManager } from './chat/manager';
+import { ResourceLockManager } from './chat/resource-lock';
+import { AndroidService } from './android/service';
 import { WINDOW_KEY, denyRules, providerDefaults, savedWindowBounds, tier2Cap, toolEventLogEnabled } from './settings';
 import { redactValue } from './store/redact';
 import {
@@ -52,9 +55,12 @@ import { TRUST_RULES, tierLine } from './providers/tier2';
 import { canEdit, isEditorProvider, roleLine } from './editors';
 import { ProfileStore } from './profile';
 import { Secrets } from './secrets';
+import { ArtworkVaultService } from './assets/vault';
+import { CreateStudioService } from './create/service';
 // The edition's own parts (electron/edition-layer.ts): the private build's subscription sign-ins and
 // lab, or nothing in the public build. Picked when the app is bundled (edition.config.ts).
 import { layer } from '#edition-layer';
+import type { BudgetLink } from './budgets/pacer';
 import type { BrowserApi, LabApi, McpLink } from './edition-layer';
 import { EDITION } from './edition';
 import { Profiles } from './store/profiles';
@@ -108,7 +114,7 @@ import { QuickAskManager } from './quick-ask/manager';
 
 /** What every chat model can call on, whatever it may edit. */
 const CREW_LINE =
-  'Quick text jobs a small local model does well (summaries, rewording, sorting) can go to ask_local. You can work with the other chats in this project or sidebar folder: list_chats shows them and message_chat asks one and waits for its answer. usage shows how much of each plan is used. remind_me wakes this chat later, rename_chat retitles it.';
+  'Quick text jobs a small local model does well (summaries, rewording, sorting) can go to ask_local. You can work with the other chats in this project or sidebar folder: list_chats shows them and message_chat asks one and waits for its answer. usage shows how much of each plan is used. remind_me wakes this chat later, rename_chat retitles it. submit_for_review hands finished work (a design doc, a build, an asset) in to the review feed; the verdict comes back here.';
 
 const devServerUrl =
   !app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === 'string' && MAIN_WINDOW_VITE_DEV_SERVER_URL
@@ -340,6 +346,10 @@ function main(): void {
   let mcpHub: McpHub | null = null;
   /** My browser through the Nightport extension (private edition): its port closes on the way out. */
   let browser: BrowserApi | null = null;
+  /** Embedded Android emulator and USB device bridge: stops streams and managed emulators on quit. */
+  let android: AndroidService | null = null;
+  /** Stops any IPC-owned helpers on quit. */
+  let disposeIpc: (() => void) | null = null;
   /** Rewrites _status.json once more on the way out, with nothing running, so no model shows as working. */
   let finalStatus: (() => void) | null = null;
   /** Removes the huddles' own chats (electron/ipc/handlers.ts huddleChat): at start, and on the way out. */
@@ -363,6 +373,8 @@ function main(): void {
   // The overlay hides instead of closing; on the way out it must close, or it would cancel the quit.
   app.on('before-quit', () => quickAsk?.dispose());
   app.on('before-quit', () => void browser?.dispose());
+  app.on('before-quit', () => void android?.dispose());
+  app.on('before-quit', () => disposeIpc?.());
   app.on('will-quit', () => {
     quickAsk?.dispose();
     void remote?.stop();
@@ -531,10 +543,13 @@ function main(): void {
     theBrowser
       ?.start()
       .catch((e: unknown) => log.warn('browser_link_failed', { error: e instanceof Error ? e.message : String(e) }));
-    /** The servers every chat gets: the ones I turned on in Settings, and my browser while it's on. */
+    /**
+     * The servers every chat gets: the ones I turned on in Settings, my browser while it's on,
+     * and the Android device bridge while it's on.
+     */
     const chatServers = () => {
-      const own = theBrowser?.server();
-      return own ? [...mcpServers.enabled(), own] : mcpServers.enabled();
+      const own = [theBrowser?.server(), android?.server()].filter((s): s is NonNullable<typeof s> => Boolean(s));
+      return [...mcpServers.enabled(), ...own];
     };
     // Connections, model profiles and crews; API keys stay in secrets.
     const profiles = new Profiles(db, EDITION, (cid) => secrets.hasConnection(cid));
@@ -684,8 +699,46 @@ function main(): void {
       store.setSetting(GO_AHEAD_SECRET_KEY, goAheadSecret);
     }
     const goAhead = new GoAhead(goAheadSecret);
+    const resourceLocks = new ResourceLockManager();
+    android = new AndroidService(
+      {
+        log,
+        version: app.getVersion(),
+        locks: resourceLocks,
+        chatInfo: (chatId) => {
+          try {
+            const c = store.getChat(chatId);
+            return { holderLabel: c.title, worktreePath: c.worktreePath ?? store.getProject(c.projectId).path };
+          } catch {
+            return null;
+          }
+        },
+        getSetting: (k, f) => store.getSetting(k, f),
+        setSetting: (k, v) => store.setSetting(k, v),
+        onFrame: (frame) => {
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('android:frame', frame);
+        },
+      },
+      { fake: fakeProviders || process.env.SWITCHBOARD_FAKE_ANDROID === '1' },
+    );
+    const theAndroid = android;
+    theAndroid
+      .start()
+      .catch((e: unknown) => log.warn('android_bridge_failed', { error: e instanceof Error ? e.message : String(e) }));
+    resourceLocks.subscribe((snapshot) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('locks:changed', snapshot);
+      }
+    });
+    // The budget pacer is made with the IPC layer; the chat manager reaches it through this.
+    const budgetLink: BudgetLink = { usage: null, guard: null };
     chats = new ChatManager({
+      turnUsage: (chatId, usage) => budgetLink.usage?.(chatId, usage),
+      budgetGuard: (chatId) => budgetLink.guard?.(chatId) ?? null,
       forModel: (chatId, text) => goAhead.reveal(chatId, text),
+      onTurnEnded: (chatId, stopped) => {
+        resourceLocks.releaseForChat(chatId, { force: stopped });
+      },
       goAheadCode: (chatId) => goAhead.code(chatId),
       store,
       history,
@@ -712,6 +765,8 @@ function main(): void {
       ],
       // Clicking, typing or a key on a page in my browser: a card unless I allowed the site.
       browserAct: (tool, input) => theBrowser?.act(tool, input) ?? null,
+      // An Android device step: its own gate (the android lock, a fresh card for acting).
+      androidAct: (chatId, tool, input) => theAndroid.act(chatId, tool, input),
       memoryWritten: (files) => {
         const dir = path.resolve(root, 'memory').toLowerCase();
         return files.some((f) =>
@@ -729,6 +784,8 @@ function main(): void {
       preamble: (projectId, provider) =>
         [
           theVault.preamble(projectId),
+          // The knowledge base, when the vault has one: where to start reading, in one paragraph.
+          theVault.knowledgeNote(),
           // Where my other projects are, so "check zestssh" works from any chat. Chats itself isn't one.
           projectsNote(store.listProjects(), projectId, generalIds()),
           // Claude, Gemini and Codex are told what I let them do, not a tier; local models keep Tier 1's.
@@ -787,6 +844,14 @@ ${CREW_LINE}`
         }
       },
       toolEvent: (entry) => {
+        if (entry.event === 'tool_start' && typeof entry.chatId === 'number' && typeof entry.tool === 'string') {
+          try {
+            const chat = store.getChat(entry.chatId);
+            watchActivity.record(chat.id, chat.provider, chat.projectId, entry.tool, entry.input);
+          } catch {
+            // Chat may be temporary or already deleted.
+          }
+        }
         wazuh(entry);
         if (typeof entry.chatId === 'number') {
           const { chatId, ...rest } = entry;
@@ -1033,11 +1098,24 @@ ${CREW_LINE}`
     });
     quickAsk.init();
 
+    const artworkVault = new ArtworkVaultService(db, path.join(userData, 'artwork-vault'));
+    const createStudio = new CreateStudioService(
+      db,
+      secrets,
+      path.join(userData, 'create-studio'),
+      () => store.getSetting<string>('comfyUrl', 'http://127.0.0.1:8188'),
+    );
+
     const ipc = registerIpc({
       updater,
       quickAsk,
       link,
       browser,
+      locks: resourceLocks,
+      budgetLink,
+      android,
+      artworkVault,
+      createStudio,
       ...(fakeProviders && process.env.NIGHTPORT_HUDDLE_LIMIT_MS
         ? { huddleLimitMs: Number(process.env.NIGHTPORT_HUDDLE_LIMIT_MS) }
         : {}),
@@ -1128,6 +1206,7 @@ ${CREW_LINE}`
       isTrustedSender: (url) => isAppUrl(url, devServerUrl),
       window: () => mainWindow,
     });
+    disposeIpc = ipc.dispose;
     // Browser phone access (plain HTTP to a Tailscale or LAN address) is the private edition's: the
     // public edition's phone app uses the Desktop link, which is always TLS with a pinned certificate.
     if (EDITION === 'private') remote.start();

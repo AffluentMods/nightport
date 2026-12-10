@@ -11,6 +11,7 @@ import {
 import { hasDesktopBridge, useProfilesStore } from '../public-ui/profilesStore';
 import { clearHighlight, filterSections } from '../settingsSearch';
 import { ConnectionsSettings } from './ConnectionsSettings';
+import { ConnectAIsSection } from './ConnectAIsPanel';
 import { VoiceSettings } from './VoiceSettings';
 import { CrewEditor } from './CrewEditor';
 import { FirstRunOnboarding } from './FirstRunOnboarding';
@@ -196,6 +197,8 @@ export function SettingsPane({
 
   const renderSectionBody = (id: SettingsSectionId) => {
     switch (id) {
+      case 'connect':
+        return <ConnectAIsSection onOpenConnections={() => selectSection('connections')} onError={onError} />;
       case 'connections':
         return <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />;
       case 'subscriptions':

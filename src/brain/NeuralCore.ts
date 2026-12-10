@@ -13,7 +13,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { GraphEdgeKind, GraphNode, GraphNodeType, KnowledgeGraph } from '../../electron/shared/types';
 import { EDGE_COLORS, MODEL_COLORS, TYPE_COLORS, colorOf, lobeColorOf } from '../graph/draw';
-import { BrainLayout3D, hashStr, type BrainEdge3D, type BrainNode3D } from './brainLayout';
+import { BrainLayout3D, hashStr, type BrainEdge3D, type BrainHull, type BrainNode3D } from './brainLayout';
 import { loadBrainMeshes } from './brainMesh';
 
 export type CoreLens = 'network' | 'bridges' | 'activity';
@@ -463,9 +463,11 @@ export class NeuralCore {
   private readonly reticleInner: THREE.Mesh;
   private readonly reticleOuter: THREE.Mesh;
   private liveRings: { mesh: THREE.Mesh; nodeIdx: number; waiting: boolean; phase: number }[] = [];
+  private clickWaves: { mesh: THREE.Mesh; t0: number; dur: number; baseR: number }[] = [];
   private lastLiveSig = '';
   private lastLobeSig = '';
 
+  private brainHull: BrainHull | null = null;
   private layout: BrainLayout3D | null = null;
   private nodeVisible: boolean[] = [];
   private visual: CoreVisualState = {
@@ -649,9 +651,18 @@ export class NeuralCore {
           this.subcorticalLine,
           this.corpusLine,
         );
+        this.brainHull = meshes.hull;
+        if (this.layout) {
+          this.layout.setHull(meshes.hull);
+          this.lastLiveSig = '';
+          this.rebuildNodes();
+          this.rebuildEdges();
+          this.applyVisualState(false);
+        }
         this.lastLobeSig = '';
         this.applyShellMode();
         this.syncLobeField();
+        this.forceHudSync = true;
         this.requestRender();
       })
       .catch(() => undefined);
@@ -792,11 +803,12 @@ export class NeuralCore {
 
   setGraph(graph: KnowledgeGraph): void {
     if (!this.layout) {
-      this.layout = new BrainLayout3D(graph);
+      this.layout = new BrainLayout3D(graph, undefined, this.brainHull);
       this.layout.settle(220);
     } else {
       this.layout.set(graph);
-      this.layout.settle(140);
+      if (this.brainHull) this.layout.setHull(this.brainHull);
+      else this.layout.settle(140);
     }
     this.lastLobeSig = '';
     this.lastLiveSig = '';
@@ -840,6 +852,35 @@ export class NeuralCore {
   pulse(): void {
     this.surgeUntil = performance.now() + 2000;
     this.markActive();
+  }
+
+  /** Plays a quiet selection ring on a node and glides the camera toward it. */
+  triggerNodeClick(id: string): void {
+    const L = this.layout;
+    if (!L) return;
+    const idx = L.index.get(id);
+    if (idx === undefined) return;
+    const n = L.nodes[idx]!;
+    const col = new THREE.Color(n.node.type === 'project' ? lobeColorOf(n.node) : colorOf(n.node));
+    if (this.opts.motion) {
+      const now = performance.now();
+      const geo = new THREE.RingGeometry(0.86, 1.0, 32);
+      const mat = new THREE.MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        opacity: 0.5,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(n.x, n.y, n.z);
+      mesh.scale.setScalar(n.r * 1.1);
+      this.fxGroup.add(mesh);
+      this.clickWaves.push({ mesh, t0: now, dur: 520, baseR: Math.max(n.r, 0.012) });
+      this.markActive();
+    }
+    this.flyToNode(id, false);
   }
 
   flyToNode(id: string, close = false): void {
@@ -1451,6 +1492,12 @@ export class NeuralCore {
       r.mesh.geometry.dispose();
       (r.mesh.material as THREE.Material).dispose();
     }
+    for (const w of this.clickWaves) {
+      this.fxGroup.remove(w.mesh);
+      w.mesh.geometry.dispose();
+      (w.mesh.material as THREE.Material).dispose();
+    }
+    this.clickWaves = [];
     this.liveRings = [];
 
     const addRing = (idx: number, color: string, waiting: boolean, phase: number) => {
@@ -1617,7 +1664,14 @@ export class NeuralCore {
   }
 
   private targetFps(now: number): number {
-    if (this.dirtyRender || this.hoverDirty || this.fly !== null || this.down !== null || now < this.surgeUntil) {
+    if (
+      this.dirtyRender ||
+      this.hoverDirty ||
+      this.fly !== null ||
+      this.down !== null ||
+      this.clickWaves.length > 0 ||
+      now < this.surgeUntil
+    ) {
       return 120;
     }
     if (!this.focused) {
@@ -1767,6 +1821,32 @@ export class NeuralCore {
       }
     }
 
+    if (this.clickWaves.length > 0) {
+      const kept: typeof this.clickWaves = [];
+      for (const w of this.clickWaves) {
+        const elapsed = now - w.t0;
+        if (elapsed < 0) {
+          w.mesh.visible = false;
+          kept.push(w);
+          continue;
+        }
+        const p = elapsed / w.dur;
+        if (p >= 1) {
+          this.fxGroup.remove(w.mesh);
+          w.mesh.geometry.dispose();
+          (w.mesh.material as THREE.Material).dispose();
+          continue;
+        }
+        w.mesh.visible = true;
+        w.mesh.quaternion.copy(this.camera.quaternion);
+        const ease = 1 - Math.pow(1 - p, 3);
+        w.mesh.scale.setScalar(w.baseR * (1.05 + ease * 2.4));
+        (w.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - ease) * 0.45;
+        kept.push(w);
+      }
+      this.clickWaves = kept;
+    }
+
     this.composer.render();
 
     // Numeric camera-dirty detection (zero string allocations per frame).
@@ -1819,6 +1899,12 @@ export class NeuralCore {
       r.mesh.geometry.dispose();
       (r.mesh.material as THREE.Material).dispose();
     }
+    for (const w of this.clickWaves) {
+      this.fxGroup.remove(w.mesh);
+      w.mesh.geometry.dispose();
+      (w.mesh.material as THREE.Material).dispose();
+    }
+    this.clickWaves = [];
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       m.geometry?.dispose();

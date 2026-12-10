@@ -8,6 +8,7 @@ import type {
   ProjectFolder,
   ProviderId,
   TasksSnapshot,
+  PlanUsage,
   UsageSummary,
   Schedule,
   HuddleSummary,
@@ -24,6 +25,10 @@ import { TasksPanel } from './components/TasksPanel';
 import { UsagePane } from './components/UsagePane';
 import { ArchivedPane } from './components/ArchivedPane';
 import { SkillsPane } from './components/SkillsPane';
+import { AssetsHubPane } from './components/AssetsHubPane';
+import { HivemindDialog } from './components/HivemindDialog';
+import { DistillDialog } from './brain/DistillDialog';
+import { ConnectAIsModal } from './components/ConnectAIsPanel';
 
 // The City: the knowledge graph, and the 3D city (three.js) one click away; loaded the first time
 // the City opens, not at start.
@@ -33,6 +38,8 @@ import { SettingsPane } from './components/SettingsPane';
 import { SearchPane } from './components/SearchPane';
 import { NotesPane } from './components/NotesPane';
 import { HandoffReview, HandoffsPane } from './components/Handoffs';
+import { NeedsYouPane } from './components/NeedsYouPane';
+import { OrchestratorPane } from './components/OrchestratorPane';
 import { NotePane } from './components/NotePane';
 import { CommandPalette, type Command } from './components/CommandPalette';
 import { SidebarTop, TopBar, type Location } from './components/TitleBar';
@@ -46,11 +53,15 @@ import { AccountUsageDialog } from './components/AccountUsage';
 
 type View =
   | { kind: 'home' }
+  | { kind: 'artwork' }
+  | { kind: 'create' }
   | { kind: 'chat'; chatId: number; focusMessageId?: number }
   | { kind: 'settings' }
   | { kind: 'search' }
   | { kind: 'notes' }
   | { kind: 'note'; path: string; edit?: boolean }
+  | { kind: 'needs' }
+  | { kind: 'orchestrator' }
   | { kind: 'handoffs' }
   | { kind: 'handoff'; id: number }
   | { kind: 'usage' }
@@ -79,6 +90,25 @@ export function App() {
     if (needsOnboarding) setOnboardingOpen(true);
   }, [needsOnboarding]);
   const [settingsAnchor, setSettingsAnchor] = useState<{ id: string; nonce: number } | null>(null);
+  const [hivemindModal, setHivemindModal] = useState<{ folder?: ProjectFolder } | null>(null);
+  // "Distill to a card" from a chat's menu: the dialog, with the places a card may go.
+  const [distill, setDistill] = useState<{
+    chat: Chat;
+    scopes: { scope: string; name: string; count: number }[];
+    domains: string[];
+    scope: string;
+  } | null>(null);
+  const openDistill = async (chat: Chat) => {
+    try {
+      const list = await unwrap(api.cards.list({ limit: 1 }));
+      const project = projects.find((p) => p.id === chat.projectId);
+      const own = project ? list.scopes.find((x) => x.name === project.name) : undefined;
+      setDistill({ chat, scopes: list.scopes, domains: list.domains, scope: own?.scope ?? 'playbooks' });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const [showConnectAIs, setShowConnectAIs] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [folders, setFolders] = useState<ProjectFolder[]>([]);
   // Huddles this session, for the sidebar's rows under each folder: read again every few seconds
@@ -231,6 +261,8 @@ export function App() {
   }, [loadSummary]);
   // Account & Usage, for one Claude account (undefined: closed).
   const [usageFor, setUsageFor] = useState<string | null | undefined>(undefined);
+  /** The usage window opens on Codex's or Gemini's tab when the line showed that model's plan. */
+  const [usageTab, setUsageTab] = useState<'codex' | 'gemini' | null>(null);
   const [palette, setPalette] = useState<Command[] | null>(null);
   // On a phone-width screen the sidebar is a drawer: closed at first, and closed again on each move.
   const narrow = useNarrow();
@@ -252,6 +284,19 @@ export function App() {
       if (event.kind === 'handoffs') loadHandoffs();
     });
   }, [loadHandoffs]);
+  // Deliverables waiting for my review, for the Needs you count: on start, and whenever one changes.
+  const [reviewsWaiting, setReviewsWaiting] = useState(0);
+  const loadReviews = useCallback(() => {
+    unwrap(api.deliverables.list({ status: 'pending' }))
+      .then((l) => setReviewsWaiting(l.length))
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    loadReviews();
+    return api.chats.onEvent(({ event }) => {
+      if (event.kind === 'deliverables') loadReviews();
+    });
+  }, [loadReviews]);
 
   // The chat on screen, for events that arrive while I'm looking at it (or not).
   const openChatRef = useRef<number | null>(null);
@@ -432,6 +477,31 @@ export function App() {
           .catch(() => undefined);
     });
   }, [usageAccount, loadSummary]);
+  // In a Codex or Gemini chat the line shows that model's plan, as its own tool reports it: when
+  // the chat opens and after each of its turns.
+  const usageOther =
+    currentChat?.provider === 'codex' || currentChat?.provider === 'gemini' ? currentChat.provider : null;
+  const [otherPlan, setOtherPlan] = useState<{ provider: 'codex' | 'gemini'; plan: PlanUsage | null } | null>(null);
+  useEffect(() => {
+    if (!usageOther) return;
+    let live = true;
+    const load = () =>
+      void unwrap(api.providers.limits({ provider: usageOther }))
+        .then((plan) => live && setOtherPlan({ provider: usageOther, plan }))
+        .catch(() => live && setOtherPlan({ provider: usageOther, plan: null }));
+    load();
+    const off = api.chats.onEvent(({ chatId, event }) => {
+      if (chatId === currentChat?.id && event.kind === 'busy' && !event.busy) load();
+    });
+    return () => {
+      live = false;
+      off();
+    };
+  }, [usageOther, currentChat?.id]);
+  const shownUsage: UsageSummary | null =
+    usageOther && otherPlan?.provider === usageOther && otherPlan.plan?.available && usageSummary
+      ? { today: usageSummary.today, plan: otherPlan.plan, account: usageOther === 'codex' ? 'Codex' : 'Gemini' }
+      : usageSummary;
 
   /** One step back or forward, past chats that are gone since (archived, deleted, left empty). */
   const go = (dir: 'back' | 'forward') => {
@@ -556,11 +626,14 @@ export function App() {
       const top = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
       const pid = top ?? currentProject?.id ?? (await unwrap(api.projects.general())).id;
       const made: Chat[] = [];
+      let leadChat: Chat | null = null;
       for (const profileId of crew.profileIds) {
         if (!profilesStore.profileById.has(profileId)) continue;
-        const c = await unwrap(api.chats.create({ projectId: pid, profileId }));
+        const teamRole = crew.roles?.[profileId] ?? null;
+        const c = await unwrap(api.chats.create({ projectId: pid, profileId, ...(teamRole ? { teamRole } : {}) }));
         await unwrap(api.chats.setListFolder({ chatId: c.id, folderId: folder.id }));
         made.push(c);
+        if (crew.leadProfileId && profileId === crew.leadProfileId) leadChat = c;
       }
       await loadProjects();
       await loadChats(pid);
@@ -569,7 +642,8 @@ export function App() {
         setFolders((prev) => prev.map((f) => (f.id === folder.id ? { ...f, collapsed: false } : f)));
         await unwrap(api.projectFolders.setCollapsed({ id: folder.id, collapsed: false }));
       }
-      if (made[0]) setView({ kind: 'chat', chatId: made[0].id });
+      const open = leadChat ?? made[0];
+      if (open) setView({ kind: 'chat', chatId: open.id });
     });
   const newProfileChat = (projectId: number | null, profileId: string, title?: string, folderId?: number | null) =>
     run(async () => {
@@ -881,6 +955,10 @@ export function App() {
       const chat = allChats.find((c) => c.id === chatId);
       if (chat) {
         await loadChats(chat.projectId);
+      } else {
+        const snap = await unwrap(api.chats.snapshot({ chatId }));
+        await loadProjects();
+        await loadChats(snap.chat.projectId);
       }
       setView({ kind: 'chat', chatId });
     });
@@ -917,10 +995,14 @@ export function App() {
     return next;
   }, [activity, tasks.tasks]);
   const waitingChatIds = useMemo(() => (waitingKey ? waitingKey.split(',').map(Number) : []), [waitingKey]);
+  // Needs you: every chat's waiting cards plus the deliverables waiting for my review.
+  const cardsWaiting = Object.values(activity).reduce((n, a) => n + a.waiting, 0);
+  const needsYou = cardsWaiting + reviewsWaiting;
   const openApprovals = () => {
-    // Handoffs first, then a chat asking for my OK, then notes waiting.
+    // Handoffs first, then Needs you (cards and reviews), then notes waiting.
     const asking = Object.entries(activity).find(([, a]) => a.waiting > 0);
     if (handoffsWaiting > 0) setView({ kind: 'handoffs' });
+    else if (reviewsWaiting > 0) setView({ kind: 'needs' });
     else if (asking) openChat(Number(asking[0]));
     else setView({ kind: 'notes' });
   };
@@ -928,6 +1010,9 @@ export function App() {
   /** The apps at the top of the sidebar, with their counts. */
   const sidebarPages: { page: SidebarPage; count?: number; pressed?: boolean }[] = [
     { page: 'home' },
+    { page: 'needs', count: needsYou },
+    { page: 'artwork' },
+    { page: 'orchestrator' },
     { page: 'search' },
     { page: 'notes' },
     { page: 'handoffs', count: handoffsWaiting },
@@ -937,6 +1022,10 @@ export function App() {
   const openPage = (page: SidebarPage) => {
     if (
       page === 'home' ||
+      page === 'orchestrator' ||
+      page === 'artwork' ||
+      page === 'create' ||
+      page === 'needs' ||
       page === 'search' ||
       page === 'notes' ||
       page === 'handoffs' ||
@@ -966,7 +1055,9 @@ export function App() {
       )}
       <ConfirmHost />
       <TextMenu />
-      {usageFor !== undefined && <AccountUsageDialog accountId={usageFor} onClose={() => setUsageFor(undefined)} />}
+      {usageFor !== undefined && (
+        <AccountUsageDialog accountId={usageFor} tab={usageTab} onClose={() => setUsageFor(undefined)} />
+      )}
       {palette && <CommandPalette commands={palette} onClose={() => setPalette(null)} />}
       <div className="layout">
         <Sidebar
@@ -980,7 +1071,15 @@ export function App() {
               onOpenTasks={() => setTasksOpen(true)}
             />
           }
-          usage={<UsageLine usage={usageSummary} onOpenUsage={() => setUsageFor(usageAccount)} />}
+          usage={
+            <UsageLine
+              usage={shownUsage}
+              onOpenUsage={() => {
+                setUsageTab(shownUsage === usageSummary ? null : usageOther);
+                setUsageFor(usageAccount);
+              }}
+            />
+          }
           projects={projects}
           folders={folders}
           chats={chats}
@@ -999,6 +1098,7 @@ export function App() {
           onRenameFolder={renameFolder}
           onColorFolder={colorFolder}
           onAddTrio={addTrio}
+          onNewHivemind={(folder) => setHivemindModal({ folder })}
           onAddCrew={addCrewToFolder}
           onHuddle={(folder) => setView({ kind: 'huddle', folderId: folder.id })}
           huddles={huddleList}
@@ -1012,6 +1112,7 @@ export function App() {
             )
           }
           onHuddleChat={(c) => setView({ kind: 'huddle', folderId: 0, chatId: c.id })}
+          onDistillChat={(c) => void openDistill(c)}
           onDeleteHuddle={(h) => void deleteHuddle(h)}
           schedules={scheduleByChat}
           onNewSchedule={(folder, inside) => {
@@ -1208,6 +1309,12 @@ export function App() {
                   onError={setError}
                 />
               )}
+              {view.kind === 'needs' && (
+                <NeedsYouPane onOpenChat={openChatIn} onChanged={loadReviews} onError={setError} />
+              )}
+              {view.kind === 'orchestrator' && <OrchestratorPane onError={setError} />}
+              {view.kind === 'artwork' && <AssetsHubPane initialTab="all" onError={setError} />}
+              {view.kind === 'create' && <AssetsHubPane initialTab="create" onError={setError} />}
               {view.kind === 'handoffs' && (
                 <HandoffsPane onOpen={(id) => setView({ kind: 'handoff', id })} onError={setError} />
               )}
@@ -1277,6 +1384,8 @@ export function App() {
                   busyChatIds={busyChatIds}
                   waitingChatIds={waitingChatIds}
                   onNewChat={(projectId) => void newChat(projectId, false, 'claude')}
+                  onNewHivemind={() => setHivemindModal({})}
+                  onOpenConnectAIs={() => setShowConnectAIs(true)}
                   onAddProject={addProject}
                   onSearch={() => setView({ kind: 'search' })}
                   onOpenChat={openChat}
@@ -1303,6 +1412,49 @@ export function App() {
           />
         )}
       </div>
+      {distill && (
+        <DistillDialog
+          mode="distill"
+          chatId={distill.chat.id}
+          chatTitle={distill.chat.title}
+          scopes={distill.scopes}
+          domains={distill.domains}
+          initialScope={distill.scope}
+          onCreated={() => setDistill(null)}
+          onClose={() => setDistill(null)}
+        />
+      )}
+      {hivemindModal && (
+        <HivemindDialog
+          projects={projects}
+          initialProjectId={newChatProject?.id ?? projects[0]?.id ?? null}
+          targetFolder={hivemindModal.folder ?? null}
+          claudeAccounts={claudeAccounts}
+          onProjectAdded={(added) => {
+            setProjects((cur) => (cur.some((p) => p.id === added.id) ? cur : [...cur, added]));
+          }}
+          onCreated={({ chats: created }) => {
+            void run(async () => {
+              const list = await loadProjects();
+              await Promise.all(list.map((p) => loadChats(p.id)));
+              await loadPinned();
+              if (created[0]) setView({ kind: 'chat', chatId: created[0].id });
+            });
+          }}
+          onClose={() => setHivemindModal(null)}
+          onError={setError}
+        />
+      )}
+      {showConnectAIs && (
+        <ConnectAIsModal
+          onDone={() => setShowConnectAIs(false)}
+          onOpenConnections={() => {
+            setShowConnectAIs(false);
+            setView({ kind: 'settings' });
+          }}
+          onError={setError}
+        />
+      )}
       {undo && (
         <div className="undo-toast" role="status" data-testid="undo-toast">
           <Icon name="archive" size={15} />

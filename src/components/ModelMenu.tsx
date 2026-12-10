@@ -23,17 +23,22 @@ const MAIN = 5;
 
 /** The model a chat is on: the one it names, or the one its session reports, or the provider's default. */
 export function currentModel(models: ModelOption[], chosen: string | null, sessionModel: string | null) {
+  const bySlug = (slug: string | null) =>
+    slug
+      ? (models.find(
+          (m) =>
+            m.value === slug ||
+            m.resolvedModel === slug ||
+            m.efforts.some((e) => `${m.value}-${e}` === slug),
+        ) ?? null)
+      : null;
   if (chosen)
     return (
-      models.find((m) => m.value === chosen) ??
+      bySlug(chosen) ??
       // A row the list no longer has (Claude's "Default (recommended)"): the chat is on the default.
       (chosen === 'default' ? (models.find((m) => m.isDefault) ?? null) : null)
     );
-  return (
-    models.find((m) => sessionModel && (m.resolvedModel === sessionModel || m.value === sessionModel)) ??
-    models.find((m) => m.isDefault) ??
-    null
-  );
+  return bySlug(sessionModel) ?? models.find((m) => m.isDefault) ?? null;
 }
 
 /** "Per use" for a model billed per use (Gemini's API key models). */
@@ -197,11 +202,17 @@ function ModelMenu({
       });
   };
 
-  // Keep the side menu inside the window once its height is known.
+  // Keep the side menu inside the window once its dimensions are known.
   useLayoutEffect(() => {
     if (!side || !sideMenu.current) return;
-    const h = sideMenu.current.getBoundingClientRect().height;
-    setSideTop((t) => Math.max(8, Math.min(t, window.innerHeight - h - 8)));
+    const rect = sideMenu.current.getBoundingClientRect();
+    setSideTop((t) => Math.max(8, Math.min(t, window.innerHeight - rect.height - 8)));
+    if (menu.current) {
+      const box = menu.current.getBoundingClientRect();
+      setSideLeft(
+        box.right + rect.width + 8 < window.innerWidth ? box.right + 2 : Math.max(8, box.left - rect.width - 2),
+      );
+    }
   }, [side]);
 
   const pick = (value: string) => {
@@ -256,7 +267,7 @@ function ModelMenu({
     e.stopPropagation();
   };
 
-  const row = (m: ModelOption, key: string | null) => {
+  const row = (m: ModelOption, key: string | null, inSide = false) => {
     const badge = badgeOf(m);
     return (
       <li key={m.value} role="none">
@@ -267,7 +278,7 @@ function ModelMenu({
           className="menu-item model-row"
           title={m.description || undefined}
           onClick={() => pick(m.value)}
-          onMouseEnter={() => setSide(null)}
+          onMouseEnter={inSide ? undefined : () => setSide(null)}
           data-testid={`model-option-${m.value}`}
         >
           <span className="menu-label">{m.displayName}</span>
@@ -382,7 +393,7 @@ function ModelMenu({
             groups.map((g) => (
               <li key={g || 'rest'} role="none" className={g ? 'model-group' : undefined}>
                 {g && <div className="model-group-label">{g}</div>}
-                <ul role="none">{more.filter((m) => (m.group ?? '') === g).map((m) => row(m, null))}</ul>
+                <ul role="none">{more.filter((m) => (m.group ?? '') === g).map((m) => row(m, null, true))}</ul>
               </li>
             ))}
         </ul>

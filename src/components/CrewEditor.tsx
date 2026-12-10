@@ -1,5 +1,10 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import type { Crew } from '../../electron/shared/profiles';
+import {
+  CREW_ROLE_INSTRUCTION_MAX,
+  CREW_ROLE_NAME_MAX,
+  type Crew,
+  type CrewMemberRole,
+} from '../../electron/shared/profiles';
 import { shortKindLabel } from '../public-ui/catalog';
 import { reorderList, validateCrewDraft, type CrewDraft, type ProfilesStoreValue } from '../public-ui/profilesStore';
 import { Icon } from './Icon';
@@ -9,13 +14,23 @@ function emptyCrewDraft(): CrewDraft {
   return {
     name: '',
     profileIds: [],
+    roles: {},
+    leadProfileId: null,
   };
 }
 
 function draftFromCrew(crew: Crew): CrewDraft {
+  const roles: Record<string, CrewMemberRole> = {};
+  if (crew.roles) {
+    for (const [pid, role] of Object.entries(crew.roles)) {
+      roles[pid] = { name: role.name, instruction: role.instruction };
+    }
+  }
   return {
     name: crew.name,
     profileIds: [...crew.profileIds],
+    roles,
+    leadProfileId: crew.leadProfileId ?? null,
   };
 }
 
@@ -83,10 +98,39 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
   };
 
   const removeMember = (index: number) => {
+    setDraft((d) => {
+      const removedId = d.profileIds[index];
+      const nextRoles = { ...(d.roles ?? {}) };
+      if (removedId) delete nextRoles[removedId];
+      return {
+        ...d,
+        profileIds: d.profileIds.filter((_, i) => i !== index),
+        roles: nextRoles,
+        leadProfileId: d.leadProfileId === removedId ? null : (d.leadProfileId ?? null),
+      };
+    });
+  };
+
+  const setMemberRole = (profileId: string, patch: Partial<CrewMemberRole>) => {
+    setDraft((d) => {
+      const cur = d.roles?.[profileId] ?? { name: '', instruction: '' };
+      return {
+        ...d,
+        roles: {
+          ...(d.roles ?? {}),
+          [profileId]: { ...cur, ...patch },
+        },
+      };
+    });
+    setError(null);
+  };
+
+  const toggleLead = (profileId: string) => {
     setDraft((d) => ({
       ...d,
-      profileIds: d.profileIds.filter((_, i) => i !== index),
+      leadProfileId: d.leadProfileId === profileId ? null : profileId,
     }));
+    setError(null);
   };
 
   const moveMember = (from: number, to: number) => {
@@ -99,7 +143,21 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     const validIds = draft.profileIds.filter((id) => profileById.has(id));
-    const cleanedDraft: CrewDraft = { name: draft.name, profileIds: validIds };
+    const cleanedRoles: Record<string, CrewMemberRole> = {};
+    for (const pid of validIds) {
+      const r = draft.roles?.[pid];
+      if (!r) continue;
+      const name = r.name.trim();
+      const instruction = r.instruction.trim();
+      if (name || instruction) cleanedRoles[pid] = { name, instruction };
+    }
+    const leadProfileId = draft.leadProfileId && validIds.includes(draft.leadProfileId) ? draft.leadProfileId : null;
+    const cleanedDraft: CrewDraft = {
+      name: draft.name,
+      profileIds: validIds,
+      roles: Object.keys(cleanedRoles).length ? cleanedRoles : undefined,
+      leadProfileId,
+    };
     const err = validateCrewDraft(cleanedDraft, profiles);
     if (err) {
       setError(err);
@@ -112,6 +170,8 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
         ...(editingId && editingId !== 'new' ? { id: editingId } : {}),
         name: draft.name.trim(),
         profileIds: validIds,
+        ...(cleanedDraft.roles ? { roles: cleanedDraft.roles } : {}),
+        leadProfileId,
       });
       setNotice(editingId === 'new' ? `Created crew "${saved.name}".` : `Updated crew "${saved.name}".`);
       closeEditor();
@@ -267,44 +327,78 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                         }}
                         data-testid={`crew-member-${index}`}
                       >
-                        <span className="pub-crew-rank" aria-label={`Position ${index + 1}`}>
-                          {index + 1}
-                        </span>
-                        <ProfileGlyph icon={prof.icon} color={prof.color} size={14} framed />
-                        <div className="pub-crew-member-info">
-                          <span className="pub-crew-member-name">{prof.name}</span>
-                          <span className="pub-crew-member-model mono">{prof.model}</span>
+                        <div className="pub-crew-member-top">
+                          <span className="pub-crew-rank" aria-label={`Position ${index + 1}`}>
+                            {index + 1}
+                          </span>
+                          <ProfileGlyph icon={prof.icon} color={prof.color} size={14} framed />
+                          <div className="pub-crew-member-info">
+                            <span className="pub-crew-member-name">{prof.name}</span>
+                            <span className="pub-crew-member-model mono">{prof.model}</span>
+                          </div>
+                          <div className="pub-crew-member-controls">
+                            <button
+                              type="button"
+                              className={`pub-crew-lead-btn${draft.leadProfileId === pid ? ' on' : ''}`}
+                              aria-pressed={draft.leadProfileId === pid}
+                              title="Mark as the crew lead (optional)"
+                              onClick={() => toggleLead(pid)}
+                              data-testid={`crew-lead-${index}`}
+                            >
+                              Lead
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              aria-label={`Move ${prof.name} up`}
+                              disabled={index === 0}
+                              onClick={() => moveMember(index, index - 1)}
+                              data-testid={`crew-move-up-${index}`}
+                            >
+                              <Icon name="chevronLeft" size={14} className="pub-rot-up" />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              aria-label={`Move ${prof.name} down`}
+                              disabled={index === activeDraftIds.length - 1}
+                              onClick={() => moveMember(index, index + 1)}
+                              data-testid={`crew-move-down-${index}`}
+                            >
+                              <Icon name="chevronDown" size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              aria-label={`Remove ${prof.name} from crew`}
+                              onClick={() => removeMember(index)}
+                              data-testid={`crew-remove-${index}`}
+                            >
+                              <Icon name="x" size={14} />
+                            </button>
+                          </div>
                         </div>
-                        <div className="pub-crew-member-controls">
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            aria-label={`Move ${prof.name} up`}
-                            disabled={index === 0}
-                            onClick={() => moveMember(index, index - 1)}
-                            data-testid={`crew-move-up-${index}`}
-                          >
-                            <Icon name="chevronLeft" size={14} className="pub-rot-up" />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            aria-label={`Move ${prof.name} down`}
-                            disabled={index === activeDraftIds.length - 1}
-                            onClick={() => moveMember(index, index + 1)}
-                            data-testid={`crew-move-down-${index}`}
-                          >
-                            <Icon name="chevronDown" size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            aria-label={`Remove ${prof.name} from crew`}
-                            onClick={() => removeMember(index)}
-                            data-testid={`crew-remove-${index}`}
-                          >
-                            <Icon name="x" size={14} />
-                          </button>
+                        <div className="pub-crew-member-role">
+                          <input
+                            type="text"
+                            className="text-input pub-crew-role-name"
+                            maxLength={CREW_ROLE_NAME_MAX}
+                            value={draft.roles?.[pid]?.name ?? ''}
+                            placeholder="Role (optional, e.g. Builder)"
+                            aria-label={`Role name for ${prof.name}`}
+                            onChange={(e) => setMemberRole(pid, { name: e.target.value })}
+                            data-testid={`crew-role-name-${index}`}
+                          />
+                          <textarea
+                            className="text-input pub-crew-role-prompt"
+                            rows={2}
+                            maxLength={CREW_ROLE_INSTRUCTION_MAX}
+                            value={draft.roles?.[pid]?.instruction ?? ''}
+                            placeholder="Job description sent on first turn (optional, max 600 chars; grants no extra permissions)"
+                            aria-label={`Role instruction for ${prof.name}`}
+                            onChange={(e) => setMemberRole(pid, { instruction: e.target.value })}
+                            data-testid={`crew-role-prompt-${index}`}
+                          />
                         </div>
                       </li>
                     );
@@ -417,7 +511,21 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                   </div>
                   <div className="pub-chip-row" aria-label="Ordered profiles in crew">
                     {members.length > 0 ? (
-                      members.map((prof, idx) => <ProfileChip key={prof.id} profile={prof} order={idx + 1} compact />)
+                      members.map((prof, idx) => {
+                        const role = crew.roles?.[prof.id];
+                        const isLead = crew.leadProfileId === prof.id;
+                        return (
+                          <span key={prof.id} className="pub-crew-chip-wrap">
+                            <ProfileChip profile={prof} order={idx + 1} compact />
+                            {role?.name && (
+                              <span className="pub-badge" title={role.instruction || role.name}>
+                                {role.name}
+                              </span>
+                            )}
+                            {isLead && <span className="pub-badge pub-badge-lead">Lead</span>}
+                          </span>
+                        );
+                      })
                     ) : (
                       <span className="muted">No active profiles left in this crew. Edit to pick profiles.</span>
                     )}

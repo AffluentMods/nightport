@@ -2,7 +2,16 @@
 // Type-only apart from a few constant lists: nothing here may import runtime code, so the renderer
 // bundle stays free of Node modules.
 import type { McpProbeResult, McpServerInput, McpState } from './mcp';
-import type { Connection, ConnectionInput, Crew, Edition, ModelProfile, ModelProfileInput } from './profiles';
+import type {
+  Connection,
+  ConnectionInput,
+  Crew,
+  CrewMemberRole,
+  CrewSaveInput,
+  Edition,
+  ModelProfile,
+  ModelProfileInput,
+} from './profiles';
 
 /** A model a connection offers (connections.models). */
 export interface CatalogModel {
@@ -110,6 +119,78 @@ export interface Handoff {
   decidedAt: string | null;
 }
 
+export const DELIVERABLE_KINDS = ['design_doc', 'build', 'asset'] as const;
+export type DeliverableKind = (typeof DELIVERABLE_KINDS)[number];
+export const DELIVERABLE_STATUSES = ['pending', 'approved', 'changes_asked'] as const;
+export type DeliverableStatus = (typeof DELIVERABLE_STATUSES)[number];
+
+/** One check of a playtest or build run, by name: passed or failed, with an optional line of detail. */
+export interface DeliverableCheck {
+  name: string;
+  passed: boolean;
+  detail: string | null;
+}
+
+/**
+ * A playtest's (or a build check's) result, attached to the build it tested: never a deliverable of
+ * its own. Counts are null when the run didn't report them.
+ */
+export interface DeliverableChecks {
+  checks: DeliverableCheck[];
+  consoleErrors: number | null;
+  consoleWarnings: number | null;
+  /** The first console error in full. */
+  firstError: string | null;
+  /** How many local players the playtest ran with. */
+  players: number | null;
+  /** A screenshot on disk (absolute), in the chat's project or its own folder. */
+  screenshot: string | null;
+  /** Tool name to version, as the run reported them (Studio, Rojo, ...). */
+  tools: Record<string, string>;
+  /** When it was attached (SQLite UTC). */
+  at: string;
+}
+
+/**
+ * Something a chat handed in for my review (submit_for_review): a design doc, a build or an asset. It
+ * only points at files already on disk and a commit; a chat can never set its verdict. Approving it
+ * records my OK and tells the chat: it never allows a tool, uploads, publishes or merges.
+ */
+export interface Deliverable {
+  id: number;
+  projectId: number;
+  projectName: string;
+  chatId: number;
+  chatTitle: string;
+  provider: ProviderId;
+  kind: DeliverableKind;
+  title: string;
+  summary: string;
+  /** Absolute paths, checked to exist when it was handed in. */
+  files: string[];
+  commitSha: string | null;
+  branch: string | null;
+  checks: DeliverableChecks | null;
+  status: DeliverableStatus;
+  /** My note: with Ask for changes (sent to the chat as my message), or with Approve. */
+  reviewerNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A chat's waiting permission cards, for Needs you. */
+export interface PendingCards {
+  chatId: number;
+  chatTitle: string;
+  projectId: number;
+  projectName: string;
+  provider: ProviderId;
+  claudeAccount: string | null;
+  /** The folder its tools work in (worktree or project). */
+  cwd: string;
+  pending: PermissionRequest[];
+}
+
 /** Which router rule placed a message (Phase 10.5). */
 export const ROUTE_RULES = ['mention', 'tier', 'route', 'classifier', 'fallback', 'override'] as const;
 export type RouteRule = (typeof ROUTE_RULES)[number];
@@ -137,6 +218,162 @@ export type CardLink =
   | { kind: 'chatFile'; path: string }
   /** A page; for Settings, `at` is the id of the part to show (lab-for-claude, mcp-servers). */
   | { kind: 'page'; page: 'handoffs' | 'notes' | 'settings'; at?: 'lab-for-claude' | 'mcp-servers' };
+
+// ---- The orchestrator and its budgets ----
+
+export const BUDGET_TIER_IDS = ['tier_20', 'tier_100', 'tier_200', 'api_usd', 'ollama_local', 'custom'] as const;
+export type BudgetTierId = (typeof BUDGET_TIER_IDS)[number];
+export const BUDGET_WINDOWS = ['five_hour', 'weekly', 'monthly'] as const;
+export type BudgetWindow = (typeof BUDGET_WINDOWS)[number];
+export const LIMIT_POLICIES = ['pause', 'downgrade_effort', 'reroute_fallback'] as const;
+export type LimitPolicy = (typeof LIMIT_POLICIES)[number];
+export const TASK_DOMAINS = [
+  'coding',
+  'architecture',
+  'ui_vision',
+  'art_3d',
+  'audio',
+  'playtest',
+  'security_review',
+  'boilerplate',
+] as const;
+export type TaskDomain = (typeof TASK_DOMAINS)[number];
+
+/** A provider's plan and where its usage stands, projected locally between real checks. */
+export interface ProviderTierView {
+  provider: ProviderId;
+  tierId: BudgetTierId;
+  /** api_usd and custom: the monthly spend the percent is measured against. */
+  monthlyUsdCap: number | null;
+  /** Weighted tokens between real usage checks. */
+  probeDeltaTokens: number;
+  /** Weighted tokens that make up 100% of the plan's window, as estimated so far. */
+  estimatedWindowTokens: number;
+  lastProbedPercent: number | null;
+  lastProbedAt: string | null;
+  tokensSinceProbe: number;
+  /** Where usage stands now: the last real reading plus what was spent since. Null: unlimited. */
+  projectedPercent: number | null;
+  tokensUntilProbe: number;
+  /** A real reading has been applied at least once (until then the percent is a rough estimate). */
+  calibrated: boolean;
+}
+
+export interface GameBudget {
+  gameId: string;
+  windowKind: BudgetWindow;
+  /** The most of the plans (all models together) this project may use, or null for no limit. */
+  globalMaxPercent: number | null;
+  /** The most of one provider's plan this project may use. */
+  perProvider: Partial<Record<ProviderId, number>>;
+  onLimitReached: LimitPolicy;
+  paused: boolean;
+  updatedAt: string | null;
+}
+
+export interface GameUsageSummary {
+  gameId: string;
+  windowKind: BudgetWindow;
+  /** The project's average share across the metered plans. */
+  globalPercent: number;
+  providers: {
+    provider: ProviderId;
+    weightedTokens: number;
+    costUsd: number;
+    /** This project's share of that provider's plan in the window (null: unlimited). */
+    percent: number | null;
+  }[];
+  turns: number;
+}
+
+export interface BudgetDecision {
+  allowed: boolean;
+  action: 'allow' | LimitPolicy;
+  downgradedEffort?: EffortLevel;
+  reason: string;
+}
+
+/** A model a role may run on: a provider and, optionally, one of its models. */
+export interface ModelRef {
+  provider: ProviderId;
+  model?: string | null;
+}
+
+export interface OrchestratorRole {
+  id: string;
+  name: string;
+  taskDomain: TaskDomain;
+  /** What the specialist is told; at most 1200 characters. A job description: it grants nothing. */
+  instruction: string;
+  defaultProvider: ProviderId | null;
+  defaultModel: string | null;
+  effort: EffortLevel | null;
+  /** MCP servers the role is meant to use, by name. Tools that ask still ask. */
+  allowedMcps: string[];
+  fallbackChain: ModelRef[];
+  isBuiltin: boolean;
+  updatedAt: string;
+}
+
+export interface CapabilityRow {
+  taskDomain: TaskDomain;
+  ranking: ModelRef[];
+}
+
+/** Where one role was routed for a project. */
+export interface RoleAssignment {
+  roleId: string;
+  roleName: string;
+  taskDomain: TaskDomain;
+  status: 'assigned' | 'paused' | 'unavailable';
+  provider: ProviderId | null;
+  model: string | null;
+  effort: EffortLevel | null;
+  /** The reviewer was moved to another model family than the builder's. */
+  crossModelApplied: boolean;
+  /** Why, step by step, in words. */
+  reasons: string[];
+}
+
+export interface SubOrchestrator {
+  gameId: string;
+  gameName: string;
+  goal: string;
+  status: 'idle' | 'active' | 'paused' | 'blocked';
+  assignments: RoleAssignment[];
+  budget: GameBudget;
+  usage: GameUsageSummary;
+  updatedAt: string | null;
+}
+
+export interface OrchestratorState {
+  roles: OrchestratorRole[];
+  matrix: CapabilityRow[];
+  crossModelReview: boolean;
+  /** Providers that can take work right now. */
+  connected: ProviderId[];
+  games: SubOrchestrator[];
+}
+
+export type ResourceLockState = 'free' | 'held' | 'reconciling';
+
+export interface ResourceLockSnapshot {
+  resource: string;
+  state: ResourceLockState;
+  holderChatId: number | null;
+  holderLabel: string | null;
+  gameId: string | null;
+  gameName: string | null;
+  worktreePath: string | null;
+  instanceId: string | null;
+  note: string | null;
+  generation: number;
+  acquiredAt: number | null;
+  updatedAt: number | null;
+  holdingThroughCleanup: boolean;
+  reconcileReason: string | null;
+  waitingChatIds: number[];
+}
 
 /** What a command I type shows. Never stored as a message, never sent to a model. */
 export interface OperatorCard {
@@ -191,6 +428,9 @@ export interface ProjectFolder {
 }
 
 /** The colors a new folder picks from (vivid on the dark theme). The same list is in migration 019. */
+/** The most files one message (or one huddle message, per member) takes. */
+export const MAX_MESSAGE_FILES = 30;
+
 /** The longest topic or message a huddle takes, in characters. */
 export const HUDDLE_TEXT_MAX = 20_000;
 
@@ -248,6 +488,10 @@ export interface Chat {
   listOrd: number | null;
   /** The model profile it runs on (provider 'api'), or null (docs/contracts.md). */
   profileId: string | null;
+  /** Optional team role name remembered when created from a crew or team (never grants permissions). */
+  teamRoleName?: string | null;
+  /** Optional team role job description (at most 600 chars) sent on first turn or huddle. */
+  teamRolePrompt?: string | null;
   /** Its last message, for the sidebar's order (null: none yet). */
   activeAt: string | null;
 }
@@ -454,6 +698,8 @@ export type UiEvent =
   | { kind: 'notice'; text: string; action?: NoticeAction }
   /** A handoff from this chat was proposed, sent, rejected or expired: refresh counts and banners. */
   | { kind: 'handoffs' }
+  /** A deliverable from this chat was handed in, decided or given a playtest: refresh Needs you. */
+  | { kind: 'deliverables' }
   /** This chat's running turn or tasks changed (11.3): refresh Tasks. */
   | { kind: 'tasks' }
   /** A new reading of Claude's plan windows (11.4): refresh the usage line. */
@@ -985,6 +1231,35 @@ export interface AppInfo {
 /** A failed call carries the guard's name (sb_paused and the like) when a guard refused it. */
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
 
+export type {
+  ArtworkAssetRecord,
+  ArtworkPackRecord,
+  ArtworkSearchFilter,
+  AssetFormat,
+  AssetTier,
+  StagedAssetResult,
+} from '../assets/types';
+export type { VaultFacets } from '../assets/vault';
+export type {
+  CreateAssetKind,
+  CreateJobRecord,
+  CreateJobStatus,
+  CreateProvider,
+  CreateProviderStatus,
+  CreateSpendCap,
+  RequestCreateJobInput,
+} from '../create/types';
+
+import type {
+  ArtworkAssetRecord,
+  ArtworkPackRecord,
+  ArtworkSearchFilter,
+  AssetFormat,
+  StagedAssetResult,
+} from '../assets/types';
+import type { VaultFacets } from '../assets/vault';
+import type { CreateJobRecord, CreateProviderStatus, CreateSpendCap, RequestCreateJobInput } from '../create/types';
+
 export interface NightportApi {
   app: {
     info(): Promise<Result<AppInfo>>;
@@ -1020,6 +1295,8 @@ export interface NightportApi {
      * chats work in, filed in the folder. Only the missing ones; returns what it made.
      */
     addTrio(input: { id: number }): Promise<Result<Chat[]>>;
+    /** Creates (or reuses) a folder and spawns 1 chat per chosen model/profile on a chosen project folder. */
+    createHivemind(input: HivemindCreateInput): Promise<Result<HivemindCreateResult>>;
     move(input: { id: number; beforeId: number | null }): Promise<Result<null>>;
   };
   chats: {
@@ -1066,6 +1343,8 @@ export interface NightportApi {
       claudeAccount?: string;
       /** A model-profile chat (provider 'api'), on this profile. */
       profileId?: string;
+      /** Optional team role (job description only; never grants permissions). */
+      teamRole?: CrewMemberRole | null;
     }): Promise<Result<Chat>>;
     /** Puts a model-profile chat on another profile; its session restarts on it. */
     setProfile(input: { id: number; profileId: string }): Promise<Result<Chat>>;
@@ -1142,11 +1421,34 @@ export interface NightportApi {
     /** Sends what I wrote while the chat was paused, as one turn. */
     sendHeld(input: { chatId: number }): Promise<Result<null>>;
     setRole(input: { chatId: number; role: ChatRole | null }): Promise<Result<Chat>>;
+    setTeamRole(input: { chatId: number; role: CrewMemberRole | null }): Promise<Result<Chat>>;
     onEvent(listener: (envelope: ChatEventEnvelope) => void): () => void;
   };
   routes: {
     /** "Change" on a route chip: the same text to the tier I pick. */
     change(input: { eventId: number; tier: Tier }): Promise<Result<{ chatId: number; projectId: number }>>;
+  };
+  /** The review feed: what chats handed in (submit_for_review), and my verdicts. Approve is not Allow. */
+  deliverables: {
+    list(input: { projectId?: number; status?: DeliverableStatus; chatId?: number }): Promise<Result<Deliverable[]>>;
+    get(input: { id: number }): Promise<Result<Deliverable>>;
+    /** Marks it approved and tells its chat. Touches no file, no tool card, nothing outside Nightport. */
+    approve(input: { id: number; note?: string }): Promise<Result<Deliverable>>;
+    /** Marks it changes asked and sends my note to its chat as my own message. */
+    requestChanges(input: { id: number; note: string; png?: Uint8Array }): Promise<Result<Deliverable>>;
+    /** A playtest's result, onto the build it tested (no new deliverable, verdict unchanged). */
+    attachPlaytest(input: {
+      id: number;
+      checks: { name: string; passed: boolean; detail?: string }[];
+      consoleErrors?: number;
+      consoleWarnings?: number;
+      firstError?: string;
+      players?: number;
+      screenshot?: string;
+      tools?: Record<string, string>;
+    }): Promise<Result<Deliverable>>;
+    /** Every chat's waiting permission cards (answered with chats.answerPermission, one at a time). */
+    pendingCards(): Promise<Result<PendingCards[]>>;
   };
   handoffs: {
     list(input: { status?: HandoffStatus; chatId?: number }): Promise<Result<Handoff[]>>;
@@ -1210,8 +1512,8 @@ export interface NightportApi {
       topic: string;
       /** Other models, or model profiles (a crew is sent as its profiles, in order). */
       extras: (
-        | { provider: 'claude' | 'codex' | 'gemini'; claudeAccount: string | null }
-        | { provider: 'api'; profileId: string }
+        | { provider: 'claude' | 'codex' | 'gemini'; claudeAccount: string | null; teamRole?: CrewMemberRole | null }
+        | { provider: 'api'; profileId: string; teamRole?: CrewMemberRole | null }
       )[];
       attachments?: number[];
       mode?: HuddleMode;
@@ -1262,6 +1564,7 @@ export interface NightportApi {
   };
   /** The knowledge graph: the City's map, the same graph the models' graph_* tools read. */
   graph: {
+    watchActivity(): Promise<Result<import('../graph/watch').WatchEvent[]>>;
     /** Every node and link (no text). */
     snapshot(): Promise<Result<KnowledgeGraph>>;
     /** Messages per project per day, the last 14 days (oldest first), for the Brain's activity lines. */
@@ -1273,6 +1576,9 @@ export interface NightportApi {
       question: string;
       history: { role: 'user' | 'assistant'; text: string }[];
       model: 'haiku' | 'sonnet';
+      /** The project (or playbooks) the prompt bar is locked to. */
+      scope?: string;
+      includePlaybooks?: boolean;
     }): Promise<Result<{ text: string; model: string; costUsd: number; spentThisMonth: number }>>;
     /** One node for the card: its text, outline and links. null when it's gone. */
     node(input: { id: string }): Promise<Result<GraphNodeDetail | null>>;
@@ -1280,6 +1586,35 @@ export interface NightportApi {
     brief(input: { id: string }): Promise<Result<string>>;
     /** Shows a project doc or file in Explorer (never opens it). */
     reveal(input: { id: string }): Promise<Result<null>>;
+  };
+  /** The Brain's cards: Markdown notes with properties, indexed from the files on disk. */
+  cards: {
+    list(input?: BrainCardQuery): Promise<Result<BrainCardList>>;
+    get(input: { id: string }): Promise<Result<BrainCardDetail>>;
+    /** Writes the properties (and the body, when given) to the card's file. */
+    save(input: { id: string; props: BrainCardProps; body?: string }): Promise<Result<BrainCard>>;
+    /** Makes a new card in a folder of its scope. Never replaces a file. */
+    create(input: {
+      scope: string;
+      folder: string;
+      title: string;
+      props: BrainCardProps;
+      body: string;
+    }): Promise<Result<BrainCard>>;
+    /** The card's cover as a small image (a data URL), or null. */
+    cover(input: { id: string }): Promise<Result<string | null>>;
+    /** Opens the card's file in my default editor for Markdown. */
+    openExternal(input: { id: string }): Promise<Result<null>>;
+    /** The folders of a scope a new card may go in. */
+    folders(input: { scope: string }): Promise<Result<string[]>>;
+    /** Throws the index away and builds it again from the files. */
+    reindex(): Promise<Result<{ added: number; changed: number; removed: number; total: number }>>;
+    /** A draft card from a chat or some text, written by the Brain's model. Nothing is saved. */
+    distill(
+      input: ({ chatId: number } | { text: string }) & { kind: 'rule-card' | 'adr' },
+    ): Promise<
+      Result<{ title: string; type: 'rule-card' | 'adr'; domain: string; body: string; suggestedFolder: string }>
+    >;
   };
   skills: {
     list(): Promise<Result<SkillsReport>>;
@@ -1548,8 +1883,131 @@ export interface NightportApi {
   crews: {
     list(): Promise<Result<Crew[]>>;
     /** Without an id, a new crew. */
-    save(input: { id?: string; name: string; profileIds: string[] }): Promise<Result<Crew>>;
+    save(input: CrewSaveInput): Promise<Result<Crew>>;
     remove(input: { id: string }): Promise<Result<null>>;
+  };
+  /** Named singleton resource locks (e.g. "studio"): renderer observes and owner may force-release, never grant. */
+  locks: {
+    list(): Promise<Result<ResourceLockSnapshot[]>>;
+    get(input: { resource: string }): Promise<Result<ResourceLockSnapshot>>;
+    forceRelease(input: { resource: string; reason?: string }): Promise<Result<ResourceLockSnapshot>>;
+    onChanged(listener: (locks: ResourceLockSnapshot[]) => void): () => void;
+  };
+  /** Plans and pacing: which tier each provider is on, and each project's share. */
+  budgets: {
+    tiers(): Promise<Result<ProviderTierView[]>>;
+    setTier(input: {
+      provider: ProviderId;
+      tierId: BudgetTierId;
+      monthlyUsdCap?: number | null;
+      probeDeltaTokens?: number;
+      estimatedWindowTokens?: number;
+    }): Promise<Result<ProviderTierView>>;
+    /** Asks the providers for their real usage now and re-anchors the projection. */
+    recheck(input: { provider?: ProviderId }): Promise<Result<ProviderTierView[]>>;
+    /** Live token cost and prompt-cache hit-rate telemetry. */
+    telemetry(input?: { gameId?: string; chatId?: number }): Promise<Result<BudgetTelemetry>>;
+    game(input: { gameId: string }): Promise<Result<{ budget: GameBudget; usage: GameUsageSummary }>>;
+    setGame(input: {
+      gameId: string;
+      windowKind: BudgetWindow;
+      globalMaxPercent: number | null;
+      perProvider: Partial<Record<ProviderId, number>>;
+      onLimitReached: LimitPolicy;
+    }): Promise<Result<GameBudget>>;
+  };
+  /** The main orchestrator: roles, the capability matrix, and each project's routed team. */
+  orchestrator: {
+    state(): Promise<Result<OrchestratorState>>;
+    saveRole(input: {
+      id?: string;
+      name: string;
+      taskDomain: TaskDomain;
+      instruction: string;
+      defaultProvider: ProviderId | null;
+      defaultModel: string | null;
+      effort: EffortLevel | null;
+      allowedMcps: string[];
+      fallbackChain: ModelRef[];
+    }): Promise<Result<OrchestratorRole>>;
+    removeRole(input: { id: string }): Promise<Result<null>>;
+    setMatrix(input: { taskDomain: TaskDomain; ranking: ModelRef[] }): Promise<Result<CapabilityRow>>;
+    setCrossReview(input: { on: boolean }): Promise<Result<boolean>>;
+    /** Routes every role for the project without changing anything. */
+    preview(input: { gameId: string }): Promise<Result<RoleAssignment[]>>;
+    /** Hands the project a goal: routes its roles and sends the goal to the chosen lead chat as my message. */
+    delegate(input: { gameId: string; goal: string; chatId?: number }): Promise<Result<SubOrchestrator>>;
+    setPaused(input: { gameId: string; paused: boolean }): Promise<Result<SubOrchestrator>>;
+  };
+  /** Local Asset Vault (asset packs, 3D previews, staging into projects). */
+  artworkVault: {
+    listPacks(): Promise<Result<ArtworkPackRecord[]>>;
+    pickPack(): Promise<Result<string | null>>;
+    installPack(input: { zipPath: string }): Promise<Result<ArtworkPackRecord>>;
+    removePack(input: { packId: string }): Promise<Result<boolean>>;
+    facets(): Promise<Result<VaultFacets>>;
+    search(input?: ArtworkSearchFilter): Promise<Result<ArtworkAssetRecord[]>>;
+    thumbnail(input: { assetId: string }): Promise<Result<string | null>>;
+    modelData(input: {
+      assetId: string;
+    }): Promise<Result<{ format: AssetFormat; base64: string; byteLength: number } | null>>;
+    stageToGame(input: { assetId: string; gameId: string }): Promise<Result<StagedAssetResult>>;
+    /** Lists generated & staged assets across all registered Nightport projects (3D, images, audio). */
+    listProjectAssets(input?: { projectId?: number }): Promise<Result<ProjectAssetEntry[]>>;
+  };
+  /** Create Studio (Meshy, Tripo3D, ElevenLabs, local ComfyUI) with spend caps & main-process approval confirmation. */
+  createStudio: {
+    providers(): Promise<Result<CreateProviderStatus[]>>;
+    setProviderKey(input: {
+      provider: 'meshy' | 'tripo3d' | 'elevenlabs';
+      apiKey: string | null;
+    }): Promise<Result<null>>;
+    getSpendCap(input: { scope: string }): Promise<Result<CreateSpendCap>>;
+    setSpendCap(input: { scope: string; maxUsd: number }): Promise<Result<CreateSpendCap>>;
+    listJobs(input?: { limit?: number }): Promise<Result<CreateJobRecord[]>>;
+    requestJob(input: RequestCreateJobInput): Promise<Result<CreateJobRecord>>;
+    approveJob(input: { jobId: string }): Promise<Result<CreateJobRecord>>;
+    denyJob(input: { jobId: string }): Promise<Result<CreateJobRecord>>;
+  };
+  /** Embedded Android emulator and USB device bridge (desktop only). */
+  android: {
+    status(): Promise<Result<AndroidStatus>>;
+    refresh(): Promise<Result<AndroidStatus>>;
+    startEmulator(input: {
+      avd: string;
+      visible?: boolean;
+      coldBoot?: boolean;
+      gpu?: 'host' | 'auto' | 'swiftshader_indirect';
+    }): Promise<Result<{ serial: string | null; avd: string; status: AndroidStatus }>>;
+    stopEmulator(input: { serial: string }): Promise<Result<AndroidStatus>>;
+    startStream(input: { serial?: string }): Promise<Result<AndroidStatus>>;
+    stopStream(): Promise<Result<null>>;
+    touch(input: { serial?: string; action: 'down' | 'move' | 'up'; x: number; y: number }): Promise<Result<null>>;
+    swipe(input: {
+      serial?: string;
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      durationMs?: number;
+    }): Promise<Result<null>>;
+    key(input: { serial?: string; key: string }): Promise<Result<null>>;
+    text(input: { serial?: string; text: string }): Promise<Result<null>>;
+    rotate(input: { serial?: string }): Promise<Result<null>>;
+    screenshot(input: { serial?: string }): Promise<Result<{ dataUrl: string; width: number; height: number }>>;
+    attachScreenshot(input: { chatId: number; serial?: string }): Promise<Result<AttachmentInfo>>;
+    logcat(input: {
+      serial?: string;
+      level?: 'V' | 'D' | 'I' | 'W' | 'E';
+      filter?: string;
+    }): Promise<Result<{ entries: AndroidLogcatEntry[]; errors: number; warnings: number }>>;
+    clearLogcat(input: { serial?: string }): Promise<Result<null>>;
+    pickApk(): Promise<Result<string | null>>;
+    installApk(input: { serial?: string; apkPath: string }): Promise<Result<string>>;
+    launchApp(input: { serial?: string; packageName: string; activity?: string }): Promise<Result<string>>;
+    stopApp(input: { serial?: string; packageName: string }): Promise<Result<string>>;
+    setBridgeEnabled(input: { enabled: boolean }): Promise<Result<AndroidStatus>>;
+    onFrame(listener: (frame: AndroidFrameEvent) => void): () => void;
   };
   /** Global Quick-Ask overlay, configurable shortcut, and region screenshot capture (desktop only). */
   quickAsk: {
@@ -1575,6 +2033,14 @@ export interface NightportApi {
     openChat(input: { chatId: number }): Promise<Result<null>>;
     onShown(listener: () => void): () => void;
     onFocusChat(listener: (chatId: number) => void): () => void;
+  };
+  /** First-run and Settings AI detection + copy/paste MCP setup for external AIs. */
+  setup: {
+    state(): Promise<Result<SetupState>>;
+    markDone(input?: { done?: boolean }): Promise<Result<SetupState>>;
+    detectClients(): Promise<Result<SetupClientInfo[]>>;
+    pasteText(input: { id: SetupPasteClientId }): Promise<Result<SetupPasteText>>;
+    connectClient(input: { id: SetupClientId }): Promise<Result<SetupConnectResult>>;
   };
 }
 
@@ -1736,6 +2202,8 @@ export interface GraphNodeDetail {
   outline: { depth: number; text: string }[];
   /** Where it is on disk, when it's a file (docs and files). */
   absPath: string | null;
+  /** Inline file or image preview when the node resolves to a readable file on disk. */
+  preview?: FilePreview | null;
   neighbors: GraphNeighbor[];
 }
 
@@ -1907,4 +2375,210 @@ export interface QuickAskSubmitResult {
   chatId: number;
   title: string;
   mode: QuickAskMode;
+}
+
+// ---- Embedded Android emulator and USB device bridge ----
+
+export interface AndroidDeviceInfo {
+  serial: string;
+  state: 'device' | 'offline' | 'unauthorized' | 'bootloader' | 'unknown';
+  model: string | null;
+  product: string | null;
+  isEmulator: boolean;
+  avdName: string | null;
+  managed: boolean;
+}
+
+export interface AndroidLogcatEntry {
+  level: 'V' | 'D' | 'I' | 'W' | 'E' | 'F' | 'S';
+  tag: string;
+  message: string;
+  raw: string;
+}
+
+export interface AndroidStatus {
+  sdkFound: boolean;
+  adbFound: boolean;
+  emulatorFound: boolean;
+  scrcpyFound: boolean;
+  scrcpyVersion: string | null;
+  avds: string[];
+  devices: AndroidDeviceInfo[];
+  bridgeEnabled: boolean;
+  streamingSerial: string | null;
+  streamMode: 'scrcpy' | 'screencap' | null;
+  lock: ResourceLockSnapshot;
+  error: string | null;
+}
+
+export type AndroidFrameEvent =
+  | {
+      serial: string;
+      kind: 'meta';
+      mode: 'scrcpy' | 'screencap';
+      width: number;
+      height: number;
+      codec?: string;
+      deviceName?: string;
+    }
+  | {
+      serial: string;
+      kind: 'h264';
+      data: Uint8Array;
+      isConfig: boolean;
+      isKeyframe: boolean;
+      ptsUs: number;
+      codec?: string;
+    }
+  | {
+      serial: string;
+      kind: 'png';
+      data: Uint8Array;
+      width: number;
+      height: number;
+    }
+  | {
+      serial: string;
+      kind: 'status';
+      state: 'connecting' | 'streaming' | 'stopped' | 'error';
+      mode?: 'scrcpy' | 'screencap';
+      message?: string;
+    };
+
+export interface HivemindMemberSpec {
+  provider: ProviderId;
+  claudeAccount?: string | null;
+  profileId?: string | null;
+  title?: string;
+}
+
+export interface HivemindCreateInput {
+  projectId: number;
+  folderId?: number | null;
+  folderName?: string;
+  members: HivemindMemberSpec[];
+}
+
+export interface HivemindCreateResult {
+  folder: ProjectFolder;
+  chats: Chat[];
+}
+
+export type SetupClientId = 'claude' | 'codex' | 'gemini' | 'ollama';
+export type SetupPasteClientId = 'claude' | 'codex' | 'gemini' | 'cursor' | 'other';
+
+export interface SetupState {
+  done: boolean;
+}
+
+export interface SetupClientInfo {
+  id: SetupClientId;
+  name: string;
+  found: boolean;
+  connected: boolean;
+  detail: string;
+}
+
+export interface SetupPasteText {
+  command: string;
+  prompt: string;
+}
+
+export interface SetupConnectResult {
+  clientId: SetupClientId;
+  connected: boolean;
+  message: string;
+}
+
+export interface BudgetTelemetry {
+  totalCostUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cacheHitRate: number;
+  turns: number;
+}
+
+export interface ProjectAssetEntry {
+  id: string;
+  projectId: number;
+  projectName: string;
+  name: string;
+  relPath: string;
+  absPath: string;
+  kind: '3d' | 'image' | 'audio';
+  ext: string;
+  bytes: number;
+  mtimeMs: number;
+  source: 'generated' | 'vault' | 'project';
+}
+
+// ---- The Brain's cards: Markdown notes with properties, indexed from the files on disk ----
+
+export const BRAIN_CARD_TYPES = ['rule-card', 'sop', 'adr', 'project', 'asset', 'source', 'note'] as const;
+export type BrainCardType = (typeof BRAIN_CARD_TYPES)[number];
+export const BRAIN_CARD_STATUSES = ['draft', 'active', 'needs-review', 'superseded', 'archived', ''] as const;
+export type BrainCardStatus = (typeof BRAIN_CARD_STATUSES)[number];
+export const BRAIN_CARD_PRESETS = ['stale', 'adrs', 'assets'] as const;
+export const BRAIN_CARD_SORTS = ['title', 'updated', 'verified', 'status'] as const;
+
+export interface BrainCard {
+  id: string;
+  /** A project's slug, or "playbooks" for the shared notes in the vault. */
+  scope: string;
+  scopeName: string;
+  projectId: number | null;
+  /** Relative to its root (the project folder or the vault), forward slashes. */
+  path: string;
+  title: string;
+  type: BrainCardType;
+  domain: string;
+  status: BrainCardStatus;
+  /** YYYY-MM-DD. */
+  lastVerified: string | null;
+  reviewCycleDays: number | null;
+  daysSinceVerified: number | null;
+  /** Past its review date (or never checked, with a review cycle set). */
+  stale: boolean;
+  hasCover: boolean;
+  summary: string;
+  updatedMs: number;
+}
+
+export interface BrainCardQuery {
+  scope?: string;
+  includePlaybooks?: boolean;
+  preset?: (typeof BRAIN_CARD_PRESETS)[number];
+  type?: BrainCardType;
+  status?: BrainCardStatus;
+  domain?: string;
+  query?: string;
+  sort?: (typeof BRAIN_CARD_SORTS)[number];
+  limit?: number;
+}
+
+export interface BrainCardList {
+  cards: BrainCard[];
+  total: number;
+  scopes: { scope: string; name: string; count: number }[];
+  domains: string[];
+}
+
+/** The properties of a card that the drawer edits. */
+export interface BrainCardProps {
+  type: BrainCardType;
+  domain: string;
+  status: BrainCardStatus;
+  lastVerified: string | null;
+  reviewCycleDays: number | null;
+}
+
+export interface BrainCardDetail {
+  card: BrainCard;
+  /** The Markdown body, without the properties block, as it is on disk. */
+  body: string;
+  absPath: string;
+  links: { id: string; title: string }[];
+  backlinks: { id: string; title: string }[];
 }

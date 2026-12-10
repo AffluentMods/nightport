@@ -6,7 +6,17 @@ import path from 'node:path';
 import { UserError } from './store/repo';
 
 // link: the Desktop link certificate's private key (never settable from the page).
-export const SECRET_NAMES = ['tier2', 'router', 'lab', 'gemini', 'link', 'browser'] as const;
+export const SECRET_NAMES = [
+  'tier2',
+  'router',
+  'lab',
+  'gemini',
+  'link',
+  'browser',
+  'meshy',
+  'tripo3d',
+  'elevenlabs',
+] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
 /** Why a key can't be stored: no OS encryption (on Linux, no keyring, only plain text). */

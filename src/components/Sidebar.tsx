@@ -30,7 +30,19 @@ const half = (e: DragEvent): Where => {
 /** When a chat last spoke (or was made, before its first message): the list's order. */
 const lastActive = (c: Chat) => c.activeAt ?? c.createdAt;
 
-export type SidebarPage = 'home' | 'search' | 'notes' | 'handoffs' | 'tasks' | 'usage' | 'skills' | 'city';
+export type SidebarPage =
+  | 'home'
+  | 'orchestrator'
+  | 'artwork'
+  | 'create'
+  | 'needs'
+  | 'search'
+  | 'notes'
+  | 'handoffs'
+  | 'tasks'
+  | 'usage'
+  | 'skills'
+  | 'city';
 
 /** What a chat's right-click menu does. */
 export type ChatAction = 'rename' | 'star' | 'unstar' | 'reveal' | 'archive' | 'delete';
@@ -87,6 +99,8 @@ interface Props {
   onColorFolder(folder: ProjectFolder, color: string | null): void;
   /** Add Trio: Gemini, Codex and Claude on each account, for the folder's repo. */
   onAddTrio(folder: ProjectFolder): void;
+  /** New Hivemind: always available; opens folder + model picker (optionally targeting an existing folder). */
+  onNewHivemind?(folder?: ProjectFolder): void;
   /** Add a saved crew of model profiles in order to this folder. */
   onAddCrew?(folder: ProjectFolder, crew: Crew): void;
   /** Opens the folder's huddle room (start one, or watch the one going). */
@@ -101,6 +115,8 @@ interface Props {
   onDeleteHuddle?(h: HuddleSummary): void;
   /** A huddle on one chat: it takes part as itself, fresh chats on the other models join it. */
   onHuddleChat?(chat: Chat): void;
+  /** Turns what a chat worked out into a card (a rule or a decision) in my notes. */
+  onDistillChat?(chat: Chat): void;
   onDeleteFolder(folder: ProjectFolder): void;
   onToggleFolder(folder: ProjectFolder): void;
   /** Files a chat in a folder of mine, or (null) takes it out. Where it works doesn't change. */
@@ -146,6 +162,30 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
     label: 'Home',
     title: 'Your waterfront: every project and chat, and what needs you',
     testId: 'home-button',
+  },
+  orchestrator: {
+    icon: 'gauge',
+    label: 'Team routing',
+    title: "Each project's goal, budget and routed team, your plans' usage, roles and model order",
+    testId: 'orchestrator-button',
+  },
+  artwork: {
+    icon: 'image',
+    label: 'Assets',
+    title: 'All project assets, Asset Vault, and Create Studio',
+    testId: 'artwork-vault-button',
+  },
+  create: {
+    icon: 'sparkle',
+    label: 'Create Studio',
+    title: 'Tripo3D, Meshy, ElevenLabs, and local ComfyUI with spend caps and approval dialogs',
+    testId: 'create-studio-button',
+  },
+  needs: {
+    icon: 'eye',
+    label: 'Needs you',
+    title: 'Everything waiting on you: tools asking for a go-ahead, and work the chats handed in for review',
+    testId: 'needs-you-button',
   },
   search: {
     icon: 'search',
@@ -612,6 +652,7 @@ function ChatFolder({
   onRenamed,
   onColor,
   onAddTrio,
+  onNewHivemind,
   onAddCrew,
   onHuddle,
   claudeAccounts,
@@ -640,6 +681,7 @@ function ChatFolder({
   onRenamed(): void;
   onColor(color: string | null): void;
   onAddTrio(): void;
+  onNewHivemind?(): void;
   onAddCrew?(crew: Crew): void;
   onHuddle(): void;
   claudeAccounts: TrioAccount[];
@@ -1037,6 +1079,17 @@ export function Sidebar(props: Props) {
             },
           ]
         : []),
+      ...(props.onDistillChat
+        ? [
+            {
+              id: 'distill',
+              label: 'Distill to a card',
+              icon: 'notes' as const,
+              testId: 'chat-menu-distill',
+              run: () => props.onDistillChat?.(c),
+            },
+          ]
+        : []),
       {
         id: 'new-here',
         label: `New chat in ${projectName(c.projectId) || 'this folder'}`,
@@ -1121,16 +1174,30 @@ export function Sidebar(props: Props) {
       {context.menu}
       {props.top}
       <div className="sidebar-header">
-        <button
-          type="button"
-          className="nav-item nav-primary"
-          title={newChatHere ? `New chat in ${newChatHere.name} (Ctrl+N)` : 'New chat, not in a project (Ctrl+N)'}
-          onClick={() => props.onNewChat(newChatHere?.id ?? null, false, 'claude')}
-          data-testid="nav-new-chat"
-        >
-          <Icon name="plus" />
-          New chat
-        </button>
+        <div className="sidebar-primary-row">
+          <button
+            type="button"
+            className="nav-item nav-primary"
+            title={newChatHere ? `New chat in ${newChatHere.name} (Ctrl+N)` : 'New chat, not in a project (Ctrl+N)'}
+            onClick={() => props.onNewChat(newChatHere?.id ?? null, false, 'claude')}
+            data-testid="nav-new-chat"
+          >
+            <Icon name="plus" />
+            New chat
+          </button>
+          {props.onNewHivemind && (
+            <button
+              type="button"
+              className="nav-item nav-hivemind"
+              title="New Hivemind: choose a project folder and which AIs to include"
+              onClick={() => props.onNewHivemind?.()}
+              data-testid="nav-new-hivemind"
+            >
+              <Icon name="sparkle" />
+              Hivemind
+            </button>
+          )}
+        </div>
         {props.pages.map(({ page, count, pressed }) => {
           const info = PAGE_INFO[page];
           const active = pressed ?? (props.current === page || (page === 'handoffs' && props.current === 'handoff'));
@@ -1243,6 +1310,7 @@ export function Sidebar(props: Props) {
                   onRenamed={() => setRenaming(null)}
                   onColor={(c) => props.onColorFolder(e.folder, c)}
                   onAddTrio={() => props.onAddTrio(e.folder)}
+                  onNewHivemind={props.onNewHivemind ? () => props.onNewHivemind?.(e.folder) : undefined}
                   onAddCrew={props.onAddCrew ? (crew) => props.onAddCrew!(e.folder, crew) : undefined}
                   onHuddle={() => props.onHuddle(e.folder)}
                   claudeAccounts={props.claudeAccounts ?? []}

@@ -31,7 +31,9 @@ import { ContextRing } from './ContextRing';
 import { ModelPicker, currentModel } from './ModelMenu';
 import { NewChatSetup } from './NewChatSetup';
 import { ChangesPane } from './ChangesPane';
+import { DevicePane } from './DevicePane';
 import { SideResizer, useSideShare } from './SideResizer';
+import { isRemote } from '../remote/bridge';
 import { AskPanel } from './AskPanel';
 import { ResearchPanel } from './ResearchPanel';
 import { Icon, MODEL_MAKERS, MODEL_NAMES, ModelDot, ModelIcon, ModelTag, isModelId, type ModelId } from './Icon';
@@ -50,6 +52,7 @@ import { Menu } from './Menu';
 import { QueueList } from './QueueList';
 import { progressWords } from './TasksPanel';
 import { formatDuration, toolWords } from '../words';
+import { useSmartScroll } from './useSmartScroll';
 
 interface Props {
   chatId: number;
@@ -170,6 +173,23 @@ function UserMessage({
   onChangeRoute(eventId: number, tier: Tier): void;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    },
+    [],
+  );
+  const copyText = () =>
+    void navigator.clipboard
+      .writeText(item.text)
+      .then(() => {
+        setCopied(true);
+        if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+        copyTimer.current = window.setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => undefined);
   const send = async () => {
     const t = editing?.trim();
     if (!t) return;
@@ -246,6 +266,16 @@ function UserMessage({
         </div>
       )}
       <div className="msg-actions">
+        <button
+          type="button"
+          className="ghost small icon-only msg-action"
+          aria-label={copied ? 'Copied' : 'Copy your message'}
+          title={copied ? 'Copied' : 'Copy your message'}
+          onClick={copyText}
+          data-testid="copy-message"
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={14} />
+        </button>
         {canEdit && !item.held && (
           <button
             type="button"
@@ -503,18 +533,18 @@ export function ChatPane({
   }, [chatId, cards.length]);
   const [title, setTitle] = useState('');
   const [models, setModels] = useState<ModelOption[]>([]);
-  // One side panel at a time: the git changes, or this chat's files.
-  const [side, setSide] = useState<'changes' | 'files' | null>(null);
+  // One side panel at a time: git changes, this chat's files, or the embedded Android device.
+  const [side, setSide] = useState<'changes' | 'files' | 'device' | null>(null);
   const [fileFocus, setFileFocus] = useState<string | null>(null);
-  // The side panel's share of the width: Files starts at half (previews need room), Changes a bit less.
+  // The side panel's share of the width: Files starts at half (previews need room), Changes and Device a bit less.
   const splitRef = useRef<HTMLDivElement>(null);
   const [filesShare, setFilesShare] = useSideShare('files', 0.5);
   const [changesShare, setChangesShare] = useSideShare('changes', 0.4);
+  const [deviceShare, setDeviceShare] = useSideShare('device', 0.36);
   const openFile = (path: string) => {
     setFileFocus(path);
     setSide('files');
   };
-  const bottom = useRef<HTMLDivElement>(null);
   const report = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
   // A step's file, or a link to one in a message: Nightport's own viewer, in the Files pane.
   // A link in a message to a file or folder: Files, Windows or the text viewer, as main says.
@@ -633,49 +663,39 @@ export function ChatPane({
   }, [chatId, busy, side]);
   const focused = useRef<number | null>(null);
 
-  // Following the chat: new text scrolls into view only while I'm at the very bottom. Scrolling up,
-  // holding the mouse down in it (selecting words, dragging its scrollbar) or having words selected
-  // in it stops that, so I can read and copy; sending a message or Jump to latest starts it again.
-  const transcriptRef = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
-  const [isFollowing, setIsFollowing] = useState(true);
-  const pointerDown = useRef(false);
-  const follow = (on: boolean) => {
-    following.current = on;
-    setIsFollowing(on);
-  };
-  const toLatest = (smooth = false) => {
-    follow(true);
-    bottom.current?.scrollIntoView({ block: 'end', behavior: smooth ? 'smooth' : 'auto' });
-  };
-  useEffect(() => {
-    const up = () => {
-      pointerDown.current = false;
-    };
-    window.addEventListener('pointerup', up);
-    return () => window.removeEventListener('pointerup', up);
-  }, []);
-  const selectingHere = () => {
-    const sel = window.getSelection();
-    return Boolean(sel && !sel.isCollapsed && sel.anchorNode && transcriptRef.current?.contains(sel.anchorNode));
-  };
+  // Following the chat (Discord-style): stays at the bottom while you're near the bottom, keeps your
+  // reading position once you scroll up a decent amount, and shows a "New messages" pill on replies.
+  const scroll = useSmartScroll();
+  const toLatest = scroll.toLatest;
+  const prevSeen = useRef<{ items: number; draft: string; pending: number } | null>(null);
 
   useEffect(() => {
-    if (focusMessageId && focused.current !== focusMessageId && snap) {
+    if (!snap) return;
+    if (focusMessageId && focused.current !== focusMessageId) {
       const el = document.querySelector(`[data-mid="${focusMessageId}"]`);
       if (el) {
         focused.current = focusMessageId;
         // Opened at a message (from Search): reading there, not following.
-        follow(false);
+        scroll.follow(false);
         el.scrollIntoView({ block: 'center' });
         el.classList.add('focus');
         setTimeout(() => el.classList.remove('focus'), 2500);
+        prevSeen.current = { items: snap.items.length, draft: snap.draft, pending: snap.pending.length };
         return;
       }
     }
+    const prev = prevSeen.current;
+    prevSeen.current = { items: snap.items.length, draft: snap.draft, pending: snap.pending.length };
     if (focused.current !== null && focused.current === focusMessageId) return;
-    if (!following.current || pointerDown.current || selectingHere()) return;
-    bottom.current?.scrollIntoView({ block: 'end' });
+    if (prev && !scroll.followingRef.current) {
+      const grew =
+        snap.items.length > prev.items ||
+        (Boolean(snap.draft) && snap.draft !== prev.draft) ||
+        snap.pending.length > prev.pending;
+      if (grew) scroll.markNew();
+      return;
+    }
+    scroll.syncScroll();
   }, [snap?.items.length, snap?.draft, snap?.pending.length, focusMessageId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { loaded: profilesLoaded, profiles, profileById } = useProfilesStore();
@@ -1067,24 +1087,35 @@ export function ChatPane({
             <span className="chat-crumb-sep" aria-hidden="true">
               /
             </span>
-            <input
-              className="title-input"
-              value={title}
-              size={Math.max(8, title.length + 1)}
-              maxLength={200}
-              aria-label="Chat title"
-              title="Rename this chat"
-              data-testid="chat-title"
-              onChange={(e) => setTitle(e.target.value)}
-              onBlur={commitTitle}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-                if (e.key === 'Escape') {
-                  setTitle(chat.title);
-                  e.currentTarget.blur();
-                }
-              }}
-            />
+            <div className="chat-title-block">
+              <input
+                className="title-input"
+                value={title}
+                size={Math.max(8, title.length + 1)}
+                maxLength={200}
+                aria-label="Chat title"
+                title="Rename this chat"
+                data-testid="chat-title"
+                onChange={(e) => setTitle(e.target.value)}
+                onBlur={commitTitle}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                  if (e.key === 'Escape') {
+                    setTitle(chat.title);
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+              {chat.teamRoleName && (
+                <span
+                  className="chat-team-role"
+                  title={chat.teamRolePrompt || chat.teamRoleName}
+                  data-testid="chat-team-role"
+                >
+                  {chat.teamRoleName}
+                </span>
+              )}
+            </div>
             {roomMates.length > 1 && (
               <span className="room-faces chat-room-faces" role="group" aria-label="This work on other models">
                 {roomMates.map((c) => {
@@ -1217,6 +1248,20 @@ export function ChatPane({
                 <Icon name="file" size={14} />
                 <span className="btn-label">Files</span>
               </button>
+              {!isRemote && (
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => setSide(side === 'device' ? null : 'device')}
+                  aria-pressed={side === 'device'}
+                  title="Run and preview an Android emulator or USB phone beside this chat"
+                  aria-label="Device"
+                  data-testid="toggle-device"
+                >
+                  <Icon name="phone" size={14} />
+                  <span className="btn-label">Device</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="ghost small"
@@ -1332,7 +1377,9 @@ export function ChatPane({
         className="chat-split"
         style={
           side
-            ? ({ '--side-w': `${(side === 'files' ? filesShare : changesShare) * 100}%` } as CSSProperties)
+            ? ({
+                '--side-w': `${(side === 'files' ? filesShare : side === 'device' ? deviceShare : changesShare) * 100}%`,
+              } as CSSProperties)
             : undefined
         }
       >
@@ -1344,26 +1391,8 @@ export function ChatPane({
                   <div
                     className="transcript"
                     data-testid="transcript"
-                    ref={transcriptRef}
-                    onScroll={(e) => {
-                      const el = e.currentTarget;
-                      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-                      // Back at the very bottom: follow again. Moved away by my own drag: stop.
-                      if (gap <= 2) {
-                        if (!following.current) follow(true);
-                      } else if (pointerDown.current && following.current) follow(false);
-                    }}
-                    onWheel={(e) => {
-                      const el = e.currentTarget;
-                      if (e.deltaY < 0 && el.scrollHeight > el.clientHeight + 2 && following.current) follow(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if ((e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home') && following.current)
-                        follow(false);
-                    }}
-                    onPointerDown={() => {
-                      pointerDown.current = true;
-                    }}
+                    ref={scroll.containerRef}
+                    {...scroll.scrollProps}
                   >
                     {snap.interrupted && !snap.busy && (
                       <div className="hint-box interrupted" data-testid="interrupted">
@@ -1505,17 +1534,19 @@ export function ChatPane({
                         {providerName} is working
                       </div>
                     )}
-                    <div ref={bottom} />
-                    {!isFollowing && (
+                    <div ref={scroll.bottomRef} />
+                    {!scroll.isFollowing && (
                       <button
                         type="button"
-                        className="jump-latest"
+                        className={`jump-latest${scroll.hasNew ? ' has-new' : ''}`}
                         onClick={() => toLatest(true)}
-                        aria-label="Jump to the latest"
-                        title="Jump to the latest, and follow the chat again"
+                        aria-label={scroll.hasNew ? 'New messages, jump to bottom' : 'Jump to the latest'}
+                        title={scroll.hasNew ? 'Jump to new messages' : 'Jump to the latest, and follow the chat again'}
                         data-testid="jump-latest"
+                        data-has-new={scroll.hasNew ? 'true' : undefined}
                       >
-                        <Icon name="chevronDown" size={18} />
+                        <Icon name="chevronDown" size={scroll.hasNew ? 15 : 18} />
+                        {scroll.hasNew && <span>New messages</span>}
                       </button>
                     )}
                   </div>
@@ -1596,11 +1627,11 @@ export function ChatPane({
         </div>
         {side && (
           <SideResizer
-            share={side === 'files' ? filesShare : changesShare}
-            fallback={side === 'files' ? 0.5 : 0.4}
-            label={side === 'files' ? 'Files' : 'Changes'}
+            share={side === 'files' ? filesShare : side === 'device' ? deviceShare : changesShare}
+            fallback={side === 'files' ? 0.5 : side === 'device' ? 0.36 : 0.4}
+            label={side === 'files' ? 'Files' : side === 'device' ? 'Device' : 'Changes'}
             container={splitRef}
-            onShare={side === 'files' ? setFilesShare : setChangesShare}
+            onShare={side === 'files' ? setFilesShare : side === 'device' ? setDeviceShare : setChangesShare}
           />
         )}
         {side === 'changes' && (
@@ -1621,6 +1652,7 @@ export function ChatPane({
             onError={onError}
           />
         )}
+        {side === 'device' && <DevicePane chatId={chatId} onError={onError} />}
       </div>
     </section>
   );

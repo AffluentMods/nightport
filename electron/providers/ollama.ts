@@ -88,7 +88,7 @@ export class OllamaSession implements ProviderSession {
     private readonly provider: OllamaProvider,
   ) {
     this.model = opts.model ?? null;
-    const preamble = opts.preamble ?? '';
+    const preamble = [opts.preamble ?? '', opts.teamRoleNote ?? ''].filter(Boolean).join('\n\n');
     this.messages = [
       { role: 'system', content: preamble ? `${OLLAMA_SYSTEM}\n\n${preamble}` : OLLAMA_SYSTEM },
       ...(opts.history ?? []),

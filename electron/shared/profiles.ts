@@ -126,13 +126,35 @@ export interface ModelProfile {
 
 export type ModelProfileInput = Omit<ModelProfile, 'id' | 'createdAt' | 'order'> & { order?: number };
 
+/** Limits for optional per-member roles on a crew. */
+export const CREW_ROLE_NAME_MAX = 40;
+export const CREW_ROLE_INSTRUCTION_MAX = 600;
+
+/** Optional role assigned to one member of a crew. Describes the job only; never grants permissions. */
+export interface CrewMemberRole {
+  name: string;
+  instruction: string;
+}
+
 /** A named set of profiles that work together (it replaces Add Trio): who joins a huddle, who a folder starts with. */
 export interface Crew {
   id: string;
   name: string;
   /** In order; each at most once. */
   profileIds: string[];
+  /** Optional role per profile id (name and instruction, up to 600 chars). */
+  roles?: Record<string, CrewMemberRole>;
+  /** Optional lead member profile id (must be in profileIds). */
+  leadProfileId?: string | null;
   createdAt: number;
+}
+
+export interface CrewSaveInput {
+  id?: string;
+  name: string;
+  profileIds: string[];
+  roles?: Record<string, CrewMemberRole>;
+  leadProfileId?: string | null;
 }
 
 /** Which edition this build is. The page and the phone read it; the public build has no private code at all. */

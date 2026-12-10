@@ -6,6 +6,7 @@
 // model to build an artifact; in the last 5 I can give it a fresh 30): it isn't left running on its own. No Electron imports.
 import type { Chat, HuddleEntry, HuddleMode, HuddleState } from '../shared/types';
 import { PROVIDER_NAMES } from '../shared/types';
+import { formatTeamRole } from './roles';
 
 export const HUDDLE_LIMIT_MS = 30 * 60_000;
 /** In the last this-many ms I can extend it: a fresh limit and a fresh set of rounds. */
@@ -149,6 +150,12 @@ function leadNote(to: Chat, lead: Chat | undefined): string[] {
 const planRule = (mode: HuddleMode | undefined, lead?: Chat) =>
   mode === 'plan' ? [lead ? PLAN_RULE_LED(lead) : PLAN_RULE] : [];
 
+/** Only this member's own role, never anyone else's. */
+function roleNote(to: Chat): string[] {
+  const note = formatTeamRole(to.teamRoleName, to.teamRolePrompt);
+  return note ? [note] : [];
+}
+
 export function firstMessage(
   to: Chat,
   others: Chat[],
@@ -162,6 +169,7 @@ export function firstMessage(
     `affluent started a huddle with you and ${others.map(memberName).join(' and ')}. ` +
       `You have about ${minutes} minutes together to agree. Each round Nightport passes everyone's answers on.`,
     ...leadNote(to, lead),
+    ...roleNote(to),
     ...planRule(mode, lead),
     `affluent's topic:\n"""\n${topic.trim()}\n"""`,
     FIRST_RULES,

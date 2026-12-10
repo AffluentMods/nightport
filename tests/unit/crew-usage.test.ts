@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Chat, HistoryItem, PlanUsage } from '../../electron/shared/types';
 import {
   busyText,
@@ -7,6 +7,7 @@ import {
   inWords,
   planLine,
   unavailableText,
+  usablePlan,
   usageText,
   workingOn,
 } from '../../electron/chat/crew-usage';
@@ -34,6 +35,15 @@ const msg = (id: number, author: string, text: string, held = false) =>
   ({ type: 'message', id, author, kind: 'text', text, held, createdAt: '' }) as unknown as HistoryItem;
 
 describe('crew usage words', () => {
+  // The readings below are from NOW; the clock is held there so their windows haven't reset yet.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('says how long until a reset in words', () => {
     expect(inWords(5 * 60_000)).toBe('in 5 minutes');
     expect(inWords(150 * 60_000)).toBe('in 2 hours 30 minutes');
@@ -47,8 +57,40 @@ describe('crew usage words', () => {
     );
     expect(fullestText(plan([42, 80]))).toBe('80% (Weekly, all models)');
     expect(planLine({ ...plan([]), available: false })).toBeNull();
-    expect(fullWindow(plan([100, 50]))?.label).toBe('5-hour window');
-    expect(fullWindow(plan([99, 50]))).toBeNull();
+    expect(fullWindow(plan([100, 50]), NOW)?.label).toBe('5-hour window');
+    expect(fullWindow(plan([99, 50]), NOW)).toBeNull();
+  });
+
+  it('a window whose reset time has passed is no longer full, and says when it reset', () => {
+    // 7 minutes after the 5-hour window's reset: the kept reading still says 100%.
+    const later = NOW + 2.5 * 3600_000 + 7 * 60_000;
+    expect(fullWindow(plan([100, 50]), later)).toBeNull();
+    expect(fullWindow(plan([50, 100]), later)?.label).toBe('Weekly, all models');
+    expect(planLine(plan([100, 50]), later)).toBe(
+      '5-hour window reset 7 minutes ago (not read since), Weekly, all models 50% (resets in 3 days)',
+    );
+    expect(fullestText(plan([100, 50]), later)).toBe('50% (Weekly, all models)');
+  });
+
+  it('a used-up reading over 30 s old is read again before a chat hears "out of usage"', async () => {
+    const at = (p: PlanUsage, checkedAt: number): PlanUsage => ({ ...p, checkedAt });
+    const asked: boolean[] = [];
+    const reader = (kept: PlanUsage, fresh: PlanUsage | null) => (f: boolean) => {
+      asked.push(f);
+      return Promise.resolve(f ? fresh : kept);
+    };
+    // A free reset 7 minutes ago: the kept reading (8 minutes old) says 100%, the fresh one 3%.
+    const reset = await usablePlan(reader(at(plan([100, 50]), NOW - 8 * 60_000), plan([3, 50])), () => NOW);
+    expect(fullWindow(reset, NOW)).toBeNull();
+    expect(asked).toEqual([false, true]);
+    // A reading 10 s old, or one with room left, isn't asked again.
+    asked.length = 0;
+    await usablePlan(reader(at(plan([100, 50]), NOW - 10_000), plan([3, 50])), () => NOW);
+    await usablePlan(reader(at(plan([60, 50]), NOW - 8 * 60_000), plan([3, 50])), () => NOW);
+    expect(asked).toEqual([false, false]);
+    // No fresh reading in time: the kept one stands.
+    const kept = await usablePlan(reader(at(plan([100, 50]), NOW - 8 * 60_000), null), () => NOW);
+    expect(fullWindow(kept, NOW)?.label).toBe('5-hour window');
   });
 
   it("says what a busy chat is working on: the start of its last message, a relay's sender", () => {

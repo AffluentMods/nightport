@@ -93,7 +93,7 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
       <SettingsGroup
         title="Browser"
         id="browser-settings"
-        description="Lets your chats and huddles use your browser through the Nightport extension, only in its own Nightport tab group. Reading, scrolling and screenshots happen without asking; opening a site, clicking, typing and keys ask on a card first, unless the site is on your list."
+        description="Lets your chats and huddles use your browser through the Nightport extension, only in its own Nightport tab group. Reading, scrolling and screenshots happen without asking; opening a site, clicking, typing and keys ask on a card first, unless the site is on your list. A chat on Auto asks once: after your yes it uses the browser without asking, on any page, until that chat closes. Close the Nightport tab group to stop it."
       >
         <SettingRow
           label="Let chats use my browser"
@@ -184,7 +184,7 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
             <SettingRow
               label="Sites it may use without asking"
               htmlFor="browser-sites"
-              hint="One per line. Mail, banks and payments, sign-ins, password managers, and account or settings pages always ask, even when listed."
+              hint="One per line. Mail, banks and payments, sign-ins, password managers, and account or settings pages always ask, even when listed (except in a chat on Auto after your first yes)."
               stack
             >
               <textarea

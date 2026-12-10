@@ -1,5 +1,6 @@
 import type { Chat, PlanWindow, UsageSummary } from '../../electron/shared/types';
 import type { ChatActivity } from './Sidebar';
+import { lapsed } from '../../electron/chat/crew-usage';
 
 // What was the status bar, now at the foot of the sidebar as in Claude's app: what every chat is
 // doing (only while something is), and the plan's usage under my name.
@@ -8,10 +9,12 @@ import type { ChatActivity } from './Sidebar';
 const compact = (n: number) =>
   new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 
-/** The plan window closest to its limit. */
-const fullest = (u: UsageSummary | null): PlanWindow | null =>
+/** The plan window closest to its limit; a window whose reset time has passed since the reading doesn't count. */
+const fullest = (u: UsageSummary | null, now = Date.now()): PlanWindow | null =>
   u?.plan?.available
-    ? u.plan.windows.reduce<PlanWindow | null>((a, w) => (!a || w.usedPercent > a.usedPercent ? w : a), null)
+    ? u.plan.windows
+        .filter((w) => !lapsed(w, now))
+        .reduce<PlanWindow | null>((a, w) => (!a || w.usedPercent > a.usedPercent ? w : a), null)
     : null;
 
 const windowWords = (w: PlanWindow) =>

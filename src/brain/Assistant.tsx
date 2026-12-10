@@ -2,6 +2,8 @@
 // snapshot of Nightport on my Claude API key (Haiku by default, Sonnet when I pick it), and never
 // acts. Talking to it uses Windows' own voice typing (Win+H) in the box; answers use the system's
 // speech voices, on this PC.
+import { ScopePill } from './ScopePill';
+import './cards.css';
 import { useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { Icon } from '../components/Icon';
@@ -28,7 +30,19 @@ function pickVoice(): SpeechSynthesisVoice | null {
   );
 }
 
-export function Assistant({ onError }: { onError(message: string): void }) {
+export function Assistant({
+  onError,
+  scope = null,
+  onScope,
+  onPickScope,
+}: {
+  onError(message: string): void;
+  /** The project (or the playbooks) the prompt bar is locked to: only its cards go with a question. */
+  scope?: { scope: string; name: string; includePlaybooks: boolean } | null;
+  onScope?(next: { scope: string; name: string; includePlaybooks: boolean } | null): void;
+  /** Opens the cards, where a project is picked. */
+  onPickScope?(): void;
+}) {
   const [info, setInfo] = useState<{ hasKey: boolean; spent: number; cap: number | null } | null>(null);
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -81,7 +95,14 @@ export function Assistant({ onError }: { onError(message: string): void }) {
     const history = turns.slice(-8);
     setTurns([...history, { role: 'user', text }]);
     try {
-      const a = await unwrap(api.graph.ask({ question: text, history, model }));
+      const a = await unwrap(
+        api.graph.ask({
+          question: text,
+          history,
+          model,
+          ...(scope ? { scope: scope.scope, includePlaybooks: scope.includePlaybooks } : {}),
+        }),
+      );
       setTurns((t) => [...t, { role: 'assistant', text: a.text }]);
       setLast({ model: a.model, cost: a.costUsd });
       setInfo((i) => (i ? { ...i, spent: a.spentThisMonth } : i));
@@ -159,6 +180,18 @@ export function Assistant({ onError }: { onError(message: string): void }) {
           )}
           <div className="jv-bar">
             <span className={`jv-orb ${state}`} aria-hidden="true" />
+            {(scope || onPickScope) && (
+              <ScopePill
+                scope={scope?.scope ?? null}
+                scopeName={scope?.name ?? ''}
+                includePlaybooks={scope?.includePlaybooks ?? true}
+                onPick={onPickScope}
+                onTogglePlaybooks={
+                  scope && onScope ? (next) => onScope({ ...scope, includePlaybooks: next }) : undefined
+                }
+                onClear={scope && onScope ? () => onScope(null) : undefined}
+              />
+            )}
             <input
               ref={box}
               value={question}

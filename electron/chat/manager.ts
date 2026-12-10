@@ -1,6 +1,7 @@
 // Runs chats: starts and resumes provider sessions, stores everything they report, and pushes UI
 // events to the renderer. One live provider session per open chat.
 import { canEdit } from '../editors';
+import { formatTeamRole } from './roles';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { ApiTarget } from '../providers/api-chat';
@@ -52,6 +53,18 @@ interface Live {
   freeTimer?: ReturnType<typeof setTimeout>;
   draft: string;
   pending: Map<string, PermissionRequest>;
+  /** Pending Studio gate callbacks: arm on Allow, disarm and release lock on Deny or close. */
+  studioDecide: Map<string, (allow: boolean) => void>;
+  /**
+   * Auto only: I said yes to this chat's first step in my browser, so its later ones go without a
+   * card, on any page, until the chat closes or leaves Auto (closing Nightport's tab group stops it).
+   */
+  browserOpen?: boolean;
+  /** The cards that ask that first time: a yes to one opens the browser for the chat. */
+  browserAsks: Set<string>;
+  /** The same for a phone on USB: on Auto, one yes covers the chat's later steps on it. */
+  androidOpen?: boolean;
+  androidAsks: Set<string>;
   /** The model's last reply in this turn, for a Tier 2 PROPOSE_HANDOFF line. */
   lastReply?: { id: number; text: string };
   /** I pressed Stop during this turn, so it ended "stopped" however the provider reports it. */
@@ -81,6 +94,23 @@ export interface ManagerDeps {
   notify(title: string, body: string): void;
   /** A message as the model gets it: a go-ahead's ticket swapped for this chat's code (go-ahead.ts). */
   forModel?(chatId: number, text: string): string;
+  /** A turn's tokens as the provider reported them, for the budget ledger (electron/budgets). */
+  turnUsage?(
+    chatId: number,
+    usage: {
+      provider: ProviderId;
+      model?: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+      costUsd: number;
+    },
+  ): void;
+  /** Why this chat may not start a turn now (its project is paused or over its budget), or null. */
+  budgetGuard?(chatId: number): string | null;
+  /** Called when a chat's turn ends or is stopped (releases per-turn resource locks). */
+  onTurnEnded?(chatId: number, stopped: boolean): void;
   /** This chat's go-ahead code, for its instructions. */
   goAheadCode?(chatId: number): string;
   /** Tests only: how long an idle chat waits for Claude to wake after its last background task. */
@@ -98,6 +128,19 @@ export interface ManagerDeps {
    * lets it go without a card, and what the card says. Null for every other tool.
    */
   browserAct?(tool: string, input: unknown): { allowed: boolean; description: string } | null;
+  /**
+   * An Android emulator or USB device step (mcp__android_device__*): null for every other tool;
+   * else read (no card), a card (never remembered; on Auto only a phone on USB asks, once) or a refusal.
+   */
+  androidAct?(
+    chatId: number,
+    tool: string,
+    input: unknown,
+  ): Promise<
+    | { kind: 'read' }
+    | { kind: 'card'; description: string; decide?(allow: boolean): void; everyTime?: boolean }
+    | { kind: 'refuse'; reason: string }
+  > | null;
   /** A chat's step wrote these files: the memory files among them that changed (vault paths). */
   memoryWritten?(files: string[]): string[];
   /** How long Stop waits before the chat counts as stopped anyway (tests shorten it). */
@@ -230,6 +273,8 @@ export class ChatManager {
     if (this.isBusy(chatId)) throw new UserError('Stop the model first, then edit or retry.');
     const chat = this.deps.store.getChat(chatId);
     if (chat.pausedAt) throw new UserError('Resume the chat first.', 'sb_paused');
+    const overBudget = this.deps.budgetGuard?.(chatId) ?? null;
+    if (overBudget) throw new UserError(overBudget, 'sb_budget');
     const items = this.deps.history.list(chatId);
     const at = items.findIndex((i) => i.type === 'message' && i.id === messageId);
     const target = items[at];
@@ -324,12 +369,15 @@ export class ChatManager {
   /** Sends the next queued message now, if the chat is free (after I stopped a turn, say). */
   sendNext(chatId: number): void {
     if (!this.deps.queue || this.isBusy(chatId) || this.deps.store.getChat(chatId).pausedAt) return;
+    if (this.deps.budgetGuard?.(chatId)) return;
     const item = this.deps.queue.next(chatId);
     if (!item) return;
     this.queueChanged(chatId);
     try {
       this.send(chatId, item.text, item.attachmentIds);
     } catch (e) {
+      this.deps.queue.add(chatId, item.text, item.attachmentIds);
+      this.queueChanged(chatId);
       this.deps.log.warn('queued_send_failed', { chatId, error: e instanceof Error ? e.message : String(e) });
     }
   }
@@ -429,6 +477,9 @@ export class ChatManager {
       busy: false,
       draft: '',
       pending: new Map(),
+      studioDecide: new Map(),
+      browserAsks: new Set(),
+      androidAsks: new Set(),
       session: undefined as unknown as ProviderSession,
     };
     this.live.set(chatId, live);
@@ -464,6 +515,7 @@ export class ChatManager {
         // Read after ensure(): a new chat's folder is made inside its sidebar folder's directory.
         listFolder: this.deps.folders?.listFolderOf(this.deps.store.getChat(chatId)) ?? undefined,
         goAheadCode: this.deps.goAheadCode?.(chatId),
+        teamRoleNote: formatTeamRole(chat.teamRoleName, chat.teamRolePrompt) || undefined,
         projectFolders: this.deps.projectFolders?.(chat),
         scope: { projectId: chat.projectId, chatId },
         preamble,
@@ -509,6 +561,9 @@ export class ChatManager {
   send(chatId: number, text: string, attachmentIds: number[] = []): HistoryItem {
     if (this.isBusy(chatId))
       throw new UserError('Claude is still working on the last message. Wait, or press Esc to stop it.');
+    // A project that is paused, or over a budget whose rule is to pause, starts no turn: nothing is stored.
+    const overBudget = this.deps.budgetGuard?.(chatId) ?? null;
+    if (overBudget) throw new UserError(overBudget, 'sb_budget');
     const folders = this.deps.folders;
     if (attachmentIds.length && !folders) throw new UserError("Files can't be attached here.");
     const files = attachmentIds.length && folders ? folders.forSending(chatId, attachmentIds) : [];
@@ -608,6 +663,13 @@ export class ChatManager {
     return [...this.live.values()]
       .filter((l) => l.pending.size > 0)
       .map((l) => ({ chatId: l.chatId, count: l.pending.size }));
+  }
+
+  /** Every chat's waiting permission cards themselves, for Needs you (read only: answering stays per card). */
+  pendingCards(): { chatId: number; pending: PermissionRequest[] }[] {
+    return [...this.live.values()]
+      .filter((l) => l.pending.size > 0)
+      .map((l) => ({ chatId: l.chatId, pending: [...l.pending.values()] }));
   }
 
   /** Re-sends a message's current state to the page (after the router adds its chip). */
@@ -724,7 +786,11 @@ export class ChatManager {
   answerPermission(chatId: number, requestId: string, answer: PermissionAnswer): void {
     const live = this.live.get(chatId);
     const asked = live?.pending.get(requestId);
+    const studioDecide = live?.studioDecide.get(requestId);
+    live?.studioDecide.delete(requestId);
+    if (studioDecide) studioDecide(Boolean(answer.allow));
     if (!live || !live.session.answerPermission(requestId, answer)) {
+      if (studioDecide && answer.allow) studioDecide(false);
       // Its session ended or started again (a stop, new settings): the card goes, whatever happens.
       if (live) live.pending.delete(requestId);
       this.deps.emit(chatId, { kind: 'permission-resolved', requestId });
@@ -734,6 +800,34 @@ export class ChatManager {
     }
     // A provider that never says it was answered still loses its card.
     if (live.pending.delete(requestId)) this.deps.emit(chatId, { kind: 'permission-resolved', requestId });
+    if (live.androidAsks.delete(requestId) && answer.allow) {
+      // Auto: that yes opened my phone for this chat. Its other phone cards waiting go too.
+      live.androidOpen = true;
+      this.deps.log.info('android_opened_for_chat', { chatId });
+      for (const id of [...live.androidAsks]) {
+        live.androidAsks.delete(id);
+        if (!live.pending.has(id)) continue;
+        const decide = live.studioDecide.get(id);
+        live.studioDecide.delete(id);
+        decide?.(true);
+        if (live.session.answerPermission(id, { allow: true })) {
+          live.pending.delete(id);
+          this.deps.emit(chatId, { kind: 'permission-resolved', requestId: id });
+        } else decide?.(false);
+      }
+    }
+    if (live.browserAsks.delete(requestId) && answer.allow) {
+      // Auto: that yes opened my browser for this chat. Its other browser cards waiting are a yes too.
+      live.browserOpen = true;
+      this.deps.log.info('browser_opened_for_chat', { chatId });
+      for (const id of [...live.browserAsks]) {
+        live.browserAsks.delete(id);
+        if (live.pending.has(id) && live.session.answerPermission(id, { allow: true })) {
+          live.pending.delete(id);
+          this.deps.emit(chatId, { kind: 'permission-resolved', requestId: id });
+        }
+      }
+    }
     if (answer.allow && answer.always && asked?.file) {
       addAlwaysAllowed(this.deps.store, asked.file);
       this.deps.log.info('permission_always_allowed', { chatId, tool: asked.tool });
@@ -984,6 +1078,9 @@ export class ChatManager {
     const live = this.live.get(chatId);
     if (!live) return;
     clearTimeout(live.freeTimer);
+    // Any Studio card still open is cancelled and its lock released before closing.
+    for (const decide of live.studioDecide.values()) decide(false);
+    live.studioDecide.clear();
     // Its cards go with it: nothing can answer them now.
     for (const requestId of live.pending.keys()) this.deps.emit(chatId, { kind: 'permission-resolved', requestId });
     live.pending.clear();
@@ -991,6 +1088,7 @@ export class ChatManager {
     this.live.delete(chatId);
     this.board.turnEnded(chatId, 'stopped');
     this.board.sessionClosed(chatId);
+    this.deps.onTurnEnded?.(chatId, true);
   }
 
   closeAll(): void {
@@ -1125,9 +1223,77 @@ export class ChatManager {
         // A huddle a chat asks for spends the other models' time and my plans: it waits for me too,
         // in every mode, never remembered (chat-huddle.ts).
         const huddle = e.request.tool === CREW_TOOLS.huddle;
-        // Acting on a page in my browser, as me: never Auto, never "Always allow this file". It goes
-        // without a card only on a site I allowed (and never on mail, money or sign-in pages).
+        // Android device: its own gate decides, after checking the lock. A card for
+        // an acting step is never remembered; what Auto does with it is decided below.
+        const gated = memory || huddle ? null : (this.deps.androidAct?.(chatId, e.request.tool, e.request.input) ?? null);
+        if (gated) {
+          void gated
+            .catch((err: unknown) => ({
+              kind: 'refuse' as const,
+              reason: `Nightport couldn't check the Android device: ${err instanceof Error ? err.message : String(err)}`,
+            }))
+            .then((g) => {
+              if (this.live.get(chatId) !== live) {
+                if (g.kind === 'card') g.decide?.(false);
+                return;
+              }
+              if (g.kind === 'card') {
+                // Auto means Auto (affluent, 9 Dec: "auto mode is just that ... only ask on start for
+                // certain things i.e using plugged in phone, or browser extension"): Android emulator
+                // steps go without a card. A phone on USB asks once per chat, at its
+                // first step; my yes covers the chat's later phone steps until it closes or leaves
+                // Auto (the same rule as my browser). Off Auto, every one of these cards asks.
+                const onAuto = this.deps.store.getChat(chatId).permissionMode === 'auto';
+                const phone = 'everyTime' in g && g.everyTime === true;
+                if (!onAuto) live.androidOpen = false;
+                if (onAuto && (!phone || live.androidOpen)) {
+                  g.decide?.(true);
+                  this.deps.log.info('permission_auto_allowed', {
+                    chatId,
+                    tool: e.request.tool,
+                    why: phone ? 'phone' : 'android',
+                  });
+                  if (!live.session.answerPermission(e.request.requestId, { allow: true })) g.decide?.(false);
+                  return;
+                }
+                const description =
+                  onAuto && phone
+                    ? g.description.replace(
+                        'A phone on USB asks at every step, looking included, unless the chat is on Auto.',
+                        "This chat is on Auto: say yes and it won't ask again for this phone until the chat closes.",
+                      )
+                    : g.description;
+                const request = { ...e.request, canRemember: false, description };
+                live.pending.set(request.requestId, request);
+                if (g.decide) live.studioDecide.set(request.requestId, g.decide);
+                if (onAuto && phone) live.androidAsks.add(request.requestId);
+                this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
+                emit({ kind: 'permission', request });
+                this.deps.notify(
+                  'Nightport needs your OK',
+                  `${chat.title}: ${PROVIDER_NAMES[provider]} wants to act on your Android device.`,
+                );
+                return;
+              }
+              this.deps.log.info(g.kind === 'read' ? 'permission_auto_allowed' : 'android_refused', {
+                chatId,
+                tool: e.request.tool,
+                ...(g.kind === 'read' ? { why: 'android-read' } : {}),
+              });
+              live.session.answerPermission(
+                e.request.requestId,
+                g.kind === 'read' ? { allow: true } : { allow: false, message: g.reason },
+              );
+            });
+          return;
+        }
+        // Acting on a page in my browser, as me: never "Always allow this file". It goes without a
+        // card on a site I allowed (never on mail, money or sign-in pages). A chat on Auto asks once,
+        // at its first browser step; after my yes its browser steps go, on any page (affluent, 9 Dec:
+        // "it should only ask the FIRST time ... worse case I can just close the MCP/chrome group").
         const browser = memory || huddle ? null : (this.deps.browserAct?.(e.request.tool, e.request.input) ?? null);
+        const auto = chat.permissionMode === 'auto';
+        if (!auto) live.browserOpen = false;
         const trusted = this.deps.trustedMcpServers?.();
         const untrusted = !memory && trusted !== undefined && isUntrustedMcp(e.request.tool, trusted);
         // An untrusted server's tool never rides on a file I said "Always allow" for.
@@ -1141,7 +1307,9 @@ export class ChatManager {
             : browser
               ? browser.allowed
                 ? 'site'
-                : null
+                : auto && live.browserOpen
+                  ? 'browser'
+                  : null
               : chat.permissionMode === 'auto' && !untrusted
                 ? 'auto'
                 : file && isAlwaysAllowed(this.deps.store, file)
@@ -1161,12 +1329,19 @@ export class ChatManager {
           : huddle
             ? { ...e.request, canRemember: false }
             : browser
-              ? // Never "Allow for this chat": it would let every later click through, banks included.
-                { ...e.request, canRemember: false, description: browser.description }
+              ? // Never "Allow for this chat" outside Auto: it would let every later click through.
+                {
+                  ...e.request,
+                  canRemember: false,
+                  description: auto
+                    ? `${browser.description} This chat is on Auto: say yes and it won't ask again for your browser, on any page, until the chat closes. Close Nightport's tab group to stop it.`
+                    : browser.description,
+                }
               : file
                 ? { ...e.request, file }
                 : e.request;
         live.pending.set(request.requestId, request);
+        if (browser && auto) live.browserAsks.add(request.requestId);
         this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
         emit({ kind: 'permission', request });
         const title = chat.title;
@@ -1185,6 +1360,13 @@ export class ChatManager {
         });
         const asked = live.pending.get(e.requestId);
         live.pending.delete(e.requestId);
+        live.browserAsks.delete(e.requestId);
+        live.androidAsks.delete(e.requestId);
+        const studioDecide = live.studioDecide.get(e.requestId);
+        if (studioDecide) {
+          live.studioDecide.delete(e.requestId);
+          if (!e.allowed) studioDecide(false);
+        }
         if (asked && live.pending.size === 0) this.board.activity(chatId, { kind: 'tool', tool: asked.tool });
         emit({ kind: 'permission-resolved', requestId: e.requestId });
         const item = h.updateToolEvent(chatId, e.toolUseId, { decision: e.allowed ? 'allowed' : 'denied' });
@@ -1214,6 +1396,14 @@ export class ChatManager {
       }
       case 'usage': {
         h.addUsage({ chatId, ...e, provider: e.provider ?? provider });
+        try {
+          this.deps.turnUsage?.(chatId, { ...e, provider: e.provider ?? provider });
+        } catch (err) {
+          this.deps.log.warn('budget_ledger_failed', {
+            chatId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
         emit({ kind: 'usage', usage: h.usage(chatId) });
         return;
       }
@@ -1254,6 +1444,7 @@ export class ChatManager {
         else if (e.isError && !live.stopRequested) this.board.turnEnded(chatId, 'error');
         this.setBusy(live, false);
         this.deps.store.setRunning(chatId, false);
+        this.deps.onTurnEnded?.(chatId, e.reason === 'interrupted' || Boolean(live.stopRequested));
         this.deps.folders?.writeTranscript(chatId);
         // A restart or a rename waits for background tasks too (whenFree, afterTasks).
         this.whenFree(live);

@@ -552,6 +552,9 @@ describe('vault search and the read-only tools', () => {
       'graph_find',
       'graph_node',
       'project_brief',
+      'brain_get_index',
+      'brain_search',
+      'brain_read_cards',
       'save_research',
     ]);
     expect(names(modelState)).not.toContain('save_research');

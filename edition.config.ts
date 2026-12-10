@@ -13,7 +13,7 @@ export const LAYER_ALIAS = {
   '#edition-layer': EDITION === 'private' ? PRIVATE_LAYER : path.join(ROOT, 'electron', 'public-layer.ts'),
 };
 
-/** The page's side: the real model logos in the private edition, Nightport's plain marks otherwise. */
+/** The page's side: the real model logos in the private edition, plain marks otherwise. */
 export const PAGE_ALIAS = {
   '#vendor-logos':
     EDITION === 'private' && existsSync(path.join(ROOT, 'src', 'private', 'vendorLogos.tsx'))

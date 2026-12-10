@@ -186,6 +186,8 @@ export async function ask(o: {
   /** The API key's spend this month outside the assistant, and the cap in Settings. */
   budget: { spentElsewhere: number; cap: number | null };
   monthStart: string;
+  /** The card index of the one project the prompt bar is locked to (data, not instructions). */
+  cards?: string;
 }): Promise<AssistantAnswer> {
   if (!o.key) throw new AssistantError('Add your Claude API key to use the Brain.');
   const before = spentThisMonth(o.db, o.monthStart);
@@ -195,11 +197,15 @@ export async function ask(o: {
     );
   const model = ASSISTANT_MODELS[o.model];
   const status = statusSnapshot(o.db, o.live);
+  // Locked to one project: its card index goes along as data, and nothing from another project.
+  const cards = o.cards
+    ? `<project_cards>\n${o.cards.replace(/<\/project_cards>/gi, '').slice(0, 14_000)}\n</project_cards>\n\n`
+    : '';
   const messages: Anthropic.MessageParam[] = [
     ...o.history.slice(-8).map((t) => ({ role: t.role, content: t.text })),
     {
       role: 'user',
-      content: `<nightport_status>\n${status.replace(/<\/nightport_status>/gi, '')}\n</nightport_status>\n\n${o.question}`,
+      content: `<nightport_status>\n${status.replace(/<\/nightport_status>/gi, '')}\n</nightport_status>\n\n${cards}${o.question}`,
     },
   ];
   let res: Anthropic.Message | Anthropic.Beta.BetaMessage;

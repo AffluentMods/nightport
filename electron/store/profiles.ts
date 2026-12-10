@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   CONNECTION_KIND_NAMES,
+  CREW_ROLE_INSTRUCTION_MAX,
+  CREW_ROLE_NAME_MAX,
   PRIVATE_CONNECTION_KINDS,
   PROFILE_ICONS,
   PUBLIC_CONNECTION_KINDS,
@@ -12,6 +14,8 @@ import {
   type Connection,
   type ConnectionKind,
   type Crew,
+  type CrewMemberRole,
+  type CrewSaveInput,
   type Edition,
   type ModelProfile,
   type ModelProfileInput,
@@ -45,6 +49,8 @@ interface CrewRow {
   id: string;
   name: string;
   profile_ids: string;
+  roles: string | null;
+  lead_profile_id: string | null;
   created_at: number;
 }
 
@@ -289,9 +295,15 @@ export class Profiles {
     for (const c of this.listCrews())
       if (c.profileIds.includes(id)) {
         const left = c.profileIds.filter((x) => x !== id);
-        if (left.length)
-          this.db.prepare('UPDATE crews SET profile_ids = ? WHERE id = ?').run(JSON.stringify(left), c.id);
-        else this.db.prepare('DELETE FROM crews WHERE id = ?').run(c.id);
+        if (left.length) {
+          const nextRoles = c.roles ? { ...c.roles } : undefined;
+          if (nextRoles) delete nextRoles[id];
+          const hasRoles = nextRoles && Object.keys(nextRoles).length > 0;
+          const nextLead = c.leadProfileId === id ? null : (c.leadProfileId ?? null);
+          this.db
+            .prepare('UPDATE crews SET profile_ids = ?, roles = ?, lead_profile_id = ? WHERE id = ?')
+            .run(JSON.stringify(left), hasRoles ? JSON.stringify(nextRoles) : null, nextLead, c.id);
+        } else this.db.prepare('DELETE FROM crews WHERE id = ?').run(c.id);
       }
   }
 
@@ -308,33 +320,86 @@ export class Profiles {
 
   // ---- Crews ----
 
-  listCrews(): Crew[] {
-    return (this.db.prepare('SELECT * FROM crews ORDER BY created_at, id').all() as unknown as CrewRow[]).map((r) => ({
-      id: r.id,
-      name: r.name,
-      profileIds: JSON.parse(r.profile_ids) as string[],
-      createdAt: r.created_at,
-    }));
+  private parseCrewRoles(raw: string | null, profileIds: readonly string[]): Record<string, CrewMemberRole> | undefined {
+    if (!raw) return undefined;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+      const allowed = new Set(profileIds);
+      const out: Record<string, CrewMemberRole> = {};
+      for (const [pid, val] of Object.entries(parsed as Record<string, unknown>)) {
+        if (!allowed.has(pid) || !val || typeof val !== 'object') continue;
+        const r = val as { name?: unknown; instruction?: unknown };
+        const name = typeof r.name === 'string' ? r.name.trim().slice(0, CREW_ROLE_NAME_MAX) : '';
+        const instruction =
+          typeof r.instruction === 'string' ? r.instruction.trim().slice(0, CREW_ROLE_INSTRUCTION_MAX) : '';
+        if (name || instruction) out[pid] = { name, instruction };
+      }
+      return Object.keys(out).length ? out : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
-  saveCrew(input: { id?: string; name: string; profileIds: string[] }): Crew {
+  private checkCrewRoles(
+    roles: Record<string, CrewMemberRole> | undefined,
+    ids: readonly string[],
+  ): Record<string, CrewMemberRole> | undefined {
+    if (!roles) return undefined;
+    const allowed = new Set(ids);
+    const out: Record<string, CrewMemberRole> = {};
+    for (const [pid, val] of Object.entries(roles)) {
+      if (!allowed.has(pid) || !val) continue;
+      const name = (val.name ?? '').trim();
+      const instruction = (val.instruction ?? '').trim();
+      if (name.length > CREW_ROLE_NAME_MAX)
+        throw new UserError(`Role name is too long (at most ${CREW_ROLE_NAME_MAX} characters).`);
+      if (instruction.length > CREW_ROLE_INSTRUCTION_MAX)
+        throw new UserError(`Role instruction is too long (at most ${CREW_ROLE_INSTRUCTION_MAX} characters).`);
+      if (name || instruction) out[pid] = { name, instruction };
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  listCrews(): Crew[] {
+    return (this.db.prepare('SELECT * FROM crews ORDER BY created_at, id').all() as unknown as CrewRow[]).map((r) => {
+      const profileIds = JSON.parse(r.profile_ids) as string[];
+      const roles = this.parseCrewRoles(r.roles, profileIds);
+      const leadProfileId = r.lead_profile_id && profileIds.includes(r.lead_profile_id) ? r.lead_profile_id : null;
+      return {
+        id: r.id,
+        name: r.name,
+        profileIds,
+        ...(roles ? { roles } : {}),
+        ...(leadProfileId ? { leadProfileId } : {}),
+        createdAt: r.created_at,
+      };
+    });
+  }
+
+  saveCrew(input: CrewSaveInput): Crew {
     const name = textOf(input.name, 'name', 40);
     const known = new Set(this.listProfiles().map((p) => p.id));
     const ids = [...new Set(input.profileIds)];
     if (!ids.length) throw new UserError('A crew needs at least one model.');
     if (ids.length > 8) throw new UserError('A crew has at most 8 models.');
     if (ids.some((id) => !known.has(id))) throw new UserError('A model in that crew no longer exists.');
+    const roles = this.checkCrewRoles(input.roles, ids);
+    const leadProfileId = input.leadProfileId ?? null;
+    if (leadProfileId !== null && !ids.includes(leadProfileId))
+      throw new UserError('The crew lead must be one of the models in the crew.');
+    const rolesJson = roles ? JSON.stringify(roles) : null;
     if (input.id) {
       if (!this.listCrews().some((c) => c.id === input.id)) throw new UserError('That crew no longer exists.');
       this.db
-        .prepare('UPDATE crews SET name = ?, profile_ids = ? WHERE id = ?')
-        .run(name, JSON.stringify(ids), input.id);
+        .prepare('UPDATE crews SET name = ?, profile_ids = ?, roles = ?, lead_profile_id = ? WHERE id = ?')
+        .run(name, JSON.stringify(ids), rolesJson, leadProfileId, input.id);
       return this.listCrews().find((c) => c.id === input.id)!;
     }
     const id = randomUUID();
     this.db
-      .prepare('INSERT INTO crews (id, name, profile_ids, created_at) VALUES (?, ?, ?, ?)')
-      .run(id, name, JSON.stringify(ids), this.now());
+      .prepare('INSERT INTO crews (id, name, profile_ids, roles, lead_profile_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, name, JSON.stringify(ids), rolesJson, leadProfileId, this.now());
     return this.listCrews().find((c) => c.id === id)!;
   }
 

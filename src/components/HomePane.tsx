@@ -20,6 +20,8 @@ interface Props {
   waitingChatIds: number[];
   /** null: in Chats, for a chat that isn't about a project. */
   onNewChat(projectId: number | null): void;
+  onNewHivemind?(): void;
+  onOpenConnectAIs?(): void;
   onAddProject(): void;
   onSearch(): void;
   onOpenChat(id: number): void;
@@ -89,6 +91,8 @@ export default function HomePane({
   busyChatIds,
   waitingChatIds,
   onNewChat,
+  onNewHivemind,
+  onOpenConnectAIs,
   onAddProject,
   onSearch,
   onOpenChat,
@@ -188,10 +192,27 @@ export default function HomePane({
                   <Icon name="plus" />
                   New chat
                 </button>
+                {onNewHivemind && (
+                  <button
+                    type="button"
+                    className="nc-hero-quiet"
+                    onClick={onNewHivemind}
+                    data-testid="home-new-hivemind"
+                  >
+                    <Icon name="sparkle" />
+                    New Hivemind
+                  </button>
+                )}
                 <button type="button" className="nc-hero-quiet" onClick={onAddProject} data-testid="home-add-project">
                   <Icon name="folder" />
                   Add project
                 </button>
+                {onOpenConnectAIs && (
+                  <button type="button" className="nc-hero-quiet" onClick={onOpenConnectAIs}>
+                    <Icon name="plug" />
+                    Connect AIs
+                  </button>
+                )}
               </div>
             </>
           ) : (
@@ -212,6 +233,17 @@ export default function HomePane({
                   <Icon name="plus" />
                   {startIn ? `New chat in ${startIn.name}` : 'New chat'}
                 </button>
+                {onNewHivemind && (
+                  <button
+                    type="button"
+                    className="nc-hero-quiet"
+                    onClick={onNewHivemind}
+                    data-testid="home-new-hivemind"
+                  >
+                    <Icon name="sparkle" />
+                    New Hivemind
+                  </button>
+                )}
                 <button type="button" className="nc-hero-quiet" onClick={onSearch}>
                   <Icon name="search" />
                   Search all chats

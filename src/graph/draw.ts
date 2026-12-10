@@ -73,6 +73,7 @@ export interface Camera {
 }
 
 export interface DrawState {
+  watched?: Map<string, Set<string>>;
   hidden: Set<GraphNodeType>;
   hover: string | null;
   selected: string | null;
@@ -383,6 +384,14 @@ export class GraphPainter {
         }
       }
       const chatId = n.node.chatId;
+      if (s.watched?.has(n.node.id)) {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.r + 5 * px, 0, Math.PI * 2);
+        ctx.strokeStyle = '#63b88c';
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 2 * px;
+        ctx.stroke();
+      }
       if (n.node.type === 'chat' && chatId !== undefined) {
         if (s.busy.has(chatId))
           for (let k = 0; k < 2; k++) {

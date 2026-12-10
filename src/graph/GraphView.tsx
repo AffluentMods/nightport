@@ -18,6 +18,9 @@ import { GraphPainter, MODEL_COLORS, TYPE_NAMES, colorOf, type DrawState } from 
 import './graph.css';
 
 interface Props {
+  watching?: boolean;
+  activity?: import('../../electron/graph/watch').WatchEvent[];
+  onToggleWatch?(): void;
   busyChatIds: number[];
   waitingChatIds: number[];
   onOpenChat(chatId: number): void;
@@ -25,6 +28,8 @@ interface Props {
   onError(message: string): void;
   /** Back to the Brain's neural core. */
   onOpenCore?(): void;
+  /** To the cards: my Markdown notes as a table. */
+  onOpenCards?(): void;
   /** Changes when my folders do: the lobes are redrawn. */
   foldersKey?: string;
 }
@@ -103,7 +108,11 @@ export function GraphView({
   onOpenNote,
   onError,
   onOpenCore,
+  onOpenCards,
   foldersKey,
+  watching,
+  activity,
+  onToggleWatch,
 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -149,6 +158,25 @@ export function GraphView({
     }
     return m;
   }, [graph]);
+  const readers = useMemo(() => {
+    const result = new Map<string, Set<string>>();
+    for (const e of activity ?? []) {
+      const matched = graph?.nodes.filter(
+        (n) =>
+          n.id === e.target ||
+          (n.type === 'project' && n.label === e.target) ||
+          (n.path &&
+            (n.project === e.projectId || n.type === 'note') &&
+            (n.path.replaceAll('\\', '/') === e.target || e.target.endsWith('/' + n.path.replaceAll('\\', '/')))),
+      );
+      for (const id of matched?.length ? matched.map((n) => n.id) : [`c:${e.chatId}`]) {
+        const labels = result.get(id) ?? new Set<string>();
+        labels.add(`${e.provider} (chat ${e.chatId})`);
+        result.set(id, labels);
+      }
+    }
+    return result;
+  }, [activity, graph]);
   const byId = useMemo(() => new Map((graph?.nodes ?? []).map((n) => [n.id, n])), [graph]);
 
   const litOf = useCallback(
@@ -340,13 +368,14 @@ export function GraphView({
   useEffect(() => {
     const s = state.current;
     s.hidden = hidden;
+    s.watched = readers;
     s.selected = selected;
     s.hover = hover?.node.id ?? null;
     s.lit = litOf(selected ?? hover?.node.id ?? null);
     s.matches = matches ? new Set(matches.map((n) => n.id)) : null;
     s.busy = new Set(busyChatIds);
     s.waiting = new Set(waitingChatIds);
-  }, [hidden, selected, hover, matches, busyChatIds, waitingChatIds, litOf]);
+  }, [hidden, selected, hover, matches, busyChatIds, waitingChatIds, litOf, readers]);
 
   useEffect(() => localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden])), [hidden]);
 
@@ -531,6 +560,11 @@ export function GraphView({
   return (
     <section className="graph-pane" data-testid="graph-pane" aria-label="City: the knowledge graph">
       <div className="city-toolbar graph-toolbar" role="toolbar" aria-label="Knowledge graph">
+        {onToggleWatch && (
+          <button type="button" className="ghost small" aria-pressed={Boolean(watching)} onClick={onToggleWatch}>
+            Watch agents
+          </button>
+        )}
         <div className="graph-search">
           <Icon name="search" size={14} />
           <input
@@ -582,6 +616,12 @@ export function GraphView({
           <span className="graph-stats" data-testid="graph-stats">
             {graph.nodes.length.toLocaleString()} nodes · {graph.edges.length.toLocaleString()} links
           </span>
+        )}
+        {onOpenCards && (
+          <button type="button" className="ghost small" onClick={onOpenCards} data-testid="graph-cards">
+            <Icon name="list" size={14} />
+            Cards
+          </button>
         )}
         {onOpenCore && (
           <button type="button" className="ghost small" onClick={onOpenCore} data-testid="graph-core">
@@ -658,6 +698,7 @@ export function GraphView({
             {hover.node.sub && hover.node.sub !== hover.node.label && (
               <div className="graph-tip-sub">{hover.node.sub}</div>
             )}
+            {readers.has(hover.node.id) && <div>Reading: {[...readers.get(hover.node.id)!].join(', ')}</div>}
             {hover.node.gist && <div className="graph-tip-gist">{hover.node.gist}</div>}
           </div>
         )}
