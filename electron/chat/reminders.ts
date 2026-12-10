@@ -66,6 +66,18 @@ export class Reminders {
     );
   }
 
+  /** Every reminder waiting to go, soonest first, with its chat's name. Archived chats' wait unseen. */
+  all(): (Reminder & { chatTitle: string; projectId: number })[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT r.*, c.title AS chat_title, c.project_id FROM reminders r JOIN chats c ON c.id = r.chat_id
+            WHERE c.archived_at IS NULL AND c.temp = 0 ORDER BY r.due_at, r.id`,
+        )
+        .all() as unknown as (Row & { chat_title: string; project_id: number })[]
+    ).map((r) => ({ ...toReminder(r), chatTitle: r.chat_title, projectId: r.project_id }));
+  }
+
   remove(id: number): void {
     this.db.prepare('DELETE FROM reminders WHERE id = ?').run(id);
   }

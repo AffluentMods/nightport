@@ -535,3 +535,17 @@
   margin: 0 0 6px;
   color: var(--color-text);
 }
+
+/* The view tabs borrow the Core's look; their colours are set here, outside the Core. */
+.graph-pane {
+  --hairline: var(--color-border-subtle);
+  --surface: var(--color-chrome);
+  --ink: var(--color-text);
+  --ink-2: var(--color-text-2);
+  --ink-3: var(--color-text-3);
+}
+
+.graph-stats {
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+}

@@ -419,18 +419,7 @@ export function ConnectionsSettings({
             Add an API key for Anthropic, OpenAI, Gemini, or an OpenAI-compatible host, or point Nightport at a local
             Ollama server.
           </p>
-          {isRemote ? (
-            <p className="muted">Connections are added on the PC.</p>
-          ) : (
-            <div className="row-actions">
-              <button type="button" className="primary" onClick={onOpenOnboarding}>
-                Run first-run setup
-              </button>
-              <button type="button" className="secondary" onClick={openNew}>
-                Add connection manually
-              </button>
-            </div>
-          )}
+          {isRemote && <p className="muted">Connections are added on the PC.</p>}
         </div>
       ) : (
         <div className="panel pub-list" data-testid="connections-list">

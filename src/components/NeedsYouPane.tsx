@@ -170,6 +170,9 @@ export function NeedsYouPane({
           ))}
         </ul>
 
+        {/* Work a model wants to pass on waits on me too: before the reviews, which can run long. */}
+        {onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
+
         <h2>
           To review <span className="count">{waiting.length}</span>
         </h2>
@@ -229,8 +232,6 @@ export function NeedsYouPane({
             </div>
           );
         })}
-
-        {onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
       </div>
     </section>
   );

@@ -19,6 +19,16 @@ const windowKind = new URLSearchParams(window.location.search).get('window');
 
 installSelectAllArrows();
 
+// A middle click on Windows starts "autoscroll" (a dot with arrows that the pointer sticks to
+// until another click). Nothing here uses it, and it reads as the app being stuck, so it is off.
+window.addEventListener(
+  'mousedown',
+  (e) => {
+    if (e.button === 1) e.preventDefault();
+  },
+  { capture: true },
+);
+
 createRoot(root).render(
   <StrictMode>
     {windowKind === 'snip' ? (

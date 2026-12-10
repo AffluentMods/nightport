@@ -12,6 +12,7 @@ import type {
 } from '../../electron/shared/types';
 import { GRAPH_NODE_TYPES } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { BrainTabs } from '../brain/BrainTabs';
 import { Icon } from '../components/Icon';
 import { Layout } from './layout';
 import { GraphPainter, MODEL_COLORS, TYPE_NAMES, colorOf, type DrawState } from './draw';
@@ -315,14 +316,16 @@ export function GraphView({
     if (!b) return;
     const pad = 70;
     const right = cardInset(withCard);
+    // The legend stands over the left edge: leave it room, as the card on the right has.
+    const left = 250;
     const k = Math.min(
       1.7,
       Math.max(
         0.08,
-        Math.min((P.width - right - pad * 2) / (b.x1 - b.x0 || 1), (P.height - pad * 2) / (b.y1 - b.y0 || 1)),
+        Math.min((P.width - right - left - pad * 2) / (b.x1 - b.x0 || 1), (P.height - pad * 2) / (b.y1 - b.y0 || 1)),
       ),
     );
-    flyTo({ x: (b.x0 + b.x1) / 2 + right / 2 / k, y: (b.y0 + b.y1) / 2, k });
+    flyTo({ x: (b.x0 + b.x1) / 2 + (right - left) / 2 / k, y: (b.y0 + b.y1) / 2, k });
   };
 
   const select = (id: string | null, flyThere = false) => {
@@ -560,11 +563,11 @@ export function GraphView({
   return (
     <section className="graph-pane" data-testid="graph-pane" aria-label="City: the knowledge graph">
       <div className="city-toolbar graph-toolbar" role="toolbar" aria-label="Knowledge graph">
-        {onToggleWatch && (
-          <button type="button" className="ghost small" aria-pressed={Boolean(watching)} onClick={onToggleWatch}>
-            Watch agents
-          </button>
-        )}
+        <BrainTabs
+          current="graph"
+          onPick={{ ...(onOpenCore ? { core: onOpenCore } : {}), ...(onOpenCards ? { cards: onOpenCards } : {}) }}
+          testIdPrefix="graph"
+        />
         <div className="graph-search">
           <Icon name="search" size={14} />
           <input
@@ -607,28 +610,16 @@ export function GraphView({
             </ul>
           )}
         </div>
-        <button type="button" className="ghost small" onClick={() => fit()} title="F" data-testid="graph-fit">
-          <Icon name="fit" size={14} />
-          Fit
-        </button>
         <span className="spacer" />
         {graph && (
           <span className="graph-stats" data-testid="graph-stats">
             {graph.nodes.length.toLocaleString()} nodes · {graph.edges.length.toLocaleString()} links
           </span>
         )}
-        {onOpenCards && (
-          <button type="button" className="ghost small" onClick={onOpenCards} data-testid="graph-cards">
-            <Icon name="list" size={14} />
-            Cards
-          </button>
-        )}
-        {onOpenCore && (
-          <button type="button" className="ghost small" onClick={onOpenCore} data-testid="graph-core">
-            <Icon name="sparkle" size={14} />
-            Neural core
-          </button>
-        )}
+        <button type="button" className="ghost small" onClick={() => fit()} title="F" data-testid="graph-fit">
+          <Icon name="fit" size={14} />
+          Fit to window
+        </button>
       </div>
 
       <div className="graph-stage" ref={wrap}>
@@ -666,7 +657,7 @@ export function GraphView({
           ))}
           {lobes.length > 0 && (
             <>
-              <h4>Lobes</h4>
+              <h4>Folders</h4>
               {lobes.map((f) => (
                 <button key={f.id} type="button" onClick={() => select(f.id, true)} title={`Fly to ${f.label}`}>
                   <span className="graph-dot" style={{ background: f.color, color: f.color }} aria-hidden="true" />
@@ -687,6 +678,15 @@ export function GraphView({
                 </span>
               ))}
           </div>
+          {onToggleWatch && (
+            <>
+              <h4>Agents</h4>
+              <button type="button" aria-pressed={Boolean(watching)} onClick={onToggleWatch} data-testid="graph-watch">
+                <span className="graph-shape graph-shape-chat" aria-hidden="true" />
+                {watching ? 'Watching agents' : 'Watch agents at work'}
+              </button>
+            </>
+          )}
         </nav>
 
         {hover && !drag.current && hover.node.id !== selected && (

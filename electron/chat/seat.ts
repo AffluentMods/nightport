@@ -7,7 +7,7 @@
 import { ASSISTANT_TOOL, ASSISTANT_TOOL_DESCRIPTION } from './assistant';
 import { randomUUID } from 'node:crypto';
 import type { ChatEvent, PermissionAnswer } from '../providers/types';
-import { huddleArgs, messageArgs, remindArgs, renameArgs, submitArgs, type CrewLink } from './crew';
+import { huddleArgs, messageArgs, remindArgs, renameArgs, scheduleArgs, submitArgs, type CrewLink } from './crew';
 import { MEMORY_TOOL } from './memory-guard';
 import type { CrewBridge } from './crew-bridge';
 import type { McpHub } from '../mcp/hub';
@@ -122,6 +122,7 @@ export class ChatSeat {
     if (tool === 'list_chats') return crew.list(this.chatId);
     if (tool === 'usage') return crew.usage(this.chatId);
     if (tool === 'remind_me') return crew.remind(this.chatId, remindArgs(args));
+    if (tool === 'schedule_me') return crew.schedule(this.chatId, scheduleArgs(args));
     if (tool === 'rename_chat') return crew.rename(this.chatId, renameArgs(args));
     // Handing work in needs no card: it only records files already on disk, and never a verdict.
     if (tool === 'submit_for_review') return crew.submitForReview(this.chatId, submitArgs(args));

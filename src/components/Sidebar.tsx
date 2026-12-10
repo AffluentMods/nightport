@@ -41,6 +41,7 @@ export type SidebarPage =
   | 'handoffs'
   | 'tasks'
   | 'usage'
+  | 'reminders'
   | 'skills'
   | 'city';
 
@@ -216,6 +217,12 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
     label: 'Usage',
     title: 'Tokens, cost and plan limits for every model',
     testId: 'usage-button',
+  },
+  reminders: {
+    icon: 'clock',
+    label: 'Reminders',
+    title: 'What goes into a chat later: schedules that repeat and reminders that go once, and any waiting for your OK',
+    testId: 'reminders-button',
   },
   skills: { icon: 'book', label: 'Skills', title: 'Skills your chats can use', testId: 'skills-button' },
   city: {

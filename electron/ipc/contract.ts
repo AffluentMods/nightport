@@ -439,6 +439,9 @@ export const contract = {
   }),
   'schedules:remove': z.strictObject({ id }),
   'schedules:runNow': z.strictObject({ id }),
+  'schedules:accept': z.strictObject({ id }),
+  'reminders:list': none,
+  'reminders:remove': z.strictObject({ id }),
   'brain:info': none,
   'brain:ask': z.strictObject({
     question: z.string().trim().min(1).max(2000),
@@ -467,6 +470,16 @@ export const contract = {
   }),
   'assistant:undo': z.strictObject({ id: z.number().int().positive() }),
   'assistant:stop': none,
+  'assistant:approveProposal': z.strictObject({
+    id: z.string().trim().min(1).max(64),
+    secrets: z
+      .array(z.strictObject({ name: z.string().trim().min(1).max(100), value: z.string().max(10_000) }))
+      .max(50)
+      .optional(),
+    projectIds: z.array(z.number().int().positive()).max(200).nullable().optional(),
+    replaceExisting: z.boolean().optional(),
+  }),
+  'assistant:dismissProposal': z.strictObject({ id: z.string().trim().min(1).max(64) }),
   // The Brain's cards: Markdown notes with properties, indexed from the files (electron/cards).
   'cards:list': z
     .strictObject({
@@ -651,6 +664,13 @@ export const contract = {
   'mcp:list': none,
   'mcp:save': mcpSave,
   'mcp:probe': mcpSave,
+  'mcp:oauthSignIn': z.strictObject({
+    server: mcpSave.shape.server,
+    replacing: mcpServerName.nullable().optional(),
+    save: z.boolean().optional(),
+  }),
+  'mcp:oauthSignOut': z.strictObject({ name: mcpServerName }),
+  'mcp:registrySearch': z.strictObject({ query: z.string().trim().min(1).max(120) }),
   'mcp:remove': z.strictObject({ name: mcpServerName }),
   'mcp:setEnabled': z.strictObject({ name: mcpServerName, enabled: z.boolean() }),
   'mcp:test': z.strictObject({ name: mcpServerName }),

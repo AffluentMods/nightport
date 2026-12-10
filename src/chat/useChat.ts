@@ -44,6 +44,7 @@ export function applyEvent(s: ChatSnapshot, e: UiEvent): ChatSnapshot {
     case 'cut':
       return { ...s, items: s.items.filter((i) => i.ord < e.ord), draft: '', interrupted: false };
     case 'handoffs':
+    case 'schedules':
     case 'deliverables':
     case 'assistant-did':
     case 'assistant-changed':

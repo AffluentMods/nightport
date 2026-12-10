@@ -4,6 +4,7 @@
 // colors say where it lives (its folder) and, for a chat's core, which model it is.
 import type { GraphEdgeKind, GraphNode, GraphNodeType } from '../../electron/shared/types';
 import { FOLDER_COLORS } from '../../electron/shared/types';
+import { placeLabels, type LabelItem, type LabelObstacle } from '../brain/labelPlace';
 import { hash, insideHemisphere, type Layout, type SimNode } from './layout';
 
 export const MODEL_COLORS: Record<string, string> = {
@@ -431,8 +432,6 @@ export class GraphPainter {
 
     // Labels: lobes in their color, projects always, the rest when there's room or when lit.
     const placed: [number, number, number, number][] = [];
-    const free = (x0: number, y0: number, x1: number, y1: number) =>
-      !placed.some(([a, b, c, d]) => x0 < c && x1 > a && y0 < d && y1 > b);
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     if (!focus)
@@ -463,41 +462,60 @@ export class GraphPainter {
         placed.push([x0, y - size / 2 - 5, x0 + tw, y + size / 2 + 5]);
       });
     ctx.globalAlpha = 1;
+    // Which dots get a name, most important first: the selected or hovered one, projects, the
+    // lit ones when something is focused, chats, then notes when there's room. Docs and files only
+    // up close: a dozen README.md labels say nothing from afar.
     const wants = (n: SimNode) => {
       if (n.id === s.selected || n.id === s.hover) return 0;
       if (n.node.type === 'project') return 1;
       if (focus?.has(n.id)) return 2;
       if (focus) return -1;
       if (n.node.type === 'folder') return -1;
-      if (n.node.type === 'chat' && cam.k > 0.45) return 3;
-      // Docs and files only up close: a dozen README.md labels say nothing from afar.
-      if (n.node.type === 'doc' || n.node.type === 'file') return cam.k > 2 ? 4 : -1;
-      if (n.r * cam.k > 7 || cam.k > 1.6) return 4;
+      if (n.node.type === 'chat') return 3;
+      if (n.node.type === 'doc' || n.node.type === 'file') return cam.k > 2 ? 5 : -1;
+      if (n.r * cam.k > 5 || cam.k > 1.2) return 4;
       return -1;
     };
-    const labelled = order
-      .map((n) => ({ n, w: wants(n) }))
-      .filter((x) => x.w >= 0)
-      .sort((a, b) => a.w - b.w || b.n.r - a.n.r);
-    for (const { n, w } of labelled) {
+    const textOf = (n: SimNode) => (n.node.label.length > 42 ? `${n.node.label.slice(0, 41)}…` : n.node.label);
+    const fontOf = (n: SimNode) => (n.node.type === 'project' ? `600 12.5px ${UI}` : `12px ${UI}`);
+    const items: LabelItem[] = [];
+    const obstacles: LabelObstacle[] = [];
+    for (const n of order) {
       const [sx, sy] = this.toScreen(n.x, n.y);
+      obstacles.push({ id: n.id, x: sx, y: sy, r: n.r * cam.k });
+      const w = wants(n);
+      if (w < 0) continue;
+      ctx.font = fontOf(n);
+      items.push({
+        id: n.id,
+        x: sx,
+        y: sy,
+        r: n.r * cam.k,
+        w: ctx.measureText(textOf(n)).width + 6,
+        h: 18,
+        priority: w,
+      });
+    }
+    const placedLabels = placeLabels(
+      items,
+      obstacles,
+      { left: 4, top: 4, right: this.width - 4, bottom: this.height - 4 },
+      80,
+      placed.map(([x0, y0, x1, y1]) => ({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 })),
+    );
+    for (const l of placedLabels) {
+      const n = layout.nodes[layout.index.get(l.id) ?? -1];
+      if (!n) continue;
       const big = n.node.type === 'project';
-      ctx.font = big ? `600 12.5px ${UI}` : `12px ${UI}`;
-      const raw = n.node.label;
-      const text = raw.length > 42 ? `${raw.slice(0, 41)}…` : raw;
-      const tw = ctx.measureText(text).width;
-      const r = n.r * cam.k;
-      const x = big ? sx - tw / 2 : sx + r + 7;
-      const y = big ? sy + r + 15 : sy;
-      const box: [number, number, number, number] = [x - 3, y - 9, x + tw + 3, y + 9];
-      if (w > 0 && !free(...box)) continue;
-      placed.push(box);
-      ctx.globalAlpha = w <= 2 ? 1 : 0.85;
+      ctx.font = fontOf(n);
+      const tx = l.x + 3;
+      const ty = l.y + l.h / 2;
+      ctx.globalAlpha = wants(n) <= 2 ? 1 : 0.85;
       ctx.strokeStyle = FIELD;
       ctx.lineWidth = 3.5;
-      ctx.strokeText(text, x, y);
+      ctx.strokeText(textOf(n), tx, ty);
       ctx.fillStyle = big ? '#ededed' : '#b5b5b5';
-      ctx.fillText(text, x, y);
+      ctx.fillText(textOf(n), tx, ty);
     }
     ctx.globalAlpha = 1;
 

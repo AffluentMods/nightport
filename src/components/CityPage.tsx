@@ -1,6 +1,7 @@
 // The Brain: the neural core, the flat map and the cards (my Markdown notes as a table), one click
 // apart. Which one I last used is remembered, and so is the project the prompt bar is locked to.
 import { Assistant } from '../brain/Assistant';
+import { BrainTabs } from '../brain/BrainTabs';
 import { BrainView } from '../brain/BrainView';
 import '../brain/brain.css';
 import { CardsView } from '../brain/CardsView';
@@ -85,28 +86,12 @@ export default function CityPage(props: Props) {
     return (
       <section className="settings cards-page" data-testid="cards-page" aria-label="Brain: cards">
         <div className="page cards-page-inner">
-          <div className="core-tabs cards-page-tabs" role="tablist" aria-label="View">
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              onClick={() => go('core')}
-              data-testid="cards-show-core"
-            >
-              Core
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              onClick={() => go('graph')}
-              data-testid="cards-show-map"
-            >
-              Map
-            </button>
-            <button type="button" role="tab" aria-selected="true" className="on">
-              Cards
-            </button>
+          <div className="cards-page-tabs">
+            <BrainTabs
+              current="cards"
+              onPick={{ core: () => go('core'), graph: () => go('graph') }}
+              testIdPrefix="cards"
+            />
           </div>
           <CardsView
             initialScope={scope?.scope ?? ''}

@@ -1,6 +1,7 @@
 // The MCP servers I add in Settings. What each one is (its command or address) lives in the
 // settings table; its environment variables or headers, which often hold a key, are kept with
 // safeStorage (secrets.ts) and are never sent to the page, the log or a model. No Electron imports.
+import { bumpMcpOAuthEpoch, storedOAuthAccessToken } from './oauth';
 import type { Secrets } from '../secrets';
 import {
   MAX_MCP_PROJECTS,
@@ -35,6 +36,8 @@ export interface ResolvedMcpServer {
   trustReadOnly: boolean;
   /** The projects whose chats get it, or null for every chat. */
   projectIds: number[] | null;
+  /** Saved OAuth access token for remote servers, when signed in. Never logged or sent to the page. */
+  oauthAccessToken?: string | null;
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -67,16 +70,31 @@ function cleanView(raw: unknown): McpServerView | null {
 export class McpServers {
   constructor(
     private readonly store: Pick<Store, 'getSetting' | 'setSetting'>,
-    private readonly secrets: Pick<Secrets, 'setMcp' | 'getMcp'>,
+    private readonly secrets: Pick<Secrets, 'setMcp' | 'getMcp'> &
+      Partial<Pick<Secrets, 'getMcpOAuth' | 'setMcpOAuth' | 'hasMcpOAuth'>>,
   ) {}
 
-  list(): McpServerView[] {
+  private rawList(): McpServerView[] {
     const raw = this.store.getSetting<unknown>(MCP_SERVERS_KEY, []);
     return (Array.isArray(raw) ? raw : []).map(cleanView).filter((s): s is McpServerView => s !== null);
   }
 
+  list(): McpServerView[] {
+    return this.rawList().map((s) => {
+      const signedIn =
+        s.transport !== 'stdio' && s.url && this.secrets.getMcpOAuth
+          ? storedOAuthAccessToken(this.secrets as Pick<Secrets, 'getMcpOAuth'>, s.name, s.url) !== null
+          : false;
+      return signedIn ? { ...s, oauthSignedIn: true } : s;
+    });
+  }
+
   private write(list: McpServerView[]): void {
-    this.store.setSetting(MCP_SERVERS_KEY, list);
+    // Strip derived oauthSignedIn flag before persisting settings JSON.
+    this.store.setSetting(
+      MCP_SERVERS_KEY,
+      list.map(({ oauthSignedIn: _drop, ...rest }) => rest),
+    );
   }
 
   /** Adds a server, or changes the one named `replacing` (which may be renamed). */
@@ -85,8 +103,36 @@ export class McpServers {
     // The values first: a server never shows as saved without the keys it needs.
     this.secrets.setMcp(view.name, values);
     if (before && before.name !== view.name) this.secrets.setMcp(before.name, null);
+    if (this.secrets.getMcpOAuth && this.secrets.setMcpOAuth) {
+      if (before && (before.url !== view.url || view.transport === 'stdio')) {
+        bumpMcpOAuthEpoch(before.name);
+        this.secrets.setMcpOAuth(before.name, null);
+        if (before.name !== view.name) {
+          bumpMcpOAuthEpoch(view.name);
+          this.secrets.setMcpOAuth(view.name, null);
+        }
+      } else if (before && before.name !== view.name) {
+        bumpMcpOAuthEpoch(before.name);
+        bumpMcpOAuthEpoch(view.name);
+        const prev = this.secrets.getMcpOAuth(before.name);
+        if (prev) this.secrets.setMcpOAuth(view.name, prev);
+        this.secrets.setMcpOAuth(before.name, null);
+      }
+    }
     this.write(before ? list.map((s) => (s.name === before.name ? view : s)) : [...list, view]);
-    return view;
+    const signedIn =
+      view.transport !== 'stdio' && view.url && this.secrets.getMcpOAuth
+        ? storedOAuthAccessToken(this.secrets as Pick<Secrets, 'getMcpOAuth'>, view.name, view.url) !== null
+        : false;
+    return signedIn ? { ...view, oauthSignedIn: true } : view;
+  }
+
+  /** Removes saved OAuth tokens for a server without removing the server itself. */
+  signOutOAuth(name: string): void {
+    const list = this.rawList();
+    if (!list.some((s) => s.name === name)) throw new UserError(`There's no server named ${name}.`);
+    bumpMcpOAuthEpoch(name);
+    this.secrets.setMcpOAuth?.(name, null);
   }
 
   /**
@@ -147,7 +193,15 @@ export class McpServers {
       url = parsed.href;
     }
 
-    const saved = before ? this.secrets.getMcp(before.name) : {};
+    const destinationChanged =
+      before !== null &&
+      (before.transport !== transport ||
+        before.url !== url ||
+        before.command !== command ||
+        before.args.length !== args.length ||
+        before.args.some((a, i) => a !== args[i]));
+
+    const saved = before && !destinationChanged ? this.secrets.getMcp(before.name) : {};
     const values: Record<string, string> = {};
     for (const s of input.secrets) {
       const key = s.name.trim();
@@ -156,6 +210,9 @@ export class McpServers {
           `${key || 'A blank name'} can't be a ${transport === 'stdio' ? 'variable' : 'header'} name: letters, digits, _, - and . only.`,
         );
       if (key in values) throw new UserError(`${key} is listed twice.`);
+      if (s.value === null && destinationChanged) {
+        throw new UserError(`Enter a fresh value for ${key}: the server address or command changed.`);
+      }
       const value = s.value === null ? saved[key] : s.value.trim();
       if (value === undefined || value === '') throw new UserError(`Fill in a value for ${key}.`);
       if (value.length > 10_000 || !plain(value)) throw new UserError(`The value for ${key} can't be used.`);
@@ -178,17 +235,20 @@ export class McpServers {
       args,
       url,
       secretNames: Object.keys(values),
-      trustReadOnly: input.trustReadOnly ?? before?.trustReadOnly ?? false,
+      // Never inherit read-only trust across a destination change.
+      trustReadOnly: destinationChanged ? (input.trustReadOnly === true) : (input.trustReadOnly ?? before?.trustReadOnly ?? false),
       projectIds,
     };
     return { view, values, before, list };
   }
 
   remove(name: string): void {
-    const list = this.list();
+    const list = this.rawList();
     if (!list.some((s) => s.name === name)) throw new UserError(`There's no server named ${name}.`);
+    bumpMcpOAuthEpoch(name);
     this.write(list.filter((s) => s.name !== name));
     this.secrets.setMcp(name, null);
+    this.secrets.setMcpOAuth?.(name, null);
   }
 
   setEnabled(name: string, enabled: boolean): McpServerView {
@@ -222,6 +282,10 @@ export class McpServers {
 
   private withValues(s: McpServerView, values: Record<string, string>): ResolvedMcpServer {
     const own = Object.fromEntries(s.secretNames.filter((n) => n in values).map((n) => [n, values[n]!]));
+    const oauthAccessToken =
+      s.transport !== 'stdio' && s.url && this.secrets.getMcpOAuth
+        ? storedOAuthAccessToken(this.secrets as Pick<Secrets, 'getMcpOAuth'>, s.name, s.url)
+        : null;
     return {
       name: s.name,
       transport: s.transport,
@@ -232,6 +296,7 @@ export class McpServers {
       headers: s.transport === 'stdio' ? {} : own,
       trustReadOnly: s.trustReadOnly,
       projectIds: s.projectIds,
+      ...(oauthAccessToken ? { oauthAccessToken } : {}),
     };
   }
 }

@@ -1,6 +1,13 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { ModelProfile } from '../../electron/shared/profiles';
-import type { AssistantDid, AssistantProposal, AssistantState, ProviderId } from '../../electron/shared/types';
+import { authLabel } from '../../electron/shared/mcp-catalog';
+import type {
+  AssistantDid,
+  AssistantPluginProposal,
+  AssistantProposal,
+  AssistantState,
+  ProviderId,
+} from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useChat } from '../chat/useChat';
 import { Icon } from './Icon';
@@ -23,7 +30,7 @@ const BUILT_IN: { provider: ProviderId; label: string }[] = [
 const EXAMPLES = [
   'Make a folder called Harbor with a Claude and a Codex chat in it',
   'Which chats are waiting for me?',
-  'Ask the newest chat how far along it is',
+  'Set up Cloudflare or Tripo3D MCP for me and tell me what it can do',
 ];
 
 /** One thing it did: said once, as a row with a button for what it made. */
@@ -32,8 +39,10 @@ function DidRow({
   onOpenChat,
   onToolServer,
   onUndo,
+  onOpenPage,
 }: {
   d: AssistantDid;
+  onOpenPage(page: string): void;
   onOpenChat(projectId: number, chatId: number): void;
   onToolServer(setup: string, projectIds: number[]): void;
   onUndo(id: number): void;
@@ -68,6 +77,11 @@ function DidRow({
             data-testid="assistant-tool-server"
           >
             Check it and add your key
+          </button>
+        )}
+        {open?.kind === 'page' && (
+          <button type="button" className="secondary small" onClick={() => onOpenPage(open.page)}>
+            {open.label}
           </button>
         )}
         {open?.kind === 'output' && (
@@ -233,6 +247,182 @@ function ProposalCard({
   );
 }
 
+/** A plugin from the built-in directory, staged for me: what it is, what it can and can't do, its key box. Nothing is installed before Approve. */
+function PluginCard({
+  proposal,
+  onApproved,
+  onDismissed,
+  onOpenSettings,
+}: {
+  proposal: AssistantPluginProposal;
+  onApproved(next: AssistantState, summary: string): void;
+  onDismissed(next: AssistantState): void;
+  onOpenSettings(): void;
+}) {
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(proposal.secretNames.map((n) => [n, ''])),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const approve = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const secrets = proposal.secretNames.map((name) => ({ name, value: values[name] ?? '' }));
+      const res = await unwrap(
+        api.assistant.approveProposal({
+          id: proposal.id,
+          secrets,
+          replaceExisting: proposal.alreadyInstalled || undefined,
+        }),
+      );
+      const summary = res.probe.ok
+        ? `${proposal.title} connected (${res.probe.tools.length} ${res.probe.tools.length === 1 ? 'tool' : 'tools'}).`
+        : `${proposal.title} saved, but the connection check failed: ${res.probe.error ?? 'check Settings'}`;
+      onApproved(res.state, summary);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dismiss = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await unwrap(api.assistant.dismissProposal({ id: proposal.id }));
+      onDismissed(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const target =
+    proposal.transport === 'stdio'
+      ? [proposal.command ?? '', ...proposal.args].filter(Boolean).join(' ')
+      : (proposal.url ?? '');
+
+  return (
+    <div
+      className="asst-card asst-proposal"
+      role="group"
+      aria-label={`Set up ${proposal.title}`}
+      data-testid={`assistant-proposal-${proposal.name}`}
+    >
+      <div className="asst-proposal-head">
+        <strong>{proposal.title}</strong>
+        <span className="asst-pill">{proposal.maintainer === 'official' ? 'Official' : 'Community'}</span>
+        <span className="asst-pill">{authLabel(proposal.auth)}</span>
+        {proposal.alreadyInstalled && <span className="asst-pill">Installed</span>}
+      </div>
+      <p className="asst-proposal-blurb">{proposal.blurb}</p>
+      {target && <code className="asst-proposal-target">{target}</code>}
+      <details className="asst-proposal-details">
+        <summary>What it can and cannot do</summary>
+        <div className="asst-proposal-lists">
+          <div>
+            <span className="asst-proposal-label">Can do</span>
+            <ul>
+              {proposal.canDo.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <span className="asst-proposal-label">Limits and cannot do</span>
+            <ul>
+              {proposal.cannotDo.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </details>
+      {proposal.secretNames.length > 0 && (
+        <div className="asst-proposal-secrets">
+          {proposal.secretNames.map((name) => (
+            <label key={name} className="asst-proposal-secret">
+              <span>{name}</span>
+              <input
+                type="password"
+                className="text-input"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={`Paste ${name}: kept encrypted, never given to a model`}
+                value={values[name] ?? ''}
+                onChange={(e) => {
+                  setValues((cur) => ({ ...cur, [name]: e.target.value }));
+                  if (error) setError(null);
+                }}
+                data-testid={`assistant-proposal-secret-${name}`}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+      {proposal.alreadyInstalled && (
+        <p className="asst-proposal-error" data-testid={`assistant-proposal-replace-note-${proposal.name}`}>
+          A server named {proposal.name} is already installed. Approving replaces its setup and resets read-only trust.
+        </p>
+      )}
+      {error && (
+        <p className="asst-proposal-error" role="alert" data-testid={`assistant-proposal-error-${proposal.name}`}>
+          {error}
+        </p>
+      )}
+      <div className="asst-proposal-actions">
+        <button
+          type="button"
+          className="small"
+          disabled={busy}
+          onClick={() => void approve()}
+          data-testid={`assistant-proposal-approve-${proposal.name}`}
+        >
+          {busy
+            ? proposal.auth === 'oauth'
+              ? 'Waiting for browser...'
+              : 'Installing...'
+            : proposal.alreadyInstalled
+              ? proposal.auth === 'oauth'
+                ? 'Replace and sign in'
+                : 'Replace and install'
+              : proposal.auth === 'oauth'
+                ? 'Approve and sign in'
+                : 'Approve and install'}
+        </button>
+        {proposal.setupUrl && (
+          <button
+            type="button"
+            className="secondary small"
+            disabled={busy}
+            onClick={() => window.open(proposal.setupUrl!, '_blank')}
+          >
+            Its maker's page
+          </button>
+        )}
+        <button type="button" className="ghost small" disabled={busy} onClick={onOpenSettings}>
+          Open Tools
+        </button>
+        <button
+          type="button"
+          className="ghost small"
+          disabled={busy}
+          onClick={() => void dismiss()}
+          data-testid={`assistant-proposal-dismiss-${proposal.name}`}
+        >
+          Not now
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The conversation, read from its scratch chat. Under each of its answers: what it did for that
  * question, once, and any card waiting for me. Mounted only while there is a chat.
@@ -244,10 +434,17 @@ function AssistantThread({
   onToolServer,
   onAnswer,
   onUndo,
+  onState,
+  onOpenTools,
+  onOpenPage,
   onError,
 }: {
+  onOpenPage(page: string): void;
   chatId: number;
   state: AssistantState;
+  /** A plugin card was approved or put away: the assistant's state after it. */
+  onState(next: AssistantState): void;
+  onOpenTools(): void;
   onOpenChat(projectId: number, chatId: number): void;
   onToolServer(setup: string, projectIds: number[]): void;
   onAnswer(id: number, accept: boolean, only?: string[]): Promise<void>;
@@ -258,7 +455,8 @@ function AssistantThread({
   const end = useRef<HTMLDivElement>(null);
   const messages = snap?.items.flatMap((i) => (i.type === 'message' ? [i] : [])) ?? [];
   const shown = state.did.filter((d) => !d.quiet);
-  const count = messages.length + (snap?.draft.length ?? 0) + shown.length + state.proposals.length;
+  const count =
+    messages.length + (snap?.draft.length ?? 0) + shown.length + state.proposals.length + state.plugins.length;
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
   }, [count]);
@@ -274,11 +472,28 @@ function AssistantThread({
       parts.push(
         <ul key={`did-${t}`} className="asst-did" aria-label="What it did" data-testid="assistant-did">
           {rows.map((d) => (
-            <DidRow key={d.id} d={d} onOpenChat={onOpenChat} onToolServer={onToolServer} onUndo={onUndo} />
+            <DidRow
+              key={d.id}
+              d={d}
+              onOpenChat={onOpenChat}
+              onToolServer={onToolServer}
+              onUndo={onUndo}
+              onOpenPage={onOpenPage}
+            />
           ))}
         </ul>,
       );
     for (const p of cards) parts.push(<ProposalCard key={`card-${p.id}`} p={p} onAnswer={onAnswer} />);
+    for (const p of state.plugins.filter((x) => x.turn === t))
+      parts.push(
+        <PluginCard
+          key={`plugin-${p.id}`}
+          proposal={p}
+          onApproved={(next) => onState(next)}
+          onDismissed={onState}
+          onOpenSettings={onOpenTools}
+        />,
+      );
   };
   for (const m of messages) {
     if (m.author === 'affluent') {
@@ -430,7 +645,7 @@ export function AssistantBar({
   };
 
   const busy = Boolean(state?.busy) || sending;
-  const waiting = state?.proposals.length ?? 0;
+  const waiting = (state?.proposals.length ?? 0) + (state?.plugins.length ?? 0);
   return (
     <div className="asst">
       <button
@@ -492,7 +707,9 @@ export function AssistantBar({
               type="button"
               className="ghost small"
               disabled={busy || chatId === null}
-              onClick={() => unwrap(api.assistant.reset()).then(setState).catch(report)}
+              onClick={() => {
+                void unwrap(api.assistant.reset()).then(setState).catch(report);
+              }}
               data-testid="assistant-reset"
             >
               Start over
@@ -508,7 +725,8 @@ export function AssistantBar({
               <span>
                 <strong>It can</strong>
                 make folders and chats, start a huddle, set a reminder, send a message to any chat and open a page. Once
-                you accept, it can also change a setting or run a setup command, like one for a tool server.
+                you accept, it can also change a setting, run a setup command, or add a tool server from the plugin
+                list.
               </span>
             </div>
             <div className="no">
@@ -535,8 +753,20 @@ export function AssistantBar({
               state={state}
               onOpenChat={openChat}
               onToolServer={toolServer}
+              onOpenPage={(page) => {
+                setOpen(false);
+                onOpenPage(page);
+              }}
               onAnswer={answer}
               onUndo={(id) => void undo(id)}
+              onState={(next) => {
+                setState(next);
+                onChanged();
+              }}
+              onOpenTools={() => {
+                setOpen(false);
+                onOpenPage('tools');
+              }}
               onError={onError}
             />
           )}

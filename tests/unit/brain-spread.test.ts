@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { GraphNode, KnowledgeGraph } from '../../electron/shared/types';
-import { BrainLayout3D, lobeSlots, type BrainHull } from '../../src/brain/brainLayout';
+import { BrainLayout3D, inCerebellum, interiorPoints, lobeSlots, type BrainHull } from '../../src/brain/brainLayout';
+import { labelWidth, placeLabels } from '../../src/brain/labelPlace';
 
 vi.mock('../../src/brain/icbm152.bin?url', () => ({ default: 'icbm152.bin' }));
 
@@ -149,5 +150,156 @@ describe("the Brain's nodes fill the brain", () => {
     a.settle(60);
     b.settle(60);
     expect(a.nodes.map((n) => [n.x, n.y, n.z])).toEqual(b.nodes.map((n) => [n.x, n.y, n.z]));
+  });
+});
+
+/** The demo graph the screenshots use: three made-up projects, loose notes and memory. */
+function demoGraph(): KnowledgeGraph {
+  const nodes: GraphNode[] = [];
+  const edges: KnowledgeGraph['edges'] = [];
+  const projects: [number, string, string[], string[], number][] = [
+    [
+      1,
+      'skylark-weather',
+      ['Radar layer is slow', 'Offline cache', 'Skylark support', 'Units follow the device'],
+      ['cache', 'units', 'radar', 'overview'],
+      14,
+    ],
+    [2, 'pantry-planner', ['Weekly meal plan', 'Shopping list by aisle'], ['shopping', 'pantry'], 6],
+    [3, 'harbor-game', ['Runner', 'Builder'], ['harbor'], 9],
+  ];
+  let chatId = 1;
+  for (const [p, name, chats, docs, files] of projects) {
+    nodes.push({ id: `p:${p}`, type: 'project', label: name, project: p, time: 0, size: 10 });
+    for (const c of chats) {
+      const id = `c:${chatId}`;
+      nodes.push({ id, type: 'chat', label: c, project: p, chatId: chatId++, time: 0, size: 40 });
+      edges.push({ from: id, to: `p:${p}`, kind: 'in', weight: 1 });
+    }
+    for (const d of docs) {
+      const id = `d:${p}:${d}.md`;
+      nodes.push({ id, type: 'doc', label: `${d}.md`, project: p, time: 0, size: 3 });
+      edges.push({ from: id, to: `p:${p}`, kind: 'of', weight: 1 });
+    }
+    for (let i = 0; i < files; i++) {
+      const id = `f:${p}:src/file${i}.ts`;
+      nodes.push({ id, type: 'file', label: `file${i}.ts`, project: p, time: 0, size: 2 });
+      edges.push({ from: id, to: `p:${p}`, kind: 'changed', weight: 1 });
+    }
+  }
+  for (const t of ['Release checklist', 'Writing style', 'Design rules', 'Test accounts', 'Handoff template'])
+    nodes.push({ id: `n:${t}.md`, type: 'note', label: t, time: 0, size: 2 });
+  for (const t of ['About me', 'My rules']) nodes.push({ id: `m:${t}`, type: 'memory', label: t, time: 0, size: 1 });
+  return { generatedAt: 0, nodes, edges };
+}
+
+describe('a region per project, labels that never overlap', () => {
+  it('gives every project its own region, shared notes theirs, and Memory the cerebellum', async () => {
+    const { hull } = await realHull();
+    const layout = new BrainLayout3D(demoGraph(), undefined, hull);
+    expect(layout.regions.map((r) => r.name).sort()).toEqual(
+      ['Memory', 'Shared notes', 'harbor-game', 'pantry-planner', 'skylark-weather'].sort(),
+    );
+    for (const r of layout.regions) expect(r.size).toBeGreaterThan(0);
+    // Every node of a project is in that project's region.
+    const label = new Map(
+      layout.nodes.filter((n) => n.node.type === 'project').map((n) => [n.node.project, n.node.label]),
+    );
+    for (const n of layout.nodes) if (n.node.project !== undefined) expect(n.region).toBe(label.get(n.node.project));
+    // Memory sits in the cerebellum, everything else inside the cortex.
+    for (const n of layout.nodes) {
+      if (n.node.type === 'memory') {
+        expect(inCerebellum(n, 1)).toBe(true);
+        continue;
+      }
+      const side: -1 | 1 = n.x < 0 ? -1 : 1;
+      const cx = side < 0 ? hull.cx : -hull.cx;
+      const r = Math.hypot(n.x - cx, n.y - hull.cy, n.z - hull.cz);
+      expect(r).toBeLessThanOrEqual(
+        hull.maxRadius(side, (n.x - cx) / r, (n.y - hull.cy) / r, (n.z - hull.cz) / r) * 0.92,
+      );
+    }
+    // Project hubs are far apart: regions, not a clump.
+    const hubs = layout.nodes.filter((n) => n.node.type === 'project');
+    for (let i = 0; i < hubs.length; i++)
+      for (let j = i + 1; j < hubs.length; j++)
+        expect(Math.hypot(hubs[i]!.x - hubs[j]!.x, hubs[i]!.y - hubs[j]!.y, hubs[i]!.z - hubs[j]!.z)).toBeGreaterThan(
+          0.3,
+        );
+  });
+
+  it('uses the back and the lower half of the brain', async () => {
+    const { hull, pos, nv } = await realHull();
+    let yMin = Infinity;
+    let yMax = -Infinity;
+    let zMin = Infinity;
+    let zMax = -Infinity;
+    for (let i = 0; i < nv; i++) {
+      yMin = Math.min(yMin, pos[i * 3 + 1]!);
+      yMax = Math.max(yMax, pos[i * 3 + 1]!);
+      zMin = Math.min(zMin, pos[i * 3 + 2]!);
+      zMax = Math.max(zMax, pos[i * 3 + 2]!);
+    }
+    const isBack = (p: { z: number }) => p.z < zMin + (zMax - zMin) / 3;
+    const isLower = (p: { y: number }) => p.y < (yMin + yMax) / 2;
+    // How much of the brain's own volume is at the back and in the lower half (it tapers there).
+    const room = interiorPoints(hull);
+    const backRoom = room.filter(isBack).length / room.length;
+    const lowerRoom = room.filter(isLower).length / room.length;
+    for (const graph of [busyGraph(), demoGraph()]) {
+      const layout = new BrainLayout3D(graph, undefined, hull);
+      const cortex = layout.nodes.filter((n) => n.node.type !== 'memory');
+      const back = cortex.filter(isBack).length / cortex.length;
+      const lower = cortex.filter(isLower).length / cortex.length;
+      // The back third and the lower half hold at least 60% of their fair share of the nodes
+      // (in 1.2.49 both were empty).
+      expect(back, `back third: ${back} of the nodes, ${backRoom} of the room`).toBeGreaterThan(backRoom * 0.6);
+      expect(lower, `lower half: ${lower} of the nodes, ${lowerRoom} of the room`).toBeGreaterThan(lowerRoom * 0.6);
+    }
+    // With a busy graph, every one of its 19 project regions holds its own nodes.
+    const busy = new BrainLayout3D(busyGraph(), undefined, hull);
+    expect(busy.regions.filter((r) => r.key.startsWith('p:') && r.size > 0)).toHaveLength(19);
+  });
+
+  it('places the labels of the seeded demo graph with no overlap and none over a node', async () => {
+    const { hull } = await realHull();
+    const layout = new BrainLayout3D(demoGraph(), undefined, hull);
+    // The brain seen from the side, as the Core opens: front to the right, 1200 by 800.
+    const W = 1200;
+    const H = 800;
+    const toScreen = (n: { y: number; z: number }) => ({ x: W / 2 + n.z * 620, y: H / 2 - n.y * 620 });
+    const rOf = (t: string) => (t === 'project' ? 10 : t === 'chat' ? 6 : t === 'file' ? 2.5 : 5);
+    const obstacles = layout.nodes.map((n) => ({ id: n.id, ...toScreen(n), r: rOf(n.node.type) }));
+    const items = layout.nodes
+      .filter((n) => n.node.type !== 'file')
+      .map((n) => ({
+        id: n.id,
+        ...toScreen(n),
+        r: rOf(n.node.type),
+        w: labelWidth(n.node.label, n.node.type === 'project'),
+        h: n.node.type === 'project' ? 22 : 18,
+        priority: n.node.type === 'project' ? 1 : n.node.type === 'chat' ? 4 : 5,
+      }));
+    const placed = placeLabels(items, obstacles, { left: 8, top: 52, right: W - 8, bottom: H - 16 }, 60);
+    // Every project is named, and most of the rest.
+    for (const p of layout.nodes.filter((n) => n.node.type === 'project'))
+      expect(placed.some((l) => l.id === p.id)).toBe(true);
+    expect(placed.length).toBeGreaterThan(items.length * 0.6);
+    for (let i = 0; i < placed.length; i++) {
+      const a = placed[i]!;
+      for (let j = i + 1; j < placed.length; j++) {
+        const b = placed[j]!;
+        expect(a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y).toBe(false);
+      }
+      // No node under a label, its own included.
+      for (const o of obstacles) {
+        const nx = Math.max(a.x, Math.min(o.x, a.x + a.w));
+        const ny = Math.max(a.y, Math.min(o.y, a.y + a.h));
+        expect(Math.hypot(o.x - nx, o.y - ny)).toBeGreaterThanOrEqual(o.r);
+      }
+    }
+    // The same graph lands in the same places every time.
+    const again = new BrainLayout3D(demoGraph(), undefined, hull);
+    expect(again.nodes.map((n) => [n.x, n.y, n.z])).toEqual(layout.nodes.map((n) => [n.x, n.y, n.z]));
   });
 });

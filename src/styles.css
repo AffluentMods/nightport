@@ -10932,7 +10932,6 @@ button.pub-seg-btn.active {
   font-weight: 600;
 }
 
-
 /* The Orchestrator page (OrchestratorPane.tsx): plans and pacing, per-project budgets and teams, roles. */
 .orch-empty {
   margin: 0;
@@ -11147,7 +11146,6 @@ button.pub-seg-btn.active {
   width: auto;
   padding-block: 2px;
 }
-
 
 /* ---- Sidebar grouped nav + Hivemind primary row ---- */
 .sidebar-primary-row {
@@ -12380,4 +12378,202 @@ button.asst-field.active {
     border-left: 0;
     border-top: 1px solid var(--color-border-subtle);
   }
+}
+
+.asst-caps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+  overflow-y: auto;
+  max-height: 220px;
+}
+
+.asst-caps strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.asst-caps ul,
+.asst-proposal-lists ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.45;
+}
+
+.asst-proposals {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 280px;
+}
+
+.asst-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-button);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.asst-proposal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.asst-proposal-head strong {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.asst-pill {
+  padding: 1px 6px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-control);
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+}
+
+.asst-proposal-blurb {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.asst-proposal-target {
+  display: block;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-page);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.asst-proposal-details summary {
+  cursor: pointer;
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.asst-proposal-lists {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.asst-proposal-label {
+  display: block;
+  font-weight: 600;
+  color: var(--color-text);
+  margin-bottom: 2px;
+}
+
+.asst-proposal-secrets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.asst-proposal-secret {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.asst-proposal-secret span {
+  font-family: var(--font-mono);
+  color: var(--color-text);
+}
+
+.asst-proposal-error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}
+
+.asst-proposal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.asst-notice {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+}
+
+/* A plugin card in the assistant: the same frame as its other cards, with room inside. */
+.asst-card.asst-proposal {
+  padding: 12px;
+  gap: 8px;
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+  font-size: var(--text-sm);
+}
+
+.asst-card.asst-proposal .asst-proposal-target {
+  align-self: flex-start;
+}
+
+/* The setup instructions and key now share a disclosure in the Tools pane. */
+[data-testid='tools-section'] .mcp-text:has(+ .lab-key-setup) {
+  display: none;
+}
+
+/* The homelab card's fold: how to use it and its app key, in the card's own small text. */
+.lab-key-setup {
+  margin-top: 10px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-2);
+}
+
+.lab-key-setup > summary {
+  cursor: pointer;
+  color: var(--color-text);
+}
+
+.lab-key-setup > p {
+  margin: 8px 0;
+}
+
+.lab-key-setup .key-row {
+  font-size: var(--text-sm);
+}
+
+/* A Settings page made of several sections: room between them, as between groups on one page. */
+.settings .pub-stack > div[id^='settings-'] {
+  margin-top: 28px;
+}
+
+/* The buttons under a merged page's title sit a little below it, not against it. */
+.settings .pub-section-head > .pub-head-actions:first-child {
+  margin-top: 12px;
 }

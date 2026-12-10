@@ -262,28 +262,12 @@ export interface SettingsSectionMeta {
 
 const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   {
-    id: 'connect',
-    label: 'Connect AIs & MCP',
-    icon: 'plug',
-    group: 'models',
-    summary: 'Link all of your AIs, local open models (Ollama), and copy/paste the MCP setup prompt for external AIs.',
-    desktopOnly: true,
-  },
-  {
     id: 'connections',
-    label: 'Connections',
+    label: 'AIs and accounts',
     icon: 'bolt',
     group: 'models',
     summary:
       'API keys and local model servers. Add more than one key per provider to give each profile its own. Keys are encrypted on this computer and never synced.',
-  },
-  {
-    id: 'subscriptions',
-    label: 'Subscriptions',
-    icon: 'activity',
-    group: 'models',
-    summary: 'The model apps on this computer that run on your subscriptions, and your Claude accounts.',
-    privateOnly: true,
   },
   {
     id: 'profiles',
@@ -300,16 +284,8 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     summary: 'Groups of profiles that answer together in folders and huddles.',
   },
   {
-    id: 'folder',
-    label: 'Nightport folder',
-    icon: 'folder',
-    group: 'chats',
-    summary: 'Where chats keep their files, the memory every model reads, and your skills.',
-    desktopOnly: true,
-  },
-  {
     id: 'safety',
-    label: 'Files and safety',
+    label: 'Memory and files',
     icon: 'shield',
     group: 'chats',
     summary: 'What models may read and change, and what they never can.',
@@ -333,45 +309,22 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   },
   {
     id: 'voice',
-    label: 'Voice',
+    label: 'Voice and Quick Ask',
     icon: 'mic',
     group: 'chats',
     summary: 'Turning what you say into text in the message box.',
     desktopOnly: true,
   },
   {
-    id: 'quickask',
-    label: 'Quick Ask',
-    icon: 'command',
-    group: 'chats',
-    summary: 'A small prompt you can open from anywhere with a shortcut.',
-    desktopOnly: true,
-  },
-  {
-    id: 'profile',
-    label: 'Profile',
-    icon: 'user',
-    group: 'pc',
-    summary: 'How Nightport shows you. Only on this computer; the models still know you the same way.',
-    desktopOnly: true,
-  },
-  {
     id: 'phone',
-    label: 'Phone',
+    label: 'Profile and phone',
     icon: 'phone',
     group: 'pc',
     summary: 'Use Nightport from your phone over your own network or Tailscale. API keys stay on each device.',
   },
   {
-    id: 'updates',
-    label: 'Updates',
-    icon: 'refresh',
-    group: 'app',
-    summary: 'Your version, and checking for and installing a verified release.',
-  },
-  {
     id: 'about',
-    label: 'About',
+    label: 'About and updates',
     icon: 'info',
     group: 'app',
     summary: 'Build details, the license, your data folder and database backups.',
@@ -384,26 +337,33 @@ export function settingsSectionsFor(edition: Edition | null, desktop = true): re
 
 /** Maps Settings deep-link element ids (from Command Palette, Brain, or operator cards) to their section. */
 export const SETTINGS_ANCHOR_TO_SECTION: Record<string, SettingsSectionId> = {
+  'settings-connect': 'connections',
+  'settings-voice': 'voice',
+  'settings-quickask': 'voice',
   'settings-connections': 'connections',
   'voice-settings': 'voice',
-  'settings-subscriptions': 'subscriptions',
-  'settings-models': 'subscriptions',
-  'settings-claude-accounts': 'subscriptions',
+  'settings-subscriptions': 'connections',
+  'settings-models': 'connections',
+  'settings-claude-accounts': 'connections',
   'settings-profiles': 'profiles',
   'settings-crews': 'crews',
-  'settings-workspace': 'folder',
-  'settings-folder': 'folder',
+  'settings-workspace': 'safety',
+  'settings-folder': 'safety',
   'settings-safety': 'safety',
-  'quick-ask-settings': 'quickask',
+  'quick-ask-settings': 'voice',
   'mcp-servers': 'tools',
   'lab-for-claude': 'tools',
   'browser-settings': 'tools',
   'settings-images': 'images',
-  'settings-profile': 'profile',
+  'settings-profile': 'phone',
   'settings-phone': 'phone',
   'desktop-link': 'phone',
-  'settings-updates': 'updates',
+  'settings-updates': 'about',
   'settings-about': 'about',
 };
+
+export function settingsPageFor(id: SettingsSectionId): SettingsSectionId {
+  return SETTINGS_ANCHOR_TO_SECTION[`settings-${id}`] ?? id;
+}
 
 export const COPYRIGHT_LINE = '© 2026 Affluent Labs LLC. All rights reserved.';

@@ -6,6 +6,7 @@ import {
   SETTINGS_ANCHOR_TO_SECTION,
   SETTINGS_GROUP_LABELS,
   settingsSectionsFor,
+  settingsPageFor,
   type SettingsSectionId,
 } from '../public-ui/catalog';
 import { hasDesktopBridge, useProfilesStore } from '../public-ui/profilesStore';
@@ -169,7 +170,7 @@ export function SettingsPane({
   }, [onError]);
 
   const selectSection = (id: SettingsSectionId) => {
-    setActiveSection(id);
+    setActiveSection(settingsPageFor(id));
     if (searching) setQuery('');
     scrollerRef.current?.scrollTo({ top: 0 });
   };
@@ -200,43 +201,76 @@ export function SettingsPane({
 
   const renderSectionBody = (id: SettingsSectionId) => {
     switch (id) {
-      case 'connect':
-        return <ConnectAIsSection onOpenConnections={() => selectSection('connections')} onError={onError} />;
       case 'connections':
-        return <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />;
-      case 'subscriptions':
-        return <SubscriptionsSection onError={onError} />;
+        return (
+          <div className="pub-stack">
+            <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />
+            {hasDesktopBridge() && (
+              <div id="settings-connect">
+                <ConnectAIsSection onError={onError} />
+              </div>
+            )}
+            {store.edition === 'private' && (
+              <div id="settings-subscriptions">
+                <SubscriptionsSection onError={onError} />
+              </div>
+            )}
+          </div>
+        );
       case 'profiles':
         return <ProfileEditor store={store} onGoToConnections={() => selectSection('connections')} />;
       case 'crews':
         return <CrewEditor store={store} onGoToProfiles={() => selectSection('profiles')} />;
-      case 'folder':
-        return <FolderSection onError={onError} onEditNote={onEditNote} />;
       case 'safety':
-        return <SafetySection onError={onError} />;
+        return (
+          <div className="pub-stack">
+            {hasDesktopBridge() && (
+              <div id="settings-folder">
+                <FolderSection onError={onError} onEditNote={onEditNote} />
+              </div>
+            )}
+            <SafetySection onError={onError} />
+          </div>
+        );
       case 'tools':
         return <ToolsSection onError={onError} />;
       case 'images':
         return <ImagesSection onError={onError} />;
       case 'voice':
-        return <VoiceSettings onError={onError} connectionCount={store.connections.length} />;
-      case 'quickask':
-        return <QuickAskSection onError={onError} />;
-      case 'profile':
-        return <ProfileSection onError={onError} />;
+        return (
+          <div className="pub-stack">
+            <VoiceSettings onError={onError} connectionCount={store.connections.length} />
+            <div id="settings-quickask">
+              <QuickAskSection onError={onError} />
+            </div>
+          </div>
+        );
       case 'phone':
-        return <PhoneSection store={store} onError={onError} />;
-      case 'updates':
-        return <UpdatesSection info={info} />;
+        return (
+          <div className="pub-stack">
+            {hasDesktopBridge() && (
+              <div id="settings-profile">
+                <ProfileSection onError={onError} />
+              </div>
+            )}
+            <PhoneSection store={store} onError={onError} />
+          </div>
+        );
+
       case 'about':
         return (
-          <AboutSection
-            store={store}
-            info={info}
-            backup={backup}
-            onOpenDataFolder={openDataFolder}
-            onBackup={runBackup}
-          />
+          <div className="pub-stack">
+            <div id="settings-updates">
+              <UpdatesSection info={info} />
+            </div>
+            <AboutSection
+              store={store}
+              info={info}
+              backup={backup}
+              onOpenDataFolder={openDataFolder}
+              onBackup={runBackup}
+            />
+          </div>
         );
     }
   };
@@ -391,7 +425,6 @@ export function SettingsPane({
                     {count !== null && count > 0 && <span className="count">{count}</span>}
                   </h2>
                   <div className="settings-section-body" data-section={sec.id}>
-                    <p className="settings-page-desc">{sec.summary}</p>
                     {renderSectionBody(sec.id)}
                   </div>
                 </Fragment>

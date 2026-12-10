@@ -1,11 +1,13 @@
-// Where each node of the knowledge graph sits: a force layout of our own (no dependency), shaped
-// like a brain seen from above. Two hemispheres; each of my sidebar folders is a lobe (its chats,
-// their projects, docs and files gather there), and projects outside any folder get lobes of their
-// own. Lobes are shared out between the hemispheres so both fill evenly.
+// Where each node of the knowledge graph sits on the Map, a brain seen from above: two
+// hemispheres, and each sidebar folder (or a project outside any folder) gets its own region of
+// them, sized by what it holds, the same way the Brain's core does (brainLayout.ts splitRegions).
+// Inside a region the project sits at the middle, chats close round it, docs and notes further
+// out, changed files anywhere. A light simulation then only settles small overlaps and lets nodes
+// be dragged.
 //
-// It's deterministic (start positions come from each id's hash), and a node already placed starts
-// where it was, so a refresh settles instead of reshuffling.
+// It's deterministic: the regions and spots are seeded by ids, so a refresh lands the same way.
 import type { GraphEdge, GraphEdgeKind, GraphNode } from '../../electron/shared/types';
+import { seeded, splitRegions, type RegionEntry, type Vec3 } from '../brain/brainLayout';
 
 export interface SimNode {
   id: string;
@@ -22,6 +24,9 @@ export interface SimNode {
   hub: number;
   /** Its lobe (an index into Layout.lobes, -1: none). */
   lobe: number;
+  /** Its place in its region, which the simulation keeps it near. */
+  tx: number;
+  ty: number;
 }
 
 export interface SimLink {
@@ -164,66 +169,146 @@ export class Layout {
     const rx = Math.max(220, Math.sqrt(area / (2 * Math.PI * 1.3)) * 1.25);
     this.shape = { rx, ry: rx * 1.3, gap: Math.max(20, rx * 0.07) };
 
-    // Lobes, biggest first, shared between the hemispheres so each holds about half; within one,
-    // spread front to back.
+    // Points spread evenly through both hemispheres, a little inside the outline.
+    const points: Vec3[] = [];
+    const rand = seeded('map-points');
+    const S = this.shape;
+    for (let tries = 0; points.length < 2600 && tries < 20000; tries++) {
+      const side: -1 | 1 = rand() < 0.5 ? -1 : 1;
+      const x = side * (S.gap / 2 + rand() * S.rx * 2.2);
+      const y = (rand() * 2 - 1) * S.ry * 1.15;
+      if (insideHemisphere(S, side, x, y) > 0.78 || side * x < S.gap / 2 + 8) continue;
+      points.push({ x, y, z: 0 });
+    }
+
+    // A region per lobe, biggest first, and one for what belongs to none (memory, loose notes).
     const weights = new Map<string, number>();
     keys.forEach((k, i) => {
-      if (k) weights.set(k, (weights.get(k) ?? 0) + radiusOf(nodes[i]!) ** 2);
+      const key = k ?? 'loose';
+      weights.set(key, (weights.get(key) ?? 0) + (radiusOf(nodes[i]!) + 14) ** 2);
     });
-    const order = [...weights].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
-    const sides: Record<-1 | 1, [string, number][]> = { [-1]: [], [1]: [] };
-    let left = 0;
-    let right = 0;
-    for (const [k, w] of order) {
-      if (left <= right) {
-        sides[-1].push([k, w]);
-        left += w;
-      } else {
-        sides[1].push([k, w]);
-        right += w;
-      }
-    }
+    const entries: RegionEntry[] = [...weights]
+      .filter(([k]) => k !== 'loose')
+      .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+      .map(([k, w], idx) => ({
+        key: k,
+        name: byId(k)?.label ?? k,
+        weight: w,
+        // The biggest starts at the front of the left half.
+        prefer: idx === 0 ? (p: Vec3) => -p.y - p.x * 0.3 : undefined,
+      }));
+    if (weights.has('loose')) entries.push({ key: 'loose', name: 'Notes', weight: weights.get('loose')! });
+    const regions = splitRegions(points, entries);
+
     this.lobes = [];
     const lobeIndex = new Map<string, number>();
-    for (const side of [-1, 1] as const) {
-      const list = sides[side];
-      const total = list.reduce((s, [, w]) => s + w, 0) || 1;
-      let acc = 0;
-      list.forEach(([k, w], i) => {
-        // A band of the hemisphere's height in proportion to the lobe's weight; alternate in and
-        // out from the middle line so neighbours don't stack in one column.
-        const mid = (acc + w / 2) / total;
-        acc += w;
-        const y = (mid - 0.5) * this.shape.ry * 1.45;
-        const inward = list.length > 2 ? (i % 2 ? 0.28 : -0.22) : 0;
-        const x = side * (this.shape.gap / 2 + this.shape.rx * (1 + inward * side * side));
-        const n = byId(k);
-        lobeIndex.set(k, this.lobes.length);
-        this.lobes.push({
-          key: k,
-          label: n?.label ?? k,
-          color: k.startsWith('fo:') ? (n?.color ?? null) : (n?.color ?? null),
-          x,
-          y,
-          side,
-          weight: w,
-        });
+    for (const r of regions) {
+      if (r.key === 'loose') continue;
+      const n = byId(r.key);
+      lobeIndex.set(r.key, this.lobes.length);
+      this.lobes.push({
+        key: r.key,
+        label: n?.label ?? r.key,
+        color: n?.color ?? null,
+        x: r.hub.x,
+        y: r.hub.y,
+        side: r.hub.x < 0 ? -1 : 1,
+        weight: weights.get(r.key) ?? 0,
       });
+    }
+
+    // Each region's nodes on its points: the project (or folder) at the middle, chats close round
+    // it, docs and notes further out, changed files anywhere; never closer than their sizes allow.
+    const spot = new Map<string, { x: number; y: number }>();
+    // Placed nodes in a grid of 80-unit cells, so checking a spot looks only at its neighbours.
+    const cells = new Map<string, { x: number; y: number; r: number }[]>();
+    const cellKey = (x: number, y: number) => `${Math.floor(x / 80)},${Math.floor(y / 80)}`;
+    const take = (x: number, y: number, r: number) => {
+      const k = cellKey(x, y);
+      const list = cells.get(k);
+      if (list) list.push({ x, y, r });
+      else cells.set(k, [{ x, y, r }]);
+    };
+    const free = (x: number, y: number, need: number) => {
+      const cx = Math.floor(x / 80);
+      const cy = Math.floor(y / 80);
+      for (let ox = -1; ox <= 1; ox++)
+        for (let oy = -1; oy <= 1; oy++)
+          for (const t of cells.get(`${cx + ox},${cy + oy}`) ?? [])
+            if (Math.hypot(t.x - x, t.y - y) < t.r + need) return false;
+      return true;
+    };
+    const RING: Partial<Record<GraphNode['type'], number>> = {
+      chat: 0.45,
+      doc: 0.65,
+      note: 0.75,
+      tag: 0.75,
+      memory: 0.6,
+    };
+    const ORDER: GraphNode['type'][] = ['folder', 'project', 'chat', 'doc', 'note', 'tag', 'memory', 'file'];
+    const nearerElsewhere = (own: (typeof regions)[number], p: Vec3) => {
+      const mine = Math.hypot(p.x - own.hub.x, p.y - own.hub.y);
+      return regions.some((o) => o !== own && Math.hypot(p.x - o.hub.x, p.y - o.hub.y) < mine);
+    };
+    for (const r of regions) {
+      const pick = seeded(`map-region:${r.key}`);
+      const mine = nodes
+        .filter((_, i) => (keys[i] ?? 'loose') === r.key)
+        .sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type) || (a.id < b.id ? -1 : 1));
+      let hubTaken = false;
+      for (const n of mine) {
+        const rad = radiusOf(n);
+        if (!hubTaken && (n.type === 'project' || n.type === 'folder') && r.key === n.id) {
+          spot.set(n.id, r.hub);
+          take(r.hub.x, r.hub.y, rad);
+          hubTaken = true;
+          continue;
+        }
+        const ring = RING[n.type];
+        let gap = 10;
+        let best: Vec3 | null = null;
+        for (let attempt = 0; attempt < 6 && !best; attempt++, gap *= 0.6) {
+          let bestScore = Infinity;
+          for (const p of r.points) {
+            if (!free(p.x, p.y, rad + gap)) continue;
+            // A chat stays nearer its own project than any other, so it reads as that project's.
+            if (n.type === 'chat' && nearerElsewhere(r, p)) continue;
+            const score =
+              ring === undefined
+                ? pick()
+                : Math.abs(Math.hypot(p.x - r.hub.x, p.y - r.hub.y) - ring * r.reach) + pick() * 0.25 * r.reach;
+            if (score < bestScore) {
+              bestScore = score;
+              best = p;
+            }
+          }
+        }
+        // No free spot: the nearest point to its own middle that is still its own.
+        let at = best;
+        if (!at) {
+          let d = Infinity;
+          for (const p of r.points) {
+            if (n.type === 'chat' && nearerElsewhere(r, p)) continue;
+            const pd = Math.hypot(p.x - r.hub.x, p.y - r.hub.y);
+            if (pd > rad && pd < d) {
+              d = pd;
+              at = p;
+            }
+          }
+        }
+        at ??= r.hub;
+        spot.set(n.id, at);
+        take(at.x, at.y, rad);
+      }
     }
 
     this.nodes = nodes.map((n, i) => {
       const k = keys[i];
       const lobe = k ? (lobeIndex.get(k) ?? -1) : -1;
-      const L = lobe >= 0 ? this.lobes[lobe]! : null;
       const project = n.type === 'project' ? n.id : n.project !== undefined ? `p:${n.project}` : null;
-      let start = old.get(n.id);
-      if (!start) {
-        const a = hash(n.id) * Math.PI * 2;
-        const d = n.type === 'folder' ? 0 : 20 + hash(`${n.id}#`) * 90;
-        const bx = L ? L.x : (hash(`${n.id}x`) - 0.5) * this.shape.rx;
-        const by = L ? L.y : (hash(`${n.id}y`) - 0.5) * this.shape.ry;
-        start = { x: bx + Math.cos(a) * d, y: by + Math.sin(a) * d };
-      }
+      const at = spot.get(n.id) ?? { x: 0, y: 0 };
+      // A node dragged or placed before keeps its place until the simulation brings it home.
+      const start = old.get(n.id) ?? at;
       return {
         id: n.id,
         node: n,
@@ -236,6 +321,8 @@ export class Layout {
         fy: null,
         hub: project && project !== n.id ? (this.index.get(project) ?? -1) : -1,
         lobe,
+        tx: at.x,
+        ty: at.y,
       };
     });
     const deg = new Map<string, number>();
@@ -246,12 +333,12 @@ export class Layout {
       const t = this.index.get(e.to);
       if (s === undefined || t === undefined) continue;
       const len = LEN[e.kind] + (this.nodes[s]!.r + this.nodes[t]!.r) * 0.8;
-      const k = (PULL[e.kind] ?? 0.7) / Math.min(deg.get(e.from) ?? 1, deg.get(e.to) ?? 1, 6);
+      // Links pull gently: each node already has its place; they only give a drag some give.
+      const k = (0.25 * (PULL[e.kind] ?? 0.7)) / Math.min(deg.get(e.from) ?? 1, deg.get(e.to) ?? 1, 6);
       this.links.push({ s, t, kind: e.kind, len, k });
     }
     // A warm start when most of it was already placed: new nodes find their place, the rest hold.
-    const known = this.nodes.filter((n) => old.has(n.id)).length;
-    this.alpha = known > this.nodes.length / 2 ? 0.35 : 1;
+    this.alpha = 0.3;
   }
 
   /** One step of the simulation. Returns false once it has settled. */
@@ -320,37 +407,12 @@ export class Layout {
           }
         }
     }
-    // Projects keep a little apart, so each has room for its own.
-    const hubs = N.filter((n) => n.node.type === 'project');
-    for (let i = 0; i < hubs.length; i++)
-      for (let j = i + 1; j < hubs.length; j++) {
-        const p = hubs[i]!;
-        const q = hubs[j]!;
-        const dx = q.x - p.x;
-        const dy = q.y - p.y;
-        const d = Math.hypot(dx, dy) || 1;
-        if (d > 400) continue;
-        const f = (14000 * a) / (d * d);
-        p.vx -= (dx / d) * f;
-        p.vy -= (dy / d) * f;
-        q.vx += (dx / d) * f;
-        q.vy += (dy / d) * f;
-      }
-    // Toward its lobe and its project; held inside its hemisphere.
+    // Toward its own place in its region; held inside its hemisphere.
     const S = this.shape;
     for (const n of N) {
-      const L = n.lobe >= 0 ? this.lobes[n.lobe]! : null;
-      if (L) {
-        const pull = n.node.type === 'folder' ? 0.05 : n.node.type === 'project' ? 0.012 : 0.006;
-        n.vx += (L.x - n.x) * pull * a;
-        n.vy += (L.y - n.y) * pull * a;
-      }
-      if (n.hub >= 0) {
-        const h = N[n.hub]!;
-        n.vx += (h.x - n.x) * 0.012 * a;
-        n.vy += (h.y - n.y) * 0.012 * a;
-      }
-      const side: -1 | 1 = L ? L.side : n.x < 0 ? -1 : 1;
+      n.vx += (n.tx - n.x) * 0.25 * a;
+      n.vy += (n.ty - n.y) * 0.25 * a;
+      const side: -1 | 1 = n.tx < 0 ? -1 : 1;
       const out = insideHemisphere(S, side, n.x, n.y);
       if (out > 0.86) {
         // Back toward the hemisphere's middle, harder the further out.

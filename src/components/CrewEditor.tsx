@@ -209,8 +209,8 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
       <div className="pub-section-head">
         <div>
           <p className="muted">
-            Crews replace Add Trio. Pick 1 to 8 unique model profiles, set their order for new folders and huddle turns,
-            and reuse them anywhere.
+            Pick 1 to 8 unique model profiles, set their order for new folders and huddle turns, and reuse them
+            anywhere.
           </p>
         </div>
         <div className="pub-head-actions">

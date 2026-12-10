@@ -6,7 +6,8 @@
 // shows me an approval card first (Claude Code's own permission prompt). A message arrives in the
 // other chat in my place, saying which chat sent it. Nothing here switches accounts
 // because one ran out of usage. No Electron imports.
-import { PROVIDER_NAMES, type Chat, type ProviderId } from '../shared/types';
+import { PROVIDER_NAMES, type Chat, type ProviderId, type ScheduleCadence } from '../shared/types';
+import { parseCadence } from './schedules';
 
 export const CREW_TOOLS = {
   list: 'mcp__switchboard__list_chats',
@@ -15,6 +16,7 @@ export const CREW_TOOLS = {
   huddle: 'mcp__switchboard__start_huddle',
   usage: 'mcp__switchboard__usage',
   remind: 'mcp__switchboard__remind_me',
+  schedule: 'mcp__switchboard__schedule_me',
   rename: 'mcp__switchboard__rename_chat',
   review: 'mcp__switchboard__submit_for_review',
 } as const;
@@ -26,6 +28,7 @@ export const PIPE_CREW_TOOLS = [
   'start_huddle',
   'usage',
   'remind_me',
+  'schedule_me',
   'rename_chat',
   'submit_for_review',
 ] as const;
@@ -34,6 +37,12 @@ export const REMIND_ME_DESCRIPTION =
   'Wake this chat up later: in `minutes` (1 to 1440), Nightport sends `text` into this chat as a message, so you ' +
   'can check on something (a build, a deploy, another chat) without waiting now. End your turn after setting it. ' +
   'Up to 5 waiting per chat. Nightport has to be open; one due while it was closed is sent when it opens.';
+
+export const SCHEDULE_ME_DESCRIPTION =
+  'Ask for a schedule in this chat: every day, week or month at a time of day, Nightport would send `text` into this ' +
+  'chat as a message (a recurring check or report). It does not start on its own: the user sees the request on the ' +
+  'Reminders page and accepts it or not, so tell them it is waiting there. every: day, week or month. time: like 9:00 ' +
+  'or 14:30. weekday (for week): a day name. day (for month): 1 to 28. For something once or sooner, use remind_me.';
 
 export const RENAME_CHAT_DESCRIPTION =
   "Rename this chat in the user's sidebar: a short, plain title (up to 60 characters) saying what the chat is about. " +
@@ -89,6 +98,15 @@ export function remindArgs(a: Record<string, unknown>): { minutes: number; text:
   if (typeof text !== 'string' || !text.trim() || text.length > 2000)
     throw new Error('text must be 1 to 2,000 characters.');
   return { minutes, text: text.trim() };
+}
+
+/** schedule_me's arguments, checked. */
+export function scheduleArgs(a: Record<string, unknown>): { name: string; text: string; cadence: ScheduleCadence } {
+  const name = typeof a.name === 'string' ? a.name.replace(/\s+/g, ' ').trim() : '';
+  if (!name || name.length > 60) throw new Error('name must be 1 to 60 characters: what the schedule is for.');
+  if (typeof a.text !== 'string' || !a.text.trim() || a.text.length > 2000)
+    throw new Error('text must be 1 to 2,000 characters: what to do on each run.');
+  return { name, text: a.text.trim(), cadence: parseCadence(a) };
 }
 
 /** rename_chat's arguments, checked. */
@@ -189,6 +207,23 @@ export const CREW_TOOL_DEFS = [
         text: { type: 'string', minLength: 1, maxLength: 2000, description: 'What to check or do then' },
       },
       required: ['minutes', 'text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'schedule_me',
+    description: SCHEDULE_ME_DESCRIPTION,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 60, description: 'What the schedule is for' },
+        text: { type: 'string', minLength: 1, maxLength: 2000, description: 'What to do on each run' },
+        every: { type: 'string', enum: ['day', 'week', 'month'] },
+        time: { type: 'string', description: 'Time of day, like 9:00 or 14:30' },
+        weekday: { type: 'string', description: 'For every week: a day name' },
+        day: { type: 'integer', minimum: 1, maximum: 28, description: 'For every month: the day' },
+      },
+      required: ['name', 'text', 'every', 'time'],
       additionalProperties: false,
     },
   },
@@ -302,6 +337,8 @@ export interface CrewTools {
   message(fromChatId: number, args: { to: string; text: string; wait?: boolean; queue?: boolean }): Promise<string>;
   /** remind_me: this chat gets the text as a message later. */
   remind(fromChatId: number, args: { minutes: number; text: string }): string;
+  /** schedule_me: a request for a recurring run in this chat, which waits for my answer. */
+  schedule(fromChatId: number, args: { name: string; text: string; cadence: ScheduleCadence }): string;
   /** rename_chat: this chat's own title. */
   rename(fromChatId: number, args: { title: string }): string;
   /** submit_for_review: a pending deliverable in the review feed; never a verdict. */

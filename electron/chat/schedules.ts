@@ -38,6 +38,41 @@ export function nextRun(c: ScheduleCadence, after: Date): Date {
   return atTime(new Date(at.getFullYear(), at.getMonth() + 1, day));
 }
 
+const DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/**
+ * A cadence from what a model wrote: every (day, week or month), time ("9:00", "14:30" or hour and
+ * minute), weekday (a name or 0 to 6) for a week, day (1 to 28) for a month. Throws a sentence
+ * the model can act on.
+ */
+export function parseCadence(a: Record<string, unknown>): ScheduleCadence {
+  const every = typeof a.every === 'string' ? a.every.trim().toLowerCase() : '';
+  if (every !== 'day' && every !== 'week' && every !== 'month')
+    throw new Error('every must be day, week or month. For something sooner or once, use a reminder.');
+  let hour = Number(a.hour);
+  let minute = a.minute === undefined ? 0 : Number(a.minute);
+  if (typeof a.time === 'string') {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(a.time.trim());
+    if (!m) throw new Error('time is written like 9:00 or 14:30 (24 hour).');
+    hour = Number(m[1]);
+    minute = Number(m[2]);
+  }
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59)
+    throw new Error('Give the time of day: time "9:00", or hour 0 to 23 and minute 0 to 59.');
+  const cadence: ScheduleCadence = { every, hour, minute };
+  if (every === 'week') {
+    const w = typeof a.weekday === 'string' ? DAY_NAMES.indexOf(a.weekday.trim().toLowerCase()) : Number(a.weekday);
+    if (!Number.isInteger(w) || w < 0 || w > 6) throw new Error('weekday is a day name, like monday.');
+    cadence.weekday = w;
+  }
+  if (every === 'month') {
+    const d = a.day === undefined ? 1 : Number(a.day);
+    if (!Number.isInteger(d) || d < 1 || d > 28) throw new Error('day is 1 to 28, so every month has it.');
+    cadence.day = d;
+  }
+  return cadence;
+}
+
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const ordinal = (n: number) =>
   `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`;
@@ -62,6 +97,8 @@ interface Row {
   enabled: number;
   last_run_at: string | null;
   next_run_at: string;
+  waiting: number;
+  requested_by: string | null;
 }
 
 const toSchedule = (r: Row): Schedule => ({
@@ -73,6 +110,8 @@ const toSchedule = (r: Row): Schedule => ({
   enabled: r.enabled === 1,
   lastRunAt: r.last_run_at ? fromSqlUtc(r.last_run_at).getTime() : null,
   nextRunAt: fromSqlUtc(r.next_run_at).getTime(),
+  waiting: r.waiting === 1,
+  requestedBy: r.requested_by === 'chat' || r.requested_by === 'assistant' ? r.requested_by : null,
 });
 
 export class Schedules {
@@ -100,6 +139,49 @@ export class Schedules {
     return toSchedule(r);
   }
 
+  /**
+   * A schedule a chat or the assistant asked for: saved switched off and waiting. It never runs
+   * until it is accepted. A chat has one schedule at most, waiting or not.
+   */
+  request(
+    s: { name: string; prompt: string; chatId: number; cadence: ScheduleCadence; by: 'chat' | 'assistant' },
+    now = new Date(),
+  ): Schedule {
+    const have = this.db.prepare('SELECT waiting FROM schedules WHERE chat_id = ?').get(s.chatId) as
+      | { waiting: number }
+      | undefined;
+    if (have)
+      throw new Error(
+        have.waiting
+          ? 'This chat already has a schedule waiting for an answer on the Reminders page.'
+          : 'This chat already has a schedule. It can be changed on the Reminders page.',
+      );
+    const r = this.db
+      .prepare(
+        `INSERT INTO schedules (name, prompt, chat_id, cadence, next_run_at, enabled, waiting, requested_by)
+         VALUES (?, ?, ?, ?, ?, 0, 1, ?) RETURNING *`,
+      )
+      .get(
+        s.name,
+        s.prompt,
+        s.chatId,
+        JSON.stringify(s.cadence),
+        sqlTime(nextRun(s.cadence, now)),
+        s.by,
+      ) as unknown as Row;
+    return toSchedule(r);
+  }
+
+  /** My yes to a request: it is on from now, its first run at the cadence's next time. */
+  accept(id: number, now = new Date()): Schedule {
+    const cur = this.get(id);
+    if (!cur || !cur.waiting) throw new Error('That request is gone.');
+    const r = this.db
+      .prepare('UPDATE schedules SET waiting = 0, enabled = 1, next_run_at = ? WHERE id = ? RETURNING *')
+      .get(sqlTime(nextRun(cur.cadence, now)), id) as unknown as Row;
+    return toSchedule(r);
+  }
+
   update(
     id: number,
     p: { name?: string; prompt?: string; cadence?: ScheduleCadence; enabled?: boolean },
@@ -107,6 +189,7 @@ export class Schedules {
   ): Schedule {
     const cur = this.get(id);
     if (!cur) throw new Error('That schedule no longer exists.');
+    if (cur.waiting && p.enabled) throw new Error('Accept it first: it is waiting for your answer.');
     const cadence = p.cadence ?? cur.cadence;
     const enabled = p.enabled ?? cur.enabled;
     // A new cadence, or turning it back on, counts from now: nothing piled up while it was paused.
@@ -133,7 +216,7 @@ export class Schedules {
 
   /** The schedules due now (enabled, next run passed). */
   due(now = new Date()): Schedule[] {
-    return this.list().filter((s) => s.enabled && s.nextRunAt <= now.getTime());
+    return this.list().filter((s) => s.enabled && !s.waiting && s.nextRunAt <= now.getTime());
   }
 
   /** A run happened (or was started by me): the next one is the cadence's next time after now. */

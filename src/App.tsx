@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScheduleDialog } from './components/ScheduleDialog';
+import { RemindersPane } from './components/RemindersPane';
 import { HuddleRoom } from './components/HuddleRoom';
 import type {
   ArchiveCheck,
@@ -66,6 +67,7 @@ type View =
   | { kind: 'handoffs' }
   | { kind: 'handoff'; id: number }
   | { kind: 'usage' }
+  | { kind: 'reminders' }
   | { kind: 'skills' }
   | { kind: 'archived' }
   | { kind: 'city' }
@@ -187,7 +189,8 @@ export function App() {
       window.removeEventListener('focus', loadSchedules);
     };
   }, [loadSchedules]);
-  const scheduleByChat = new Map(schedules.map((s) => [s.chatId, s]));
+  // One a chat only asked for isn't its schedule yet.
+  const scheduleByChat = new Map(schedules.filter((s) => !s.waiting).map((s) => [s.chatId, s]));
   /** A chat's room (rooms.ts): the same-named chats of its sidebar folder, schedules aside. */
   const roomOf = (chat: Chat): Chat[] =>
     chat.listFolderId === null || scheduleByChat.has(chat.id)
@@ -1030,6 +1033,7 @@ export function App() {
     else if (page === 'assets') setView({ kind: 'artwork' });
     else if (page === 'brain') setView({ kind: 'city' });
     else if (page === 'usage') setView({ kind: 'usage' });
+    else if (page === 'reminders') setView({ kind: 'reminders' });
     else if (page === 'settings') setView({ kind: 'settings' });
     else if (page === 'tools') openSettingsAt('mcp-servers');
     else if (page === 'tasks') setTasksOpen(true);
@@ -1042,6 +1046,8 @@ export function App() {
     { page: 'needs', count: needsYou + handoffsWaiting },
     { page: 'artwork' },
     { page: 'city' },
+    // What goes into a chat later; a schedule a chat or the assistant asked for waits on me there.
+    { page: 'reminders', count: schedules.filter((s) => s.waiting).length },
     // Search is the magnifier at the top; notes, skills and usage limits are in Settings (the
     // models use those more than I do).
   ];
@@ -1056,6 +1062,7 @@ export function App() {
       page === 'notes' ||
       page === 'handoffs' ||
       page === 'usage' ||
+      page === 'reminders' ||
       page === 'skills' ||
       page === 'city'
     )
@@ -1258,6 +1265,26 @@ export function App() {
               )}
               {view.kind === 'notes' && <NotesPane projects={projects} onError={setError} />}
               {view.kind === 'usage' && <UsagePane onError={setError} />}
+              {view.kind === 'reminders' && (
+                <RemindersPane
+                  schedules={schedules}
+                  chatTitle={(id) => allChats.find((c) => c.id === id)?.title ?? `chat ${id}`}
+                  onChanged={loadSchedules}
+                  onNewSchedule={() =>
+                    setScheduleForm({ folderId: null, projectId: currentProject?.id ?? projects[0]?.id ?? null })
+                  }
+                  onEditSchedule={(s) => {
+                    const chat = allChats.find((c) => c.id === s.chatId);
+                    setScheduleForm({
+                      folderId: chat?.listFolderId ?? null,
+                      projectId: chat?.projectId ?? null,
+                      editing: s,
+                    });
+                  }}
+                  onOpenChat={openChat}
+                  onError={setError}
+                />
+              )}
               {view.kind === 'archived' && (
                 <ArchivedPane
                   onRestored={(projectId, chatId) =>

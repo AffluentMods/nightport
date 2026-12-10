@@ -246,11 +246,15 @@ describe('the servers I add', () => {
       /Fill in a value/,
     );
     expect(() => servers.draft({ ...input, name: 'lab' }, null)).toThrow(/Nightport uses/);
-    // Editing: a value left blank is the saved one, and the saved server is untouched.
+    // Editing the same destination: a value left blank keeps the saved one, and the saved server is untouched.
     servers.save({ ...input, secrets: [{ name: 'TOKEN', value: 'saved-1' }] }, null);
-    const d = servers.draft({ ...input, command: 'bun', secrets: [{ name: 'TOKEN', value: null }] }, 'echo');
-    expect(d).toMatchObject({ command: 'bun', env: { TOKEN: 'saved-1' } });
-    expect(servers.list()[0]).toMatchObject({ command: 'node' });
+    const d = servers.draft({ ...input, projectIds: [1], secrets: [{ name: 'TOKEN', value: null }] }, 'echo');
+    expect(d).toMatchObject({ command: 'node', projectIds: [1], env: { TOKEN: 'saved-1' } });
+    expect(servers.list()[0]).toMatchObject({ command: 'node', projectIds: null });
+    // Changing the destination (command/args/url/transport) refuses inheriting a blank saved secret.
+    expect(() =>
+      servers.draft({ ...input, command: 'bun', secrets: [{ name: 'TOKEN', value: null }] }, 'echo'),
+    ).toThrow(/address or command changed/);
   });
 
   it('refuses what would be unsafe or confusing', () => {

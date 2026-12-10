@@ -29,7 +29,12 @@ export function LabSettings({
       .catch(report);
   const typed = key.trim();
   return (
-    <>
+    <details className="lab-key-setup">
+      <summary>Set up and app key</summary>
+      <p>
+        Type <code>/lab</code> in a chat to list tools, or <code>/lab tool_name {'{"argument": "value"}'}</code> to run
+        one. Without an app key, sign in through the browser when prompted.
+      </p>
       <div className="folder-row key-row">
         <span className="label" data-testid="lab-key-state">
           {saved ? 'An app key is saved.' : 'No app key saved.'}
@@ -59,6 +64,6 @@ export function LabSettings({
           A lab app key is 64 hexadecimal characters (0 to 9, a to f).
         </p>
       )}
-    </>
+    </details>
   );
 }

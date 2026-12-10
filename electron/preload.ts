@@ -106,6 +106,9 @@ const api: NightportApi = {
     update: (input) => call('schedules:update', input),
     remove: (input) => call('schedules:remove', input),
     runNow: (input) => call('schedules:runNow', input),
+    accept: (input) => call('schedules:accept', input),
+    reminders: () => call('reminders:list'),
+    stopReminder: (input) => call('reminders:remove', input),
   },
   huddle: {
     start: (input) => call('huddle:start', input),
@@ -153,6 +156,8 @@ const api: NightportApi = {
     stop: () => call('assistant:stop'),
     answer: (input) => call('assistant:answer', input),
     undo: (input) => call('assistant:undo', input),
+    approveProposal: (input) => call('assistant:approveProposal', input),
+    dismissProposal: (input) => call('assistant:dismissProposal', input),
   },
   cards: {
     list: (input) => call('cards:list', input),
@@ -294,6 +299,9 @@ const api: NightportApi = {
     setEnabled: (input) => call('mcp:setEnabled', input),
     test: (input) => call('mcp:test', input),
     probe: (input) => call('mcp:probe', input),
+    oauthSignIn: (input) => call('mcp:oauthSignIn', input),
+    oauthSignOut: (input) => call('mcp:oauthSignOut', input),
+    registrySearch: (input) => call('mcp:registrySearch', input),
     setLabForClaude: (input) => call('mcp:setLabForClaude', input),
     labTools: () => call('lab:tools'),
   },

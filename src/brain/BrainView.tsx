@@ -12,13 +12,14 @@ import type {
   GraphNodeType,
   KnowledgeGraph,
 } from '../../electron/shared/types';
-import { GRAPH_NODE_TYPES } from '../../electron/shared/types';
 import { analyzeBridges, describeBridgeItems, type ProjectBridge } from '../../electron/shared/bridges';
 import { api, unwrap } from '../api';
 import { FullView, fileSize } from '../components/FilesPane';
 import { Icon, ModelIcon } from '../components/Icon';
 import { Markdown } from '../components/Markdown';
-import { colorOf, lobeColorOf, TYPE_NAMES } from '../graph/draw';
+import { colorOf, lobeColorOf } from '../graph/draw';
+import { BrainTabs } from './BrainTabs';
+import { labelWidth, placeLabels as placeLabels2D, type LabelItem } from './labelPlace';
 import { NeuralCore, type CoreLens, type ShellMode } from './NeuralCore';
 import './brain.css';
 
@@ -50,7 +51,6 @@ interface ProjectSummary {
 
 const HIDDEN_PROJECTS_KEY = 'nightport.core.hiddenProjects';
 const HIDDEN_TYPES_KEY = 'nightport.core.hiddenTypes';
-const ORBIT_KEY = 'nightport.core.orbit';
 const SHELL_KEY = 'nightport.core.shell';
 
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
@@ -80,12 +80,13 @@ const EDGE_WORDS: Record<GraphEdgeKind, [string, string]> = {
   taught: ['Taught', 'Taught by'],
 };
 
-const SHELL_CYCLE: ShellMode[] = ['filigree', 'plexus', 'off'];
-const SHELL_LABEL: Record<ShellMode, string> = {
-  plexus: 'Dense outline',
-  filigree: 'Light outline',
-  off: 'No outline',
-};
+/** The four Show switches in the left panel, and the kinds each one shows or hides. */
+const SHOW_SWITCHES: { key: string; label: string; types: GraphNodeType[] }[] = [
+  { key: 'chats', label: 'Chats', types: ['chat'] },
+  { key: 'notes', label: 'Notes and docs', types: ['note', 'doc', 'tag', 'folder'] },
+  { key: 'files', label: 'Changed files', types: ['file'] },
+  { key: 'memory', label: 'Memory', types: ['memory'] },
+];
 
 const ago = (t: number) => {
   if (!t) return '';
@@ -180,7 +181,6 @@ export function BrainView({
   const [activeBridgeKey, setActiveBridgeKey] = useState<string | null>(null);
   const [lens, setLens] = useState<CoreLens>('network');
   const [hopDepth, setHopDepth] = useState<1 | 2>(1);
-  const [railOpen, setRailOpen] = useState(true);
   const [query, setQuery] = useState('');
   const [searchIdx, setSearchIdx] = useState(0);
   const [copied, setCopied] = useState<'brief' | 'subgraph' | 'id' | 'path' | 'content' | null>(null);
@@ -189,8 +189,10 @@ export function BrainView({
     null,
   );
 
-  const [orbit, setOrbit] = useState(() => localStorage.getItem(ORBIT_KEY) !== 'off');
-  const [shell, setShell] = useState<ShellMode>(() => {
+  // The brain holds still: turning on its own kept moving every label (there's no Orbit button now).
+  const orbit = false;
+  // The outline is the one saved before (the button that cycled it is gone).
+  const [shell] = useState<ShellMode>(() => {
     const s = localStorage.getItem(SHELL_KEY);
     return s === 'plexus' || s === 'off' ? s : 'filigree';
   });
@@ -484,6 +486,9 @@ export function BrainView({
     activeBridgeNodes: null as Set<string> | null,
     matchIdSet: null as Set<string> | null,
     hiddenProjects: new Set<number>(),
+    hiddenTypes: new Set<GraphNodeType>(),
+    busy: new Set<number>(),
+    waiting: new Set<number>(),
     lens: 'network' as CoreLens,
   });
   hudStateRef.current = {
@@ -496,6 +501,9 @@ export function BrainView({
     activeBridgeNodes,
     matchIdSet,
     hiddenProjects,
+    hiddenTypes,
+    busy,
+    waiting,
     lens,
   };
 
@@ -509,17 +517,17 @@ export function BrainView({
     el.style.transform = `translate3d(${tx.toFixed(0)}px, ${ty.toFixed(0)}px, 0)`;
   }, []);
 
-  /** Runs only when camera/state moved: updates cached project tags & pooled neighborhood labels with zero DOM thrash. */
+  /**
+   * Places the project tags and the other labels when the camera or the state moved: most important
+   * first into the first free of four spots beside each node, never over another label or a node
+   * (labelPlace.ts). A label with no free spot waits for hover.
+   */
   const placeLabels = useCallback(() => {
     const c = core.current;
     if (!c) return;
     const st = hudStateRef.current;
     const W = c.width;
     const H = c.height;
-
-    const placedBoxes: [number, number, number, number][] = [];
-    const collides = (x0: number, y0: number, x1: number, y1: number) =>
-      placedBoxes.some(([a, b, r, bot]) => x0 < r && x1 > a && y0 < bot && y1 > b);
 
     const setCardStyle = (el: HTMLButtonElement, op: string, pe: string, tf: string) => {
       let cache = cardCacheRef.current.get(el);
@@ -541,91 +549,84 @@ export function BrainView({
       }
     };
 
-    // 1. Minimal floating project micro-tags (.core-card) positioned cleanly beside their 3D hubs.
-    const projIds: string[] = [];
-    for (const s of st.summaries) {
-      if (s.project.project === undefined || !st.hiddenProjects.has(s.project.project)) projIds.push(s.project.id);
+    // Every node on screen is something a label must not cover.
+    const shownIds: string[] = [];
+    for (const n of st.byId.values()) {
+      if (st.hiddenTypes.has(n.type)) continue;
+      if (n.project !== undefined && st.hiddenProjects.has(n.project)) continue;
+      shownIds.push(n.id);
     }
-    const projectedProjects = c.projectIds(projIds);
-    const projPos = new Map(projectedProjects.map((p) => [p.id, p]));
+    const onScreen = c.projectIds(shownIds);
+    const rOf = (t: GraphNodeType) => (t === 'project' ? 10 : t === 'chat' ? 6 : t === 'file' ? 2.5 : 5);
+    const obstacles = onScreen.map((p) => ({ id: p.id, x: p.x, y: p.y, r: rOf(p.type) }));
 
-    // Prioritize selected/hovered projects first so they never get pushed aside.
-    const orderedProj = [...st.summaries].sort(
-      (a, b) =>
-        Number(b.project.id === st.selectedId || b.project.id === st.hoveredId) -
-          Number(a.project.id === st.selectedId || a.project.id === st.hoveredId) ||
-        (projPos.get(a.project.id)?.depth ?? 2) - (projPos.get(b.project.id)?.depth ?? 2),
-    );
-
+    // What gets a label, in order: the selected or hovered node, projects, chats that need the
+    // user, chats that are working, the rest of the chats, then docs, notes and memory. Changed
+    // files never do. With a selection, focus or search, only the lit nodes besides projects.
     const spotlight = st.activeBridgeNodes ?? st.litIds ?? st.matchIdSet;
-    for (const s of orderedProj) {
+    const items: LabelItem[] = [];
+    const short = (t: string) => (t.length > 28 ? `${t.slice(0, 27)}…` : t);
+    for (const p of onScreen) {
+      const n = st.byId.get(p.id);
+      if (!n || n.type === 'file') continue;
+      const key = p.id === st.selectedId || p.id === st.hoveredId || p.id === st.focusedId;
+      if (n.type !== 'project' && spotlight && !spotlight.has(p.id) && !key) continue;
+      // Docs, notes and memory are named only when lit (a selection, a focus or a search) or
+      // hovered: a dozen README.md labels say nothing from afar.
+      if (n.type !== 'project' && n.type !== 'chat' && !key && !spotlight?.has(p.id)) continue;
+      const chatState =
+        n.type === 'chat' && n.chatId !== undefined
+          ? st.waiting.has(n.chatId)
+            ? 2
+            : st.busy.has(n.chatId)
+              ? 3
+              : 4
+          : 5;
+      const priority = key ? 0 : n.type === 'project' ? 1 : chatState;
+      const isProject = n.type === 'project';
+      items.push({
+        id: p.id,
+        x: p.x,
+        y: p.y,
+        r: rOf(n.type),
+        w: isProject ? Math.min(160, 34 + n.label.length * 7) : labelWidth(short(n.label)),
+        h: isProject ? 22 : 18,
+        priority,
+        must: isProject,
+      });
+    }
+    // The card for a selected node stands over the right edge (about 410px): no labels under it.
+    const right = st.selectedId ? W - 420 : W - 8;
+    const placed = placeLabels2D(items, obstacles, { left: 8, top: 8, right, bottom: H - 8 }, 40);
+    const at = new Map(placed.map((p) => [p.id, p]));
+
+    // 1. Project tags (.core-card).
+    for (const s of st.summaries) {
       const el = projectTagsRef.current.get(s.project.id);
       if (!el) continue;
-      const p = projPos.get(s.project.id);
-      if (!p || !p.visible || p.x < 12 || p.x > W - 12 || p.y < 46 || p.y > H - 72) {
+      const spot = at.get(s.project.id);
+      if (!spot) {
         setCardStyle(el, '0', 'none', '');
         continue;
       }
-      const tagW = Math.min(148, 34 + s.project.label.length * 6.5);
-      const tagH = 22;
-      let tx = p.x + 12;
-      let ty = p.y - 11;
-      if (tx + tagW > W - 18) tx = p.x - tagW - 12;
-
-      // Gentle vertical nudge if another nearer tag occupies the same pixels.
-      let tries = 0;
-      while (collides(tx - 2, ty - 2, tx + tagW + 2, ty + tagH + 2) && tries < 6) {
-        ty += tries % 2 === 0 ? 24 : -24 * (Math.floor(tries / 2) + 1);
-        tries++;
-      }
-      const fits = ty >= 52 && ty <= H - 84 && !collides(tx - 2, ty - 2, tx + tagW + 2, ty + tagH + 2);
       const isKey = s.project.id === st.selectedId || s.project.id === st.focusedId || s.project.id === st.hoveredId;
-      const dimmed = spotlight !== null && !spotlight.has(s.project.id);
-      // Depth-fade back-hemisphere tags subtly for natural 3D perspective.
-      const depthAlpha = Math.max(0.42, Math.min(1, 1.35 - (p.depth + 1) * 0.42));
-
-      if ((!fits && !isKey) || (dimmed && !isKey && (st.selectedId || st.focusedId || st.activeBridgeNodes))) {
-        setCardStyle(el, '0', 'none', '');
-      } else {
-        placedBoxes.push([tx - 2, ty - 2, tx + tagW + 2, ty + tagH + 2]);
-        const op = (isKey ? 1 : dimmed ? 0.2 : st.focusedId ? 0.28 : depthAlpha).toFixed(2);
-        const pe = dimmed && !isKey ? 'none' : 'auto';
-        const rx = Math.round(tx * 2) * 0.5;
-        const ry = Math.round(ty * 2) * 0.5;
-        setCardStyle(el, op, pe, `translate3d(${rx}px, ${ry}px, 0)`);
-      }
+      const dimmed = spotlight !== null && !spotlight.has(s.project.id) && !isKey;
+      setCardStyle(
+        el,
+        dimmed ? '0.35' : '1',
+        'auto',
+        `translate3d(${Math.round(spot.x)}px, ${Math.round(spot.y)}px, 0)`,
+      );
     }
 
-    // 2. Dynamic Obsidian neighborhood labels (.core-sat) pooled with attribute caching (zero textContent churn).
+    // 2. The other labels (.core-sat), pooled.
     const satBox = satLabelsRef.current;
     if (!satBox) return;
     const pool = satPoolRef.current;
-
-    const candidateIds = new Set<string>();
-    const activeSet = st.activeBridgeNodes ?? (st.focusedId || st.selectedId ? st.litIds : st.matchIdSet);
-    if (activeSet) {
-      for (const id of activeSet) {
-        const n = st.byId.get(id);
-        if (!n || n.type === 'project') continue;
-        candidateIds.add(id);
-      }
-    }
-
-    const projectedSats = candidateIds.size > 0 ? c.projectIds(candidateIds) : [];
-    const shown: typeof projectedSats = [];
-    const maxSats = st.focusedId ? 24 : 14;
-    for (const p of projectedSats) {
-      if (shown.length >= maxSats) break;
-      if (p.x < 16 || p.x > W - 16 || p.y < 52 || p.y > H - 86) continue;
-      const lblW = Math.min(176, 26 + Math.min(p.label.length, 26) * 6.2);
-      const lblH = 20;
-      const x = p.x + 9;
-      const y = p.y - 10;
-      const isPrimary = p.id === st.selectedId || p.id === st.focusedId || p.id === st.hoveredId;
-      if (!isPrimary && collides(x - 3, y - 2, x + lblW + 3, y + lblH + 2)) continue;
-      placedBoxes.push([x - 3, y - 2, x + lblW + 3, y + lblH + 2]);
-      shown.push({ ...p, x, y });
-    }
+    const byScreen = new Map(onScreen.map((p) => [p.id, p]));
+    const shown = placed
+      .filter((p) => st.byId.get(p.id)?.type !== 'project')
+      .map((p) => ({ ...byScreen.get(p.id)!, x: p.x, y: p.y }));
 
     for (let k = 0; k < shown.length; k++) {
       const s = shown[k]!;
@@ -662,10 +663,10 @@ export function BrainView({
         cache.id = s.id;
         el.dataset.id = s.id;
       }
-      const short = s.label.length > 28 ? `${s.label.slice(0, 27)}…` : s.label;
-      if (cache.text !== short) {
-        cache.text = short;
-        el.textContent = short;
+      const text = short(s.label);
+      if (cache.text !== text) {
+        cache.text = text;
+        el.textContent = text;
       }
       if (cache.color !== s.color) {
         cache.color = s.color;
@@ -781,7 +782,6 @@ export function BrainView({
 
   useEffect(() => {
     core.current?.setAutoRotate(orbit);
-    localStorage.setItem(ORBIT_KEY, orbit ? 'on' : 'off');
   }, [orbit]);
 
   useEffect(() => {
@@ -916,18 +916,6 @@ export function BrainView({
   const hoveredNode = hoveredId && hoveredId !== selectedId ? model?.byId.get(hoveredId) : undefined;
   const hoveredProjects = hoveredNode ? model?.bridges.nodeProjects.get(hoveredNode.id) : undefined;
 
-  const working = busyChatIds.length;
-  const asking = waitingChatIds.length;
-  const bridgeCount = model?.bridges.bridges.length ?? 0;
-
-  const toggleType = (t: GraphNodeType) =>
-    setHiddenTypes((prev) => {
-      const next = new Set(prev);
-      if (next.has(t)) next.delete(t);
-      else next.add(t);
-      return next;
-    });
-
   const toggleProject = (pid: number) =>
     setHiddenProjects((prev) => {
       const next = new Set(prev);
@@ -936,26 +924,25 @@ export function BrainView({
       return next;
     });
 
-  const cycleShell = () => setShell((s) => SHELL_CYCLE[(SHELL_CYCLE.indexOf(s) + 1) % SHELL_CYCLE.length]!);
+  /** Shows or hides a set of kinds together (one Show switch). */
+  const setShown = (types: GraphNodeType[], show: boolean) =>
+    setHiddenTypes((prev) => {
+      const next = new Set(prev);
+      for (const t of types) {
+        if (show) next.delete(t);
+        else next.add(t);
+      }
+      return next;
+    });
 
   return (
-    <section className="core-pane" data-testid="core-pane" aria-label="Brain: 3D neural knowledge graph">
-      <div className="core-stage" ref={host} data-testid="core-stage" />
-
+    <section className="core-pane" data-testid="core-pane" aria-label="Brain">
       <header className="core-bar">
-        <div className="core-tabs" role="tablist" aria-label="View">
-          <button type="button" role="tab" aria-selected="true" className="on">
-            Core
-          </button>
-          <button type="button" role="tab" aria-selected="false" onClick={onShowMap} data-testid="core-show-map">
-            Map
-          </button>
-          {onShowCards && (
-            <button type="button" role="tab" aria-selected="false" onClick={onShowCards} data-testid="core-show-cards">
-              Cards
-            </button>
-          )}
-        </div>
+        <BrainTabs
+          current="core"
+          onPick={{ graph: onShowMap, ...(onShowCards ? { cards: onShowCards } : {}) }}
+          testIdPrefix="core"
+        />
 
         <div className="core-search">
           <Icon name="search" size={13} />
@@ -965,8 +952,8 @@ export function BrainView({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onSearchKey}
-            placeholder="Find project, chat, doc, note, file, #tag…"
-            aria-label="Search 3D neural graph"
+            placeholder="Find a project, chat or note"
+            aria-label="Find in the Brain"
             data-testid="core-search"
           />
           <kbd>/</kbd>
@@ -997,50 +984,8 @@ export function BrainView({
           )}
         </div>
 
-        <div className="core-lenses" role="group" aria-label="Lens">
-          {(
-            [
-              ['network', 'Network'],
-              ['bridges', 'Bridges'],
-              ['activity', 'Activity'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={lens === id ? 'on' : ''}
-              onClick={() => {
-                setLens(id);
-                setActiveBridgeKey(null);
-              }}
-              data-testid={`core-lens-${id}`}
-            >
-              {label}
-              {id === 'bridges' && bridgeCount > 0 && <span className="core-lens-count">{bridgeCount}</span>}
-            </button>
-          ))}
-        </div>
-
         <span className="spacer" />
 
-        <button
-          type="button"
-          className="core-btn"
-          onClick={cycleShell}
-          title="Cycle anatomical brain wireframe (Plexus / Filigree / Off)"
-          data-testid="core-shell-toggle"
-        >
-          {SHELL_LABEL[shell]}
-        </button>
-        <button
-          type="button"
-          className={`core-btn ${orbit ? 'on' : ''}`}
-          onClick={() => setOrbit((o) => !o)}
-          aria-pressed={orbit}
-          title="Toggle slow auto-orbit"
-        >
-          Orbit
-        </button>
         <button
           type="button"
           className="core-btn"
@@ -1051,61 +996,18 @@ export function BrainView({
             setQuery('');
             core.current?.reset();
           }}
-          title="Reset camera (R)"
+          title="Show the whole brain again (R)"
+          data-testid="core-fit"
         >
           <Icon name="fit" size={13} />
-          Reset
+          Fit to window
         </button>
       </header>
 
-      {/* Left collapsible graph control rail */}
-      {railOpen ? (
-        <aside className="core-panel core-rail" aria-label="Graph controls">
-          <div className="core-rail-head">
-            <div className="core-live">
-              <span className={`core-led ${working ? 'on' : asking ? 'wait' : ''}`} />
-              <span>
-                {working} active · {asking} waiting
-              </span>
-            </div>
-            <button
-              type="button"
-              className="core-x"
-              onClick={() => setRailOpen(false)}
-              aria-label="Hide panel"
-              title="Collapse rail"
-            >
-              <Icon name="chevronLeft" size={13} />
-            </button>
-          </div>
-
-          <div className="core-metrics">
-            <span>{graph?.nodes.length ?? 0} nodes</span>
-            <span>{graph?.edges.length ?? 0} links</span>
-            <span>{bridgeCount} bridges</span>
-          </div>
-
-          <h4>Nodes</h4>
-          <div className="core-kinds" data-testid="core-kinds">
-            {GRAPH_NODE_TYPES.filter((t) => t !== 'project' && (model?.counts.get(t) ?? 0) > 0).map((t) => {
-              const off = hiddenTypes.has(t);
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  className={`core-kind ${off ? 'off' : ''}`}
-                  aria-pressed={!off}
-                  onClick={() => toggleType(t)}
-                >
-                  <span className={`core-shape core-shape-${t}`} aria-hidden="true" />
-                  <span className="core-kind-name">{TYPE_NAMES[t]}</span>
-                  <span className="core-kind-n">{model?.counts.get(t) ?? 0}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <h4>Projects · {model?.summaries.length ?? 0}</h4>
+      <div className="core-body">
+        {/* Left panel: the projects, and what to show */}
+        <aside className="core-side" aria-label="What to show" data-testid="core-side">
+          <h4>Projects</h4>
           <ul className="core-lobes">
             {(model?.summaries ?? []).map((s) => {
               const pid = s.project.project;
@@ -1118,17 +1020,12 @@ export function BrainView({
                     className={`core-lobe-name ${isHidden ? 'off' : ''}`}
                     onClick={() => selectNode(s.project.id, true, false)}
                     onDoubleClick={() => focusNode(s.project.id)}
-                    title={`Select ${s.project.label} (double-click to focus)`}
+                    title={`Go to ${s.project.label} (double-click to look closer)`}
                   >
                     <span className="core-swatch" style={{ background: s.color }} />
                     <span className="core-lobe-label">{s.project.label}</span>
                     {s.busy && <span className="core-led on small" title="Working" />}
-                    {!s.busy && s.waiting && <span className="core-led wait small" title="Waiting for you" />}
-                    {s.bridges.length > 0 && (
-                      <span className="core-bridge-pill" title={`Connected to ${s.bridges.length} other project(s)`}>
-                        {s.bridges.length}↔
-                      </span>
-                    )}
+                    {!s.busy && s.waiting && <span className="core-led wait small" title="Needs you" />}
                   </button>
                   {pid !== undefined && (
                     <button
@@ -1136,7 +1033,7 @@ export function BrainView({
                       className={`core-vis ${isHidden ? 'off' : ''}`}
                       onClick={() => toggleProject(pid)}
                       aria-label={isHidden ? `Show ${s.project.label}` : `Hide ${s.project.label}`}
-                      title={isHidden ? 'Show project' : 'Hide project'}
+                      title={isHidden ? 'Show this project' : 'Hide this project'}
                     >
                       <Icon name="eye" size={12} />
                     </button>
@@ -1145,530 +1042,503 @@ export function BrainView({
               );
             })}
           </ul>
-
-          {model && model.bridges.bridges.length > 0 && (
-            <>
-              <h4>Cross-project bridges</h4>
-              <ul className="core-bridges" data-testid="core-bridges">
-                {model.bridges.bridges.slice(0, 8).map((br) => {
-                  const a = model.byId.get(br.aId);
-                  const b = model.byId.get(br.bId);
-                  const active = activeBridgeKey === br.key;
-                  return (
-                    <li key={br.key}>
-                      <button
-                        type="button"
-                        className={active ? 'on' : ''}
-                        onClick={() => {
-                          if (active) {
-                            setActiveBridgeKey(null);
-                          } else {
-                            setActiveBridgeKey(br.key);
-                            setSelectedId(null);
-                            setFocusedId(null);
-                            core.current?.pulse();
-                          }
-                        }}
-                        title={describeBridgeItems(br.items)}
-                      >
-                        <span className="core-br-pair">
-                          <span className="core-dot" style={{ background: a ? lobeColorOf(a) : '#7dd3fc' }} />
-                          <span>{a?.label ?? br.aId}</span>
-                          <span className="core-br-arrow">↔</span>
-                          <span className="core-dot" style={{ background: b ? lobeColorOf(b) : '#7dd3fc' }} />
-                          <span>{b?.label ?? br.bId}</span>
-                        </span>
-                        <span className="core-kind-n">{br.items.length}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
+          <h4>Show</h4>
+          <div className="core-shows" data-testid="core-kinds">
+            {SHOW_SWITCHES.map((sw) => {
+              const on = !sw.types.every((t) => hiddenTypes.has(t));
+              return (
+                <label key={sw.label} className="core-show">
+                  <span>{sw.label}</span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={on}
+                    onChange={() => setShown(sw.types, !on)}
+                    data-testid={`core-show-${sw.key}`}
+                  />
+                </label>
+              );
+            })}
+          </div>
+          <p className="core-side-hint">
+            Drag to turn, scroll to zoom. Click a dot for its card; double-click to open it.
+          </p>
         </aside>
-      ) : (
-        <button
-          type="button"
-          className="core-rail-tab"
-          onClick={() => setRailOpen(true)}
-          aria-label="Show graph controls"
-          title="Open graph controls"
-        >
-          <Icon name="chevronRight" size={13} />
-          <span>Index</span>
-        </button>
-      )}
 
-      {/* Featherweight 3D project anchor micro-tags (zero wall of cards!) */}
-      {(model?.summaries ?? []).map((s) => (
-        <button
-          key={s.project.id}
-          type="button"
-          className={`core-card ${selectedId === s.project.id ? 'selected' : ''} ${s.busy ? 'busy' : ''}`}
-          ref={(el) => {
-            if (el) projectTagsRef.current.set(s.project.id, el);
-            else projectTagsRef.current.delete(s.project.id);
-          }}
-          onClick={() => selectNode(s.project.id, true, false)}
-          onDoubleClick={() => focusNode(s.project.id)}
-          data-testid={`core-card-${s.project.id}`}
-        >
-          <span className="core-card-dot" style={{ background: s.color }} />
-          <span className="core-card-name">{s.project.label}</span>
-          {s.busy && <span className="core-led on small" aria-label="Working" />}
-          {!s.busy && s.waiting && <span className="core-led wait small" aria-label="Needs you" />}
-        </button>
-      ))}
+        <div className="core-main">
+          <div className="core-stage" ref={host} data-testid="core-stage" />
 
-      {/* Dynamic Obsidian neighborhood labels for focused / selected / bridge / search nodes */}
-      <div className="core-sats" ref={satLabelsRef} />
+          {/* Featherweight 3D project anchor micro-tags (zero wall of cards!) */}
+          {(model?.summaries ?? []).map((s) => (
+            <button
+              key={s.project.id}
+              type="button"
+              className={`core-card ${selectedId === s.project.id ? 'selected' : ''} ${s.busy ? 'busy' : ''}`}
+              ref={(el) => {
+                if (el) projectTagsRef.current.set(s.project.id, el);
+                else projectTagsRef.current.delete(s.project.id);
+              }}
+              onClick={() => selectNode(s.project.id, true, false)}
+              onDoubleClick={() => focusNode(s.project.id)}
+              data-testid={`core-card-${s.project.id}`}
+            >
+              <span className="core-card-dot" style={{ background: s.color }} />
+              <span className="core-card-name">{s.project.label}</span>
+              {s.busy && <span className="core-led on small" aria-label="Working" />}
+              {!s.busy && s.waiting && <span className="core-led wait small" aria-label="Needs you" />}
+            </button>
+          ))}
 
-      {/* Lightweight cursor hover preview for any 3D node (moved via GPU transform, zero React re-renders) */}
-      {hoveredNode && (
-        <div
-          ref={tipRef}
-          className="core-tip"
-          style={{
-            transform: `translate3d(${Math.max(8, Math.min(hoverPosRef.current.x + 16, (core.current?.width ?? 1200) - 270)).toFixed(0)}px, ${Math.max(8, Math.min(hoverPosRef.current.y + 16, (core.current?.height ?? 800) - 140)).toFixed(0)}px, 0)`,
-          }}
-          role="tooltip"
-        >
-          <div className="core-tip-head">
-            <span className="core-dot" style={{ background: colorOf(hoveredNode) }} />
-            <span className="core-tip-type">
-              {hoveredNode.type === 'chat' && hoveredNode.provider
-                ? `Chat · ${hoveredNode.provider}`
-                : TYPE_WORD[hoveredNode.type]}
-            </span>
-            <span className="core-tip-deg">{hoveredNode.degree ?? 0} links</span>
-          </div>
-          <div className="core-tip-label">{hoveredNode.label}</div>
-          {hoveredNode.sub && hoveredNode.sub !== hoveredNode.label && (
-            <div className="core-tip-sub">{hoveredNode.sub}</div>
-          )}
-          {hoveredNode.gist && <div className="core-tip-gist">{hoveredNode.gist}</div>}
-          {hoveredProjects && hoveredProjects.size >= 2 && (
-            <div className="core-tip-bridge">Bridges {hoveredProjects.size} projects</div>
-          )}
-        </div>
-      )}
+          {/* Dynamic Obsidian neighborhood labels for focused / selected / bridge / search nodes */}
+          <div className="core-sats" ref={satLabelsRef} />
 
-      {/* Universal Right Inspector: works for Projects AND Chats, Docs, Notes, Files, Memories, Tags, Folders */}
-      {selNode && (
-        <aside
-          className="core-panel core-inspector"
-          aria-label={`${selNode.label} inspector`}
-          data-testid="core-inspector"
-        >
-          <header className="core-insp-head">
-            <div className="core-insp-title">
-              <div className="core-insp-kicker">
-                <span className="core-dot" style={{ background: selProject ? selProject.color : colorOf(selNode) }} />
-                <span>
-                  {selNode.type === 'chat' && selNode.provider ? `Chat · ${selNode.provider}` : TYPE_WORD[selNode.type]}
+          {/* Lightweight cursor hover preview for any 3D node (moved via GPU transform, zero React re-renders) */}
+          {hoveredNode && (
+            <div
+              ref={tipRef}
+              className="core-tip"
+              style={{
+                transform: `translate3d(${Math.max(8, Math.min(hoverPosRef.current.x + 16, (core.current?.width ?? 1200) - 270)).toFixed(0)}px, ${Math.max(8, Math.min(hoverPosRef.current.y + 16, (core.current?.height ?? 800) - 140)).toFixed(0)}px, 0)`,
+              }}
+              role="tooltip"
+            >
+              <div className="core-tip-head">
+                <span className="core-dot" style={{ background: colorOf(hoveredNode) }} />
+                <span className="core-tip-type">
+                  {hoveredNode.type === 'chat' && hoveredNode.provider
+                    ? `Chat · ${hoveredNode.provider}`
+                    : TYPE_WORD[hoveredNode.type]}
                 </span>
+                <span className="core-tip-deg">{hoveredNode.degree ?? 0} links</span>
               </div>
-              <h3>{selNode.label}</h3>
+              <div className="core-tip-label">{hoveredNode.label}</div>
+              {hoveredNode.sub && hoveredNode.sub !== hoveredNode.label && (
+                <div className="core-tip-sub">{hoveredNode.sub}</div>
+              )}
+              {hoveredNode.gist && <div className="core-tip-gist">{hoveredNode.gist}</div>}
+              {hoveredProjects && hoveredProjects.size >= 2 && (
+                <div className="core-tip-bridge">Bridges {hoveredProjects.size} projects</div>
+              )}
             </div>
-            <button type="button" className="core-x" aria-label="Close" onClick={() => selectNode(null)}>
-              <Icon name="x" size={13} />
-            </button>
-          </header>
+          )}
 
-          {selNode.sub && selNode.sub !== selNode.label && <p className="core-path">{selNode.sub}</p>}
-
-          <div className="core-actions">
-            <button
-              type="button"
-              className={`core-btn ${focusedId === selNode.id ? 'on' : ''}`}
-              onClick={() => focusNode(focusedId === selNode.id ? null : selNode.id)}
-              data-testid="core-fly"
+          {/* Universal Right Inspector: works for Projects AND Chats, Docs, Notes, Files, Memories, Tags, Folders */}
+          {selNode && (
+            <aside
+              className="core-panel core-inspector"
+              aria-label={`${selNode.label} inspector`}
+              data-testid="core-inspector"
             >
-              <Icon name={focusedId === selNode.id ? 'fit' : 'eye'} size={13} />
-              {focusedId === selNode.id ? 'Back out' : 'Focus'}
-            </button>
-            <div className="core-hops" role="group" aria-label="Neighborhood depth">
-              <button
-                type="button"
-                className={hopDepth === 1 ? 'on' : ''}
-                onClick={() => setHopDepth(1)}
-                title="1-hop links (key 1)"
-              >
-                1-hop
-              </button>
-              <button
-                type="button"
-                className={hopDepth === 2 ? 'on' : ''}
-                onClick={() => setHopDepth(2)}
-                title="2-hop web (key 2)"
-              >
-                2-hop
-              </button>
-            </div>
-            {(selNode.type === 'chat' || selNode.type === 'note') && (
-              <button type="button" className="core-btn" onClick={() => openNode(selNode)}>
-                <Icon name="external" size={13} />
-                {selNode.type === 'chat' ? 'Open chat' : 'Open note'}
-              </button>
-            )}
-            {detail?.absPath && (
-              <>
+              <header className="core-insp-head">
+                <div className="core-insp-title">
+                  <div className="core-insp-kicker">
+                    <span
+                      className="core-dot"
+                      style={{ background: selProject ? selProject.color : colorOf(selNode) }}
+                    />
+                    <span>
+                      {selNode.type === 'chat' && selNode.provider
+                        ? `Chat · ${selNode.provider}`
+                        : TYPE_WORD[selNode.type]}
+                    </span>
+                  </div>
+                  <h3>{selNode.label}</h3>
+                </div>
+                <button type="button" className="core-x" aria-label="Close" onClick={() => selectNode(null)}>
+                  <Icon name="x" size={13} />
+                </button>
+              </header>
+
+              {selNode.sub && selNode.sub !== selNode.label && <p className="core-path">{selNode.sub}</p>}
+
+              <div className="core-actions">
+                <button
+                  type="button"
+                  className={`core-btn ${focusedId === selNode.id ? 'on' : ''}`}
+                  onClick={() => focusNode(focusedId === selNode.id ? null : selNode.id)}
+                  data-testid="core-fly"
+                >
+                  <Icon name={focusedId === selNode.id ? 'fit' : 'eye'} size={13} />
+                  {focusedId === selNode.id ? 'Back out' : 'Focus'}
+                </button>
+                <div className="core-hops" role="group" aria-label="Neighborhood depth">
+                  <button
+                    type="button"
+                    className={hopDepth === 1 ? 'on' : ''}
+                    onClick={() => setHopDepth(1)}
+                    title="1-hop links (key 1)"
+                  >
+                    1-hop
+                  </button>
+                  <button
+                    type="button"
+                    className={hopDepth === 2 ? 'on' : ''}
+                    onClick={() => setHopDepth(2)}
+                    title="2-hop web (key 2)"
+                  >
+                    2-hop
+                  </button>
+                </div>
+                {(selNode.type === 'chat' || selNode.type === 'note') && (
+                  <button type="button" className="core-btn" onClick={() => openNode(selNode)}>
+                    <Icon name="external" size={13} />
+                    {selNode.type === 'chat' ? 'Open chat' : 'Open note'}
+                  </button>
+                )}
+                {detail?.absPath && (
+                  <>
+                    <button
+                      type="button"
+                      className="core-btn"
+                      onClick={() =>
+                        void navigator.clipboard
+                          .writeText(detail.absPath!)
+                          .then(() => {
+                            setCopied('path');
+                            setTimeout(() => setCopied((c) => (c === 'path' ? null : c)), 1400);
+                          })
+                          .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+                      }
+                      title="Copy full file path"
+                      data-testid="core-copy-path"
+                    >
+                      <Icon name={copied === 'path' ? 'check' : 'copy'} size={13} />
+                      {copied === 'path' ? 'Copied' : 'Copy path'}
+                    </button>
+                    <button
+                      type="button"
+                      className="core-btn"
+                      onClick={() =>
+                        void unwrap(api.graph.reveal({ id: selNode.id })).catch((e: unknown) =>
+                          onError(e instanceof Error ? e.message : String(e)),
+                        )
+                      }
+                    >
+                      <Icon name="folder" size={13} />
+                      Reveal
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   className="core-btn"
-                  onClick={() =>
-                    void navigator.clipboard
-                      .writeText(detail.absPath!)
-                      .then(() => {
-                        setCopied('path');
-                        setTimeout(() => setCopied((c) => (c === 'path' ? null : c)), 1400);
-                      })
-                      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
-                  }
-                  title="Copy full file path"
-                  data-testid="core-copy-path"
+                  onClick={() => copyBrief(selNode.id)}
+                  title="Copy the exact context pack AI models receive"
+                  data-testid="core-brief"
                 >
-                  <Icon name={copied === 'path' ? 'check' : 'copy'} size={13} />
-                  {copied === 'path' ? 'Copied' : 'Copy path'}
+                  <Icon name={copied === 'brief' ? 'check' : 'sparkle'} size={13} />
+                  {copied === 'brief' ? 'Copied' : 'Copy for AI'}
                 </button>
                 <button
                   type="button"
                   className="core-btn"
-                  onClick={() =>
-                    void unwrap(api.graph.reveal({ id: selNode.id })).catch((e: unknown) =>
-                      onError(e instanceof Error ? e.message : String(e)),
-                    )
-                  }
+                  onClick={() => copySubgraphForAI(selNode)}
+                  title="Copy this node's connected graph neighborhood with node IDs"
                 >
-                  <Icon name="folder" size={13} />
-                  Reveal
+                  <Icon name={copied === 'subgraph' ? 'check' : 'branch'} size={13} />
+                  {copied === 'subgraph' ? 'Copied' : 'Subgraph'}
                 </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="core-btn"
-              onClick={() => copyBrief(selNode.id)}
-              title="Copy the exact context pack AI models receive"
-              data-testid="core-brief"
-            >
-              <Icon name={copied === 'brief' ? 'check' : 'sparkle'} size={13} />
-              {copied === 'brief' ? 'Copied' : 'Copy for AI'}
-            </button>
-            <button
-              type="button"
-              className="core-btn"
-              onClick={() => copySubgraphForAI(selNode)}
-              title="Copy this node's connected graph neighborhood with node IDs"
-            >
-              <Icon name={copied === 'subgraph' ? 'check' : 'branch'} size={13} />
-              {copied === 'subgraph' ? 'Copied' : 'Subgraph'}
-            </button>
-            {selNode.type !== 'project' && (
-              <button
-                type="button"
-                className="core-btn mono"
-                onClick={() => copyId(selNode.id)}
-                title="Copy graph node id"
-              >
-                <Icon name={copied === 'id' ? 'check' : 'copy'} size={12} />
-                {selNode.id.length > 20 ? `${selNode.id.slice(0, 19)}…` : selNode.id}
-              </button>
-            )}
-          </div>
+                {selNode.type !== 'project' && (
+                  <button
+                    type="button"
+                    className="core-btn mono"
+                    onClick={() => copyId(selNode.id)}
+                    title="Copy graph node id"
+                  >
+                    <Icon name={copied === 'id' ? 'check' : 'copy'} size={12} />
+                    {selNode.id.length > 20 ? `${selNode.id.slice(0, 19)}…` : selNode.id}
+                  </button>
+                )}
+              </div>
 
-          {/* Project-specific overview: 14-day trace, cross-project bridges, chats, docs, hot files */}
-          {selProject ? (
-            <>
-              <h4>Activity · 14 days</h4>
-              <Trace
-                data={activity[selProject.project.project ?? -1] ?? Array<number>(14).fill(0)}
-                color={selProject.color}
-              />
-
-              {selProject.bridges.length > 0 && (
+              {/* Project-specific overview: 14-day trace, cross-project bridges, chats, docs, hot files */}
+              {selProject ? (
                 <>
-                  <h4>Connected projects · {selProject.bridges.length}</h4>
-                  <ul className="core-bridge-list">
-                    {selProject.bridges.map((br) => {
-                      const otherId = br.a === selProject.project.project ? br.bId : br.aId;
-                      const other = model?.byId.get(otherId);
-                      const isActive = activeBridgeKey === br.key;
-                      return (
-                        <li key={br.key} className={isActive ? 'on' : ''}>
-                          <button
-                            type="button"
-                            className="core-bridge-row"
-                            onClick={() => {
-                              setActiveBridgeKey(isActive ? null : br.key);
-                              if (!isActive) core.current?.pulse();
-                            }}
-                          >
-                            <span className="core-dot" style={{ background: other ? lobeColorOf(other) : '#7dd3fc' }} />
-                            <span className="core-list-label">{other?.label ?? otherId}</span>
-                            <span className="core-ago">
-                              {br.items.length} link{br.items.length === 1 ? '' : 's'}
-                            </span>
-                          </button>
-                          <div className="core-bridge-chips">
-                            {br.items.slice(0, 5).map((it, idx) => (
+                  <h4>Activity · 14 days</h4>
+                  <Trace
+                    data={activity[selProject.project.project ?? -1] ?? Array<number>(14).fill(0)}
+                    color={selProject.color}
+                  />
+
+                  {selProject.bridges.length > 0 && (
+                    <>
+                      <h4>Connected projects · {selProject.bridges.length}</h4>
+                      <ul className="core-bridge-list">
+                        {selProject.bridges.map((br) => {
+                          const otherId = br.a === selProject.project.project ? br.bId : br.aId;
+                          const other = model?.byId.get(otherId);
+                          const isActive = activeBridgeKey === br.key;
+                          return (
+                            <li key={br.key} className={isActive ? 'on' : ''}>
                               <button
-                                key={idx}
                                 type="button"
-                                className="core-ev-chip"
-                                onClick={() => it.nodeIds[0] && selectNode(it.nodeIds[0], true, false)}
-                                title={`Inspect ${it.label} in 3D`}
+                                className="core-bridge-row"
+                                onClick={() => {
+                                  setActiveBridgeKey(isActive ? null : br.key);
+                                  if (!isActive) core.current?.pulse();
+                                }}
                               >
-                                <span className="core-ev-kind">{it.kind}</span>
-                                <span>{it.label}</span>
+                                <span
+                                  className="core-dot"
+                                  style={{ background: other ? lobeColorOf(other) : '#7dd3fc' }}
+                                />
+                                <span className="core-list-label">{other?.label ?? otherId}</span>
+                                <span className="core-ago">
+                                  {br.items.length} link{br.items.length === 1 ? '' : 's'}
+                                </span>
                               </button>
-                            ))}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </>
-              )}
+                              <div className="core-bridge-chips">
+                                {br.items.slice(0, 5).map((it, idx) => (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    className="core-ev-chip"
+                                    onClick={() => it.nodeIds[0] && selectNode(it.nodeIds[0], true, false)}
+                                    title={`Inspect ${it.label} in 3D`}
+                                  >
+                                    <span className="core-ev-kind">{it.kind}</span>
+                                    <span>{it.label}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </>
+                  )}
 
-              <h4>Chats · {selProject.chats.length}</h4>
-              <ul className="core-list">
-                {selProject.chats.slice(0, 12).map((c) => (
-                  <li key={c.id}>
-                    <button
-                      type="button"
-                      onClick={() => (c.chatId ? onOpenChat(c.chatId) : selectNode(c.id, true, false))}
-                      title={c.gist ?? c.sub}
-                    >
-                      <ModelIcon provider={(c.provider ?? 'claude') as never} size={13} />
-                      <span className="core-list-label">{c.label}</span>
-                      {c.chatId !== undefined && busy.has(c.chatId) ? (
-                        <span className="core-led on small" title="Working" />
-                      ) : (
-                        <span className="core-ago">{ago(c.time)}</span>
+                  <h4>Chats · {selProject.chats.length}</h4>
+                  <ul className="core-list">
+                    {selProject.chats.slice(0, 12).map((c) => (
+                      <li key={c.id}>
+                        <button
+                          type="button"
+                          onClick={() => (c.chatId ? onOpenChat(c.chatId) : selectNode(c.id, true, false))}
+                          title={c.gist ?? c.sub}
+                        >
+                          <ModelIcon provider={(c.provider ?? 'claude') as never} size={13} />
+                          <span className="core-list-label">{c.label}</span>
+                          {c.chatId !== undefined && busy.has(c.chatId) ? (
+                            <span className="core-led on small" title="Working" />
+                          ) : (
+                            <span className="core-ago">{ago(c.time)}</span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="core-hop-btn"
+                          onClick={() => selectNode(c.id, true, false)}
+                          title="Inspect in 3D"
+                          aria-label={`Inspect ${c.label} in 3D`}
+                        >
+                          <Icon name="eye" size={12} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {selProject.docs.length + selProject.notes.length > 0 && (
+                    <>
+                      <h4>Docs & notes · {selProject.docs.length + selProject.notes.length}</h4>
+                      <ul className="core-list">
+                        {[...selProject.docs, ...selProject.notes].slice(0, 14).map((n) => (
+                          <li key={n.id}>
+                            <button
+                              type="button"
+                              onClick={() => selectNode(n.id, true, false)}
+                              onDoubleClick={() =>
+                                n.type === 'note' && n.path ? onOpenNote(n.path) : void api.graph.reveal({ id: n.id })
+                              }
+                              title={n.gist ?? n.sub}
+                            >
+                              <Icon name={n.type === 'doc' ? 'file' : 'notes'} size={13} />
+                              <span className="core-list-label">{n.label}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+
+                  {selProject.files.length > 0 && (
+                    <>
+                      <h4>Most changed files · {selProject.files.length}</h4>
+                      <ul className="core-list">
+                        {selProject.files.slice(0, 10).map((f) => (
+                          <li key={f.id}>
+                            <button type="button" onClick={() => selectNode(f.id, true, false)} title={f.sub}>
+                              <span className="core-shape core-shape-file" aria-hidden="true" />
+                              <span className="core-list-label">{f.path ?? f.label}</span>
+                              <span className="core-ago">{f.size}×</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+
+                  {selProject.memories.length > 0 && (
+                    <>
+                      <h4>Memory · {selProject.memories.length}</h4>
+                      <ul className="core-list">
+                        {selProject.memories.slice(0, 8).map((m) => (
+                          <li key={m.id}>
+                            <button type="button" onClick={() => selectNode(m.id, true, false)}>
+                              <span className="core-shape core-shape-memory" aria-hidden="true" />
+                              <span className="core-list-label">{m.label}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </>
+              ) : (
+                /* Universal non-project node inspector (Chats, Docs, Notes, Files, Memories, Tags, Folders) */
+                <>
+                  <p className="core-node-meta">
+                    {[
+                      ago(selNode.time),
+                      selNode.type === 'file' ? `${selNode.size} edits` : selNode.size ? `${selNode.size} words` : '',
+                      `${selNode.degree ?? detail?.neighbors.length ?? 0} links`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+
+                  {detail?.outline && detail.outline.length > 1 && (
+                    <>
+                      <h4>Sections</h4>
+                      <ol className="core-outline">
+                        {detail.outline.slice(0, 12).map((h, i) => (
+                          <li key={i} style={{ paddingLeft: (h.depth - 1) * 10 }}>
+                            {h.text}
+                          </li>
+                        ))}
+                      </ol>
+                    </>
+                  )}
+
+                  {detail?.preview ? (
+                    <div className="core-file-preview" data-testid="core-file-preview">
+                      <div className="core-file-bar">
+                        <h4>
+                          {detail.preview.kind === 'image'
+                            ? 'Image preview'
+                            : detail.preview.kind === 'markdown'
+                              ? 'Document'
+                              : detail.preview.kind === 'text' || detail.preview.kind === 'html'
+                                ? 'File content'
+                                : 'Binary file'}
+                        </h4>
+                        <div className="core-file-tools">
+                          {detail.preview.kind === 'markdown' && (
+                            <button
+                              type="button"
+                              className={`core-btn ${rawPreview ? 'on' : ''}`}
+                              onClick={() => setRawPreview((r) => !r)}
+                            >
+                              {rawPreview ? 'Formatted' : 'Raw'}
+                            </button>
+                          )}
+                          {(detail.preview.kind === 'text' ||
+                            detail.preview.kind === 'markdown' ||
+                            detail.preview.kind === 'html') && (
+                            <button
+                              type="button"
+                              className="core-btn"
+                              onClick={() => {
+                                const txt =
+                                  detail.preview &&
+                                  (detail.preview.kind === 'text' ||
+                                    detail.preview.kind === 'markdown' ||
+                                    detail.preview.kind === 'html')
+                                    ? detail.preview.text
+                                    : '';
+                                void navigator.clipboard
+                                  .writeText(txt)
+                                  .then(() => {
+                                    setCopied('content');
+                                    setTimeout(() => setCopied((c) => (c === 'content' ? null : c)), 1400);
+                                  })
+                                  .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+                              }}
+                            >
+                              <Icon name={copied === 'content' ? 'check' : 'copy'} size={12} />
+                              {copied === 'content' ? 'Copied' : 'Copy'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {detail.preview.kind === 'image' && (
+                        <button
+                          type="button"
+                          className="core-file-image-btn"
+                          onClick={() => setZoomImage({ preview: detail.preview!, name: selNode.label })}
+                          title="Click to inspect full size"
+                        >
+                          <img src={detail.preview.dataUrl} alt={selNode.label} className="core-file-image" />
+                        </button>
                       )}
-                    </button>
-                    <button
-                      type="button"
-                      className="core-hop-btn"
-                      onClick={() => selectNode(c.id, true, false)}
-                      title="Inspect in 3D"
-                      aria-label={`Inspect ${c.label} in 3D`}
-                    >
-                      <Icon name="eye" size={12} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-
-              {selProject.docs.length + selProject.notes.length > 0 && (
-                <>
-                  <h4>Docs & notes · {selProject.docs.length + selProject.notes.length}</h4>
-                  <ul className="core-list">
-                    {[...selProject.docs, ...selProject.notes].slice(0, 14).map((n) => (
-                      <li key={n.id}>
-                        <button
-                          type="button"
-                          onClick={() => selectNode(n.id, true, false)}
-                          onDoubleClick={() =>
-                            n.type === 'note' && n.path ? onOpenNote(n.path) : void api.graph.reveal({ id: n.id })
-                          }
-                          title={n.gist ?? n.sub}
-                        >
-                          <Icon name={n.type === 'doc' ? 'file' : 'notes'} size={13} />
-                          <span className="core-list-label">{n.label}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-
-              {selProject.files.length > 0 && (
-                <>
-                  <h4>Most changed files · {selProject.files.length}</h4>
-                  <ul className="core-list">
-                    {selProject.files.slice(0, 10).map((f) => (
-                      <li key={f.id}>
-                        <button type="button" onClick={() => selectNode(f.id, true, false)} title={f.sub}>
-                          <span className="core-shape core-shape-file" aria-hidden="true" />
-                          <span className="core-list-label">{f.path ?? f.label}</span>
-                          <span className="core-ago">{f.size}×</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-
-              {selProject.memories.length > 0 && (
-                <>
-                  <h4>Memory · {selProject.memories.length}</h4>
-                  <ul className="core-list">
-                    {selProject.memories.slice(0, 8).map((m) => (
-                      <li key={m.id}>
-                        <button type="button" onClick={() => selectNode(m.id, true, false)}>
-                          <span className="core-shape core-shape-memory" aria-hidden="true" />
-                          <span className="core-list-label">{m.label}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </>
-          ) : (
-            /* Universal non-project node inspector (Chats, Docs, Notes, Files, Memories, Tags, Folders) */
-            <>
-              <p className="core-node-meta">
-                {[
-                  ago(selNode.time),
-                  selNode.type === 'file' ? `${selNode.size} edits` : selNode.size ? `${selNode.size} words` : '',
-                  `${selNode.degree ?? detail?.neighbors.length ?? 0} links`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-
-              {detail?.outline && detail.outline.length > 1 && (
-                <>
-                  <h4>Sections</h4>
-                  <ol className="core-outline">
-                    {detail.outline.slice(0, 12).map((h, i) => (
-                      <li key={i} style={{ paddingLeft: (h.depth - 1) * 10 }}>
-                        {h.text}
-                      </li>
-                    ))}
-                  </ol>
-                </>
-              )}
-
-              {detail?.preview ? (
-                <div className="core-file-preview" data-testid="core-file-preview">
-                  <div className="core-file-bar">
-                    <h4>
-                      {detail.preview.kind === 'image'
-                        ? 'Image preview'
-                        : detail.preview.kind === 'markdown'
-                          ? 'Document'
-                          : detail.preview.kind === 'text' || detail.preview.kind === 'html'
-                            ? 'File content'
-                            : 'Binary file'}
-                    </h4>
-                    <div className="core-file-tools">
-                      {detail.preview.kind === 'markdown' && (
-                        <button
-                          type="button"
-                          className={`core-btn ${rawPreview ? 'on' : ''}`}
-                          onClick={() => setRawPreview((r) => !r)}
-                        >
-                          {rawPreview ? 'Formatted' : 'Raw'}
-                        </button>
+                      {detail.preview.kind === 'markdown' &&
+                        (!rawPreview ? (
+                          <div className="core-file-md">
+                            <Markdown text={detail.preview.text} />
+                          </div>
+                        ) : (
+                          <pre className="core-file-code">{detail.preview.text}</pre>
+                        ))}
+                      {(detail.preview.kind === 'text' || detail.preview.kind === 'html') && (
+                        <pre className="core-file-code">{detail.preview.text}</pre>
                       )}
                       {(detail.preview.kind === 'text' ||
                         detail.preview.kind === 'markdown' ||
-                        detail.preview.kind === 'html') && (
-                        <button
-                          type="button"
-                          className="core-btn"
-                          onClick={() => {
-                            const txt =
-                              detail.preview &&
-                              (detail.preview.kind === 'text' ||
-                                detail.preview.kind === 'markdown' ||
-                                detail.preview.kind === 'html')
-                                ? detail.preview.text
-                                : '';
-                            void navigator.clipboard
-                              .writeText(txt)
-                              .then(() => {
-                                setCopied('content');
-                                setTimeout(() => setCopied((c) => (c === 'content' ? null : c)), 1400);
-                              })
-                              .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
-                          }}
-                        >
-                          <Icon name={copied === 'content' ? 'check' : 'copy'} size={12} />
-                          {copied === 'content' ? 'Copied' : 'Copy'}
-                        </button>
+                        detail.preview.kind === 'html') &&
+                        detail.preview.size > 64 * 1024 && <p className="core-more">Showing first 64 KB of file.</p>}
+                      {(detail.preview.kind === 'none' || detail.preview.kind === 'pdf') && (
+                        <p className="core-more">File ({fileSize(detail.preview.size)}). Use Reveal to open on disk.</p>
                       )}
                     </div>
-                  </div>
-                  {detail.preview.kind === 'image' && (
-                    <button
-                      type="button"
-                      className="core-file-image-btn"
-                      onClick={() => setZoomImage({ preview: detail.preview!, name: selNode.label })}
-                      title="Click to inspect full size"
-                    >
-                      <img src={detail.preview.dataUrl} alt={selNode.label} className="core-file-image" />
-                    </button>
+                  ) : (
+                    (detail?.excerpt || selNode.gist) && (
+                      <>
+                        <h4>{selNode.type === 'chat' ? 'First ask & last reply' : 'Preview'}</h4>
+                        <pre className="core-excerpt">{(detail?.excerpt ?? selNode.gist ?? '').slice(0, 1400)}</pre>
+                      </>
+                    )
                   )}
-                  {detail.preview.kind === 'markdown' &&
-                    (!rawPreview ? (
-                      <div className="core-file-md">
-                        <Markdown text={detail.preview.text} />
-                      </div>
-                    ) : (
-                      <pre className="core-file-code">{detail.preview.text}</pre>
-                    ))}
-                  {(detail.preview.kind === 'text' || detail.preview.kind === 'html') && (
-                    <pre className="core-file-code">{detail.preview.text}</pre>
-                  )}
-                  {(detail.preview.kind === 'text' ||
-                    detail.preview.kind === 'markdown' ||
-                    detail.preview.kind === 'html') &&
-                    detail.preview.size > 64 * 1024 && <p className="core-more">Showing first 64 KB of file.</p>}
-                  {(detail.preview.kind === 'none' || detail.preview.kind === 'pdf') && (
-                    <p className="core-more">File ({fileSize(detail.preview.size)}). Use Reveal to open on disk.</p>
-                  )}
-                </div>
-              ) : (
-                (detail?.excerpt || selNode.gist) && (
-                  <>
-                    <h4>{selNode.type === 'chat' ? 'First ask & last reply' : 'Preview'}</h4>
-                    <pre className="core-excerpt">{(detail?.excerpt ?? selNode.gist ?? '').slice(0, 1400)}</pre>
-                  </>
-                )
+
+                  {neighborGroups.map(([word, list]) => (
+                    <div key={word}>
+                      <h4>
+                        {word} · {list.length}
+                      </h4>
+                      <ul className="core-list">
+                        {list.slice(0, 14).map((x) => (
+                          <li key={`${word}-${x.node.id}`}>
+                            <button
+                              type="button"
+                              onClick={() => selectNode(x.node.id, true, false)}
+                              onDoubleClick={() => openNode(x.node)}
+                              title={x.node.sub}
+                            >
+                              <span className="core-dot" style={{ background: colorOf(x.node) }} />
+                              <span className="core-list-label">{x.node.label}</span>
+                              {x.node.type === 'chat' && <span className="core-ago">{ago(x.node.time)}</span>}
+                            </button>
+                          </li>
+                        ))}
+                        {list.length > 14 && <li className="core-more">+{list.length - 14} more</li>}
+                      </ul>
+                    </div>
+                  ))}
+                </>
               )}
-
-              {neighborGroups.map(([word, list]) => (
-                <div key={word}>
-                  <h4>
-                    {word} · {list.length}
-                  </h4>
-                  <ul className="core-list">
-                    {list.slice(0, 14).map((x) => (
-                      <li key={`${word}-${x.node.id}`}>
-                        <button
-                          type="button"
-                          onClick={() => selectNode(x.node.id, true, false)}
-                          onDoubleClick={() => openNode(x.node)}
-                          title={x.node.sub}
-                        >
-                          <span className="core-dot" style={{ background: colorOf(x.node) }} />
-                          <span className="core-list-label">{x.node.label}</span>
-                          {x.node.type === 'chat' && <span className="core-ago">{ago(x.node.time)}</span>}
-                        </button>
-                      </li>
-                    ))}
-                    {list.length > 14 && <li className="core-more">+{list.length - 14} more</li>}
-                  </ul>
-                </div>
-              ))}
-            </>
+            </aside>
           )}
-        </aside>
-      )}
-
-      <p className="core-hint" aria-hidden="true">
-        {activeBridgeKey
-          ? 'Showing one bridge between projects. Press Esc to clear it.'
-          : focusedId
-            ? 'Showing one neighborhood. Click a node to move to it, or double-click empty space to go back.'
-            : 'Drag to turn, scroll to zoom, click a node to see its links.'}
-      </p>
+        </div>
+      </div>
 
       {zoomImage && (
         <FullView
@@ -1680,7 +1550,7 @@ export function BrainView({
         />
       )}
 
-      {assistant}
+      {assistant && <div className="core-dock">{assistant}</div>}
     </section>
   );
 }

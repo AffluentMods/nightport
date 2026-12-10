@@ -1,7 +1,8 @@
 // Types shared by the main process, the preload script and the renderer.
 // Type-only apart from a few constant lists: nothing here may import runtime code, so the renderer
 // bundle stays free of Node modules.
-import type { McpProbeResult, McpServerInput, McpState } from './mcp';
+import type { McpOAuthSignInResult, McpProbeResult, McpServerInput, McpState, McpTransport } from './mcp';
+import type { McpPluginAuth, McpPluginMaintainer, McpRegistryEntry } from './mcp-catalog';
 import type {
   Connection,
   ConnectionInput,
@@ -702,6 +703,8 @@ export type UiEvent =
   | { kind: 'notice'; text: string; action?: NoticeAction }
   /** A handoff from this chat was proposed, sent, rejected or expired: refresh counts and banners. */
   | { kind: 'handoffs' }
+  /** A schedule was asked for, accepted or changed, or a reminder was set: the Reminders page reads again. */
+  | { kind: 'schedules' }
   /** The assistant did something: its list of what it did grew. */
   | { kind: 'assistant-did' }
   /** The assistant made or moved something the sidebar shows: reload the folders and chats. */
@@ -1500,6 +1503,12 @@ export interface NightportApi {
     /** Stops the schedule; its chat stays, as an ordinary chat. */
     remove(input: { id: number }): Promise<Result<null>>;
     runNow(input: { id: number }): Promise<Result<Schedule>>;
+    /** My yes to a schedule a chat or the assistant asked for: it runs from now on. */
+    accept(input: { id: number }): Promise<Result<Schedule>>;
+    /** Every reminder waiting to go, soonest first. */
+    reminders(): Promise<Result<ReminderInfo[]>>;
+    /** Stops a reminder before it goes. Returns the ones left. */
+    stopReminder(input: { id: number }): Promise<Result<ReminderInfo[]>>;
   };
   /** Huddles: a folder's chats talking a topic through, for up to 30 minutes. */
   huddle: {
@@ -1614,6 +1623,15 @@ export interface NightportApi {
     answer(input: { id: number; accept: boolean; only?: string[] }): Promise<Result<AssistantState>>;
     /** Puts back the settings a change I accepted replaced. */
     undo(input: { id: number }): Promise<Result<AssistantState>>;
+    /** Approves a pending MCP plugin setup proposal staged by the assistant. */
+    approveProposal(input: {
+      id: string;
+      secrets?: { name: string; value: string }[];
+      projectIds?: number[] | null;
+      replaceExisting?: boolean;
+    }): Promise<Result<{ state: AssistantState; mcp: McpState; probe: McpProbeResult }>>;
+    /** Dismisses a pending MCP plugin setup proposal without installing anything. */
+    dismissProposal(input: { id: string }): Promise<Result<AssistantState>>;
   };
   /** The Brain's cards: Markdown notes with properties, indexed from the files on disk. */
   cards: {
@@ -1827,6 +1845,16 @@ export interface NightportApi {
     test(input: { name: string }): Promise<Result<McpProbeResult>>;
     /** Connects to a server as the form has it now and lists its tools. Nothing is saved. */
     probe(input: { server: McpServerInput; replacing?: string | null }): Promise<Result<McpProbeResult>>;
+    /** Runs interactive browser OAuth 2.1 sign-in for a remote MCP server and probes its tools. */
+    oauthSignIn(input: {
+      server: McpServerInput;
+      replacing?: string | null;
+      save?: boolean;
+    }): Promise<Result<McpOAuthSignInResult>>;
+    /** Removes saved OAuth tokens for a server without deleting the server. */
+    oauthSignOut(input: { name: string }): Promise<Result<McpState>>;
+    /** Searches the public Official MCP Registry (read-only metadata lookup). */
+    registrySearch(input: { query: string }): Promise<Result<McpRegistryEntry[]>>;
     setLabForClaude(input: { enabled: boolean }): Promise<Result<McpState>>;
     /** The lab's read-only tools, asked of the lab now (signs in through the browser with no app key). */
     labTools(): Promise<Result<{ tools: { name: string; description: string }[]; excluded: string[] }>>;
@@ -2353,6 +2381,21 @@ export interface Schedule {
   enabled: boolean;
   lastRunAt: number | null;
   nextRunAt: number;
+  /** A chat or the assistant asked for it and it waits for my answer: it never runs until I accept. */
+  waiting: boolean;
+  /** Who asked, for one I didn't make myself. */
+  requestedBy: 'chat' | 'assistant' | null;
+}
+
+/** A reminder waiting to go: a chat's own text, sent back into it later. */
+export interface ReminderInfo {
+  id: number;
+  chatId: number;
+  chatTitle: string;
+  projectId: number;
+  text: string;
+  dueAt: number;
+  createdAt: number;
 }
 
 // ---- Global Quick-Ask overlay and screen-region screenshot capture ----
@@ -2615,6 +2658,30 @@ export interface BrainCardDetail {
 
 // ---- The assistant at the top of the window ----
 
+export interface AssistantPluginProposal {
+  id: string;
+  name: string;
+  title: string;
+  maintainer: McpPluginMaintainer | 'custom';
+  auth: McpPluginAuth;
+  blurb: string;
+  canDo: string[];
+  cannotDo: string[];
+  setupUrl: string | null;
+  setupSite: string | null;
+  needs: string;
+  transport: McpTransport;
+  url: string | null;
+  command: string | null;
+  args: string[];
+  secretNames: string[];
+  reason: string | null;
+  alreadyInstalled: boolean;
+  createdAt: number;
+  /** Which question of mine it belongs to (1 for the first). */
+  turn: number;
+}
+
 export interface AssistantState {
   /** Its scratch chat right now (events and the snapshot come from it), or null before a first ask. */
   chatId: number | null;
@@ -2627,6 +2694,8 @@ export interface AssistantState {
   proposals: AssistantProposal[];
   /** How many questions I've asked since Start over. */
   turn: number;
+  /** Plugin setup cards the assistant staged, each waiting for my Approve. Nothing is installed before it. */
+  plugins: AssistantPluginProposal[];
 }
 
 /** One thing the assistant did, shown once as a row under its answer. */
@@ -2645,7 +2714,8 @@ export interface AssistantDid {
   open?:
     | { kind: 'chat'; chatId: number; projectId: number }
     | { kind: 'tool-server'; setup: string; projectIds: number[] }
-    | { kind: 'output'; output: string };
+    | { kind: 'output'; output: string }
+    | { kind: 'page'; page: string; label: string };
   /** A settings change that "Put back" can undo. */
   undo?: boolean;
 }

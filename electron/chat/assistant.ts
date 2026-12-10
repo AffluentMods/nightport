@@ -7,6 +7,9 @@
 // and filling in a tool server for me to finish. Nothing here deletes or archives, sees or types a
 // key, or changes my safety rules. No Electron imports.
 
+import type { ScheduleCadence } from '../shared/types';
+import { parseCadence } from './schedules';
+
 /** The assistant's one tool, as models see it (mcp__switchboard__nightport_do). */
 export const ASSISTANT_TOOL = 'nightport_do';
 
@@ -25,6 +28,10 @@ export const ASSISTANT_ACTIONS = [
   'change_settings',
   'run_command',
   'tool_server',
+  'reminders',
+  'schedule_chat',
+  'list_plugins',
+  'propose_plugin',
 ] as const;
 export type AssistantAction = (typeof ASSISTANT_ACTIONS)[number];
 
@@ -39,11 +46,15 @@ export const ASSISTANT_TOOL_DESCRIPTION =
   '- start_huddle {folder, topic, mode?}: a huddle of the chats in a sidebar folder (its name). mode "talk" (default) or "plan" (plan, then each works on its part).\n' +
   '- remind_chat {chat, minutes, text}: send a chat a message later (1 to 1440 minutes).\n' +
   '- rename_chat {chat, title}: a clearer title for a chat.\n' +
-  '- open {chat} or {page}: show a chat, or a page (home, needs, assets, brain, usage, tasks, settings), in the window.\n' +
+  '- open {chat} or {page}: show a chat, or a page (home, needs, assets, brain, reminders, usage, tasks, settings), in the window.\n' +
   '- settings: the settings you may change, with their values now.\n' +
   '- change_settings {changes: [{setting, value}]}: ask the user to accept changes to settings from that list (several in one call). Nothing changes until they accept on the card; the result says what they decided.\n' +
   '- run_command {command, why}: ask the user to accept one setup command (to install or check a tool server, for example). It runs on this PC in an empty temporary folder, only after they accept; the result is its output. One program and its arguments: no &&, pipes or redirection, and nothing that deletes.\n' +
-  '- tool_server {setup, projects?}: fill in the Add a tool server dialog from the setup text on its maker\'s page (the {"mcpServers": ...} block) for the user to check, add their key and save. Never put a key in it: leave the placeholder. projects (names) limits it to those projects\' chats.';
+  '- tool_server {setup, projects?}: fill in the Add a tool server dialog from the setup text on its maker\'s page (the {"mcpServers": ...} block) for the user to check, add their key and save. Never put a key in it: leave the placeholder. projects (names) limits it to those projects\' chats.\n' +
+  '- reminders: every reminder waiting to go and every schedule, with their chats.\n' +
+  '- schedule_chat {chat, name, text, every, time, weekday?, day?}: ask for a schedule: every day, week or month at a time of day (time like 9:00 or 14:30; weekday a day name for week; day 1 to 28 for month), Nightport sends text into that chat as a message. It does not start: it waits on the Reminders page for the user to accept. For something once or within a day, use remind_chat.\n' +
+  '- list_plugins {query?, category?}: list installed MCP tool servers and search Nightport verified public MCP plugins (with what each can and cannot do, and what sign-in or key it needs).\n' +
+  '- propose_plugin {plugin, reason?}: stage a setup approval card in the Ask Nightport panel for a plugin from list_plugins (by name, e.g. tripo, meshy, cloudflare, github, elevenlabs). Never installs or signs in until the user presses Approve on the card.';
 
 /** What the assistant is told with every message (the model sees it; it is not stored or shown). */
 export const ASSISTANT_BRIEF =
@@ -51,6 +62,7 @@ export const ASSISTANT_BRIEF =
   'You set things up and pass things on: look at what is there with nightport_do overview, then make the folder, the chats, ' +
   'the huddle or the reminder that was asked for, or tell a chat what the user wants and bring back its answer. ' +
   'Rules: use only nightport_do (you cannot edit files, and should not try). Do exactly what was asked, no more. ' +
+  'To install or set up a tool server that is in the plugin directory, or to say what one can and cannot do, call list_plugins and then propose_plugin: the user reviews the card and types any key there, never in this conversation. ' +
   'A setting changes only through change_settings and a command runs only through run_command: both show the user a card and wait for their Accept, so say plainly that it is waiting for them. ' +
   'If something would delete, archive, overwrite, spend money, change a safety rule, or needs a key typed, say you cannot and tell the user ' +
   'where to do it themselves, and offer what you can do instead. Never ask for a key and never write one. ' +
@@ -93,9 +105,13 @@ export type AssistantCall =
   | { action: 'settings' }
   | { action: 'change_settings'; changes: { setting: AssistantSettingId; value: AssistantSettingValue }[] }
   | { action: 'run_command'; command: string; why: string }
-  | { action: 'tool_server'; setup: string; projects: string[] };
+  | { action: 'tool_server'; setup: string; projects: string[] }
+  | { action: 'reminders' }
+  | { action: 'schedule_chat'; chat: number; name: string; text: string; cadence: ScheduleCadence }
+  | { action: 'list_plugins'; query: string | null; category: string | null }
+  | { action: 'propose_plugin'; plugin: string; reason: string | null };
 
-export const ASSISTANT_PAGES = ['home', 'needs', 'assets', 'brain', 'usage', 'tasks', 'settings'] as const;
+export const ASSISTANT_PAGES = ['home', 'needs', 'assets', 'brain', 'reminders', 'usage', 'tasks', 'settings'] as const;
 export type AssistantPage = (typeof ASSISTANT_PAGES)[number];
 
 // ---- The settings it may ask to change ----
@@ -421,6 +437,33 @@ export function parseAssistantCall(a: Record<string, unknown>): AssistantCall {
       if (projects.length > 20) throw new Error('projects: 20 at most.');
       return { action: 'tool_server', setup: need('setup', 8000, "the setup text from the server's page"), projects };
     }
+    case 'reminders':
+      return { action: 'reminders' };
+    case 'schedule_chat':
+      return {
+        action: 'schedule_chat',
+        chat: chat(),
+        name: need('name', 60, 'what the schedule is for'),
+        text: need('text', 2000, 'what to do on each run'),
+        cadence: parseCadence(a),
+      };
+    case 'list_plugins': {
+      return {
+        action: 'list_plugins',
+        query: text(a.query, 120),
+        category: text(a.category, 40),
+      };
+    }
+    case 'propose_plugin': {
+      const plugin = text(a.plugin ?? a.name ?? a.id, 80);
+      if (!plugin)
+        throw new Error('plugin is needed: a plugin name from list_plugins (such as tripo, meshy, or cloudflare).');
+      return {
+        action: 'propose_plugin',
+        plugin,
+        reason: text(a.reason, 400),
+      };
+    }
   }
 }
 
@@ -428,7 +471,10 @@ export function parseAssistantCall(a: Record<string, unknown>): AssistantCall {
 export const assistantMayUse = (tool: string) => tool.startsWith('mcp__switchboard__');
 
 /** One line for the list of what it did, from a finished action. */
-export function assistantDid(call: AssistantCall, names: { chat?: string; folder?: string; project?: string }): string {
+export function assistantDid(
+  call: AssistantCall,
+  names: { chat?: string; folder?: string; project?: string; plugin?: string },
+): string {
   switch (call.action) {
     case 'overview':
       return 'Looked at your projects and chats';
@@ -460,5 +506,13 @@ export function assistantDid(call: AssistantCall, names: { chat?: string; folder
       return 'Ran a setup command';
     case 'tool_server':
       return `Filled in the tool server "${names.chat ?? 'server'}"`;
+    case 'reminders':
+      return 'Looked at your reminders and schedules';
+    case 'schedule_chat':
+      return `Asked for the schedule "${call.name}"`;
+    case 'list_plugins':
+      return call.query ? `Looked up plugins matching "${call.query}"` : 'Looked at available plugins';
+    case 'propose_plugin':
+      return `Prepared a setup card for ${names.plugin ?? call.plugin}`;
   }
 }

@@ -1,7 +1,8 @@
 // API keys, kept only as safeStorage ciphertext (Windows DPAPI) in Nightport's data folder: never
 // in SQLite, settings, logs, IPC to the page, or the environment of a process Nightport starts.
 // The cipher is passed in, so this is tested on plain Node.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { UserError } from './store/repo';
 
@@ -103,6 +104,13 @@ export class Secrets {
     return path.join(this.dir, `mcp-${server}.key`);
   }
 
+  private writeAtomic(file: string, data: Buffer): void {
+    mkdirSync(this.dir, { recursive: true });
+    const tmp = `${file}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
+    writeFileSync(tmp, data);
+    renameSync(tmp, file);
+  }
+
   /**
    * An MCP server's environment variables or headers, as one encrypted file; null or nothing removes
    * it. The values are decrypted only to connect to that server.
@@ -115,8 +123,7 @@ export class Secrets {
     }
     if (!this.cipher.available())
       throw new UserError("Windows can't encrypt the server's keys for this account, so Nightport won't store them.");
-    mkdirSync(this.dir, { recursive: true });
-    writeFileSync(file, this.cipher.encrypt(JSON.stringify(values)));
+    this.writeAtomic(file, this.cipher.encrypt(JSON.stringify(values)));
   }
 
   getMcp(server: string): Record<string, string> {
@@ -127,6 +134,44 @@ export class Secrets {
     } catch {
       return {};
     }
+  }
+
+  private mcpOAuthFile(server: string): string {
+    if (!MCP_FILE_NAME.test(server)) throw new UserError('That server name is not allowed.');
+    return path.join(this.dir, `mcp-oauth-${server}.key`);
+  }
+
+  /**
+   * An MCP server's OAuth tokens and client registration, encrypted as one file; null removes it.
+   * Written atomically via temp file + rename so an interrupted write never loses both tokens.
+   * Never sent to the page, logged, or passed to a model.
+   */
+  setMcpOAuth(server: string, value: Record<string, unknown> | null): void {
+    const file = this.mcpOAuthFile(server);
+    if (!value) {
+      rmSync(file, { force: true });
+      return;
+    }
+    if (!this.cipher.available())
+      throw new UserError("Windows can't encrypt the sign-in for this account, so Nightport won't store it.");
+    this.writeAtomic(file, this.cipher.encrypt(JSON.stringify(value)));
+  }
+
+  getMcpOAuth(server: string): Record<string, unknown> | null {
+    try {
+      const parsed = JSON.parse(this.cipher.decrypt(readFileSync(this.mcpOAuthFile(server)))) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      return parsed as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  hasMcpOAuth(server: string): boolean {
+    const data = this.getMcpOAuth(server);
+    if (!data) return false;
+    const tokens = data.tokens;
+    return Boolean(tokens && typeof tokens === 'object' && typeof (tokens as { access_token?: unknown }).access_token === 'string');
   }
 }
 

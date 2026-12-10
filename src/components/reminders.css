@@ -1,0 +1,115 @@
+/* The Reminders page: schedules waiting for an answer, schedules, and reminders, a row each. */
+
+.reminders .page h2 {
+  margin-top: 28px;
+}
+
+.rem-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rem-head h2 {
+  margin-bottom: 0;
+}
+
+.reminders .set-card {
+  margin-top: 8px;
+}
+
+.rem-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 20px;
+}
+
+.rem-row + .rem-row {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.rem-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--color-control);
+  color: var(--color-text-2);
+}
+
+.rem-tile.ask {
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+}
+
+.rem-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rem-text > strong {
+  font-size: var(--text-base);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.rem-row.off .rem-text > strong {
+  color: var(--color-text-2);
+}
+
+.rem-line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-text-2);
+}
+
+.rem-line > span:not(:last-child)::after {
+  content: '\00b7';
+  margin-left: 6px;
+  color: var(--color-text-3);
+}
+
+.rem-body {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rem-ctl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.rem-hint {
+  margin-top: 16px;
+}
+
+@media (max-width: 640px) {
+  .rem-row {
+    flex-wrap: wrap;
+  }
+
+  .rem-ctl {
+    margin-left: 46px;
+  }
+}

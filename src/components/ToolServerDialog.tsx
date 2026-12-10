@@ -13,7 +13,7 @@ import {
 } from '../../electron/shared/mcp';
 import { api, unwrap } from '../api';
 import { Icon } from './Icon';
-import { EXAMPLES_CHECKED, type ToolServerExample } from './toolServerExamples';
+import { EXAMPLES_CHECKED, authLabel, type McpRegistryEntry, type ToolServerExample } from './toolServerExamples';
 
 // Add or edit a tool server, top to bottom in one dialog: what its page gives me (setup text, a
 // command or a web address), its key, a test, and which chats may use it. Nothing is saved until
@@ -33,6 +33,10 @@ export interface ToolServerDraft {
   replacing: string | null;
   /** A ready-made example this started from. */
   example: ToolServerExample | null;
+  /** True when this draft started from an unverified public MCP Registry entry. */
+  fromRegistry: boolean;
+  /** True when a browser OAuth sign-in token is already saved for this server. */
+  oauthSignedIn: boolean;
   /** Which of the three ways in is showing. */
   way: 'paste' | 'command' | 'url';
   pasteText: string;
@@ -55,6 +59,8 @@ let nextRow = 0;
 export const blankDraft = (): ToolServerDraft => ({
   replacing: null,
   example: null,
+  fromRegistry: false,
+  oauthSignedIn: false,
   way: 'paste',
   pasteText: '',
   name: '',
@@ -72,6 +78,7 @@ export const blankDraft = (): ToolServerDraft => ({
 export const draftFromView = (s: McpServerView): ToolServerDraft => ({
   ...blankDraft(),
   replacing: s.name,
+  oauthSignedIn: Boolean(s.oauthSignedIn),
   way: s.transport === 'stdio' ? 'command' : 'url',
   name: s.name,
   kind: s.transport === 'stdio' ? 'command' : 'url',
@@ -125,6 +132,17 @@ export function draftFromExample(example: ToolServerExample): ToolServerDraft {
   return first ? fill(d, first) : d;
 }
 
+export function draftFromRegistry(entry: McpRegistryEntry): ToolServerDraft {
+  const first = parseMcpJson(entry.setupText).servers[0];
+  const d = {
+    ...blankDraft(),
+    fromRegistry: true,
+    pasteText: entry.setupText,
+    way: entry.transport === 'stdio' ? ('command' as const) : ('url' as const),
+  };
+  return first ? fill(d, first) : d;
+}
+
 const toInput = (d: ToolServerDraft): McpServerInput => {
   const parts = splitCommandLine(d.commandLine);
   return {
@@ -166,6 +184,7 @@ export function ToolServerDialog({
   const [pasteError, setPasteError] = useState<string | null>(null);
   const [more, setMore] = useState<ParsedMcpServer[]>([]);
   const [test, setTest] = useState<Test>({ state: 'idle' });
+  const [oauthBusy, setOauthBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   /** Counts changes, so a test that comes back after one is dropped. */
@@ -227,6 +246,42 @@ export function ToolServerDialog({
           result: { ok: false, tools: [], error: e instanceof Error ? e.message : String(e) },
         });
       });
+  };
+
+  const runOAuthSignIn = async () => {
+    if (oauthBusy || saving) return;
+    const mine = ++version.current;
+    setOauthBusy(true);
+    setError(null);
+    setTest({ state: 'running' });
+    try {
+      const res = await unwrap(api.mcp.oauthSignIn({ server: toInput(d), replacing: d.replacing, save: false }));
+      if (version.current !== mine) return;
+      setD((cur) => ({ ...cur, oauthSignedIn: true }));
+      setTest({ state: 'done', result: res.probe });
+    } catch (e) {
+      if (version.current !== mine) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      setTest({ state: 'done', result: { ok: false, tools: [], error: msg, needsAuth: true } });
+    } finally {
+      setOauthBusy(false);
+    }
+  };
+
+  const runOAuthSignOut = async () => {
+    if (!d.replacing || oauthBusy || saving) return;
+    setOauthBusy(true);
+    setError(null);
+    try {
+      await unwrap(api.mcp.oauthSignOut({ name: d.replacing }));
+      setD((cur) => ({ ...cur, oauthSignedIn: false }));
+      setTest({ state: 'idle' });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOauthBusy(false);
+    }
   };
 
   const save = async () => {
@@ -310,6 +365,42 @@ export function ToolServerDialog({
         </header>
 
         <div className="ts-body">
+          {d.example && (
+            <div className="ts-caps" data-testid="mcp-example-caps">
+              <div className="ts-caps-head">
+                <strong>About {d.example.title}</strong>
+                <span className="ts-badge">{d.example.maintainer === 'official' ? 'Official' : 'Community'}</span>
+                <span className="ts-badge">{authLabel(d.example.auth)}</span>
+              </div>
+              <div className="ts-caps-cols">
+                <div>
+                  <span className="ts-caps-label">What it can do</span>
+                  <ul>
+                    {d.example.canDo.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <span className="ts-caps-label">Limits and what it cannot do</span>
+                  <ul>
+                    {d.example.cannotDo.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
+          {d.fromRegistry && (
+            <p className="ts-keynote" data-testid="mcp-registry-warning">
+              <Icon name="shield" size={14} />
+              <span>
+                This came from the public MCP Registry and is not reviewed by Nightport. Check the command or web
+                address below before testing or adding it.
+              </span>
+            </p>
+          )}
           <h3 className="ts-step">1. What does its page give you?</h3>
           <div className="ts-ways" role="radiogroup" aria-label="How to add it">
             {ways.map((w) => (
@@ -350,8 +441,7 @@ export function ToolServerDialog({
               <span className="ts-help" id={`${id}-paste-help`}>
                 {d.example ? (
                   <>
-                    This is what {d.example.title}'s own page gave on {EXAMPLES_CHECKED}. It needs {d.example.needs} on
-                    this PC.{' '}
+                    Checked on {EXAMPLES_CHECKED}. Needs: {d.example.needs}.{' '}
                     <button
                       type="button"
                       className="ts-link"
@@ -359,8 +449,12 @@ export function ToolServerDialog({
                       data-testid="mcp-example-link"
                     >
                       Open {d.example.setupSite}
-                    </button>{' '}
-                    to check it, and to get your key.
+                    </button>
+                    {d.example.auth === 'oauth'
+                      ? ' to check its docs, then click Sign in in browser below.'
+                      : d.example.auth === 'api_key'
+                        ? ' to check it, and to get your key.'
+                        : ' to check its docs.'}
                   </>
                 ) : (
                   "Find it on the server's own site, on its page about MCP or AI tools. Copy the whole block, braces included."
@@ -469,12 +563,47 @@ export function ToolServerDialog({
 
           <h3 className="ts-step">2. Its {d.kind === 'url' ? 'sign-in' : 'key'}</h3>
           <div className="ts-keybox">
+            {d.kind === 'url' && (
+              <div className="ts-oauth-row" data-testid="mcp-oauth-row">
+                <div className="ts-oauth-text">
+                  <strong>{d.oauthSignedIn ? 'Signed in through your browser' : 'Browser sign-in (OAuth)'}</strong>
+                  <span className="ts-help">
+                    {d.oauthSignedIn
+                      ? 'Your sign-in token is saved encrypted on this PC and shared across Claude, Codex, and Gemini.'
+                      : 'Many hosted servers (Tripo3D, ElevenLabs, Cloudflare, Linear, Notion) sign in through your browser with no API key to copy.'}
+                  </span>
+                </div>
+                <div className="ts-oauth-actions">
+                  <button
+                    type="button"
+                    className={d.example?.auth === 'oauth' && !d.oauthSignedIn ? 'small' : 'secondary small'}
+                    disabled={oauthBusy || saving || !d.url.trim()}
+                    onClick={() => void runOAuthSignIn()}
+                    data-testid="mcp-oauth-signin"
+                  >
+                    <Icon name="external" size={13} />
+                    {oauthBusy ? 'Waiting for browser...' : d.oauthSignedIn ? 'Sign in again' : 'Sign in in browser'}
+                  </button>
+                  {d.oauthSignedIn && d.replacing && (
+                    <button
+                      type="button"
+                      className="ghost small"
+                      disabled={oauthBusy || saving}
+                      onClick={() => void runOAuthSignOut()}
+                      data-testid="mcp-oauth-signout"
+                    >
+                      Sign out
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {d.secrets.length === 0 && (
               <p className="ts-keynone" data-testid="mcp-no-secrets">
                 {d.example?.keyElsewhere
                   ? d.example.keyElsewhere
                   : d.kind === 'url'
-                    ? 'No header yet. Many web servers need none, or ask you to sign in another way. Add one if its page lists a key.'
+                    ? 'No custom header yet. Use browser sign-in above, or add a header if the service gives you an API key.'
                     : 'No key yet. Add one if its page lists a key, or another value under "env".'}
               </p>
             )}
@@ -566,9 +695,25 @@ export function ToolServerDialog({
             </span>
           </div>
           {test.state === 'done' && !test.result.ok && (
-            <pre className="mcp-error" role="alert" data-testid="mcp-probe-error">
-              {test.result.error}
-            </pre>
+            <>
+              <pre className="mcp-error" role="alert" data-testid="mcp-probe-error">
+                {test.result.error}
+              </pre>
+              {test.result.needsAuth && d.kind === 'url' && (
+                <div>
+                  <button
+                    type="button"
+                    className="small"
+                    disabled={oauthBusy || saving}
+                    onClick={() => void runOAuthSignIn()}
+                    data-testid="mcp-probe-oauth"
+                  >
+                    <Icon name="external" size={13} />
+                    {oauthBusy ? 'Waiting for browser...' : 'Sign in in browser now'}
+                  </button>
+                </div>
+              )}
+            </>
           )}
           {test.state === 'done' && test.result.ok && test.result.tools.length > 0 && (
             <details className="mcp-found" data-testid="mcp-probe-tools">

@@ -42,51 +42,54 @@ export function SettingsEditors({ onError }: { onError(message: string): void })
 
   return (
     <>
-      <SettingsGroup
-        title="Deny rules"
-        description={
-          <>
-            One rule per line, in Claude Code's rule format, for example <span className="mono">Read(**/.env)</span> or{' '}
-            <span className="mono">Bash(rm *)</span>. Claude can't use a matching tool in any permission mode, including
-            Accept edits and Auto.
-          </>
-        }
-      >
-        <div className="set-row stack">
-          <textarea
-            className="rules-editor mono"
-            value={rules}
-            rows={Math.min(16, Math.max(6, rules.split('\n').length + 1))}
-            spellCheck={false}
-            onChange={(e) => {
-              setRules(e.target.value);
-              setSaved(null);
-            }}
-            aria-label="Deny rules"
-            data-testid="deny-rules"
-          />
-          <div className="row-actions">
-            <button type="button" onClick={() => void saveRules(rules)} data-testid="save-rules">
-              Save rules
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                setRules(settings.defaultDenyRules.join('\n'));
+      <details>
+        <summary>Advanced</summary>
+        <SettingsGroup
+          title="Deny rules"
+          description={
+            <>
+              One rule per line, in Claude Code's rule format, for example <span className="mono">Read(**/.env)</span>{' '}
+              or <span className="mono">Bash(rm *)</span>. Claude can't use a matching tool in any permission mode,
+              including Accept edits and Auto.
+            </>
+          }
+        >
+          <div className="set-row stack">
+            <textarea
+              className="rules-editor mono"
+              value={rules}
+              rows={Math.min(16, Math.max(6, rules.split('\n').length + 1))}
+              spellCheck={false}
+              onChange={(e) => {
+                setRules(e.target.value);
                 setSaved(null);
               }}
-            >
-              Restore the defaults
-            </button>
-            {saved && (
-              <span className="set-saved" data-testid="rules-saved">
-                {saved}
-              </span>
-            )}
+              aria-label="Deny rules"
+              data-testid="deny-rules"
+            />
+            <div className="row-actions">
+              <button type="button" onClick={() => void saveRules(rules)} data-testid="save-rules">
+                Save rules
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setRules(settings.defaultDenyRules.join('\n'));
+                  setSaved(null);
+                }}
+              >
+                Restore the defaults
+              </button>
+              {saved && (
+                <span className="set-saved" data-testid="rules-saved">
+                  {saved}
+                </span>
+              )}
+            </div>
           </div>
-        </div>
-      </SettingsGroup>
+        </SettingsGroup>
+      </details>
 
       <SettingsGroup
         title="Always allowed files"

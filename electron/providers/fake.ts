@@ -39,7 +39,7 @@ import type {
   StartOptions,
 } from './types';
 
-import { type CrewLink, submitArgs } from '../chat/crew';
+import { type CrewLink, scheduleArgs, submitArgs } from '../chat/crew';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -143,6 +143,7 @@ export class FakeSession implements ProviderSession {
       | 'start_huddle'
       | 'usage'
       | 'remind_me'
+      | 'schedule_me'
       | 'rename_chat'
       | 'submit_for_review',
     input: Record<string, unknown>,
@@ -172,18 +173,24 @@ export class FakeSession implements ProviderSession {
             ? await this.crew.tools.usage(this.opts.scope.chatId)
             : tool === 'remind_me'
               ? this.crew.tools.remind(this.opts.scope.chatId, input as { minutes: number; text: string })
-              : tool === 'rename_chat'
-                ? this.crew.tools.rename(this.opts.scope.chatId, input as { title: string })
-                : tool === 'submit_for_review'
-                  ? await this.crew.tools.submitForReview(this.opts.scope.chatId, submitArgs(input))
-                  : tool === 'start_helper'
-                    ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
-                    : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
+              : tool === 'schedule_me'
+                ? this.crew.tools.schedule(this.opts.scope.chatId, scheduleArgs(input))
+                : tool === 'rename_chat'
+                  ? this.crew.tools.rename(this.opts.scope.chatId, input as { title: string })
+                  : tool === 'submit_for_review'
+                    ? await this.crew.tools.submitForReview(this.opts.scope.chatId, submitArgs(input))
+                    : tool === 'start_helper'
+                      ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
+                      : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
       this.emit({ kind: 'tool-end', toolUseId, ok: true, output: out });
       await this.reply(
         tool === 'message_chat'
           ? `Codex answered: ${out.startsWith('<chat_reply') ? (out.split('\n').at(-2) ?? '') : out}`
-          : tool === 'usage' || tool === 'remind_me' || tool === 'rename_chat' || tool === 'submit_for_review'
+          : tool === 'usage' ||
+              tool === 'remind_me' ||
+              tool === 'schedule_me' ||
+              tool === 'rename_chat' ||
+              tool === 'submit_for_review'
             ? out
             : tool === 'start_helper'
               ? 'The helper is on it.'
@@ -252,6 +259,20 @@ export class FakeSession implements ProviderSession {
           ? `Going ahead: the user told that chat "${quoted}".`
           : "That go-ahead isn't checked, so I'm treating it as the other chat's request.",
       );
+      return;
+    }
+    if (lower.includes('schedule yourself')) {
+      await this.crewCall('schedule_me', {
+        name: 'Weekly report',
+        text: 'Report what changed this week.',
+        every: 'week',
+        time: '9:00',
+        weekday: 'monday',
+      });
+      return;
+    }
+    if (lower.includes('remind yourself in an hour')) {
+      await this.crewCall('remind_me', { minutes: 60, text: 'Check the deploy finished.' });
       return;
     }
     if (this.providerId === 'claude' && lower.includes('remind yourself')) {

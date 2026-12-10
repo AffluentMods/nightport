@@ -21,12 +21,14 @@ describe("Nightport's assistant: what it can be asked to do", () => {
   it('offers actions that add or arrange, three that wait for an accept, and nothing that deletes', () => {
     expect([...ASSISTANT_ACTIONS].sort()).toEqual(
       [
+        'list_plugins',
         'message_chat',
         'move_chat',
         'new_chat',
         'new_folder',
         'open',
         'overview',
+        'propose_plugin',
         'read_chat',
         'remind_chat',
         'rename_chat',
@@ -35,6 +37,8 @@ describe("Nightport's assistant: what it can be asked to do", () => {
         'change_settings',
         'run_command',
         'tool_server',
+        'reminders',
+        'schedule_chat',
       ].sort(),
     );
     for (const gone of ['delete', 'archive', 'remove', 'set_setting', 'run', 'push'])

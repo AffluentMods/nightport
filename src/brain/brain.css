@@ -1448,3 +1448,155 @@
     animation: none;
   }
 }
+
+/* ---------- The frame (1.2.52): one bar on top, the panel beside the brain, the assistant below ---------- */
+
+.core-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+.core-pane .core-bar {
+  position: static;
+  flex: none;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--color-page);
+  pointer-events: auto;
+}
+
+.core-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.core-side {
+  flex: none;
+  width: 210px;
+  padding: 12px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--hairline);
+  background: var(--color-page);
+  scrollbar-width: thin;
+}
+
+.core-side h4 {
+  margin: 4px 8px 6px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.core-side h4 + * {
+  margin-top: 0;
+}
+
+.core-side .core-lobes {
+  margin-bottom: 14px;
+}
+
+.core-shows {
+  display: flex;
+  flex-direction: column;
+}
+
+.core-show {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.core-show:hover {
+  background: var(--color-hover);
+  color: var(--ink);
+}
+
+/* A switch, drawn from the checkbox itself. */
+.core-show input[role='switch'] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid var(--color-border-control);
+  border-radius: 10px;
+  background: var(--color-control);
+  cursor: pointer;
+  transition: background var(--dur-fast);
+}
+
+.core-show input[role='switch']::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ink-2);
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.core-show input[role='switch']:checked {
+  border-color: var(--color-brand);
+  background: var(--color-brand);
+}
+
+.core-show input[role='switch']:checked::after {
+  transform: translateX(14px);
+  background: var(--color-on-brand);
+}
+
+.core-show input[role='switch']:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.core-side-hint {
+  margin: 16px 8px 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.core-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.core-main .core-inspector {
+  top: 12px;
+  bottom: 12px;
+}
+
+.core-dock {
+  flex: none;
+  padding: 10px 14px;
+  border-top: 1px solid var(--hairline);
+  background: var(--color-page);
+}
+
+.core-dock .jv {
+  position: static;
+  width: min(720px, 100%);
+  min-width: 0;
+  margin: 0 auto;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .core-show input[role='switch'],
+  .core-show input[role='switch']::after {
+    transition: none;
+  }
+}

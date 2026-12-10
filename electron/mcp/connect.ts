@@ -3,12 +3,15 @@
 // server only, and never into the log. No Electron imports.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { Secrets } from '../secrets';
 import type { McpProbeResult } from '../shared/mcp';
+import { readStoredOAuth, safeOAuthFetch, storedOAuthProvider } from './oauth';
 import type { ResolvedMcpServer } from './servers';
 
 /** A server as Claude Code takes it (the Agent SDK's McpServerConfig, process-based kinds). */
@@ -55,29 +58,114 @@ export function claudeConfig(s: ResolvedMcpServer, look: CommandLookup = hostLoo
       ? { type: 'stdio', command: 'cmd', args: ['/c', command, ...s.args], ...env }
       : { type: 'stdio', command, args: s.args, ...env };
   }
-  return { type: s.transport, url: s.url ?? '', ...(Object.keys(s.headers).length ? { headers: s.headers } : {}) };
+  const headers: Record<string, string> = { ...s.headers };
+  const hasAuthHeader = Object.keys(headers).some((k) => k.toLowerCase() === 'authorization');
+  if (s.oauthAccessToken && !hasAuthHeader) headers.Authorization = `Bearer ${s.oauthAccessToken}`;
+  return { type: s.transport, url: s.url ?? '', ...(Object.keys(headers).length ? { headers } : {}) };
 }
 
 /** Requests to a server don't follow redirects: its headers (a key) are for its own address only. */
 const noRedirects: typeof fetch = (input, init) => fetch(input, { ...init, redirect: 'error' });
 
-function transportFor(s: ResolvedMcpServer, stderr: (text: string) => void): Transport {
+type OAuthStore = Pick<Secrets, 'getMcpOAuth' | 'setMcpOAuth'>;
+
+const LAUNCHER_ENV_EXACT = new Set([
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'WINDIR',
+  'COMSPEC',
+  'HOME',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'PROGRAMDATA',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'NODE_ENV',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'ALL_PROXY',
+  'LANG',
+  'TERM',
+  'COLORTERM',
+  'SHELL',
+  'USER',
+  'USERNAME',
+]);
+
+/** Minimal launcher environment for local stdio MCP servers so unrelated Nightport/host secrets are never inherited. */
+export function minimalStdioEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (typeof v !== 'string') continue;
+    const up = k.toUpperCase();
+    if (
+      LAUNCHER_ENV_EXACT.has(up) ||
+      up.startsWith('LC_') ||
+      up.startsWith('UV_') ||
+      up.startsWith('NPM_CONFIG_') ||
+      up.startsWith('XDG_')
+    ) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function transportFor(
+  s: ResolvedMcpServer,
+  stderr: (text: string) => void,
+  oauthSecrets?: OAuthStore,
+  onTokenUpdated?: () => void,
+): Transport {
   if (s.transport === 'stdio') {
     const t = new StdioClientTransport({
       command: s.command ?? '',
       args: s.args,
-      // As a Claude chat starts it: Nightport's environment, then the server's own values.
-      env: { ...(process.env as Record<string, string>), ...s.env },
+      // Minimal launcher environment plus only the server's explicitly approved env vars.
+      env: { ...minimalStdioEnv(process.env), ...s.env },
       stderr: 'pipe',
     });
     t.stderr?.on('data', (d: Buffer) => stderr(d.toString('utf8')));
     return t;
   }
   const url = new URL(s.url ?? '');
-  const requestInit = { headers: s.headers };
+  const headers: Record<string, string> = { ...s.headers };
+  const hasAuthHeader = Object.keys(headers).some((k) => k.toLowerCase() === 'authorization');
+  const hasStoredOAuth =
+    Boolean(oauthSecrets && s.url && readStoredOAuth(oauthSecrets, s.name, s.url)) && !hasAuthHeader;
+  const authProvider =
+    hasStoredOAuth && oauthSecrets && s.url
+      ? storedOAuthProvider(s.name, s.url, oauthSecrets, { onTokenUpdated })
+      : undefined;
+  if (!authProvider && s.oauthAccessToken && !hasAuthHeader) {
+    headers.Authorization = `Bearer ${s.oauthAccessToken}`;
+  }
+  const requestInit = { headers };
+  const guardedFetch = authProvider ? safeOAuthFetch(url, Object.keys(headers)) : noRedirects;
   return s.transport === 'sse'
-    ? new SSEClientTransport(url, { requestInit, fetch: noRedirects })
-    : new StreamableHTTPClientTransport(url, { requestInit, fetch: noRedirects });
+    ? new SSEClientTransport(url, { requestInit, fetch: guardedFetch, ...(authProvider ? { authProvider } : {}) })
+    : new StreamableHTTPClientTransport(url, {
+        requestInit,
+        fetch: guardedFetch,
+        ...(authProvider ? { authProvider } : {}),
+      });
+}
+
+function isAuthError(e: unknown): boolean {
+  if (e instanceof UnauthorizedError) return true;
+  const msg = e instanceof Error ? e.message : String(e);
+  const status = typeof (e as { code?: unknown })?.code === 'number' ? (e as { code: number }).code : null;
+  return status === 401 || /\b401\b|unauthori[sz]ed/i.test(msg);
 }
 
 /** An error in words. Never logged: a server's own output can echo what it was given. */
@@ -93,7 +181,7 @@ function reason(s: ResolvedMcpServer, e: unknown, stderr: string): string {
     return `It stopped before answering.${tail ? `\n\n${tail}` : ' It printed nothing to say why.'}`;
   if (/redirect/i.test(msg)) return 'The address sent Nightport somewhere else. Use the address it redirects to.';
   if (status === 401 || status === 403 || /\b40[13]\b|unauthori[sz]ed|forbidden/i.test(msg))
-    return 'The server wants a sign-in or a key, and refused this one. Add it as a header, or check the one saved.';
+    return 'The server wants a sign-in or a key, and refused this one. Sign in in your browser, add it as a header, or check the one saved.';
   if (status === 404 || status === 405)
     return `The address answered ${status}. Check it, or choose SSE if it's an older server.`;
   return `${msg.slice(0, 600)}${tail ? `\n\n${tail}` : ''}`;
@@ -127,7 +215,10 @@ export function toolResultText(content: unknown): string {
 }
 
 /** Connects to a server and stays connected. Its errors are given in words, never logged. */
-export async function connectMcp(s: ResolvedMcpServer, o: { version: string; timeoutMs?: number }): Promise<McpLive> {
+export async function connectMcp(
+  s: ResolvedMcpServer,
+  o: { version: string; timeoutMs?: number; secrets?: OAuthStore; onTokenUpdated?: () => void },
+): Promise<McpLive> {
   let stderr = '';
   const client = new Client({ name: 'nightport', version: o.version });
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -135,9 +226,14 @@ export async function connectMcp(s: ResolvedMcpServer, o: { version: string; tim
     timer = setTimeout(() => reject(new Error('timed out')), o.timeoutMs ?? 90_000);
   });
   try {
-    const transport = transportFor(s, (t) => {
-      stderr = (stderr + t).slice(-4000);
-    });
+    const transport = transportFor(
+      s,
+      (t) => {
+        stderr = (stderr + t).slice(-4000);
+      },
+      o.secrets,
+      o.onTokenUpdated,
+    );
     await Promise.race([client.connect(transport), timeout]);
   } catch (e) {
     await client.close().catch(() => undefined);
@@ -177,7 +273,7 @@ export async function connectMcp(s: ResolvedMcpServer, o: { version: string; tim
  */
 export async function probeMcp(
   s: ResolvedMcpServer,
-  o: { version: string; timeoutMs?: number },
+  o: { version: string; timeoutMs?: number; secrets?: OAuthStore; onTokenUpdated?: () => void },
 ): Promise<McpProbeResult> {
   let stderr = '';
   const client = new Client({ name: 'nightport', version: o.version });
@@ -186,9 +282,14 @@ export async function probeMcp(
     timer = setTimeout(() => reject(new Error('timed out')), o.timeoutMs ?? 90_000);
   });
   try {
-    const transport = transportFor(s, (t) => {
-      stderr = (stderr + t).slice(-4000);
-    });
+    const transport = transportFor(
+      s,
+      (t) => {
+        stderr = (stderr + t).slice(-4000);
+      },
+      o.secrets,
+      o.onTokenUpdated,
+    );
     await Promise.race([client.connect(transport), timeout]);
     const tools: McpProbeResult['tools'] = [];
     let cursor: string | undefined;
@@ -205,7 +306,12 @@ export async function probeMcp(
     }
     return { ok: true, tools, error: null };
   } catch (e) {
-    return { ok: false, tools: [], error: reason(s, e, stderr) };
+    return {
+      ok: false,
+      tools: [],
+      error: reason(s, e, stderr),
+      ...(s.transport !== 'stdio' && isAuthError(e) ? { needsAuth: true } : {}),
+    };
   } finally {
     clearTimeout(timer);
     await client.close().catch(() => undefined);

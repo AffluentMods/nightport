@@ -61,10 +61,7 @@ export interface ConnectedPlanContext {
 }
 
 /** Keeps only plans the person actually has connected; API key rows appear only when a key is saved. */
-export function visiblePlans(
-  plans: readonly ProviderTierView[],
-  ctx: ConnectedPlanContext,
-): ProviderTierView[] {
+export function visiblePlans(plans: readonly ProviderTierView[], ctx: ConnectedPlanContext): ProviderTierView[] {
   const connectedSet = new Set<ProviderId>(ctx.connected);
   const statusById = new Map<ProviderId, ProviderStatus>((ctx.statuses ?? []).map((s) => [s.id, s]));
   return plans.filter((p) => {
@@ -175,10 +172,12 @@ function UsageMeter({ percent, label }: { percent: number | null; label: string 
 }
 
 function PlanRow({
+  reportedName,
   plan,
   onChanged,
   onError,
 }: {
+  reportedName?: string | null;
   plan: ProviderTierView;
   onChanged(): void;
   onError(message: string): void;
@@ -231,7 +230,7 @@ function PlanRow({
         >
           {(Object.keys(PLAN_SIZE_LABEL) as BudgetTierId[]).map((id) => (
             <option key={id} value={id}>
-              {PLAN_SIZE_LABEL[id]}
+              {id === plan.tierId && reportedName ? `${reportedName} (${PLAN_SIZE_LABEL[id]})` : PLAN_SIZE_LABEL[id]}
             </option>
           ))}
         </select>
@@ -499,13 +498,7 @@ function LimitDialog({
             </button>
           )}
           <span className="ul-spacer" />
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={onClose}
-            data-testid="limit-cancel-btn"
-          >
+          <button type="button" className="secondary" disabled={busy} onClick={onClose} data-testid="limit-cancel-btn">
             Cancel
           </button>
           <button type="submit" className="primary" disabled={busy} data-testid="limit-save-btn">
@@ -518,6 +511,19 @@ function LimitDialog({
 }
 
 export function UsageLimitsPane({ onError }: { onError(message: string): void }) {
+  const [claudePlan, setClaudePlan] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void api.usage
+      .plan({ refresh: false })
+      .then((r) => {
+        if (live && r.ok) setClaudePlan(r.data.plan);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   const [plans, setPlans] = useState<ProviderTierView[]>([]);
   const [state, setState] = useState<OrchestratorState | null>(null);
   const [statuses, setStatuses] = useState<ProviderStatus[]>([]);
@@ -530,32 +536,35 @@ export function UsageLimitsPane({ onError }: { onError(message: string): void })
   const [resumingId, setResumingId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const load = useCallback(async (showSpinner = false) => {
-    if (showSpinner) setLoading(true);
-    setLoadError(null);
-    try {
-      const [planRows, orchState, settingsRes, connRes, statusRes] = await Promise.all([
-        unwrap(api.budgets.tiers()),
-        unwrap(api.orchestrator.state()),
-        api.settings.get().catch(() => ({ ok: false as const, error: '' })),
-        api.connections.list().catch(() => ({ ok: false as const, error: '' })),
-        api.providers.status().catch(() => ({ ok: false as const, error: '' })),
-      ]);
-      setPlans(planRows);
-      setState(orchState);
-      if (settingsRes.ok) setHasClaudeApiKey(Boolean(settingsRes.data.apiKeys.tier2));
-      if (connRes.ok) {
-        setHasApiKeyConnection(connRes.data.some((c) => c.hasKey && c.kind !== 'ollama'));
+  const load = useCallback(
+    async (showSpinner = false) => {
+      if (showSpinner) setLoading(true);
+      setLoadError(null);
+      try {
+        const [planRows, orchState, settingsRes, connRes, statusRes] = await Promise.all([
+          unwrap(api.budgets.tiers()),
+          unwrap(api.orchestrator.state()),
+          api.settings.get().catch(() => ({ ok: false as const, error: '' })),
+          api.connections.list().catch(() => ({ ok: false as const, error: '' })),
+          api.providers.status().catch(() => ({ ok: false as const, error: '' })),
+        ]);
+        setPlans(planRows);
+        setState(orchState);
+        if (settingsRes.ok) setHasClaudeApiKey(Boolean(settingsRes.data.apiKeys.tier2));
+        if (connRes.ok) {
+          setHasApiKeyConnection(connRes.data.some((c) => c.hasKey && c.kind !== 'ollama'));
+        }
+        if (statusRes.ok) setStatuses(statusRes.data);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setLoadError(msg);
+        onError(msg);
+      } finally {
+        setLoading(false);
       }
-      if (statusRes.ok) setStatuses(statusRes.data);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setLoadError(msg);
-      onError(msg);
-    } finally {
-      setLoading(false);
-    }
-  }, [onError]);
+    },
+    [onError],
+  );
 
   useEffect(() => {
     void load(true);
@@ -665,15 +674,21 @@ export function UsageLimitsPane({ onError }: { onError(message: string): void })
                 </div>
               ) : (
                 shownPlans.map((p) => (
-                  <PlanRow key={p.provider} plan={p} onChanged={() => void load(false)} onError={onError} />
+                  <PlanRow
+                    key={p.provider}
+                    plan={p}
+                    reportedName={p.provider === 'claude' ? claudePlan : null}
+                    onChanged={() => void load(false)}
+                    onError={onError}
+                  />
                 ))
               )}
             </SettingsGroup>
             {shownPlans.length > 0 && (
               <p className="ul-card-footnote muted" data-testid="limits-plans-footnote">
                 {anyUncalibrated
-                  ? 'Estimates are based on local token counts until the first check with your provider.'
-                  : 'Checked against your plans and updated from local counts between checks.'}
+                  ? 'Nightport estimates usage from these chats until your provider reports it.'
+                  : 'Between provider checks, Nightport estimates usage from these chats.'}
               </p>
             )}
 

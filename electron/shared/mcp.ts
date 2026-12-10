@@ -24,6 +24,8 @@ export interface McpServerView {
   trustReadOnly: boolean;
   /** The projects whose chats get it, or null for every chat. */
   projectIds: number[] | null;
+  /** True when a browser OAuth sign-in token is saved for this server. */
+  oauthSignedIn?: boolean;
 }
 
 /** Whether a chat in this project gets the server. With no project given, only servers for every chat. */
@@ -77,6 +79,14 @@ export interface McpProbeResult {
   tools: { name: string; description: string; readOnly: boolean }[];
   /** Why it failed, in words. */
   error: string | null;
+  /** True when the remote server asked for a sign-in (HTTP 401 / OAuth challenge). */
+  needsAuth?: boolean;
+}
+
+/** Result of completing a browser OAuth sign-in for a remote MCP server. */
+export interface McpOAuthSignInResult {
+  state: McpState;
+  probe: McpProbeResult;
 }
 
 /** Names Nightport uses for its own tools. */

@@ -17,11 +17,22 @@ import {
   blankDraft,
   draftFromExample,
   draftFromParsed,
+  draftFromRegistry,
   draftFromSetupText,
   draftFromView,
 } from './ToolServerDialog';
 import { TOOL_SERVER_OFFERED, takeToolServer } from '../toolServerHandoff';
-import { TOOL_SERVER_EXAMPLES } from './toolServerExamples';
+import {
+  EXAMPLES_CHECKED,
+  MCP_PLUGIN_CATEGORIES,
+  MCP_PLUGIN_CATEGORY_LABELS,
+  TOOL_SERVER_EXAMPLES,
+  authLabel,
+  findCatalogPlugin,
+  searchMcpCatalog,
+  type McpPluginCategory,
+  type McpRegistryEntry,
+} from './toolServerExamples';
 import './toolservers.css';
 
 // Settings, Tool servers (MCP servers): what a tool server is in a sentence, the ones I have (each
@@ -68,7 +79,7 @@ function Status({ test, enabled, testId }: { test: Test | undefined; enabled: bo
   if (test && !test.result.ok)
     return (
       <span className="ts-status bad" data-testid={testId}>
-        Not working
+        {test.result.needsAuth ? 'Not signed in' : 'Not working'}
       </span>
     );
   if (test)
@@ -88,6 +99,15 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
   /** Servers still to review from pasted setup text, after the one in the dialog. */
   const [queue, setQueue] = useState<ParsedMcpServer[]>([]);
   const [tests, setTests] = useState<Record<string, Test>>({});
+  const [oauthRunning, setOauthRunning] = useState<string | null>(null);
+  const [dirQuery, setDirQuery] = useState('');
+  const [dirCategory, setDirCategory] = useState<McpPluginCategory | 'all' | 'registry'>('all');
+  const [registryState, setRegistryState] = useState<{
+    loading: boolean;
+    query: string;
+    items: McpRegistryEntry[];
+    error: string | null;
+  }>({ loading: false, query: '', items: [], error: null });
   const [labTools, setLabTools] = useState<LabTools | null>(null);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
   const load = () => unwrap(api.mcp.list()).then(setState).catch(report);
@@ -166,6 +186,63 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
     change(unwrap(api.mcp.remove({ name: s.name })));
   };
 
+  const signInServer = async (s: McpServerView) => {
+    if (oauthRunning || s.transport === 'stdio' || !s.url) return;
+    setOauthRunning(s.name);
+    setTests((t) => ({ ...t, [s.name]: { running: true } }));
+    try {
+      const res = await unwrap(
+        api.mcp.oauthSignIn({
+          server: {
+            name: s.name,
+            transport: s.transport,
+            command: s.command,
+            args: s.args,
+            url: s.url,
+            secrets: s.secretNames.map((n) => ({ name: n, value: null })),
+            enabled: s.enabled,
+            trustReadOnly: s.trustReadOnly,
+            projectIds: s.projectIds,
+          },
+          replacing: s.name,
+          save: false,
+        }),
+      );
+      setState(res.state);
+      setTests((t) => ({ ...t, [s.name]: { running: false, result: res.probe } }));
+    } catch (e) {
+      forget(s.name);
+      report(e);
+    } finally {
+      setOauthRunning(null);
+    }
+  };
+
+  const signOutServer = (s: McpServerView) => {
+    forget(s.name);
+    change(unwrap(api.mcp.oauthSignOut({ name: s.name })));
+  };
+
+  const searchRegistry = async (q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed) {
+      setRegistryState({ loading: false, query: '', items: [], error: null });
+      return;
+    }
+    setRegistryState({ loading: true, query: trimmed, items: [], error: null });
+    try {
+      const items = await unwrap(api.mcp.registrySearch({ query: trimmed }));
+      setRegistryState({ loading: false, query: trimmed, items, error: null });
+    } catch (e) {
+      setRegistryState({
+        loading: false,
+        query: trimmed,
+        items: [],
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  };
+
   const showLabTools = () => {
     setLabTools({ loading: true });
     unwrap(api.mcp.labTools())
@@ -179,7 +256,12 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
     if (names.length === 0) return 'No project it was for is left';
     return names.length <= 2 ? `Only ${names.join(' and ')}` : `Only ${names.length} projects`;
   };
-  const examples = TOOL_SERVER_EXAMPLES.filter((e) => !state?.servers.some((s) => s.name === e.name));
+  const installedNames = new Set(state?.servers.map((s) => s.name) ?? []);
+  const availableCount = TOOL_SERVER_EXAMPLES.filter((e) => !installedNames.has(e.name)).length;
+  const examples =
+    dirCategory === 'registry'
+      ? []
+      : searchMcpCatalog(dirQuery, dirCategory).filter((e) => !installedNames.has(e.name));
 
   return (
     <>
@@ -197,6 +279,7 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
             {state.servers.map((s) => {
               const t = tests[s.name];
               const done = t && !t.running ? t.result : null;
+              const catalogMeta = findCatalogPlugin(s.name);
               return (
                 <div key={s.name} className={`ts-row${s.enabled ? '' : ' off'}`} data-testid={`mcp-server-${s.name}`}>
                   <span className="ts-tile" aria-hidden="true">
@@ -208,12 +291,29 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
                       <Status test={tests[s.name]} enabled={s.enabled} testId={`mcp-status-${s.name}`} />
                       <span>{s.transport === 'stdio' ? 'A program on this PC' : 'A web address'}</span>
                       <span>{who(s)}</span>
+                      {s.oauthSignedIn && <span>Signed in (OAuth)</span>}
                       {s.secretNames.length > 0 && <span>{plural(s.secretNames.length, 'key')} kept encrypted</span>}
                     </span>
                     {done && !done.ok && (
-                      <pre className="mcp-error" role="alert" data-testid={`mcp-test-result-${s.name}`}>
-                        {done.error}
-                      </pre>
+                      <>
+                        <pre className="mcp-error" role="alert" data-testid={`mcp-test-result-${s.name}`}>
+                          {done.error}
+                        </pre>
+                        {done.needsAuth && s.transport !== 'stdio' && (
+                          <div>
+                            <button
+                              type="button"
+                              className="small"
+                              disabled={oauthRunning === s.name}
+                              onClick={() => void signInServer(s)}
+                              data-testid={`mcp-row-oauth-${s.name}`}
+                            >
+                              <Icon name="external" size={13} />
+                              {oauthRunning === s.name ? 'Waiting for browser...' : 'Sign in in browser'}
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                     {done?.ok && done.tools.length > 0 && (
                       <details className="mcp-found" data-testid={`mcp-test-result-${s.name}`}>
@@ -222,6 +322,29 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
                           See its {plural(done.tools.length, 'tool')}
                         </summary>
                         <ToolList tools={done.tools} />
+                      </details>
+                    )}
+                    {catalogMeta && (
+                      <details className="ts-inline-caps">
+                        <summary>What it can and cannot do</summary>
+                        <div className="ts-caps-cols">
+                          <div>
+                            <span className="ts-caps-label">Can do</span>
+                            <ul>
+                              {catalogMeta.canDo.map((line) => (
+                                <li key={line}>{line}</li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div>
+                            <span className="ts-caps-label">Limits</span>
+                            <ul>
+                              {catalogMeta.cannotDo.map((line) => (
+                                <li key={line}>{line}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
                       </details>
                     )}
                   </div>
@@ -266,6 +389,34 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
                           testId: 'mcp-test',
                           run: () => test(s.name),
                         },
+                        ...(s.transport !== 'stdio'
+                          ? [
+                              {
+                                id: 'oauth-signin',
+                                label:
+                                  oauthRunning === s.name
+                                    ? 'Waiting for browser...'
+                                    : s.oauthSignedIn
+                                      ? 'Sign in again'
+                                      : 'Sign in in browser',
+                                icon: 'external' as const,
+                                disabled: oauthRunning === s.name,
+                                testId: 'mcp-oauth-menu-signin',
+                                run: () => void signInServer(s),
+                              },
+                            ]
+                          : []),
+                        ...(s.oauthSignedIn
+                          ? [
+                              {
+                                id: 'oauth-signout',
+                                label: 'Sign out',
+                                icon: 'x' as const,
+                                testId: 'mcp-oauth-menu-signout',
+                                run: () => signOutServer(s),
+                              },
+                            ]
+                          : []),
                         {
                           id: 'remove',
                           label: 'Remove',
@@ -311,24 +462,166 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
         )}
       </SettingsGroup>
 
-      {state && examples.length > 0 && (
+      {state && (availableCount > 0 || dirCategory === 'registry') && (
         <SettingsGroup
-          title="Ready to add"
-          description="Servers people often add. Each opens the same steps with its maker's setup text already filled in. Nothing is downloaded until you add or test it."
+          title="Plugins"
+          description={`Tool servers you can add in a few clicks. Each one here was checked against its maker's own page on ${EXAMPLES_CHECKED}, and opens the same setup steps with what it can and can't do. The public registry is a wider list that nobody here has checked. Nothing is downloaded or connected until you approve.`}
           bare
           testId="mcp-examples"
         >
-          <div className="ts-ready">
-            {examples.map((e) => (
-              <div key={e.name} className="set-card ts-example" data-testid={`mcp-example-${e.name}`}>
-                <strong>{e.title}</strong>
-                <p>{e.blurb}</p>
-                <button type="button" className="secondary small" onClick={() => open(draftFromExample(e))}>
-                  Set up {e.title}
+          <div className="ts-dir-bar">
+            <div className="ts-dir-search-row">
+              <input
+                type="search"
+                className="text-input ts-dir-search"
+                value={dirQuery}
+                placeholder={
+                  dirCategory === 'registry'
+                    ? 'Search the public MCP Registry (press Enter)...'
+                    : 'Filter plugins by name, category, or capability...'
+                }
+                aria-label="Search plugins and MCP servers"
+                onChange={(e) => setDirQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && dirCategory === 'registry') {
+                    e.preventDefault();
+                    void searchRegistry(dirQuery);
+                  }
+                }}
+                data-testid="mcp-directory-search"
+              />
+              {dirCategory === 'registry' && (
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled={registryState.loading || !dirQuery.trim()}
+                  onClick={() => void searchRegistry(dirQuery)}
+                  data-testid="mcp-registry-search-btn"
+                >
+                  {registryState.loading ? 'Searching...' : 'Search registry'}
                 </button>
-              </div>
-            ))}
+              )}
+            </div>
+            <div className="ts-pills" role="tablist" aria-label="Plugin categories">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={dirCategory === 'all'}
+                className={`ts-pill${dirCategory === 'all' ? ' active' : ''}`}
+                onClick={() => setDirCategory('all')}
+                data-testid="mcp-cat-all"
+              >
+                All ({availableCount})
+              </button>
+              {MCP_PLUGIN_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  role="tab"
+                  aria-selected={dirCategory === cat}
+                  className={`ts-pill${dirCategory === cat ? ' active' : ''}`}
+                  onClick={() => setDirCategory(cat)}
+                  data-testid={`mcp-cat-${cat}`}
+                >
+                  {MCP_PLUGIN_CATEGORY_LABELS[cat]}
+                </button>
+              ))}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={dirCategory === 'registry'}
+                className={`ts-pill${dirCategory === 'registry' ? ' active' : ''}`}
+                onClick={() => {
+                  setDirCategory('registry');
+                  if (dirQuery.trim() && registryState.query !== dirQuery.trim()) {
+                    void searchRegistry(dirQuery);
+                  }
+                }}
+                data-testid="mcp-cat-registry"
+              >
+                Public registry
+              </button>
+            </div>
           </div>
+
+          {dirCategory === 'registry' ? (
+            <div className="ts-registry-wrap" data-testid="mcp-registry-panel">
+              <p className="ts-help">
+                Searching sends your search text to registry.modelcontextprotocol.io. Entries there are published by
+                third parties and are not reviewed by Nightport: check the web address or command before adding.
+              </p>
+              {registryState.error && (
+                <p className="ts-error" role="alert" data-testid="mcp-registry-error">
+                  {registryState.error}
+                </p>
+              )}
+              {!registryState.loading && registryState.items.length === 0 && !registryState.error && (
+                <div className="set-card">
+                  <SettingNote testId="mcp-registry-empty">
+                    {registryState.query
+                      ? `No compatible servers found for "${registryState.query}".`
+                      : 'Type a service name above and press Enter to search the public MCP Registry.'}
+                  </SettingNote>
+                </div>
+              )}
+              {registryState.items.length > 0 && (
+                <div className="ts-ready">
+                  {registryState.items.map((item) => (
+                    <div key={item.name} className="set-card ts-example" data-testid={`mcp-registry-${item.name}`}>
+                      <div className="ts-example-head">
+                        <strong>{item.title}</strong>
+                        <div className="ts-badges">
+                          <span className="ts-badge">Public registry</span>
+                          <span className="ts-badge">{authLabel(item.auth)}</span>
+                        </div>
+                      </div>
+                      <p>{item.description || (item.url ?? `${item.command ?? ''} ${item.args.join(' ')}`.trim())}</p>
+                      <button type="button" className="secondary small" onClick={() => open(draftFromRegistry(item))}>
+                        Review and set up
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : examples.length === 0 ? (
+            <div className="set-card">
+              <SettingNote testId="mcp-directory-empty">
+                No verified plugins match "{dirQuery}". Switch to Public registry to search all published MCP servers.
+              </SettingNote>
+            </div>
+          ) : (
+            <div className="ts-ready">
+              {examples.map((e) => (
+                <div key={e.name} className="set-card ts-example" data-testid={`mcp-example-${e.name}`}>
+                  <div className="ts-example-head">
+                    <strong>{e.title}</strong>
+                    <div className="ts-badges">
+                      <span className="ts-badge">{e.maintainer === 'official' ? 'Official' : 'Community'}</span>
+                      <span className="ts-badge">{authLabel(e.auth)}</span>
+                    </div>
+                  </div>
+                  <p>{e.blurb}</p>
+                  <details className="ts-example-caps">
+                    <summary>Can and cannot do</summary>
+                    <ul>
+                      {e.canDo.map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                      {e.cannotDo.map((line) => (
+                        <li key={line} className="ts-limit-item">
+                          Limit: {line}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                  <button type="button" className="secondary small" onClick={() => open(draftFromExample(e))}>
+                    Set up {e.title}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </SettingsGroup>
       )}
 

@@ -667,9 +667,10 @@ function main(): void {
       .start()
       .catch((e: unknown) => log.warn('crew_bridge_failed', { error: e instanceof Error ? e.message : String(e) }));
     // My Settings servers for Codex and Gemini: Nightport connects to them itself, so their keys stay here.
+    let onMcpTokenUpdated: (() => void) | undefined;
     const hub = new McpHub(
       (projectId) => chatServers(projectId),
-      (s) => connectMcp(s, { version: app.getVersion() }),
+      (s) => connectMcp(s, { version: app.getVersion(), secrets, onTokenUpdated: () => onMcpTokenUpdated?.() }),
     );
     mcpHub = hub;
     const providers = buildProviders(
@@ -685,6 +686,7 @@ function main(): void {
       { bridge, link: crew, hub, editMemory: (args) => memory.editMemory('update_memory', args) },
       path.join(userData, 'agy'),
     );
+    onMcpTokenUpdated = () => providers.claude?.refreshMcp?.();
     // No model reads or changes Nightport's keys or a Claude account's sign-in.
     const fixedRules = [
       ...vaultDenyRules(root),

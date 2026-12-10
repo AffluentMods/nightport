@@ -13,6 +13,17 @@ import {
   showSetting,
 } from '../chat/assistant';
 import { runSetupCommand } from '../chat/assistant-run';
+import { bumpMcpOAuthEpoch, type McpOAuthStored, signInMcpOAuth } from '../mcp/oauth';
+import { searchOfficialMcpRegistry } from '../mcp/registry';
+import {
+  MCP_PLUGIN_CATEGORIES,
+  MCP_PLUGIN_CATEGORY_LABELS,
+  authLabel,
+  findCatalogPlugin,
+  searchMcpCatalog,
+  type McpPluginCategory,
+} from '../shared/mcp-catalog';
+import type { AssistantPluginProposal } from '../shared/types';
 import os from 'node:os';
 import { realpathSync } from 'node:fs';
 import { CardIndex, type CardRoot } from '../cards/index';
@@ -85,7 +96,7 @@ import { cityWork } from '../city-work';
 import { graphOf, invalidateGraph } from '../graph/build';
 import { watchActivity } from '../graph/watch';
 import { checkTrio, trioOrder, workAccount } from '../chat/trio';
-import { Schedules, runMessage } from '../chat/schedules';
+import { Schedules, cadenceWords, parseCadence, runMessage } from '../chat/schedules';
 import { isEditableRel, readForEdit, saveNote } from '../vault/editing';
 import { Huddle, huddleGuests, huddleMembers, memberName, planHandout } from '../chat/huddle';
 import { ChatHuddles, type HuddleExtra } from '../chat/chat-huddle';
@@ -163,7 +174,7 @@ import { addPreviewPage } from '../security';
 import { discardIfEmpty } from '../chat/discard';
 import { LAB_FOR_CLAUDE_KEY, type McpServers } from '../mcp/servers';
 import { probeMcp } from '../mcp/connect';
-import { type McpState, parseMcpJson } from '../shared/mcp';
+import { type McpProbeResult, type McpState, parseMcpJson } from '../shared/mcp';
 import type { GitOps } from '../git-ops';
 import type { LinkService } from '../link/service';
 import type { ArtworkVaultService } from '../assets/vault';
@@ -1120,6 +1131,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
     }
   };
   let assistantSeq = 0;
+  let proposalSeq = 0;
   /** What it did this session, newest last: shown under its answer. */
   let assistantLog: AssistantDid[] = [];
   /** Which question of mine it is on (1 for the first since Start over). */
@@ -1140,6 +1152,8 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
   const assistantUndo = new Map<number, { setting: AssistantSettingId; value: AssistantSettingValue }[]>();
   /** How long a call waits for my answer before the model is told to move on (the card stays). */
   const ASSISTANT_ANSWER_WAIT_MS = Number(process.env.NIGHTPORT_ASSISTANT_WAIT_MS ?? 4 * 60_000);
+  /** Pending plugin setup cards proposed by the assistant, waiting for explicit user approval. */
+  let assistantProposals: AssistantPluginProposal[] = [];
   const assistantChatNow = (): Chat | null => {
     const id = deps.crew?.assistantChatId ?? null;
     if (id === null) return null;
@@ -1158,6 +1172,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
     for (const w of assistantWaiting.values()) w.tell('the user started over; nothing changed.');
     assistantWaiting.clear();
     assistantUndo.clear();
+    assistantProposals = [];
     if (!chat) return;
     try {
       chats.closeChat(chat.id);
@@ -1179,12 +1194,14 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
     deps.crew.assistantChatId = chat.id;
     assistantLog = [];
     assistantTurn = 0;
+    assistantProposals = [];
     log.info('assistant_started', { chatId: chat.id, provider: m.provider });
     return chat;
   };
   const assistantState = () => {
     const chat = assistantChatNow();
     const m = assistantModel();
+    const installedNames = new Set(deps.mcpServers.list().map((s) => s.name));
     return {
       chatId: chat?.id ?? null,
       model: m,
@@ -1193,6 +1210,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
       did: assistantLog,
       proposals: [...assistantWaiting.values()].map((w) => w.proposal),
       turn: assistantTurn,
+      plugins: assistantProposals.map((p) => ({ ...p, alreadyInstalled: installedNames.has(p.name) })),
     };
   };
 
@@ -1355,7 +1373,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
       throw e;
     }
     const did = (
-      names: { chat?: string; folder?: string; project?: string } = {},
+      names: { chat?: string; folder?: string; project?: string; plugin?: string } = {},
       extra: Partial<Pick<AssistantDid, 'detail' | 'open' | 'quiet' | 'tone'>> = {},
     ) => {
       assistantNote({ text: assistantDid(call, names), ...extra });
@@ -1458,7 +1476,8 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
       case 'remind_chat': {
         const c = chatOf(call.chat);
         const r = reminders.add(c.id, spoil(call.text), call.minutes);
-        did({ chat: c.title });
+        deps.emitChat(fromId, { kind: 'schedules' });
+        did({ chat: c.title }, { open: { kind: 'page', page: 'reminders', label: 'Open Reminders' } });
         return `Set: at ${clock(r.dueAt)} Nightport sends "${c.title}" that text.`;
       }
       case 'rename_chat': {
@@ -1559,6 +1578,125 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
           },
         );
         return `Filled in the Add a tool server dialog for "${first.name}". Nothing is saved: the user opens it from the row under your answer, ${first.secrets.length ? 'adds their own key, ' : ''}tests it and presses Add server. Tell them that in one sentence.`;
+      }
+      case 'reminders': {
+        did({}, { quiet: true });
+        const rs = reminders.all();
+        const ss = schedules.list();
+        const title = (id: number) => everyChat().find((c) => c.id === id)?.title ?? `chat ${id}`;
+        const lines = [`Reminders waiting (${rs.length}):`];
+        for (const r of rs)
+          lines.push(`- at ${clock(r.dueAt)}, chat ${r.chatId} "${r.chatTitle}": ${r.text.slice(0, 200)}`);
+        lines.push('', `Schedules (${ss.length}):`);
+        for (const s of ss)
+          lines.push(
+            `- "${s.name}", ${cadenceWords(s.cadence).toLowerCase()}, chat ${s.chatId} "${title(s.chatId)}": ${s.waiting ? "waiting for the user's Accept" : s.enabled ? 'on' : 'paused'}`,
+          );
+        lines.push('', 'the user stops or changes any of them on the Reminders page.');
+        return lines.join('\n');
+      }
+      case 'schedule_chat': {
+        const c = chatOf(call.chat);
+        let s: Schedule;
+        try {
+          s = schedules.request({
+            name: call.name,
+            prompt: spoil(call.text),
+            chatId: c.id,
+            cadence: call.cadence,
+            by: 'assistant',
+          });
+        } catch (e) {
+          throw new UserError(e instanceof Error ? e.message : String(e));
+        }
+        log.info('schedule_requested', { chatId: c.id, id: s.id, every: call.cadence.every, by: 'assistant' });
+        deps.emitChat(fromId, { kind: 'schedules' });
+        did(
+          { chat: c.title },
+          {
+            tone: 'key',
+            detail: `${cadenceWords(call.cadence)}, in "${c.title}". It runs only after you accept it.`,
+            open: { kind: 'page', page: 'reminders', label: 'Open Reminders' },
+          },
+        );
+        return `Asked for "${call.name}", ${cadenceWords(call.cadence).toLowerCase()}, in "${c.title}". It does not run yet: it waits on the Reminders page for the user's Accept. Tell them that in one sentence.`;
+      }
+      case 'list_plugins': {
+        const installed = deps.mcpServers.list();
+        const cat =
+          call.category && (MCP_PLUGIN_CATEGORIES as readonly string[]).includes(call.category)
+            ? (call.category as McpPluginCategory)
+            : 'all';
+        const matches = searchMcpCatalog(call.query ?? undefined, cat);
+        did({}, { quiet: true });
+        const lines: string[] = [];
+        if (installed.length > 0) {
+          lines.push('Installed tool servers:');
+          for (const s of installed) {
+            // Keep raw remote URLs (which may contain query params) and raw local commands out of model context.
+            const kind = s.transport === 'stdio' ? 'local' : 'remote';
+            const auth = s.oauthSignedIn ? 'signed in' : s.secretNames.length ? 'key saved' : 'no sign-in';
+            lines.push(`- ${s.name}: ${s.enabled ? 'on' : 'off'}, ${kind}, ${auth}`);
+          }
+        } else {
+          lines.push('Installed tool servers: none yet.');
+        }
+        lines.push('');
+        lines.push(`Verified directory (${matches.length} ${matches.length === 1 ? 'match' : 'matches'}):`);
+        for (const p of matches.slice(0, 15)) {
+          const isInst = installed.some((s) => s.name === p.name);
+          lines.push(
+            `- ${p.name} ("${p.title}", ${MCP_PLUGIN_CATEGORY_LABELS[p.category]}, ${p.maintainer}, ${authLabel(p.auth)}${isInst ? ', already installed' : ''}): ${p.blurb}`,
+          );
+          lines.push(`  Can do: ${p.canDo.join('; ')}.`);
+          lines.push(`  Cannot do / limits: ${p.cannotDo.join('; ')}.`);
+          lines.push(`  Needs: ${p.needs}. Docs: ${p.setupUrl}`);
+        }
+        if (matches.length === 0) {
+          lines.push('No verified directory match. the user can search the public MCP Registry in Settings, Tools.');
+        }
+        return lines.join('\n');
+      }
+      case 'propose_plugin': {
+        const entry = findCatalogPlugin(call.plugin);
+        if (!entry) {
+          throw new UserError(
+            `No verified plugin named "${call.plugin}" was found. Call list_plugins first, or open Settings -> Tool servers to search the public MCP Registry.`,
+          );
+        }
+        const parsed = parseMcpJson(entry.setupText).servers[0];
+        if (!parsed) throw new UserError(`Could not parse setup details for ${entry.title}.`);
+        const installed = deps.mcpServers.list().some((s) => s.name === entry.name);
+        const proposal: AssistantPluginProposal = {
+          id: `prop-${Date.now()}-${++proposalSeq}`,
+          name: entry.name,
+          title: entry.title,
+          maintainer: entry.maintainer,
+          auth: entry.auth,
+          blurb: entry.blurb,
+          canDo: [...entry.canDo],
+          cannotDo: [...entry.cannotDo],
+          setupUrl: entry.setupUrl,
+          setupSite: entry.setupSite,
+          needs: entry.needs,
+          transport: parsed.transport,
+          url: parsed.url,
+          command: parsed.command,
+          args: parsed.args,
+          secretNames: parsed.secrets.map((s) => s.name),
+          reason: call.reason,
+          alreadyInstalled: installed,
+          createdAt: Date.now(),
+          turn: assistantTurn,
+        };
+        // Replace any older pending card for the same plugin so cards never stack duplicates.
+        assistantProposals = [...assistantProposals.filter((x) => x.name !== entry.name), proposal].slice(-6);
+        did({ plugin: entry.title }, { quiet: true });
+        deps.emitChat(fromId, { kind: 'assistant-did' });
+        return (
+          `Prepared a setup approval card for ${entry.title} (${authLabel(entry.auth)}). ` +
+          `Nothing has been installed yet: the user reviews what it can and cannot do and presses Approve on the card under your answer.`
+        );
       }
     }
   };
@@ -1682,6 +1820,94 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
     const chat = assistantChatNow();
     if (chat) await chats.stopAndWait(chat.id);
     return assistantState();
+  });
+  handle('assistant:dismissProposal', ({ id }) => {
+    assistantProposals = assistantProposals.filter((p) => p.id !== id);
+    return assistantState();
+  });
+  handle('assistant:approveProposal', async ({ id, secrets: suppliedSecrets, projectIds, replaceExisting }) => {
+    const prop = assistantProposals.find((p) => p.id === id);
+    if (!prop) throw new UserError('That setup card is no longer pending.');
+    // Atomically claim the proposal before any await so double-clicks cannot launch overlapping sign-ins or probes.
+    assistantProposals = assistantProposals.filter((p) => p.id !== id);
+    const restore = () => {
+      if (!assistantProposals.some((p) => p.id === prop.id)) {
+        assistantProposals = [...assistantProposals, prop].slice(-6);
+      }
+    };
+    try {
+      const existing = deps.mcpServers.list().find((s) => s.name === prop.name);
+      if (existing && !replaceExisting) {
+        throw new UserError(
+          `A server named "${prop.name}" is already installed. Confirm replacing it on the card, or edit it in Settings.`,
+        );
+      }
+      const replacing = existing ? existing.name : null;
+      const secretMap = new Map((suppliedSecrets ?? []).map((s) => [s.name.trim(), s.value]));
+      const secretsList = prop.secretNames.map((name) => {
+        const val = secretMap.get(name);
+        if (val && val.trim()) return { name, value: val.trim() };
+        throw new UserError(`Fill in ${name} before installing ${prop.title}.`);
+      });
+      const serverInput = {
+        name: prop.name,
+        transport: prop.transport,
+        command: prop.command,
+        args: prop.args,
+        url: prop.url,
+        secrets: secretsList,
+        enabled: true,
+        // Never inherit previous read-only trust when installing or replacing via a proposal card.
+        trustReadOnly: false,
+        projectIds: projectIds === undefined ? (existing?.projectIds ?? null) : projectIds,
+      };
+      // Validate everything BEFORE signing in or saving.
+      const draft = deps.mcpServers.draft(serverInput, replacing);
+      let probe: McpProbeResult;
+      if (prop.auth === 'oauth' && draft.transport !== 'stdio' && draft.url) {
+        // Stage OAuth in memory first: if the user cancels or sign-in fails, nothing is saved or overwritten.
+        const signed = await signInMcpOAuth({
+          serverName: draft.name,
+          url: draft.url,
+          transport: draft.transport,
+          headers: draft.headers,
+          secrets: deps.secrets,
+          openUrl: (u) => shell.openExternal(u),
+          version: deps.info.version,
+          commit: false,
+        });
+        probe = signed.probe;
+        deps.mcpServers.save(serverInput, replacing);
+        if (signed.staged) {
+          deps.secrets.setMcpOAuth(draft.name, signed.staged as unknown as Record<string, unknown>);
+        }
+        deps.mcpChanged?.();
+      } else {
+        // Probe first before enabling/committing so bad API keys keep the card retryable.
+        probe = await probeMcp(draft, {
+          version: deps.info.version,
+          secrets: deps.secrets,
+          onTokenUpdated: () => deps.mcpChanged?.(),
+        });
+        if (!probe.ok) {
+          throw new UserError(probe.error ?? `Could not connect to ${prop.title}.`);
+        }
+        deps.mcpServers.save(serverInput, replacing);
+        deps.mcpChanged?.();
+      }
+      assistantNote(
+        {
+          text: `Added the tool server "${prop.title}"`,
+          detail: `It works: ${probe.tools.length} ${probe.tools.length === 1 ? 'tool' : 'tools'}. It is in Settings, Tools.`,
+        },
+        prop.turn,
+      );
+      log.info('assistant_plugin_approved', { name: draft.name, ok: probe.ok, tools: probe.tools.length });
+      return { state: assistantState(), mcp: mcpState(), probe };
+    } catch (err) {
+      restore();
+      throw err;
+    }
   });
 
   const reachable = (from: Chat): Chat[] => {
@@ -1822,12 +2048,20 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
       remind: (fromId, { minutes, text }) => {
         const from = store.getChat(fromId);
         const r = reminders.add(from.id, spoil(text), minutes);
+        deps.emitChat(from.id, { kind: 'schedules' });
         log.info('reminder_set', { chatId: from.id, id: r.id, minutes });
         const waiting = reminders.pending(from.id).length;
         return (
           `Set: at ${clock(r.dueAt)} (${inWords(r.dueAt - Date.now())}) Nightport sends this chat your text as a message. ` +
           `${waiting} reminder${waiting === 1 ? '' : 's'} waiting here. End your turn now; Nightport has to be open then.`
         );
+      },
+      schedule: (fromId, { name, text, cadence }) => {
+        const from = store.getChat(fromId);
+        const s = schedules.request({ name, prompt: spoil(text), chatId: from.id, cadence, by: 'chat' });
+        log.info('schedule_requested', { chatId: from.id, id: s.id, every: cadence.every, by: 'chat' });
+        deps.emitChat(from.id, { kind: 'schedules' });
+        return `Asked: "${name}", ${cadenceWords(cadence).toLowerCase()}, in this chat. It does not run yet: it waits on the user's Reminders page for their Accept. Tell them it is waiting there.`;
       },
       rename: (fromId, { title }) => {
         const from = store.getChat(fromId);
@@ -2431,6 +2665,23 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
   handle('schedules:remove', ({ id: sid }) => {
     schedules.remove(sid);
     return null;
+  });
+  handle('schedules:accept', ({ id: sid }) => {
+    try {
+      const s = schedules.accept(sid);
+      log.info('schedule_accepted', { id: s.id, chatId: s.chatId });
+      return s;
+    } catch (e) {
+      throw new UserError(e instanceof Error ? e.message : String(e));
+    }
+  });
+  // Reminders: what chats (and the assistant) set, each sent into its chat when due. Listed for
+  // the Reminders page, where any of them can be stopped.
+  handle('reminders:list', () => reminders.all());
+  handle('reminders:remove', ({ id: rid }) => {
+    reminders.remove(rid);
+    log.info('reminder_stopped', { id: rid });
+    return reminders.all();
   });
   handle('schedules:runNow', ({ id: sid }) => {
     const s = schedules.get(sid);
@@ -3663,6 +3914,8 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
 
   // MCP servers. A server's values arrive once from the page, go straight to safeStorage, and are
   // never logged or sent back; the log gets names and counts.
+  // Staged OAuth tokens from ToolServerDialog (save: false) live in memory only until mcp:save commits them.
+  const pendingMcpOAuth = new Map<string, McpOAuthStored>();
   const mcpState = (): McpState => ({
     servers: deps.mcpServers.list(),
     lab: {
@@ -3673,6 +3926,14 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
   handle('mcp:list', () => mcpState());
   handle('mcp:save', ({ server, replacing }) => {
     const saved = deps.mcpServers.save(server, replacing ?? null);
+    const staged = pendingMcpOAuth.get(saved.name);
+    if (staged && saved.transport !== 'stdio' && saved.url === staged.url) {
+      bumpMcpOAuthEpoch(saved.name);
+      deps.secrets.setMcpOAuth(saved.name, staged as unknown as Record<string, unknown>);
+      pendingMcpOAuth.delete(saved.name);
+    } else if (staged) {
+      pendingMcpOAuth.delete(saved.name);
+    }
     log.info('mcp_server_saved', {
       name: saved.name,
       transport: saved.transport,
@@ -3684,6 +3945,7 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
     return mcpState();
   });
   handle('mcp:remove', ({ name }) => {
+    pendingMcpOAuth.delete(name);
     deps.mcpServers.remove(name);
     log.info('mcp_server_removed', { name });
     deps.mcpChanged?.();
@@ -3698,16 +3960,72 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
   handle('mcp:test', async ({ name }) => {
     const server = deps.mcpServers.resolved(name);
     if (!server) throw new UserError(`There's no server named ${name}.`);
-    const r = await probeMcp(server, { version: deps.info.version });
+    const r = await probeMcp(server, {
+      version: deps.info.version,
+      secrets: deps.secrets,
+      onTokenUpdated: () => deps.mcpChanged?.(),
+    });
     log.info('mcp_server_tested', { name, ok: r.ok, tools: r.tools.length });
     return r;
   });
   handle('mcp:probe', async ({ server, replacing }) => {
     // The form as it is now, with the saved values it kept blank. Nothing is saved.
     const draft = deps.mcpServers.draft(server, replacing ?? null);
-    const r = await probeMcp(draft, { version: deps.info.version });
+    const staged = pendingMcpOAuth.get(draft.name);
+    const probeDraft =
+      staged && draft.transport !== 'stdio' && draft.url === staged.url && staged.tokens?.access_token
+        ? { ...draft, oauthAccessToken: staged.tokens.access_token }
+        : draft;
+    const r = await probeMcp(probeDraft, {
+      version: deps.info.version,
+      secrets: deps.secrets,
+      onTokenUpdated: () => deps.mcpChanged?.(),
+    });
     log.info('mcp_server_tested', { name: draft.name, ok: r.ok, tools: r.tools.length, saved: false });
     return r;
+  });
+  handle('mcp:oauthSignIn', async ({ server, replacing, save }) => {
+    const draft = deps.mcpServers.draft(server, replacing ?? null);
+    if (draft.transport === 'stdio' || !draft.url) {
+      throw new UserError('Browser sign-in is only for remote web address servers.');
+    }
+    const existing = replacing ? deps.mcpServers.list().find((s) => s.name === replacing) : null;
+    const commitDirectly =
+      Boolean(save) || Boolean(existing && existing.name === draft.name && existing.url === draft.url);
+    // Stage OAuth in memory first: nothing is saved or overwritten until browser consent + verification succeed.
+    const { probe, staged } = await signInMcpOAuth({
+      serverName: draft.name,
+      url: draft.url,
+      transport: draft.transport,
+      headers: draft.headers,
+      secrets: deps.secrets,
+      openUrl: (u) => shell.openExternal(u),
+      version: deps.info.version,
+      commit: commitDirectly && !save,
+    });
+    if (save) {
+      deps.mcpServers.save(server, replacing ?? null);
+      if (staged) {
+        bumpMcpOAuthEpoch(draft.name);
+        deps.secrets.setMcpOAuth(draft.name, staged as unknown as Record<string, unknown>);
+      }
+      pendingMcpOAuth.delete(draft.name);
+    } else if (!commitDirectly && staged) {
+      pendingMcpOAuth.set(draft.name, staged);
+    }
+    if (commitDirectly || save) deps.mcpChanged?.();
+    log.info('mcp_oauth_signed_in', { name: draft.name, ok: probe.ok, tools: probe.tools.length });
+    return { state: mcpState(), probe };
+  });
+  handle('mcp:oauthSignOut', ({ name }) => {
+    pendingMcpOAuth.delete(name);
+    deps.mcpServers.signOutOAuth(name);
+    log.info('mcp_oauth_signed_out', { name });
+    deps.mcpChanged?.();
+    return mcpState();
+  });
+  handle('mcp:registrySearch', async ({ query }) => {
+    return searchOfficialMcpRegistry(query);
   });
   handle('mcp:setLabForClaude', ({ enabled }) => {
     store.setSetting(LAB_FOR_CLAUDE_KEY, enabled);
