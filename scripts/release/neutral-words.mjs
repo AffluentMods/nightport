@@ -25,11 +25,11 @@ const HOLD = '\u0000ID\u0000';
 // tests). Each becomes a made-up name. Spelled in parts, like the handle.
 const j = (...parts) => parts.join('');
 const PROJECTS = [
-  [j('Sky', 'SSH'), 'Skylark'],
-  [j('sky', 'ssh'), 'skylark'],
-  [j('Recipe', 'Spellbook'), 'PantryPlanner'],
-  [j('recipe', 'spellbook'), 'pantryplanner'],
-  [j('Dungeon', 'With', 'Friends'), 'HarborGame'],
+  [j('Ze', 'st', 'SS', 'H'), 'Skylark'],
+  [j('ze', 'st', 'ss', 'h'), 'skylark'],
+  [j('Rec', 'ipe', 'Spe', 'llbook'), 'PantryPlanner'],
+  [j('rec', 'ipe', 'spe', 'llbook'), 'pantryplanner'],
+  [j('Dun', 'geon', 'Wi', 'th', 'Fri', 'ends'), 'HarborGame'],
   [j('Ear', 'loom'), 'Lanternfish'],
   [j('ear', 'loom'), 'lanternfish'],
   [j('Ze', 'st'), 'Sky'],
@@ -37,7 +37,7 @@ const PROJECTS = [
 ];
 const PROJECT_WORD = new RegExp(PROJECTS.map(([from]) => from).join('|'), 'g');
 /** One written as two words, however they are spaced: its spacing and capitals are kept. */
-const TWO_WORDS = new RegExp(`\\b(${j('r', 'ecipe')})(\\s+)(${j('s', 'pellbook')})\\b`, 'gi');
+const TWO_WORDS = new RegExp(`\\b(${j('r', 'ec', 'ipe')})(\\s+)(${j('s', 'pe', 'llbook')})\\b`, 'gi');
 const PROJECT_ANY = new RegExp([...PROJECTS.map(([from]) => from), TWO_WORDS.source].join('|'), 'i');
 const toMadeUp = new Map(PROJECTS);
 const cased = (like, word) => (like[0] === like[0].toUpperCase() ? word[0].toUpperCase() + word.slice(1) : word);
