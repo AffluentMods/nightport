@@ -153,7 +153,7 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
     maintainer: 'official',
     auth: 'oauth',
     blurb:
-      'Create sound effects, voiceovers, and audio assets using ElevenLabs. Signs in with your ElevenLabs account in the browser.',
+      'Create sound effects, voiceovers, and audio assets using ElevenLabs. Signs in with your ElevenLabs account in the browser; jobs use your ElevenLabs quota.',
     canDo: [
       'Generate speech, sound effects, and voice clips from prompts',
       'List available voices and manage ElevenLabs audio tasks',
@@ -162,11 +162,37 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
       'Cannot play or modify local files without your chat approval',
       'Uses your ElevenLabs character and generation quota',
     ],
-    setupUrl: 'https://elevenlabs.io/docs',
+    setupUrl: 'https://elevenlabs.io/docs/agents-platform/operate/hosted-mcp',
     setupSite: 'elevenlabs.io/docs',
-    needs: 'An ElevenLabs account (browser sign-in)',
+    needs: 'An ElevenLabs account (browser sign-in). If the sign-in is refused, use ElevenLabs (API key) instead',
     transport: 'http',
     setupText: jsonRemote('elevenlabs', 'https://api.elevenlabs.io/v1/mcp'),
+    tags: ['audio', 'sfx', 'voice', 'tts', 'sound'],
+  },
+  {
+    name: 'elevenlabs_key',
+    title: 'ElevenLabs (API key)',
+    category: '3d_audio',
+    maintainer: 'official',
+    auth: 'api_key',
+    blurb:
+      'Create sound effects, voiceovers, and audio assets using ElevenLabs. Runs its own server on this PC with your ElevenLabs API key; jobs use your ElevenLabs quota.',
+    canDo: [
+      'Generate speech, sound effects, and voice clips from prompts',
+      'List available voices and manage ElevenLabs audio tasks',
+    ],
+    cannotDo: [
+      'Cannot play or modify local files without your chat approval',
+      'Uses your ElevenLabs character and generation quota',
+    ],
+    setupUrl: 'https://github.com/elevenlabs/elevenlabs-mcp',
+    setupSite: 'github.com/elevenlabs/elevenlabs-mcp',
+    needs:
+      'uv (for uvx) and an ElevenLabs API key. Its maker now prefers the hosted server above; this one still works with a key',
+    transport: 'stdio',
+    setupText: jsonStdio('elevenlabs_key', 'uvx', ['elevenlabs-mcp'], {
+      ELEVENLABS_API_KEY: '<your ElevenLabs API key>',
+    }),
     tags: ['audio', 'sfx', 'voice', 'tts', 'sound'],
   },
 

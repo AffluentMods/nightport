@@ -615,7 +615,11 @@ export function ChatPane({
   const togglePanel = (p: 'ask' | 'research') => setPanel((cur) => (cur === p ? null : p));
   // The chat's title and actions go in the window's top bar, as in Claude's app.
   const [topSlot, setTopSlot] = useState<HTMLElement | null>(null);
-  useEffect(() => setTopSlot(document.getElementById('topbar-slot')), []);
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setTopSlot(document.getElementById('topbar-slot'));
+    setActionsSlot(document.getElementById('topbar-actions'));
+  }, []);
 
   useEffect(() => {
     if (!chat) return;
@@ -1167,8 +1171,8 @@ export function ChatPane({
                 </span>
               )}
             </div>
-            <div className="chat-actions">
-              {/* Who I'm talking to, at the top right: profile name/color for API chats, else provider. */}
+            <div className="chat-actions chat-who-block">
+              {/* Who I'm talking to, beside the title: profile name/color for API chats, else provider. */}
               <span
                 className="chat-who"
                 title={`${providerName}${(chatProfile?.model ?? chat.model ?? snap.session.model) ? `, ${chatProfile?.model ?? chat.model ?? snap.session.model}` : ''}. ${credentialLabel(snap.session.credential)}.`}
@@ -1214,129 +1218,136 @@ export function ChatPane({
               >
                 <Icon name="star" size={15} />
               </button>
-              <button
-                type="button"
-                className="ghost small"
-                onClick={() => setSide(side === 'changes' ? null : 'changes')}
-                aria-pressed={side === 'changes'}
-                title={
-                  diff && (diff.added || diff.removed)
-                    ? `${diff.files} file${diff.files === 1 ? '' : 's'} changed: ${diff.added} lines added, ${diff.removed} removed${chat.worktreePath ? ` since ${chat.baseBranch ?? 'its base'}` : ', not committed yet'}`
-                    : 'Changed files, diffs, commit and merge'
-                }
-                aria-label="Changes"
-                data-testid="toggle-changes"
-              >
-                <Icon name="panel" size={14} />
-                <span className="btn-label">Changes</span>
-                {diff && (diff.added > 0 || diff.removed > 0) && (
-                  <span className="diffstat" data-testid="chat-diffstat">
-                    <span className="added">+{diff.added}</span>
-                    <span className="removed">−{diff.removed}</span>
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                className="ghost small"
-                onClick={() => setSide(side === 'files' ? null : 'files')}
-                aria-pressed={side === 'files'}
-                title="This chat's files, in the app: what the model made and what you attached"
-                aria-label="Files"
-                data-testid="toggle-files"
-              >
-                <Icon name="file" size={14} />
-                <span className="btn-label">Files</span>
-              </button>
-              {!isRemote && (
-                <button
-                  type="button"
-                  className="ghost small"
-                  onClick={() => setSide(side === 'device' ? null : 'device')}
-                  aria-pressed={side === 'device'}
-                  title="Run and preview an Android emulator or USB phone beside this chat"
-                  aria-label="Device"
-                  data-testid="toggle-device"
-                >
-                  <Icon name="phone" size={14} />
-                  <span className="btn-label">Device</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="ghost small"
-                onClick={() => void unwrap(api.chatFiles.reveal({ chatId })).catch(report)}
-                title="Open this chat's folder in Explorer: its transcript, your notes, attachments and what the model made"
-                aria-label="Open folder"
-                data-testid="open-chat-folder"
-              >
-                <Icon name="folder" size={14} />
-                <span className="btn-label">Open folder</span>
-              </button>
-              <Menu
-                label="More for this chat"
-                testId="chat-more"
-                items={[
-                  {
-                    id: 'ask',
-                    label: showAsk ? 'Close the second opinion' : 'Second opinion',
-                    icon: 'opinion',
-                    testId: 'toggle-ask',
-                    run: () => togglePanel('ask'),
-                  },
-                  {
-                    id: 'research',
-                    label: panel === 'research' ? 'Close research' : 'Research in Claude',
-                    icon: 'search',
-                    testId: 'toggle-research',
-                    run: () => togglePanel('research'),
-                  },
-                  {
-                    id: 'working',
-                    separatorBefore: true,
-                    label: chat.worktreePath ? 'Open the worktree in Explorer' : 'Open the project in Explorer',
-                    icon: 'folder',
-                    testId: 'open-working-folder',
-                    run: () => void unwrap(api.chats.openIn({ chatId, where: 'explorer' })).catch(report),
-                  },
-                  {
-                    id: 'terminal',
-                    label: 'Open a terminal here',
-                    icon: 'terminal',
-                    testId: 'open-terminal',
-                    run: () => void unwrap(api.chats.openIn({ chatId, where: 'terminal' })).catch(report),
-                  },
-                  {
-                    id: 'export',
-                    label: 'Export as Markdown',
-                    icon: 'exportIcon',
-                    separatorBefore: true,
-                    testId: 'export-chat',
-                    run: () =>
-                      void unwrap(api.data.exportChat({ chatId }))
-                        .then((file) => setExported(file))
-                        .catch(report),
-                  },
-                  {
-                    id: 'archive',
-                    label: 'Archive chat',
-                    icon: 'archive',
-                    testId: 'archive-chat',
-                    run: () => onArchive(chat),
-                  },
-                  {
-                    id: 'delete',
-                    label: 'Delete chat',
-                    icon: 'trash',
-                    danger: true,
-                    testId: 'delete-chat',
-                    run: () => onDelete(chat),
-                  },
-                ]}
-              />
             </div>
           </header>,
           topSlot,
+        )}
+      {/* The chat's own buttons go to the right of the bar, so the ask box keeps the middle. */}
+      {actionsSlot &&
+        createPortal(
+          <div className="chat-actions">
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => setSide(side === 'changes' ? null : 'changes')}
+              aria-pressed={side === 'changes'}
+              title={
+                diff && (diff.added || diff.removed)
+                  ? `${diff.files} file${diff.files === 1 ? '' : 's'} changed: ${diff.added} lines added, ${diff.removed} removed${chat.worktreePath ? ` since ${chat.baseBranch ?? 'its base'}` : ', not committed yet'}`
+                  : 'Changed files, diffs, commit and merge'
+              }
+              aria-label="Changes"
+              data-testid="toggle-changes"
+            >
+              <Icon name="panel" size={14} />
+              <span className="btn-label">Changes</span>
+              {diff && (diff.added > 0 || diff.removed > 0) && (
+                <span className="diffstat" data-testid="chat-diffstat">
+                  <span className="added">+{diff.added}</span>
+                  <span className="removed">−{diff.removed}</span>
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => setSide(side === 'files' ? null : 'files')}
+              aria-pressed={side === 'files'}
+              title="This chat's files, in the app: what the model made and what you attached"
+              aria-label="Files"
+              data-testid="toggle-files"
+            >
+              <Icon name="file" size={14} />
+              <span className="btn-label">Files</span>
+            </button>
+            {!isRemote && (
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => setSide(side === 'device' ? null : 'device')}
+                aria-pressed={side === 'device'}
+                title="Run and preview an Android emulator or USB phone beside this chat"
+                aria-label="Device"
+                data-testid="toggle-device"
+              >
+                <Icon name="phone" size={14} />
+                <span className="btn-label">Device</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => void unwrap(api.chatFiles.reveal({ chatId })).catch(report)}
+              title="Open this chat's folder in Explorer: its transcript, your notes, attachments and what the model made"
+              aria-label="Open folder"
+              data-testid="open-chat-folder"
+            >
+              <Icon name="folder" size={14} />
+              <span className="btn-label">Open folder</span>
+            </button>
+            <Menu
+              label="More for this chat"
+              testId="chat-more"
+              items={[
+                {
+                  id: 'ask',
+                  label: showAsk ? 'Close the second opinion' : 'Second opinion',
+                  icon: 'opinion',
+                  testId: 'toggle-ask',
+                  run: () => togglePanel('ask'),
+                },
+                {
+                  id: 'research',
+                  label: panel === 'research' ? 'Close research' : 'Research in Claude',
+                  icon: 'search',
+                  testId: 'toggle-research',
+                  run: () => togglePanel('research'),
+                },
+                {
+                  id: 'working',
+                  separatorBefore: true,
+                  label: chat.worktreePath ? 'Open the worktree in Explorer' : 'Open the project in Explorer',
+                  icon: 'folder',
+                  testId: 'open-working-folder',
+                  run: () => void unwrap(api.chats.openIn({ chatId, where: 'explorer' })).catch(report),
+                },
+                {
+                  id: 'terminal',
+                  label: 'Open a terminal here',
+                  icon: 'terminal',
+                  testId: 'open-terminal',
+                  run: () => void unwrap(api.chats.openIn({ chatId, where: 'terminal' })).catch(report),
+                },
+                {
+                  id: 'export',
+                  label: 'Export as Markdown',
+                  icon: 'exportIcon',
+                  separatorBefore: true,
+                  testId: 'export-chat',
+                  run: () =>
+                    void unwrap(api.data.exportChat({ chatId }))
+                      .then((file) => setExported(file))
+                      .catch(report),
+                },
+                {
+                  id: 'archive',
+                  label: 'Archive chat',
+                  icon: 'archive',
+                  testId: 'archive-chat',
+                  run: () => onArchive(chat),
+                },
+                {
+                  id: 'delete',
+                  label: 'Delete chat',
+                  icon: 'trash',
+                  danger: true,
+                  testId: 'delete-chat',
+                  run: () => onDelete(chat),
+                },
+              ]}
+            />
+          </div>,
+          actionsSlot,
         )}
 
       {exported && (

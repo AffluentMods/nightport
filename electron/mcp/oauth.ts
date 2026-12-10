@@ -126,8 +126,7 @@ export function safeOAuthFetch(
 ): FetchLike {
   const customLower = new Set(customHeaderNames.map((n) => n.toLowerCase()));
   return (input, init) => {
-    const targetHref =
-      typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
+    const targetHref = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
     let targetOrigin = '';
     try {
       targetOrigin = new URL(targetHref).origin;
@@ -244,7 +243,15 @@ interface LoopbackWaiter {
  * Mismatched states or malformed requests receive HTTP 400 without terminating the legitimate
  * sign-in wait (prevents drive-by local requests from aborting an in-progress browser sign-in).
  */
-function startLoopbackCallback(expectedState: string, timeoutMs: number): Promise<LoopbackWaiter> {
+/**
+ * Nightport's public client metadata document: who the app is, for a service that takes a client
+ * by its URL and offers no registration (SEP-991). It lists the fixed callback address below.
+ */
+export const NIGHTPORT_CLIENT_URL = 'https://affluentlabs.dev/nightport/oauth-client.json';
+/** The callback port that document names, so a service that matches the address exactly accepts it. */
+export const CLIENT_URL_CALLBACK_PORT = 47851;
+
+function startLoopbackCallback(expectedState: string, timeoutMs: number, port = 0): Promise<LoopbackWaiter> {
   return new Promise((resolveReady, rejectReady) => {
     let settled = false;
     let resolveCode!: (code: string) => void;
@@ -321,7 +328,7 @@ function startLoopbackCallback(expectedState: string, timeoutMs: number): Promis
       }
     });
 
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(port, '127.0.0.1', () => {
       const addr = server.address() as AddressInfo | null;
       if (!addr) {
         close();
@@ -371,6 +378,11 @@ export async function signInMcpOAuth(opts: {
   fetchFn?: FetchLike;
   /** Default true: write verified tokens to encrypted Secrets (if server epoch is still current). */
   commit?: boolean;
+  /**
+   * Sign in as the client named by Nightport's public metadata document, for a service with no
+   * registration. Tried on its own after registration is refused; not set by callers.
+   */
+  byClientUrl?: boolean;
 }): Promise<{ probe: McpProbeResult; staged: McpOAuthStored | null }> {
   if (!isAllowedOAuthUrl(opts.url)) {
     throw new UserError('Browser sign-in requires an https:// server address.');
@@ -378,7 +390,11 @@ export async function signInMcpOAuth(opts: {
   const serverUrl = new URL(opts.url);
   const startEpoch = getMcpOAuthEpoch(opts.serverName);
   const state = randomBytes(24).toString('base64url');
-  const waiter = await startLoopbackCallback(state, opts.timeoutMs ?? DEFAULT_SIGNIN_TIMEOUT_MS);
+  const waiter = await startLoopbackCallback(
+    state,
+    opts.timeoutMs ?? DEFAULT_SIGNIN_TIMEOUT_MS,
+    opts.byClientUrl ? CLIENT_URL_CALLBACK_PORT : 0,
+  );
   const headers = opts.headers ?? {};
   const guardedFetch = safeOAuthFetch(serverUrl, Object.keys(headers), opts.fetchFn ?? fetch);
 
@@ -406,6 +422,9 @@ export async function signInMcpOAuth(opts: {
     },
     get clientMetadata() {
       return metadata;
+    },
+    get clientMetadataUrl() {
+      return opts.byClientUrl ? NIGHTPORT_CLIENT_URL : undefined;
     },
     state() {
       return state;
@@ -467,8 +486,18 @@ export async function signInMcpOAuth(opts: {
     } catch (err) {
       if (!(err instanceof UnauthorizedError) || !redirected) {
         const msg = err instanceof Error ? err.message : String(err);
+        // No registration offered: once more, as the client its public document names.
+        if (!redirected && !opts.byClientUrl && /dynamic client registration/i.test(msg)) {
+          waiter.close();
+          await client.close().catch(() => undefined);
+          return await signInMcpOAuth({ ...opts, byClientUrl: true });
+        }
         throw new UserError(
-          redirected ? msg : `This server did not offer browser OAuth sign-in (${msg.slice(0, 240)}).`,
+          redirected
+            ? msg
+            : /dynamic client registration/i.test(msg)
+              ? 'This service only lets apps it knows sign in, and it did not accept Nightport. If it gives API keys, add one as a header instead (Edit, step 2).'
+              : `This server did not offer browser sign-in (${msg.slice(0, 240)}).`,
         );
       }
       await openPromise;

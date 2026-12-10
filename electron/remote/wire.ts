@@ -283,6 +283,7 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'schedules:runNow',
   'schedules:accept',
   'reminders:list',
+  'reminders:add',
   'reminders:remove',
   'brain:info',
   'brain:ask',

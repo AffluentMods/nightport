@@ -206,18 +206,25 @@ export function ConnectionsSettings({
 
   return (
     <div className="pub-stack" data-testid="connections-section">
-      <div className="pub-section-head">
+      <div className="set-group-head conn-head">
+        <div className="set-group-words">
+          <h3>API keys and model servers</h3>
+          <p className="set-group-desc">
+            A key from Anthropic, OpenAI, Google or an OpenAI-compatible host, or a model server on this computer. Model
+            profiles use them. Keys are kept encrypted here and sent only to that provider.
+          </p>
+        </div>
         {!isRemote && (
-          <div className="pub-head-actions">
+          <div className="set-group-actions">
             <button
               type="button"
-              className="secondary"
+              className="ghost small"
               onClick={onOpenOnboarding}
               data-testid="open-onboarding-preview"
             >
               First-run setup
             </button>
-            <button type="button" className="primary" onClick={openNew} data-testid="add-connection-btn">
+            <button type="button" className="small" onClick={openNew} data-testid="add-connection-btn">
               <Icon name="plus" size={14} />
               Add connection
             </button>

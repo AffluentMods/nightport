@@ -441,6 +441,11 @@ export const contract = {
   'schedules:runNow': z.strictObject({ id }),
   'schedules:accept': z.strictObject({ id }),
   'reminders:list': none,
+  'reminders:add': z.strictObject({
+    chatId: id,
+    minutes: z.number().int().min(1).max(1440),
+    text: z.string().trim().min(1).max(2000),
+  }),
   'reminders:remove': z.strictObject({ id }),
   'brain:info': none,
   'brain:ask': z.strictObject({

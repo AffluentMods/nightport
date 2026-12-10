@@ -58,14 +58,14 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
 
   return (
     <SettingsGroup
-      title="Phone access"
+      title="A phone's browser"
       id="settings-phone-access"
-      description="Use Nightport from your phone, with everything the PC can do. Only a paired phone gets in, and Nightport has to be open on the PC."
+      description="For a phone without the app: open Nightport in its browser, with everything the PC can do. Only a paired phone gets in, and Nightport has to be open on the PC."
     >
       {status ? (
         <>
           <SettingRow
-            label="Allow phone access"
+            label="Open Nightport in a phone's browser"
             htmlFor="remote-enabled"
             hint="It listens on one address of this PC: its Tailscale address, or its LAN address if your VPN routes into your network."
           >

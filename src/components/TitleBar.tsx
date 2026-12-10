@@ -89,23 +89,41 @@ export function SidebarTop(props: NavProps & { onOpenPalette(): void }) {
  * The page's top bar: an open chat puts its title and actions here (into #topbar-slot); other pages
  * show their name. While the sidebar is hidden, back, forward and the sidebar switch move here.
  */
-export function TopBar({ location, end, ...nav }: NavProps & { location: Location | null; end?: ReactNode }) {
+export function TopBar({
+  location,
+  center,
+  end,
+  ...nav
+}: NavProps & {
+  location: Location | null;
+  /** In the middle of the bar: the box that asks Nightport. */
+  center?: ReactNode;
+  end?: ReactNode;
+}) {
+  // Three parts: the page's own header on the left, the ask box in the middle, the rest on the
+  // right. The sides share the room evenly, so the middle is the middle while both fit.
   return (
     <div className="topbar" data-testid="topbar">
-      {!nav.sidebarOpen && (
-        <div className="topbar-nav">
-          <NavButtons {...nav} />
-        </div>
-      )}
-      <div className="topbar-slot" id="topbar-slot" />
-      {location && (
-        <div className="topbar-title" title={location.title}>
-          <Icon name={location.icon} size={16} />
-          <span className="label">{location.label}</span>
-        </div>
-      )}
-      {!location && <span className="topbar-fill" />}
-      {end && <div className="topbar-end">{end}</div>}
+      <div className="topbar-left">
+        {!nav.sidebarOpen && (
+          <div className="topbar-nav">
+            <NavButtons {...nav} />
+          </div>
+        )}
+        <div className="topbar-slot" id="topbar-slot" />
+        {location && (
+          <div className="topbar-title" title={location.title}>
+            <Icon name={location.icon} size={16} />
+            <span className="label">{location.label}</span>
+          </div>
+        )}
+      </div>
+      {center && <div className="topbar-center">{center}</div>}
+      <div className="topbar-end">
+        {/* An open chat's own buttons (Changes, Files, Device, Open folder, more). */}
+        <div className="topbar-actions" id="topbar-actions" />
+        {end}
+      </div>
     </div>
   );
 }

@@ -19,9 +19,9 @@ import { SettingsGroup } from './SettingsKit';
 import './limits.css';
 
 const PLAN_SIZE_LABEL: Record<BudgetTierId, string> = {
-  tier_20: '$20 plan',
-  tier_100: '$100 plan',
-  tier_200: '$200 plan',
+  tier_20: 'About $20 a month',
+  tier_100: 'About $100 a month',
+  tier_200: 'About $200 a month',
   api_usd: 'API key, monthly cap',
   ollama_local: 'Local, free',
   custom: 'Custom',

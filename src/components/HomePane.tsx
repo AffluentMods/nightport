@@ -1,24 +1,33 @@
-// Home: the logo's night harbor, alive, with what I need to start. Every project is a building on
-// the waterfront and every chat a block of floors in it; over it sit a greeting, a way to start a
-// chat, today's tokens, what's waiting for me, and the chats I was last in.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CityApprovals, CityWork, CityWorkChat, Project, ProviderId } from '../../electron/shared/types';
+// Home: calm overview of what is running, what needs you, one place to start a chat, and the
+// chats you were last in. Restrained and flat, using only the app's own tokens from src/styles.css.
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type {
+  CityApprovals,
+  CityWork,
+  CityWorkChat,
+  Deliverable,
+  Handoff,
+  NoteItem,
+  PendingCards,
+  Project,
+  ProviderId,
+} from '../../electron/shared/types';
 import { api, unwrap } from '../api';
-import NightCity, { type CitySelection, WINDOW_LIGHT } from '../nightcity/NightCity';
-import { BrandMark, Icon } from './Icon';
-import '../nightcity/nightcity.css';
+import { useProfilesStore } from '../public-ui/profilesStore';
+import { Icon } from './Icon';
+import './home.css';
 
 interface Props {
   projects: Project[];
-  /** Where "New chat" starts one: the project I'm in, or null for Chats. */
+  /** Where "Start chat" opens one: the project you are in, or null for Chats. */
   newChatProject: Project | null;
-  /** Changes when a chat is made, renamed, archived or deleted, so Home looks again. */
+  /** Changes when a chat is made, renamed, archived or deleted, so Home reloads. */
   chatsKey: string;
-  /** Tokens used today, in and out; null until it's known. */
+  /** Tokens used today, in and out; null until known. */
   todayTokens: number | null;
   busyChatIds: number[];
   waitingChatIds: number[];
-  /** null: in Chats, for a chat that isn't about a project. */
+  /** null: in Chats, for a chat that is not about a project. */
   onNewChat(projectId: number | null): void;
   onNewHivemind?(): void;
   onOpenConnectAIs?(): void;
@@ -30,27 +39,36 @@ interface Props {
   onError(message: string): void;
 }
 
-const MODEL_ORDER: ProviderId[] = ['claude', 'claude-api', 'codex', 'gemini', 'ollama'];
 const MODEL_NAMES: Record<ProviderId, string> = {
   claude: 'Claude',
   'claude-api': 'Claude (API)',
   codex: 'Codex',
   gemini: 'Gemini',
   ollama: 'Ollama',
-  api: 'Model profiles',
+  api: 'Model profile',
+};
+
+const DELIVERABLE_LABELS: Record<Deliverable['kind'], string> = {
+  design_doc: 'Design doc',
+  build: 'Build',
+  asset: 'Asset',
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 declare global {
   interface Window {
-    /** For the tests: pretend these chats are working or waiting for my OK. */
+    /** For the tests: pretend these chats are working or waiting for your OK. */
     __nightcity?: { setLive(busy: number[], waiting: number[]): void };
   }
 }
 
-/** "3 days ago". */
-function ago(then: number, now = Date.now()): string {
+export function homeGreeting(hour: number): string {
+  return hour < 5 ? 'Up late' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+/** "20 minutes ago", "yesterday", "2 days ago". */
+export function homeAgo(then: number, now = Date.now()): string {
   const s = Math.round((then - now) / 1000);
   if (Math.abs(s) < 45) return 'just now';
   const fmt = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
@@ -66,22 +84,175 @@ function ago(then: number, now = Date.now()): string {
   return fmt.format(s, 'second');
 }
 
-/** "1.2 million". */
-function big(n: number): string {
-  return new Intl.NumberFormat('en', { notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1 }).format(
-    n,
-  );
+/** "waiting 12 minutes", "waiting 1 hour", "waiting just now". */
+export function homeWaitingFor(then: number | null, now = Date.now()): string {
+  if (then === null || !Number.isFinite(then)) return 'waiting';
+  const secs = Math.max(0, Math.round((now - then) / 1000));
+  if (secs < 45) return 'waiting just now';
+  if (secs < 3600) {
+    const m = Math.max(1, Math.round(secs / 60));
+    return `waiting ${m} ${m === 1 ? 'minute' : 'minutes'}`;
+  }
+  if (secs < 86_400) {
+    const h = Math.round(secs / 3600);
+    return `waiting ${h} ${h === 1 ? 'hour' : 'hours'}`;
+  }
+  const d = Math.round(secs / 86_400);
+  return `waiting ${d} ${d === 1 ? 'day' : 'days'}`;
 }
 
-function Light({ provider }: { provider: ProviderId }) {
-  return <span className="nc-light" style={{ background: WINDOW_LIGHT[provider] }} aria-hidden="true" />;
+function parseTimestamp(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const normalized = iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`;
+  const t = Date.parse(normalized);
+  return Number.isFinite(t) ? t : null;
 }
 
-function greeting(hour: number): string {
-  return hour < 5 ? 'Up late' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+export interface HomeSummaryParts {
+  needLink: string | null;
+  tail: string;
 }
 
-const NOTHING_HIDDEN = () => false;
+/** One calm status sentence for the top of Home. */
+export function homeSummaryParts(input: {
+  asking: number;
+  working: number;
+  chatCount: number;
+  projectCount: number;
+}): HomeSummaryParts {
+  const { asking, working, chatCount, projectCount } = input;
+  if (asking > 0) {
+    const needLink = `${plural(asking, 'thing')} ${asking === 1 ? 'needs' : 'need'} you.`;
+    if (working > 0) {
+      return {
+        needLink,
+        tail: `${plural(working, 'chat')} ${working === 1 ? 'is' : 'are'} working, the rest are idle.`,
+      };
+    }
+    return {
+      needLink,
+      tail: chatCount > 0 ? 'All other chats are idle.' : 'Open Needs you to answer.',
+    };
+  }
+  if (working > 0) {
+    return {
+      needLink: null,
+      tail: `${plural(working, 'chat')} ${working === 1 ? 'is' : 'are'} working. Nothing needs you right now.`,
+    };
+  }
+  if (chatCount > 0) {
+    const scope =
+      projectCount > 0
+        ? `${plural(chatCount, 'chat')} in ${plural(projectCount, 'project')}, all idle.`
+        : `${plural(chatCount, 'chat')}, all idle.`;
+    return { needLink: null, tail: `All caught up. ${scope}` };
+  }
+  return {
+    needLink: null,
+    tail: 'Start a chat below, or add a project folder on this PC.',
+  };
+}
+
+export interface HomeNeedItem {
+  key: string;
+  provider: ProviderId;
+  title: string;
+  detail: string;
+  sinceMs: number | null;
+  target: { kind: 'chat'; chatId: number } | { kind: 'approvals' } | { kind: 'notes' };
+}
+
+export function buildHomeNeeds(input: {
+  cards: readonly PendingCards[];
+  deliverables: readonly Deliverable[];
+  handoffs: readonly Handoff[];
+  notes: readonly NoteItem[];
+  waitingChatIds: ReadonlySet<number>;
+  chatsById: ReadonlyMap<number, CityWorkChat>;
+  projectName(id: number): string;
+  maxItems?: number;
+}): { items: HomeNeedItem[]; total: number } {
+  const items: HomeNeedItem[] = [];
+  const cardChatIds = new Set<number>();
+
+  for (const group of input.cards) {
+    cardChatIds.add(group.chatId);
+    for (const req of group.pending) {
+      const toolLabel = req.tool === 'Bash' ? 'run a command' : `use ${req.tool}`;
+      const cmd =
+        req.input && typeof req.input === 'object' && typeof (req.input as { command?: unknown }).command === 'string'
+          ? (req.input as { command: string }).command.trim().slice(0, 80)
+          : '';
+      const detailText = req.title || req.description || cmd || req.tool;
+      items.push({
+        key: `perm-${group.chatId}-${req.requestId}`,
+        provider: group.provider,
+        title: `${group.chatTitle} wants to ${toolLabel}`,
+        detail: `${detailText}, in ${group.projectName}`,
+        sinceMs: input.chatsById.get(group.chatId)?.lastAt ?? null,
+        target: { kind: 'chat', chatId: group.chatId },
+      });
+    }
+  }
+
+  for (const chatId of input.waitingChatIds) {
+    if (cardChatIds.has(chatId)) continue;
+    const c = input.chatsById.get(chatId);
+    if (!c) continue;
+    items.push({
+      key: `wait-${c.id}`,
+      provider: c.provider,
+      title: `${c.title} is waiting for your OK`,
+      detail: `in ${input.projectName(c.projectId)}`,
+      sinceMs: c.lastAt,
+      target: { kind: 'chat', chatId: c.id },
+    });
+  }
+
+  for (const h of input.handoffs) {
+    if (h.status !== 'draft') continue;
+    items.push({
+      key: `handoff-${h.id}`,
+      provider: h.proposer,
+      title: `${h.chatTitle} asks for a stronger model`,
+      detail: `${h.summary}, in ${input.projectName(h.projectId)}`,
+      sinceMs: parseTimestamp(h.createdAt),
+      target: { kind: 'approvals' },
+    });
+  }
+
+  for (const d of input.deliverables) {
+    if (d.status !== 'pending') continue;
+    items.push({
+      key: `deliv-${d.id}`,
+      provider: d.provider,
+      title: `${DELIVERABLE_LABELS[d.kind]} to review: ${d.title}`,
+      detail: `${d.summary || d.chatTitle}, in ${d.projectName}`,
+      sinceMs: parseTimestamp(d.updatedAt) ?? parseTimestamp(d.createdAt),
+      target: { kind: 'approvals' },
+    });
+  }
+
+  for (const n of input.notes) {
+    if (n.status !== 'pending') continue;
+    const quote = n.text.length > 80 ? `${n.text.slice(0, 77)}...` : n.text;
+    items.push({
+      key: `note-${n.id}`,
+      provider: 'claude',
+      title: 'A note to approve',
+      detail: n.projectName ? `"${quote}", in ${n.projectName}` : `"${quote}"`,
+      sinceMs: parseTimestamp(n.createdAt),
+      target: { kind: 'notes' },
+    });
+  }
+
+  const max = input.maxItems ?? 4;
+  return { items: items.slice(0, max), total: items.length };
+}
+
+function dotClass(provider: ProviderId): string {
+  return `hm-dot ${provider}`;
+}
 
 export default function HomePane({
   projects,
@@ -91,33 +262,67 @@ export default function HomePane({
   busyChatIds,
   waitingChatIds,
   onNewChat,
-  onNewHivemind,
-  onOpenConnectAIs,
   onAddProject,
-  onSearch,
   onOpenChat,
   onOpenNotes,
   onOpenApprovals,
   onError,
 }: Props) {
-  const body = useRef<HTMLDivElement>(null);
+  const promptId = useId();
+  const store = useProfilesStore();
   const [work, setWork] = useState<CityWork | null>(null);
   const [approvals, setApprovals] = useState<CityApprovals>({ handoffs: 0, permissions: 0, notes: 0 });
-  const [selection, setSelection] = useState<CitySelection | null>(null);
-  const [hover, setHover] = useState<{ sel: CitySelection; x: number; y: number; flip: boolean } | null>(null);
-  const [showKey, setShowKey] = useState(false);
-  const reduced = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, []);
+  const [cards, setCards] = useState<PendingCards[]>([]);
+  const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
+  const [handoffs, setHandoffs] = useState<Handoff[]>([]);
+  const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [prompt, setPrompt] = useState('');
+  const [starting, setStarting] = useState(false);
+  const [pickedProject, setPickedProject] = useState<string | null>(null);
+  const [pickedModel, setPickedModel] = useState<string>('');
+  const [pretend, setPretend] = useState<{ busy: number[]; waiting: number[] } | null>(null);
+
+  useEffect(() => {
+    window.__nightcity = { setLive: (b, w) => setPretend({ busy: b, waiting: w }) };
+    return () => {
+      delete window.__nightcity;
+    };
+  }, []);
 
   const load = useCallback(() => {
     const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
     unwrap(api.city.work()).then(setWork).catch(fail);
     unwrap(api.city.approvals()).then(setApprovals).catch(fail);
+    unwrap(api.deliverables.pendingCards())
+      .then(setCards)
+      .catch(() => undefined);
+    unwrap(api.deliverables.list({ status: 'pending' }))
+      .then(setDeliverables)
+      .catch(() => undefined);
+    unwrap(api.handoffs.list({ status: 'draft' }))
+      .then(setHandoffs)
+      .catch(() => undefined);
+    unwrap(api.notes.list({ status: 'pending' }))
+      .then(setNotes)
+      .catch(() => undefined);
   }, [onError]);
-  // Again whenever my projects change (one added or removed), or my chats do.
+
   const projectsKey = projects.map((p) => p.id).join(',');
   useEffect(load, [load, projectsKey, chatsKey]);
 
-  // A chat that finishes a turn has grown, and may have asked for something: look again.
+  useEffect(() => {
+    return api.chats.onEvent(({ event }) => {
+      if (
+        event.kind === 'permission' ||
+        event.kind === 'permission-resolved' ||
+        event.kind === 'deliverables' ||
+        event.kind === 'busy'
+      ) {
+        load();
+      }
+    });
+  }, [load]);
+
   const liveKey = `${busyChatIds.join(',')}|${waitingChatIds.join(',')}`;
   const lastLive = useRef(liveKey);
   useEffect(() => {
@@ -129,445 +334,302 @@ export default function HomePane({
 
   const chats = useMemo(() => work?.chats ?? [], [work]);
   const byId = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats]);
-  const projectName = useCallback((id: number) => work?.projects.find((p) => p.id === id)?.name ?? 'Project', [work]);
-  const [pretend, setPretend] = useState<{ busy: number[]; waiting: number[] } | null>(null);
-  useEffect(() => {
-    window.__nightcity = { setLive: (b, w) => setPretend({ busy: b, waiting: w }) };
-    return () => {
-      delete window.__nightcity;
-    };
-  }, []);
+  const projectName = useCallback(
+    (id: number) =>
+      work?.projects.find((p) => p.id === id)?.name ?? projects.find((p) => p.id === id)?.name ?? 'Project',
+    [work, projects],
+  );
+
   const busy = useMemo(() => new Set(pretend?.busy ?? busyChatIds), [busyChatIds, pretend]);
   const waiting = useMemo(() => new Set(pretend?.waiting ?? waitingChatIds), [waitingChatIds, pretend]);
-  const withChats = new Set(chats.map((c) => c.projectId)).size;
-  const working = [...busy].filter((id) => byId.has(id)).length;
-  // Everything that wants my OK: chats asking, handoffs to send, notes to approve.
-  const asking =
-    Math.max([...waiting].filter((id) => byId.has(id)).length, approvals.permissions) +
-    approvals.handoffs +
-    approvals.notes;
-  const recent = useMemo(() => [...chats].sort((a, b) => b.lastAt - a.lastAt).slice(0, 4), [chats]);
-  // "New chat" starts in the project I was last in, if I've been anywhere.
-  const startIn = projects.find((p) => p.id === recent[0]?.projectId) ?? newChatProject;
+  const withChats = useMemo(() => new Set(chats.map((c) => c.projectId)).size, [chats]);
+  const working = useMemo(() => [...busy].filter((id) => byId.has(id)).length, [busy, byId]);
+  const recent = useMemo(() => [...chats].sort((a, b) => b.lastAt - a.lastAt).slice(0, 6), [chats]);
 
-  const onKey = (e: React.KeyboardEvent<HTMLElement>) => {
-    if (e.key === 'Escape') setSelection(null);
+  const needs = useMemo(
+    () =>
+      buildHomeNeeds({
+        cards,
+        deliverables,
+        handoffs,
+        notes,
+        waitingChatIds: waiting,
+        chatsById: byId,
+        projectName,
+        maxItems: 4,
+      }),
+    [cards, deliverables, handoffs, notes, waiting, byId, projectName],
+  );
+
+  const asking = Math.max(
+    needs.total,
+    Math.max([...waiting].filter((id) => byId.has(id)).length, approvals.permissions) +
+      approvals.handoffs +
+      approvals.notes,
+  );
+
+  const defaultProject = projects.find((p) => p.id === recent[0]?.projectId) ?? newChatProject ?? projects[0] ?? null;
+  const activeProjectValue =
+    pickedProject !== null && (pickedProject === '' || projects.some((p) => String(p.id) === pickedProject))
+      ? pickedProject
+      : defaultProject
+        ? String(defaultProject.id)
+        : '';
+  const activeProjectId = activeProjectValue ? Number(activeProjectValue) : null;
+
+  const modelOptions = useMemo(() => {
+    const builtIn: { value: string; label: string; provider: ProviderId }[] =
+      store.edition === 'public'
+        ? [{ value: 'ollama', label: 'Ollama', provider: 'ollama' }]
+        : [
+            { value: 'claude', label: 'Claude', provider: 'claude' },
+            { value: 'codex', label: 'Codex', provider: 'codex' },
+            { value: 'gemini', label: 'Gemini', provider: 'gemini' },
+            { value: 'ollama', label: 'Ollama', provider: 'ollama' },
+          ];
+    const profiles = store.profiles.map((p) => ({
+      value: `profile:${p.id}`,
+      label: p.name,
+      provider: 'api' as ProviderId,
+    }));
+    return [...builtIn, ...profiles];
+  }, [store.edition, store.profiles]);
+
+  const activeModel = modelOptions.some((o) => o.value === pickedModel)
+    ? pickedModel
+    : (modelOptions[0]?.value ?? 'claude');
+  const activeProvider: ProviderId =
+    modelOptions.find((o) => o.value === activeModel)?.provider ??
+    (activeModel.startsWith('profile:') ? 'api' : 'claude');
+
+  const summary = homeSummaryParts({
+    asking,
+    working,
+    chatCount: chats.length,
+    projectCount: withChats,
+  });
+
+  const startChat = async () => {
+    if (starting) return;
+    const text = prompt.trim();
+    // Blank prompt: open a fresh chat through App's standard path (also creates Chats if needed).
+    if (!text) {
+      onNewChat(activeProjectId);
+      return;
+    }
+    const targetProjectId = activeProjectId ?? projects.find((p) => p.name === 'Chats')?.id ?? null;
+    if (targetProjectId === null) {
+      // No project exists yet: let App create the default Chats workspace first.
+      onNewChat(null);
+      return;
+    }
+    setStarting(true);
+    try {
+      const profileId = activeModel.startsWith('profile:') ? activeModel.slice(8) : undefined;
+      const created = await unwrap(
+        api.chats.create({
+          projectId: targetProjectId,
+          provider: activeProvider,
+          ...(profileId ? { profileId } : {}),
+        }),
+      );
+      setPrompt('');
+      onOpenChat(created.id);
+      await unwrap(api.chats.send({ chatId: created.id, text }));
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const openNeed = (item: HomeNeedItem) => {
+    if (item.target.kind === 'chat') onOpenChat(item.target.chatId);
+    else if (item.target.kind === 'notes') onOpenNotes();
+    else onOpenApprovals();
   };
 
   return (
-    <section className="nc-pane nc-home" data-testid="home" aria-label="Home" onKeyDown={onKey}>
-      <div className="nc-body" ref={body}>
-        {work && (
-          <NightCity
-            work={work}
-            horizonAt={0.62}
-            moonAt={0.56}
-            busy={busy}
-            waiting={waiting}
-            approvals={asking}
-            hidden={NOTHING_HIDDEN}
-            selection={selection}
-            reducedMotion={reduced}
-            onSelect={setSelection}
-            onHover={(sel, at) =>
-              // Near the right edge, the tooltip opens to the left of the cursor.
-              setHover(sel && at ? { sel, ...at, flip: at.x > (body.current?.clientWidth ?? 0) - 340 } : null)
-            }
-            onOpenChat={onOpenChat}
-            onOpenApprovals={onOpenApprovals}
-          />
-        )}
+    <section className="hm-pane" data-testid="home" aria-label="Home">
+      <div className="hm-inner">
+        <header className="hm-head">
+          <h1>
+            {projects.length === 0 && chats.length === 0
+              ? 'Start a chat, or add a project'
+              : homeGreeting(new Date().getHours())}
+          </h1>
+          <p className="hm-lead" data-testid="home-summary">
+            {summary.needLink && (
+              <>
+                <button type="button" className="hm-lead-link" onClick={onOpenApprovals} data-testid="home-needs-link">
+                  {summary.needLink}
+                </button>{' '}
+              </>
+            )}
+            {summary.tail}
+          </p>
+        </header>
 
-        <div className="nc-hero">
-          <BrandMark size={34} />
-          {projects.length === 0 ? (
-            <>
-              <h1>Start a chat, or add a project</h1>
-              <p>
-                Chat with Claude, Codex, Gemini or your local model right away. To work on code, add a project: a git
-                repository on this PC. Everything stays in one local database.
-              </p>
-              <div className="nc-hero-actions">
-                <button type="button" onClick={() => onNewChat(null)} data-testid="home-new-chat">
-                  <Icon name="plus" />
-                  New chat
-                </button>
-                {onNewHivemind && (
-                  <button
-                    type="button"
-                    className="nc-hero-quiet"
-                    onClick={onNewHivemind}
-                    data-testid="home-new-hivemind"
-                  >
-                    <Icon name="sparkle" />
-                    New Hivemind
-                  </button>
-                )}
-                <button type="button" className="nc-hero-quiet" onClick={onAddProject} data-testid="home-add-project">
-                  <Icon name="folder" />
-                  Add project
-                </button>
-                {onOpenConnectAIs && (
-                  <button type="button" className="nc-hero-quiet" onClick={onOpenConnectAIs}>
-                    <Icon name="plug" />
-                    Connect AIs
-                  </button>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <h1>{greeting(new Date().getHours())}</h1>
-              <p data-testid="home-summary">
-                {chats.length === 0 ? (
-                  'Every project becomes a building here, and every chat a block of floors in it.'
-                ) : (
-                  <>
-                    {plural(chats.length, 'chat')} in {plural(withChats, 'project')}.
-                    {working > 0 && <> {working} working now.</>}
-                  </>
-                )}
-              </p>
-              <div className="nc-hero-actions">
-                <button type="button" onClick={() => onNewChat(startIn?.id ?? null)} data-testid="home-new-chat">
-                  <Icon name="plus" />
-                  {startIn ? `New chat in ${startIn.name}` : 'New chat'}
-                </button>
-                {onNewHivemind && (
-                  <button
-                    type="button"
-                    className="nc-hero-quiet"
-                    onClick={onNewHivemind}
-                    data-testid="home-new-hivemind"
-                  >
-                    <Icon name="sparkle" />
-                    New Hivemind
-                  </button>
-                )}
-                <button type="button" className="nc-hero-quiet" onClick={onSearch}>
-                  <Icon name="search" />
-                  Search all chats
-                </button>
-              </div>
-              {todayTokens !== null && (
-                <p className="nc-hero-stat" data-testid="home-tokens">
-                  <strong>{todayTokens.toLocaleString()}</strong> {todayTokens === 1 ? 'token' : 'tokens'} today
-                </p>
-              )}
-            </>
-          )}
+        <div className="hm-start" data-testid="home-start">
+          <label htmlFor={promptId} className="visually-hidden">
+            What do you want to work on?
+          </label>
+          <textarea
+            id={promptId}
+            value={prompt}
+            placeholder="What do you want to work on?"
+            disabled={starting}
+            onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && prompt.trim()) {
+                e.preventDefault();
+                void startChat();
+              }
+            }}
+            data-testid="home-prompt"
+          />
+          <div className="hm-start-bar">
+            {projects.length > 0 ? (
+              <label className="hm-picker">
+                <Icon name="folder" size={14} />
+                <span className="visually-hidden">Project</span>
+                <select
+                  value={activeProjectValue}
+                  disabled={starting}
+                  onChange={(e) => setPickedProject(e.target.value)}
+                  data-testid="home-project-select"
+                >
+                  <option value="">No project</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <button type="button" className="secondary small" onClick={onAddProject} data-testid="home-add-project">
+                <Icon name="folder" size={14} />
+                Add project
+              </button>
+            )}
+
+            {modelOptions.length > 0 && (
+              <label className="hm-picker">
+                <span className={dotClass(activeProvider)} aria-hidden="true" />
+                <span className="visually-hidden">Model</span>
+                <select
+                  value={activeModel}
+                  disabled={starting}
+                  onChange={(e) => setPickedModel(e.target.value)}
+                  data-testid="home-model-select"
+                >
+                  {modelOptions.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <span className="hm-spacer" />
+
+            <button
+              type="button"
+              className="primary"
+              disabled={starting}
+              onClick={() => void startChat()}
+              data-testid="home-new-chat"
+            >
+              {starting ? 'Starting...' : 'Start chat'}
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          className="nc-key-toggle"
-          aria-pressed={showKey}
-          onClick={() => setShowKey((s) => !s)}
-          data-testid="home-key-toggle"
-        >
-          <Icon name="info" size={14} />
-          How to read this
-        </button>
-
-        {recent.length > 0 && (
-          <nav className="nc-recent" aria-label="Jump back in">
-            <h2>Jump back in</h2>
-            <ul>
-              {recent.map((c) => (
-                <li key={c.id}>
-                  <button type="button" onClick={() => onOpenChat(c.id)} data-testid={`home-recent-${c.id}`}>
-                    <span className="nc-recent-title">
-                      <Light provider={c.provider} />
-                      {c.title}
-                    </span>
-                    <span className="nc-recent-meta">
-                      {projectName(c.projectId)} · {ago(c.lastAt)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </nav>
+        {needs.items.length > 0 && (
+          <section className="hm-section" aria-label="Needs you" data-testid="home-needs-you">
+            <div className="hm-section-head">
+              <h2>Needs you</h2>
+              <button type="button" className="hm-link" onClick={onOpenApprovals} data-testid="home-needs-all">
+                See all {asking}
+              </button>
+            </div>
+            <div className="hm-card">
+              <ul className="hm-list">
+                {needs.items.map((item) => (
+                  <li key={item.key}>
+                    <button
+                      type="button"
+                      className="hm-row"
+                      onClick={() => openNeed(item)}
+                      data-testid={`home-need-${item.key}`}
+                    >
+                      <span className={dotClass(item.provider)} aria-hidden="true" />
+                      <span className="hm-row-text">
+                        <span className="hm-row-title">
+                          <strong>{item.title}</strong>
+                        </span>
+                        <span className="hm-row-sub">{item.detail}</span>
+                      </span>
+                      <span className="hm-when need">{homeWaitingFor(item.sinceMs)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
         )}
 
-        {hover && work && <Tooltip hover={hover} work={work} projectName={projectName} />}
-
-        {selection && work && (
-          <Card
-            sel={selection}
-            work={work}
-            byId={byId}
-            projectName={projectName}
-            busy={busy}
-            waiting={waiting}
-            onChoose={setSelection}
-            onOpenChat={onOpenChat}
-            onOpenNotes={onOpenNotes}
-          />
-        )}
-
-        {showKey && <Key onClose={() => setShowKey(false)} />}
+        <section className="hm-section" aria-label="Pick up where you left off" data-testid="home-recent">
+          <div className="hm-section-head">
+            <h2>Pick up where you left off</h2>
+            {todayTokens !== null && (
+              <p className="hm-stat" data-testid="home-tokens">
+                {todayTokens.toLocaleString()} {todayTokens === 1 ? 'token' : 'tokens'} today
+              </p>
+            )}
+          </div>
+          <div className="hm-card">
+            {recent.length === 0 ? (
+              <p className="hm-empty" data-testid="home-recent-empty">
+                No chats yet. Write what you want to work on above, or press Start chat.
+              </p>
+            ) : (
+              <ul className="hm-list">
+                {recent.map((c) => {
+                  const isBusy = busy.has(c.id);
+                  const isWaiting = waiting.has(c.id);
+                  return (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        className="hm-row"
+                        onClick={() => onOpenChat(c.id)}
+                        data-testid={`home-recent-${c.id}`}
+                      >
+                        <span className={dotClass(c.provider)} aria-hidden="true" />
+                        <span className="hm-row-text">
+                          <span className="hm-row-title">
+                            <strong>{c.title}</strong>
+                            {isBusy && <span className="hm-pill busy">Working</span>}
+                            {isWaiting && <span className="hm-pill waiting">Waiting</span>}
+                          </span>
+                          <span className="hm-row-sub">
+                            {projectName(c.projectId)} · {MODEL_NAMES[c.provider]}
+                            {c.messages > 0 && ` · ${plural(c.messages, 'message')}`}
+                          </span>
+                        </span>
+                        <span className="hm-when">{homeAgo(c.lastAt)}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
       </div>
     </section>
-  );
-}
-
-function Tooltip({
-  hover,
-  work,
-  projectName,
-}: {
-  hover: { sel: CitySelection; x: number; y: number; flip: boolean };
-  work: CityWork;
-  projectName(id: number): string;
-}) {
-  let title = '';
-  let meta = '';
-  if (hover.sel.kind === 'chat') {
-    const id = hover.sel.id;
-    const c = work.chats.find((x) => x.id === id);
-    if (!c) return null;
-    title = c.title;
-    meta = `${MODEL_NAMES[c.provider]} · ${projectName(c.projectId)} · ${plural(c.words, 'word')} · ${ago(c.lastAt)}`;
-  } else if (hover.sel.kind === 'project') {
-    const pid = hover.sel.projectId;
-    title = projectName(pid);
-    meta = plural(work.chats.filter((c) => c.projectId === pid).length, 'chat');
-  } else {
-    title = 'Memory';
-    meta = `${plural(work.memory.approved, 'note')} every model can read`;
-  }
-  return (
-    <div
-      className="nc-tooltip"
-      style={{
-        transform: hover.flip
-          ? `translate(${hover.x - 14}px, ${hover.y + 16}px) translateX(-100%)`
-          : `translate(${hover.x + 14}px, ${hover.y + 16}px)`,
-      }}
-      role="presentation"
-    >
-      <strong>{title}</strong>
-      <span>{meta}</span>
-    </div>
-  );
-}
-
-function Card({
-  sel,
-  work,
-  byId,
-  projectName,
-  busy,
-  waiting,
-  onChoose,
-  onOpenChat,
-  onOpenNotes,
-}: {
-  sel: CitySelection;
-  work: CityWork;
-  byId: Map<number, CityWorkChat>;
-  projectName(id: number): string;
-  busy: ReadonlySet<number>;
-  waiting: ReadonlySet<number>;
-  onChoose(sel: CitySelection | null): void;
-  onOpenChat(id: number): void;
-  onOpenNotes(): void;
-}) {
-  const close = (
-    <button type="button" className="ghost small icon-only" aria-label="Close" onClick={() => onChoose(null)}>
-      <Icon name="x" size={13} />
-    </button>
-  );
-  if (sel.kind === 'chat') {
-    const c = byId.get(sel.id);
-    if (!c) return null;
-    const linked = work.links
-      .filter((l) => l.from === c.id || l.to === c.id)
-      .map((l) => {
-        const other = byId.get(l.from === c.id ? l.to : l.from);
-        const what = l.kind === 'compare' ? 'Same prompt as' : l.from === c.id ? 'Handed off to' : 'Handed off from';
-        return other ? { what, other } : null;
-      })
-      .filter((x): x is { what: string; other: CityWorkChat } => x !== null);
-    return (
-      <aside className="nc-card" data-testid="city-card" aria-label={`Chat: ${c.title}`}>
-        <div className="nc-card-head">
-          <span className="nc-card-kicker">
-            <Light provider={c.provider} />
-            {MODEL_NAMES[c.provider]}
-            {c.model && <span className="nc-card-model">{c.model}</span>}
-          </span>
-          {close}
-        </div>
-        <h3>{c.title}</h3>
-        <button
-          type="button"
-          className="nc-card-project"
-          onClick={() => onChoose({ kind: 'project', projectId: c.projectId })}
-        >
-          in {projectName(c.projectId)}
-        </button>
-        {(busy.has(c.id) || waiting.has(c.id)) && (
-          <p className="nc-card-status">
-            {busy.has(c.id) && <span className="is-busy">Working now</span>}
-            {waiting.has(c.id) && <span className="is-waiting">Waiting for your OK</span>}
-          </p>
-        )}
-        <dl className="nc-card-facts">
-          <dt>Said</dt>
-          <dd>
-            {plural(c.words, 'word')} in {plural(c.messages, 'message')}
-          </dd>
-          <dt>Started</dt>
-          <dd>{ago(c.createdAt)}</dd>
-          <dt>Last active</dt>
-          <dd>{ago(c.lastAt)}</dd>
-          {c.tokens > 0 && (
-            <>
-              <dt>Tokens</dt>
-              <dd>{big(c.tokens)}</dd>
-            </>
-          )}
-          {c.memories > 0 && (
-            <>
-              <dt>Memory</dt>
-              <dd>Taught {plural(c.memories, 'note')} every model can read</dd>
-            </>
-          )}
-        </dl>
-        {linked.length > 0 && (
-          <ul className="nc-card-links" aria-label="Linked chats">
-            {linked.map(({ what, other }) => (
-              <li key={`${what}-${other.id}`}>
-                <span>{what}</span>
-                <button type="button" onClick={() => onChoose({ kind: 'chat', id: other.id })}>
-                  <Light provider={other.provider} />
-                  {other.title}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="nc-card-actions">
-          <button type="button" className="small" onClick={() => onOpenChat(c.id)} data-testid="city-open-chat">
-            Open chat
-          </button>
-        </div>
-      </aside>
-    );
-  }
-  if (sel.kind === 'project') {
-    const pid = sel.projectId;
-    const mine = work.chats.filter((c) => c.projectId === pid).sort((a, b) => b.lastAt - a.lastAt);
-    const words = mine.reduce((n, c) => n + c.words, 0);
-    const byModel = MODEL_ORDER.map((p) => [p, mine.filter((c) => c.provider === p).length] as const).filter(
-      ([, n]) => n,
-    );
-    return (
-      <aside className="nc-card" data-testid="city-card" aria-label={`Project: ${projectName(pid)}`}>
-        <div className="nc-card-head">
-          <span className="nc-card-kicker">Project</span>
-          {close}
-        </div>
-        <h3>{projectName(pid)}</h3>
-        <p className="nc-card-line">
-          {plural(mine.length, 'chat')}, {plural(words, 'word')}
-          {mine[0] && <>, last active {ago(mine[0].lastAt)}</>}
-        </p>
-        <p className="nc-card-chips">
-          {byModel.map(([p, n]) => (
-            <span key={p} className="nc-chip">
-              <Light provider={p} />
-              {MODEL_NAMES[p]} {n}
-            </span>
-          ))}
-        </p>
-        <ul className="nc-card-chats" aria-label="Its chats, most recent first">
-          {mine.slice(0, 8).map((c) => (
-            <li key={c.id}>
-              <button type="button" onClick={() => onChoose({ kind: 'chat', id: c.id })}>
-                <Light provider={c.provider} />
-                <span className="nc-card-chat-title">{c.title}</span>
-                <span className="nc-card-chat-when">{ago(c.lastAt)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {mine.length > 8 && <p className="nc-card-more">and {plural(mine.length - 8, 'more chat')}</p>}
-      </aside>
-    );
-  }
-  const m = work.memory;
-  const teachers = work.chats.filter((c) => c.memories > 0).length;
-  return (
-    <aside className="nc-card" data-testid="city-card" aria-label="Memory">
-      <div className="nc-card-head">
-        <span className="nc-card-kicker">Memory</span>
-        {close}
-      </div>
-      <h3>What every model knows</h3>
-      <p className="nc-card-line">
-        {plural(m.approved, 'note')} the models can read
-        {m.approved === 0
-          ? '.'
-          : m.global === m.approved
-            ? ', all of them in every project.'
-            : m.global === 0
-              ? ', each in one project.'
-              : `: ${m.global.toLocaleString()} in every project, ${(m.approved - m.global).toLocaleString()} in one.`}
-      </p>
-      {teachers > 0 && <p className="nc-card-line">{plural(teachers, 'chat')} taught them.</p>}
-      {m.pending > 0 && (
-        <p className="nc-card-status">
-          <span className="is-waiting">{plural(m.pending, 'note')} waiting for your OK</span>
-        </p>
-      )}
-      <div className="nc-card-actions">
-        <button type="button" className="small" onClick={onOpenNotes}>
-          Open notes
-        </button>
-      </div>
-    </aside>
-  );
-}
-
-function Key({ onClose }: { onClose(): void }) {
-  return (
-    <aside className="nc-key" aria-label="How to read the city" data-testid="city-key">
-      <div className="nc-card-head">
-        <h3>How to read the city</h3>
-        <button type="button" className="ghost small icon-only" aria-label="Close the key" onClick={onClose}>
-          <Icon name="x" size={13} />
-        </button>
-      </div>
-      <dl>
-        <dt>A building</dt>
-        <dd>One project. Its name is on the water under it.</dd>
-        <dt>A block of floors</dt>
-        <dd>One chat, the oldest at the bottom. The more was said in it, the more floors it has.</dd>
-        <dt>Lit windows</dt>
-        <dd>How recently the chat spoke: bright this week, a light or two last month, dark after about two months.</dd>
-        <dt>The color of the light</dt>
-        <dd className="nc-key-lights">
-          {MODEL_ORDER.map((p) => (
-            <span key={p}>
-              <Light provider={p} />
-              {MODEL_NAMES[p]}
-            </span>
-          ))}
-        </dd>
-        <dt>Every window lit, shimmering</dt>
-        <dd>The model is working there now.</dd>
-        <dt>The lighthouse</dt>
-        <dd>Its beam points at a chat waiting for your OK, and says how many things are waiting.</dd>
-        <dt>Stars</dt>
-        <dd>Your memory: one for each note every model can read. Amber ones wait for your OK.</dd>
-      </dl>
-      <p className="nc-key-hint">
-        Click a block for its chat, double-click to open it. Click a building's name for the project. Ctrl+K finds a
-        chat or runs a command, Ctrl+N starts a chat, Ctrl+F searches every chat, Ctrl+B hides the sidebar.
-      </p>
-    </aside>
   );
 }

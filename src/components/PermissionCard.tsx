@@ -56,7 +56,14 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
       {request.description && <div className="muted">{request.description}</div>}
       <ToolDetails tool={request.tool} input={request.input} />
       <div className="small-label">
-        Working folder: <span className="mono">{cwd}</span>
+        {/* The folder's own name; its whole path is a hover away, not a line of the card. */}
+        Working folder:{' '}
+        <span className="mono" title={cwd}>
+          {cwd
+            .replace(/[\\/]+$/, '')
+            .split(/[\\/]/)
+            .pop() || cwd}
+        </span>
       </div>
       <input
         className="text-input"

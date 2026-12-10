@@ -113,3 +113,43 @@
     margin-left: 46px;
   }
 }
+
+/* A reminder I set myself: which chat, when, and what to tell it. */
+.rem-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  margin-bottom: 8px;
+}
+
+.rem-form-row {
+  display: grid;
+  grid-template-columns: 1fr 220px;
+  gap: 12px;
+}
+
+.rem-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.rem-form textarea {
+  resize: vertical;
+}
+
+.rem-form-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .rem-form-row {
+    grid-template-columns: 1fr;
+  }
+}

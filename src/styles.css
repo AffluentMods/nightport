@@ -729,10 +729,28 @@ textarea:focus-visible {
   display: none;
 }
 
-.topbar-end {
+/* Left and right share the bar evenly, which keeps the ask box in the middle while both fit. */
+.topbar-left {
+  flex: 1 1 0;
+  /* Never narrower than what it holds: a chat's header pushes the box right, it is never under it. */
+  min-width: min-content;
   display: flex;
   align-items: center;
-  flex-shrink: 0;
+  gap: 8px;
+}
+
+.topbar-center {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+.topbar-end {
+  flex: 1 1 0;
+  min-width: min-content;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 button.tasks-top {
@@ -12029,6 +12047,7 @@ button.asst-field.active {
 .asst-panel {
   position: fixed;
   top: calc(var(--titlebar-h) + 6px);
+  /* Under its box in the middle of the bar; the exact place is set when it opens (AssistantBar). */
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
@@ -12328,15 +12347,15 @@ button.asst-field.active {
 }
 
 /* A chat's own header shares the bar: the box is its short name, so it never sits over the chat's buttons. */
-.topbar-slot:not(:empty) ~ .topbar-end .asst-field-long {
+.topbar:has(.topbar-slot:not(:empty)) .asst-field-long {
   display: none;
 }
 
-.topbar-slot:not(:empty) ~ .topbar-end .asst-field-short {
+.topbar:has(.topbar-slot:not(:empty)) .asst-field-short {
   display: inline;
 }
 
-.topbar-slot:not(:empty) ~ .topbar-end .asst-field-key {
+.topbar:has(.topbar-slot:not(:empty)) .asst-field-key {
   display: none;
 }
 
@@ -12360,11 +12379,11 @@ button.asst-field.active {
 
 /* With a chat's header in the bar there is less room: the icon alone, sooner. */
 @container topbar (max-width: 1100px) {
-  .topbar-slot:not(:empty) ~ .topbar-end .asst-field-short {
+  .topbar:has(.topbar-slot:not(:empty)) .asst-field-short {
     display: none;
   }
 
-  .topbar-slot:not(:empty) ~ .topbar-end .asst-field {
+  .topbar:has(.topbar-slot:not(:empty)) .asst-field {
     padding: 0 8px;
   }
 }
@@ -12569,11 +12588,83 @@ button.asst-field.active {
 }
 
 /* A Settings page made of several sections: room between them, as between groups on one page. */
-.settings .pub-stack > div[id^='settings-'] {
+.settings .pub-stack > div[id^='settings-']:not(:first-child) {
   margin-top: 28px;
+}
+
+.desktop-config-fold {
+  padding: 12px 20px;
+}
+
+.desktop-config-fold > summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.connect-paste-fold {
+  margin-top: 16px;
+}
+
+.connect-paste-fold > summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  margin-bottom: 8px;
+}
+
+.conn-head {
+  margin-bottom: 12px;
 }
 
 /* The buttons under a merged page's title sit a little below it, not against it. */
 .settings .pub-section-head > .pub-head-actions:first-child {
   margin-top: 12px;
+}
+
+/* Needs you uses the window: two columns when there is room, one when there isn't. */
+.needs-you {
+  container: needs / inline-size;
+}
+
+.settings.needs-you .page {
+  max-width: 1480px;
+}
+
+.needs-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.needs-col {
+  min-width: 0;
+}
+
+@container needs (min-width: 1080px) {
+  .needs-cols {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    column-gap: 44px;
+    align-items: start;
+  }
+}
+
+/* An open chat's buttons, on the right of the bar beside Tasks. */
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.topbar-actions:empty {
+  display: none;
+}
+
+.topbar-actions .chat-actions {
+  margin-left: 0;
+}
+
+/* Who the chat is with and its star stay by the title. */
+.chat-header .chat-who-block {
+  margin-left: 4px;
 }

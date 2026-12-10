@@ -1509,6 +1509,8 @@ export interface NightportApi {
     reminders(): Promise<Result<ReminderInfo[]>>;
     /** Stops a reminder before it goes. Returns the ones left. */
     stopReminder(input: { id: number }): Promise<Result<ReminderInfo[]>>;
+    /** A reminder I set myself: my text goes into that chat when the time comes. Returns them all. */
+    addReminder(input: { chatId: number; minutes: number; text: string }): Promise<Result<ReminderInfo[]>>;
   };
   /** Huddles: a folder's chats talking a topic through, for up to 30 minutes. */
   huddle: {
@@ -2396,6 +2398,8 @@ export interface ReminderInfo {
   text: string;
   dueAt: number;
   createdAt: number;
+  /** Set by me on the Reminders page, not by the chat or the assistant. */
+  mine: boolean;
 }
 
 // ---- Global Quick-Ask overlay and screen-region screenshot capture ----

@@ -48,6 +48,7 @@ const when = (t: number) =>
 
 export function RemindersPane({
   schedules,
+  chats,
   chatTitle,
   onChanged,
   onNewSchedule,
@@ -56,6 +57,8 @@ export function RemindersPane({
   onError,
 }: {
   schedules: Schedule[];
+  /** My chats, for a reminder I set myself. */
+  chats: { id: number; title: string }[];
   /** A chat's title, by its id. */
   chatTitle(chatId: number): string;
   /** A schedule was accepted, changed or removed: read them again. */
@@ -67,6 +70,8 @@ export function RemindersPane({
 }) {
   const [reminders, setReminders] = useState<ReminderInfo[] | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  /** The form for a reminder I set myself, when it's open. */
+  const [draft, setDraft] = useState<{ chatId: number | null; minutes: number; text: string } | null>(null);
   const report = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
   const load = useCallback(() => {
     unwrap(api.schedules.reminders()).then(setReminders).catch(report);
@@ -239,13 +244,95 @@ export function RemindersPane({
           ))}
         </div>
 
-        <h2>
-          Reminders <span className="count">{reminders?.length ?? 0}</span>
-        </h2>
+        <div className="rem-head">
+          <h2>
+            Reminders <span className="count">{reminders?.length ?? 0}</span>
+          </h2>
+          <button
+            type="button"
+            className="secondary small"
+            disabled={chats.length === 0 || draft !== null}
+            onClick={() => setDraft({ chatId: chats[0]?.id ?? null, minutes: 30, text: '' })}
+            data-testid="reminders-new"
+          >
+            <Icon name="plus" size={14} />
+            New reminder
+          </button>
+        </div>
         <p className="small-label">
-          Set by a chat for itself, or by Ask Nightport for a chat: its text goes into that chat as a message when the
-          time comes.
+          Set by you here, by a chat for itself, or by Ask Nightport for a chat: the text goes into that chat as a
+          message when the time comes.
         </p>
+        {draft && (
+          <form
+            className="set-card rem-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (draft.chatId === null || !draft.text.trim()) return;
+              void unwrap(
+                api.schedules.addReminder({ chatId: draft.chatId, minutes: draft.minutes, text: draft.text.trim() }),
+              )
+                .then((list) => {
+                  setReminders(list);
+                  setDraft(null);
+                })
+                .catch(report);
+            }}
+            data-testid="reminder-form"
+          >
+            <div className="rem-form-row">
+              <label>
+                <span>Chat</span>
+                <select
+                  value={draft.chatId ?? ''}
+                  onChange={(e) => setDraft({ ...draft, chatId: Number(e.target.value) })}
+                  data-testid="reminder-chat"
+                >
+                  {chats.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>When</span>
+                <select
+                  value={draft.minutes}
+                  onChange={(e) => setDraft({ ...draft, minutes: Number(e.target.value) })}
+                  data-testid="reminder-when"
+                >
+                  <option value={10}>In 10 minutes</option>
+                  <option value={30}>In 30 minutes</option>
+                  <option value={60}>In 1 hour</option>
+                  <option value={180}>In 3 hours</option>
+                  <option value={480}>In 8 hours</option>
+                  <option value={1440}>This time tomorrow</option>
+                </select>
+              </label>
+            </div>
+            <label className="rem-form-text">
+              <span>What to tell it then</span>
+              <textarea
+                className="text-input"
+                rows={2}
+                maxLength={2000}
+                value={draft.text}
+                placeholder="Check whether the build passed, and tell me."
+                onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+                data-testid="reminder-text"
+              />
+            </label>
+            <div className="rem-form-acts">
+              <button type="button" className="secondary small" onClick={() => setDraft(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="small" disabled={!draft.text.trim()} data-testid="reminder-save">
+                Set reminder
+              </button>
+            </div>
+          </form>
+        )}
         <div className="set-card" data-testid="reminders-list">
           {reminders === null ? (
             <div className="set-note">Loading...</div>
@@ -263,6 +350,7 @@ export function RemindersPane({
                   </strong>
                   <span className="rem-line">
                     <span>in "{r.chatTitle}"</span>
+                    {r.mine && <span>set by you</span>}
                   </span>
                   <p className="rem-body">{r.text}</p>
                 </div>

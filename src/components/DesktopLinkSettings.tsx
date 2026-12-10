@@ -140,13 +140,17 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
   return (
     <div className="link-block" data-testid="desktop-link">
       <SettingsGroup
-        title="Desktop link"
+        title="The Nightport phone app"
         id="desktop-link"
-        description="Lets the Nightport phone app use your chats on this PC, over your own network. Off by default."
+        description="The app on your phone uses your chats on this PC, over your own network (Desktop link). Turn it on, then pair the phone with the code shown here. Off by default."
       >
         {status ? (
           <>
-            <SettingRow label="Enable Desktop link" htmlFor="link-enabled">
+            <SettingRow
+              label="Let the Nightport phone app connect"
+              hint="Each phone you pair keeps its own keys. Pair one below once this is on."
+              htmlFor="link-enabled"
+            >
               <input
                 id="link-enabled"
                 type="checkbox"

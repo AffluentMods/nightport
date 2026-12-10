@@ -12,6 +12,8 @@ export interface Reminder {
   text: string;
   dueAt: number;
   createdAt: number;
+  /** Set by me on the Reminders page, not by the chat. */
+  mine: boolean;
 }
 
 const sqlTime = (d: Date) => d.toISOString().slice(0, 19).replace('T', ' ');
@@ -22,6 +24,7 @@ interface Row {
   text: string;
   due_at: string;
   created_at: string;
+  made_by: string | null;
 }
 
 const toReminder = (r: Row): Reminder => ({
@@ -30,6 +33,7 @@ const toReminder = (r: Row): Reminder => ({
   text: r.text,
   dueAt: fromSqlUtc(r.due_at).getTime(),
   createdAt: fromSqlUtc(r.created_at).getTime(),
+  mine: r.made_by === 'me',
 });
 
 export class Reminders {
@@ -42,13 +46,13 @@ export class Reminders {
   }
 
   /** A new reminder; refused past MAX_PENDING for the chat. */
-  add(chatId: number, text: string, minutes: number, now = new Date()): Reminder {
+  add(chatId: number, text: string, minutes: number, now = new Date(), mine = false): Reminder {
     if (this.pending(chatId).length >= MAX_PENDING)
       throw new Error(`This chat already has ${MAX_PENDING} reminders waiting.`);
     const due = new Date(now.getTime() + minutes * 60_000);
     const r = this.db
-      .prepare('INSERT INTO reminders (chat_id, text, due_at) VALUES (?, ?, ?) RETURNING *')
-      .get(chatId, text, sqlTime(due)) as unknown as Row;
+      .prepare('INSERT INTO reminders (chat_id, text, due_at, made_by) VALUES (?, ?, ?, ?) RETURNING *')
+      .get(chatId, text, sqlTime(due), mine ? 'me' : null) as unknown as Row;
     return toReminder(r);
   }
 
@@ -88,4 +92,8 @@ export const clock = (t: number) => new Date(t).toLocaleTimeString('en-US', { ho
 
 /** What the chat gets when a reminder is due. */
 export const reminderMessage = (r: Reminder) =>
-  `A reminder this chat set at ${clock(r.createdAt)} (Nightport sent it on its own, as the chat asked):\n\n${r.text}`;
+  r.mine
+    ? `A reminder the user set for this chat at ${clock(r.createdAt)}, on Nightport's Reminders page (Nightport sent it for them):
+
+${r.text}`
+    : `A reminder this chat set at ${clock(r.createdAt)} (Nightport sent it on its own, as the chat asked):\n\n${r.text}`;

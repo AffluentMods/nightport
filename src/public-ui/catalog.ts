@@ -267,7 +267,7 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     icon: 'bolt',
     group: 'models',
     summary:
-      'API keys and local model servers. Add more than one key per provider to give each profile its own. Keys are encrypted on this computer and never synced.',
+      'The AIs your chats use: plans you sign in to, API keys, and model servers on this computer. You need at least one.',
   },
   {
     id: 'profiles',
@@ -288,14 +288,16 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Memory and files',
     icon: 'shield',
     group: 'chats',
-    summary: 'What models may read and change, and what they never can.',
+    summary:
+      'What every model knows before your first message, where chats keep their files, and what models may never read.',
   },
   {
     id: 'tools',
     label: 'Tools',
     icon: 'plug',
     group: 'chats',
-    summary: 'Tool servers, the lab and your browser: more your chats can do.',
+    summary:
+      'More your chats can do: tool servers, plugins, your browser and your homelab. Normal chats need none of it.',
     privateOnly: true,
     desktopOnly: true,
   },
@@ -312,7 +314,7 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Voice and Quick Ask',
     icon: 'mic',
     group: 'chats',
-    summary: 'Turning what you say into text in the message box.',
+    summary: 'Talking instead of typing, and a small prompt you can open from anywhere.',
     desktopOnly: true,
   },
   {
@@ -320,14 +322,14 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Profile and phone',
     icon: 'phone',
     group: 'pc',
-    summary: 'Use Nightport from your phone over your own network or Tailscale. API keys stay on each device.',
+    summary: 'How Nightport shows you, and using it from your phone over your own network.',
   },
   {
     id: 'about',
     label: 'About and updates',
     icon: 'info',
     group: 'app',
-    summary: 'Build details, the license, your data folder and database backups.',
+    summary: 'This copy of Nightport: its version and updates, the license, your data folder and backups.',
   },
 ] as const;
 

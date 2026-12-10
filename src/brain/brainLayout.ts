@@ -471,7 +471,12 @@ const dist3 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
  * far apart as they go (so the back and the lower half are used as soon as there are a few
  * projects), and each point joins the nearest seed that still has room.
  */
-export function splitRegions(points: Vec3[], entries: RegionEntry[]): Region[] {
+export function splitRegions(
+  points: Vec3[],
+  entries: RegionEntry[],
+  /** Where a region's middle should sit, given the middle of its points (the 3D brain: nearer the surface). */
+  hubTarget?: (mid: Vec3) => Vec3,
+): Region[] {
   if (!entries.length || !points.length) return [];
   const seeds: Vec3[] = [];
   for (const e of entries) {
@@ -524,8 +529,9 @@ export function splitRegions(points: Vec3[], entries: RegionEntry[]): Region[] {
     // The hub: the point nearest the middle of the region's points.
     const m = pts.reduce((a, p) => ({ x: a.x + p.x, y: a.y + p.y, z: a.z + p.z }), { x: 0, y: 0, z: 0 });
     const mid = { x: m.x / pts.length, y: m.y / pts.length, z: m.z / pts.length };
+    const target = hubTarget ? hubTarget(mid) : mid;
     let hub = pts[0]!;
-    for (const p of pts) if (dist3(p, mid) < dist3(hub, mid)) hub = p;
+    for (const p of pts) if (dist3(p, target) < dist3(hub, target)) hub = p;
     const reach = pts.reduce((s, p) => s + dist3(p, hub), 0) / pts.length;
     return { key: e.key, name: e.name, points: pts, hub, reach };
   });
@@ -543,8 +549,8 @@ const SPACING: Record<GraphNode['type'], number> = {
   file: 0.04,
 };
 
-/** Where in a region each kind sits, as a share of its reach: chats near the middle, files anywhere. */
-const RING: Partial<Record<GraphNode['type'], number>> = { chat: 0.45, doc: 0.65, note: 0.75, memory: 0.6 };
+/** Where in a region each kind sits, as a share of its reach: chats round the project, docs and notes further out, files anywhere. */
+const RING: Partial<Record<GraphNode['type'], number>> = { chat: 0.7, doc: 0.85, note: 0.95, memory: 0.6 };
 
 /** Which kinds are placed first in a region. */
 const KIND_ORDER: GraphNode['type'][] = ['project', 'chat', 'doc', 'note', 'memory', 'tag', 'folder', 'file'];
@@ -687,7 +693,26 @@ export class BrainLayout3D {
     const shared = members.get('shared') ?? [];
     if (shared.length)
       entries.push({ key: 'shared', name: 'Shared notes', weight: shared.length, prefer: (p) => -(p.y - cy) * 4 });
-    const regions = splitRegions(interiorPoints(this.hull), entries);
+    // A region's project sits toward the outside of the brain, not deep in its middle: with a few
+    // projects the regions are big, and their middles all crowded the centre of the brain.
+    const hubTarget = (mid: Vec3): Vec3 => {
+      const side: -1 | 1 = mid.x < 0 ? -1 : 1;
+      const shape = hemisphereShape(this.hull, side);
+      const dx = mid.x - shape.cx;
+      const dy = mid.y - shape.cy;
+      const dz = mid.z - shape.cz;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 1e-3) return mid;
+      // Leaning to the outer side of the half, so the middle of a region by the gap between the
+      // halves still lands where the brain is seen from.
+      const ux = dx / len + side * 0.6;
+      const uy = dy / len;
+      const uz = dz / len;
+      const ul = Math.hypot(ux, uy, uz);
+      const R = shape.radius(ux / ul, uy / ul, uz / ul) * 0.74;
+      return { x: shape.cx + (ux / ul) * R, y: shape.cy + (uy / ul) * R, z: shape.cz + (uz / ul) * R };
+    };
+    const regions = splitRegions(interiorPoints(this.hull), entries, hubTarget);
     if (members.get('memory')?.length)
       regions.push({
         key: 'memory',

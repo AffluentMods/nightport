@@ -1171,19 +1171,21 @@ export function App() {
           <TopBar
             {...nav}
             location={location}
+            // The assistant: ask for something to be set up, on the model I pick. The PC's alone.
+            center={
+              !isRemote && (
+                <AssistantBar
+                  edition={profilesStore.edition}
+                  profiles={profilesStore.profiles}
+                  onOpenChat={openChatIn}
+                  onOpenPage={openAssistantPage}
+                  onChanged={reloadSidebar}
+                  onError={setError}
+                />
+              )
+            }
             end={
               <>
-                {/* The assistant: ask for something to be set up, on the model I pick. The PC's alone. */}
-                {!isRemote && (
-                  <AssistantBar
-                    edition={profilesStore.edition}
-                    profiles={profilesStore.profiles}
-                    onOpenChat={openChatIn}
-                    onOpenPage={openAssistantPage}
-                    onChanged={reloadSidebar}
-                    onError={setError}
-                  />
-                )}
                 {/* Tasks, at the top right: what's running in every chat, its subagents, and today's finished work. */}
                 <button
                   type="button"
@@ -1268,6 +1270,7 @@ export function App() {
               {view.kind === 'reminders' && (
                 <RemindersPane
                   schedules={schedules}
+                  chats={allChats.map((c) => ({ id: c.id, title: c.title }))}
                   chatTitle={(id) => allChats.find((c) => c.id === id)?.title ?? `chat ${id}`}
                   onChanged={loadSchedules}
                   onNewSchedule={() =>

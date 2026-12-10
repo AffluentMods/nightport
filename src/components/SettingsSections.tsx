@@ -35,9 +35,9 @@ export function SubscriptionsSection({ onError }: { onError(message: string): vo
   return (
     <div className="pub-stack" data-testid="subscriptions-section">
       <SettingsGroup
-        title="Models on this computer"
+        title="Plans you sign in to"
         id="settings-models"
-        description="Each model app Nightport runs, and whether it's ready."
+        description="The model apps on this computer that run on a plan you already pay for, and whether each is ready."
         actions={
           <button type="button" className="secondary small" onClick={loadStatuses}>
             <Icon name="refresh" size={14} />

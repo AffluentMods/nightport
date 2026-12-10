@@ -2678,6 +2678,16 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
   // Reminders: what chats (and the assistant) set, each sent into its chat when due. Listed for
   // the Reminders page, where any of them can be stopped.
   handle('reminders:list', () => reminders.all());
+  handle('reminders:add', ({ chatId, minutes, text }) => {
+    const chat = store.getChat(chatId);
+    try {
+      const r = reminders.add(chat.id, text, minutes, new Date(), true);
+      log.info('reminder_set', { chatId: chat.id, id: r.id, minutes, by: 'me' });
+    } catch (e) {
+      throw new UserError(e instanceof Error ? e.message : String(e));
+    }
+    return reminders.all();
+  });
   handle('reminders:remove', ({ id: rid }) => {
     reminders.remove(rid);
     log.info('reminder_stopped', { id: rid });
@@ -4025,6 +4035,8 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
     return mcpState();
   });
   handle('mcp:registrySearch', async ({ query }) => {
+    // Test runs never call the public registry: nothing leaves this PC from a stand-in run.
+    if (process.env.SWITCHBOARD_FAKE_PROVIDERS) return [];
     return searchOfficialMcpRegistry(query);
   });
   handle('mcp:setLabForClaude', ({ enabled }) => {
@@ -4877,7 +4889,10 @@ export function registerIpc(deps: IpcDeps): { workNow(): WorkNow; dispose(): voi
   // Connect AIs & copy/paste local tool setup.
   const setupService = new SetupService({
     getServerCommand: () => deps.memory.desktopCommand(vault.root),
-    ...(process.env.SWITCHBOARD_FAKE_PROVIDERS ? { runCommand: async () => ({ ok: true }) } : {}),
+    // Test runs never ask this PC's real Ollama what it has: a made-up model stands in.
+    ...(process.env.SWITCHBOARD_FAKE_PROVIDERS
+      ? { runCommand: async () => ({ ok: true }), probeOllama: async () => ['demo-model:latest'] }
+      : {}),
     getSetting: (k, fb) => store.getSetting(k, fb),
     setSetting: (k, v) => store.setSetting(k, v),
     hasExistingSetup: () =>

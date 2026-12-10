@@ -139,99 +139,105 @@ export function NeedsYouPane({
           </p>
         )}
 
-        <h2>
-          Go-aheads <span className="count">{goAheads.length}</span>
-        </h2>
-        <p className="small-label">A tool is paused until you answer. Each request gets its own answer.</p>
-        <ul className="notes needs-list" data-testid="needs-goaheads">
-          {goAheads.length === 0 && <li className="muted">No tool is waiting for you.</li>}
-          {goAheads.map(({ chat, request }) => (
-            <li key={`${chat.chatId}:${request.requestId}`} data-testid={`needs-goahead-${chat.chatId}`}>
-              <div className="needs-head">
-                <ModelTag provider={chat.provider} account={chat.claudeAccount} />
-                <strong className="needs-title">{chat.chatTitle}</strong>
-                <span className="small-label">{chat.projectName}</span>
-                <button
-                  type="button"
-                  className="secondary needs-open"
-                  onClick={() => onOpenChat(chat.projectId, chat.chatId)}
-                  data-testid="needs-goahead-open"
-                >
-                  Open chat
-                </button>
-              </div>
-              <PermissionCard
-                request={request}
-                providerName={MODEL_NAMES[chat.provider]}
-                cwd={chat.cwd}
-                onAnswer={(a) => answer(chat.chatId, request.requestId, a)}
-              />
-            </li>
-          ))}
-        </ul>
-
-        {/* Work a model wants to pass on waits on me too: before the reviews, which can run long. */}
-        {onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
-
-        <h2>
-          To review <span className="count">{waiting.length}</span>
-        </h2>
-        <p className="small-label">Approving records your OK. It never allows a tool, uploads or publishes.</p>
-        <div className="seg needs-filters" role="group" aria-label="Show" data-testid="needs-filters">
-          {FILTERS.map((f) => {
-            const n = f.id === 'all' ? items.length : items.filter((d) => d.status === f.id).length;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                className={filter === f.id ? 'on' : ''}
-                aria-pressed={filter === f.id}
-                onClick={() => setFilter(f.id)}
-                data-testid={`needs-filter-${f.id}`}
-              >
-                {f.label}
-                <span className="muted">{n}</span>
-              </button>
-            );
-          })}
-        </div>
-        {groups.length === 0 && (
-          <ul className="notes needs-list">
-            <li className="muted">{filter === 'pending' ? 'Nothing to review.' : 'None here.'}</li>
-          </ul>
-        )}
-        {groups.map(([projectId, g]) => {
-          const pending = g.list.filter((d) => d.status === 'pending');
-          return (
-            <div key={projectId} className="needs-group" data-testid={`needs-project-${projectId}`}>
-              <div className="needs-group-head">
-                <h3>{g.name}</h3>
-                {pending.length > 1 && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => void approveAll(pending)}
-                    data-testid={`needs-approve-all-${projectId}`}
-                  >
-                    <Icon name="check" size={14} />
-                    Approve all {pending.length}
-                  </button>
-                )}
-              </div>
-              <ul className="notes needs-list" data-testid="needs-reviews">
-                {g.list.map((d) => (
-                  <DeliverableCard
-                    key={d.id}
-                    d={d}
-                    onDecided={decided}
-                    onOpenChat={() => onOpenChat(d.projectId, d.chatId)}
-                    onError={onError}
+        {/* Two columns when there is room: what is paused on me on the left, what to review on the right. */}
+        <div className="needs-cols">
+          <div className="needs-col">
+            <h2>
+              Go-aheads <span className="count">{goAheads.length}</span>
+            </h2>
+            <p className="small-label">A tool is paused until you answer. Each request gets its own answer.</p>
+            <ul className="notes needs-list" data-testid="needs-goaheads">
+              {goAheads.length === 0 && <li className="muted">No tool is waiting for you.</li>}
+              {goAheads.map(({ chat, request }) => (
+                <li key={`${chat.chatId}:${request.requestId}`} data-testid={`needs-goahead-${chat.chatId}`}>
+                  <div className="needs-head">
+                    <ModelTag provider={chat.provider} account={chat.claudeAccount} />
+                    <strong className="needs-title">{chat.chatTitle}</strong>
+                    <span className="small-label">{chat.projectName}</span>
+                    <button
+                      type="button"
+                      className="secondary needs-open"
+                      onClick={() => onOpenChat(chat.projectId, chat.chatId)}
+                      data-testid="needs-goahead-open"
+                    >
+                      Open chat
+                    </button>
+                  </div>
+                  <PermissionCard
+                    request={request}
+                    providerName={MODEL_NAMES[chat.provider]}
+                    cwd={chat.cwd}
+                    onAnswer={(a) => answer(chat.chatId, request.requestId, a)}
                   />
-                ))}
-              </ul>
+                </li>
+              ))}
+            </ul>
+
+            {/* Work a model wants to pass on waits on me too: before the reviews, which can run long. */}
+            {onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
+          </div>
+          <div className="needs-col">
+            <h2>
+              To review <span className="count">{waiting.length}</span>
+            </h2>
+            <p className="small-label">Approving records your OK. It never allows a tool, uploads or publishes.</p>
+            <div className="seg needs-filters" role="group" aria-label="Show" data-testid="needs-filters">
+              {FILTERS.map((f) => {
+                const n = f.id === 'all' ? items.length : items.filter((d) => d.status === f.id).length;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className={filter === f.id ? 'on' : ''}
+                    aria-pressed={filter === f.id}
+                    onClick={() => setFilter(f.id)}
+                    data-testid={`needs-filter-${f.id}`}
+                  >
+                    {f.label}
+                    <span className="muted">{n}</span>
+                  </button>
+                );
+              })}
             </div>
-          );
-        })}
+            {groups.length === 0 && (
+              <ul className="notes needs-list">
+                <li className="muted">{filter === 'pending' ? 'Nothing to review.' : 'None here.'}</li>
+              </ul>
+            )}
+            {groups.map(([projectId, g]) => {
+              const pending = g.list.filter((d) => d.status === 'pending');
+              return (
+                <div key={projectId} className="needs-group" data-testid={`needs-project-${projectId}`}>
+                  <div className="needs-group-head">
+                    <h3>{g.name}</h3>
+                    {pending.length > 1 && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => void approveAll(pending)}
+                        data-testid={`needs-approve-all-${projectId}`}
+                      >
+                        <Icon name="check" size={14} />
+                        Approve all {pending.length}
+                      </button>
+                    )}
+                  </div>
+                  <ul className="notes needs-list" data-testid="needs-reviews">
+                    {g.list.map((d) => (
+                      <DeliverableCard
+                        key={d.id}
+                        d={d}
+                        onDecided={decided}
+                        onOpenChat={() => onOpenChat(d.projectId, d.chatId)}
+                        onError={onError}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </section>
   );

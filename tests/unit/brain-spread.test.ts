@@ -303,3 +303,34 @@ describe('a region per project, labels that never overlap', () => {
     expect(again.nodes.map((n) => [n.x, n.y, n.z])).toEqual(layout.nodes.map((n) => [n.x, n.y, n.z]));
   });
 });
+
+describe('a small graph fills the brain too', () => {
+  it('three projects: their dots and chats span most of the brain, not its middle', async () => {
+    const { hull, pos, nv } = await realHull();
+    let yMin = Infinity;
+    let yMax = -Infinity;
+    let zMin = Infinity;
+    let zMax = -Infinity;
+    for (let i = 0; i < nv; i++) {
+      yMin = Math.min(yMin, pos[i * 3 + 1]!);
+      yMax = Math.max(yMax, pos[i * 3 + 1]!);
+      zMin = Math.min(zMin, pos[i * 3 + 2]!);
+      zMax = Math.max(zMax, pos[i * 3 + 2]!);
+    }
+    const layout = new BrainLayout3D(demoGraph(), undefined, hull);
+    // What you see first: the projects and their chats (the files are small grey dots).
+    const seen = layout.nodes.filter((n) => n.node.type === 'project' || n.node.type === 'chat');
+    const span = (v: number[]) => Math.max(...v) - Math.min(...v);
+    // In 1.2.52 they spanned about a quarter of the brain front to back and a fifth top to bottom.
+    expect(span(seen.map((n) => n.z)) / (zMax - zMin)).toBeGreaterThan(0.45);
+    expect(span(seen.map((n) => n.y)) / (yMax - yMin)).toBeGreaterThan(0.3);
+    // Each project sits toward the outside of its half, not by the gap between the halves.
+    for (const p of layout.nodes.filter((n) => n.node.type === 'project')) {
+      const side: -1 | 1 = p.x < 0 ? -1 : 1;
+      const cx = side < 0 ? hull.cx : -hull.cx;
+      const r = Math.hypot(p.x - cx, p.y - hull.cy, p.z - hull.cz);
+      const out = r / hull.maxRadius(side, (p.x - cx) / r, (p.y - hull.cy) / r, (p.z - hull.cz) / r);
+      expect(out).toBeGreaterThan(0.5);
+    }
+  });
+});

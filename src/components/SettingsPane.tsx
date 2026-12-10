@@ -202,17 +202,20 @@ export function SettingsPane({
   const renderSectionBody = (id: SettingsSectionId) => {
     switch (id) {
       case 'connections':
+        // Plans I sign in to, then keys and model servers, then other AI apps that may use Nightport.
         return (
           <div className="pub-stack">
-            <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />
-            {hasDesktopBridge() && (
-              <div id="settings-connect">
-                <ConnectAIsSection onError={onError} />
-              </div>
-            )}
             {store.edition === 'private' && (
               <div id="settings-subscriptions">
                 <SubscriptionsSection onError={onError} />
+              </div>
+            )}
+            <div id="settings-keys">
+              <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />
+            </div>
+            {hasDesktopBridge() && (
+              <div id="settings-connect">
+                <ConnectAIsSection plain onError={onError} />
               </div>
             )}
           </div>
@@ -299,11 +302,45 @@ export function SettingsPane({
     );
   }
 
+  // What the models use more than I do: each opens its own page.
+  const links: ReactNode[] = [];
+  if (onOpenPage && !searching) {
+    links.push(
+      <div key="group-for-models" className="settings-nav-group" role="presentation">
+        What your AIs use
+      </div>,
+    );
+    for (const link of [
+      { page: 'notes', label: 'Notes', icon: 'notes', testId: 'settings-nav-notes' },
+      { page: 'skills', label: 'Skills', icon: 'book', testId: 'settings-nav-skills' },
+      { page: 'orchestrator', label: 'Usage limits', icon: 'gauge', testId: 'settings-nav-limits' },
+    ] as const)
+      links.push(
+        <button
+          key={link.page}
+          type="button"
+          className="settings-nav-item"
+          onClick={() => onOpenPage(link.page)}
+          data-testid={link.testId}
+        >
+          <Icon name={link.icon} size={16} className="settings-nav-icon" />
+          <span className="settings-nav-label">{link.label}</span>
+          <Icon name="chevronRight" size={14} className="settings-nav-icon" />
+        </button>,
+      );
+  }
+
   // The list, its pages under the names of their groups.
   const navItems: ReactNode[] = [];
   let group: string | null = null;
+  let linked = false;
   for (const sec of navSections) {
     if (sec.group !== group) {
+      // Notes, Skills and Usage limits come before the app's own pages (About), which stay last.
+      if (sec.group === 'app' && !linked) {
+        navItems.push(...links);
+        linked = true;
+      }
       group = sec.group;
       navItems.push(
         <div key={`group-${group}`} className="settings-nav-group" role="presentation">
@@ -328,33 +365,7 @@ export function SettingsPane({
       </button>,
     );
   }
-
-  // What the models use more than I do: each opens its own page.
-  if (onOpenPage && !searching) {
-    navItems.push(
-      <div key="group-for-models" className="settings-nav-group" role="presentation">
-        What your AIs use
-      </div>,
-    );
-    for (const link of [
-      { page: 'notes', label: 'Notes', icon: 'notes', testId: 'settings-nav-notes' },
-      { page: 'skills', label: 'Skills', icon: 'book', testId: 'settings-nav-skills' },
-      { page: 'orchestrator', label: 'Usage limits', icon: 'gauge', testId: 'settings-nav-limits' },
-    ] as const)
-      navItems.push(
-        <button
-          key={link.page}
-          type="button"
-          className="settings-nav-item"
-          onClick={() => onOpenPage(link.page)}
-          data-testid={link.testId}
-        >
-          <Icon name={link.icon} size={16} className="settings-nav-icon" />
-          <span className="settings-nav-label">{link.label}</span>
-          <Icon name="chevronRight" size={14} className="settings-nav-icon" />
-        </button>,
-      );
-  }
+  if (!linked) navItems.push(...links);
 
   return (
     <section className="settings" data-testid="settings-pane">
@@ -425,6 +436,7 @@ export function SettingsPane({
                     {count !== null && count > 0 && <span className="count">{count}</span>}
                   </h2>
                   <div className="settings-section-body" data-section={sec.id}>
+                    <p className="settings-page-desc">{sec.summary}</p>
                     {renderSectionBody(sec.id)}
                   </div>
                 </Fragment>

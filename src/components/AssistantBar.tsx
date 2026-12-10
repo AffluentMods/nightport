@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ModelProfile } from '../../electron/shared/profiles';
 import { authLabel } from '../../electron/shared/mcp-catalog';
 import type {
@@ -566,6 +566,22 @@ export function AssistantBar({
     });
   }, [chatId, load, onChanged, onOpenChat, onOpenPage]);
 
+  // The panel opens under the box, kept inside the window.
+  const [panelLeft, setPanelLeft] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const b = button.current?.getBoundingClientRect();
+      if (!b) return;
+      const width = Math.min(700, window.innerWidth - 32);
+      const left = b.left + b.width / 2 - width / 2;
+      setPanelLeft(Math.round(Math.max(16, Math.min(left, window.innerWidth - width - 16))));
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     box.current?.focus();
@@ -678,6 +694,7 @@ export function AssistantBar({
           ref={panel}
           id="assistant-panel"
           className="asst-panel"
+          style={panelLeft === null ? undefined : { left: panelLeft, transform: 'none' }}
           role="dialog"
           aria-label="Ask Nightport"
           data-testid="assistant-panel"

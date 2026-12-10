@@ -14,7 +14,7 @@ export function VaultSettings({
   onEditNote(path: string): void;
 }) {
   // Starts at 1 so opening Settings always fetches fresh (a skill may have been added meanwhile).
-  const [refresh, setRefresh] = useState(1);
+  const [refresh] = useState(1);
   const info = useVaultInfo(refresh);
   const [copied, setCopied] = useState(false);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
@@ -82,47 +82,11 @@ export function VaultSettings({
       </SettingsGroup>
 
       <SettingsGroup
-        title="Skills"
-        description={
-          <>
-            A folder in <span className="mono">skills</span> with a SKILL.md is a Claude skill, loaded in every new
-            Claude chat. Codex and Gemini get the list and read a SKILL.md when a task matches.
-          </>
-        }
-        actions={
-          <>
-            <button
-              type="button"
-              className="secondary small"
-              onClick={() => void unwrap(api.vault.openSkillsFolder()).catch(report)}
-            >
-              <Icon name="folder" size={14} />
-              Open skills folder
-            </button>
-            <button type="button" className="ghost small" onClick={() => setRefresh((n) => n + 1)}>
-              <Icon name="refresh" size={14} />
-              Check again
-            </button>
-          </>
-        }
-      >
-        {info && info.skills.length > 0 ? (
-          <div data-testid="skill-list">
-            {info.skills.map((s) => (
-              <SettingRow key={s.folder} label={<span className="mono">{s.name}</span>} hint={s.description} />
-            ))}
-          </div>
-        ) : (
-          <SettingNote testId="skill-list-empty">No skills yet.</SettingNote>
-        )}
-      </SettingsGroup>
-
-      <SettingsGroup
         title="Claude desktop app"
         description={
           <>
-            Research runs in the Claude desktop app. Add Nightport to its MCP settings (Settings, Developer, Edit
-            Config, then restart it) so it can search the vault and save research back with save_research.
+            Lets the Claude desktop app search your notes and save research back. Copy the setup, then paste it in
+            Claude desktop: Settings, Developer, Edit Config, and restart it.
             {info &&
               !info.claudeDesktop &&
               " The app isn't installed on this PC; research opens claude.ai in your browser."}
@@ -141,15 +105,18 @@ export function VaultSettings({
               }
             >
               <Icon name={copied ? 'check' : 'copy'} size={13} />
-              {copied ? 'Copied' : 'Copy config'}
+              {copied ? 'Copied' : 'Copy setup'}
             </button>
           )
         }
       >
         {info?.desktopConfig ? (
-          <pre className="tool-io set-code" data-testid="desktop-config">
-            {info.desktopConfig}
-          </pre>
+          <details className="set-details desktop-config-fold">
+            <summary>See the setup text</summary>
+            <pre className="tool-io set-code" data-testid="desktop-config">
+              {info.desktopConfig}
+            </pre>
+          </details>
         ) : (
           info && <SettingNote>Node.js wasn't found on PATH, and the server runs under it.</SettingNote>
         )}

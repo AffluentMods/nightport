@@ -7,7 +7,13 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { assistantDid, parseAssistantCall } from '../../electron/chat/assistant';
 import { claudeConfig, minimalStdioEnv, probeMcp } from '../../electron/mcp/connect';
-import { bumpMcpOAuthEpoch, isAllowedOAuthUrl, signInMcpOAuth } from '../../electron/mcp/oauth';
+import {
+  CLIENT_URL_CALLBACK_PORT,
+  NIGHTPORT_CLIENT_URL,
+  bumpMcpOAuthEpoch,
+  isAllowedOAuthUrl,
+  signInMcpOAuth,
+} from '../../electron/mcp/oauth';
 import { parseRegistryRecord, safePublicHttpsUrl, searchOfficialMcpRegistry } from '../../electron/mcp/registry';
 import { McpServers } from '../../electron/mcp/servers';
 import { Secrets } from '../../electron/secrets';
@@ -44,17 +50,21 @@ function makeSecrets() {
  * Starts a real local HTTP server implementing MCP OAuth 2.1 (RFC 9728 + RFC 8414 + dynamic
  * registration + PKCE S256) and a minimal Streamable HTTP JSON-RPC MCP endpoint.
  */
-async function startMockOAuthMcpServer(): Promise<{
+async function startMockOAuthMcpServer(o: { byUrlOnly?: boolean } = {}): Promise<{
   baseUrl: string;
   mcpUrl: string;
   expectedToken: string;
+  /** What the authorize step was asked with. */
+  asked(): { clientId: string; redirectUri: string };
   close(): Promise<void>;
 }> {
   const expectedToken = 'oauth-access-' + Math.random().toString(36).slice(2, 12);
   let lastChallenge = '';
   let lastRedirectUri = '';
   let issuedCode = '';
-  let registeredClientId = '';
+  // byUrlOnly: a service with no registration that takes a client by its metadata document's URL.
+  let registeredClientId = o.byUrlOnly ? NIGHTPORT_CLIENT_URL : '';
+  let askedClientId = '';
 
   const readBody = (req: import('node:http').IncomingMessage) =>
     new Promise<string>((resolve) => {
@@ -86,7 +96,9 @@ async function startMockOAuthMcpServer(): Promise<{
           issuer: hostBase,
           authorization_endpoint: `${hostBase}/authorize`,
           token_endpoint: `${hostBase}/token`,
-          registration_endpoint: `${hostBase}/register`,
+          ...(o.byUrlOnly
+            ? { client_id_metadata_document_supported: true }
+            : { registration_endpoint: `${hostBase}/register` }),
           response_types_supported: ['code'],
           grant_types_supported: ['authorization_code', 'refresh_token'],
           code_challenge_methods_supported: ['S256'],
@@ -96,7 +108,7 @@ async function startMockOAuthMcpServer(): Promise<{
       return;
     }
 
-    if (u.pathname === '/register' && req.method === 'POST') {
+    if (u.pathname === '/register' && req.method === 'POST' && !o.byUrlOnly) {
       const body = JSON.parse(await readBody(req)) as { redirect_uris?: string[] };
       registeredClientId = 'dyn-client-123';
       res.writeHead(201, { 'content-type': 'application/json' }).end(
@@ -112,6 +124,7 @@ async function startMockOAuthMcpServer(): Promise<{
     if (u.pathname === '/authorize' && req.method === 'GET') {
       lastChallenge = u.searchParams.get('code_challenge') ?? '';
       lastRedirectUri = u.searchParams.get('redirect_uri') ?? '';
+      askedClientId = u.searchParams.get('client_id') ?? '';
       const state = u.searchParams.get('state') ?? '';
       issuedCode = 'auth-code-xyz';
       const cb = new URL(lastRedirectUri);
@@ -214,7 +227,13 @@ async function startMockOAuthMcpServer(): Promise<{
       server.close(() => resolve());
     });
   cleanups.push(close);
-  return { baseUrl, mcpUrl: `${baseUrl}/mcp`, expectedToken, close };
+  return {
+    baseUrl,
+    mcpUrl: `${baseUrl}/mcp`,
+    expectedToken,
+    asked: () => ({ clientId: askedClientId, redirectUri: lastRedirectUri }),
+    close,
+  };
 }
 
 describe('Native MCP OAuth 2.1 flow', () => {
@@ -289,6 +308,31 @@ describe('Native MCP OAuth 2.1 flow', () => {
     servers.signOutOAuth('demo_oauth');
     expect(Boolean(servers.list()[0]?.oauthSignedIn)).toBe(false);
     expect(servers.resolved('demo_oauth')?.oauthAccessToken).toBeUndefined();
+  });
+
+  it('signs in by its public client document when a service offers no registration', async () => {
+    const mock = await startMockOAuthMcpServer({ byUrlOnly: true });
+    const { secrets, servers } = makeSecrets();
+    servers.save({ name: 'by_url', transport: 'http', url: mock.mcpUrl, secrets: [] }, null);
+    const { probe } = await signInMcpOAuth({
+      serverName: 'by_url',
+      url: mock.mcpUrl,
+      transport: 'http',
+      secrets,
+      version: '1.0.0',
+      openUrl: async (url) => {
+        const r = await fetch(url, { redirect: 'follow' });
+        expect(r.status).toBe(200);
+      },
+    });
+    expect(probe.ok).toBe(true);
+    // It named itself by the document's URL, and used the callback address that document lists.
+    expect(mock.asked()).toEqual({
+      clientId: NIGHTPORT_CLIENT_URL,
+      redirectUri: `http://127.0.0.1:${CLIENT_URL_CALLBACK_PORT}/oauth/callback`,
+    });
+    expect(NIGHTPORT_CLIENT_URL).toBe('https://affluentlabs.dev/nightport/oauth-client.json');
+    expect(Boolean(servers.list()[0]?.oauthSignedIn)).toBe(true);
   });
 
   it('ignores a rogue mismatched-state callback while still accepting the real callback', async () => {

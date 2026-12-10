@@ -109,6 +109,7 @@ const api: NightportApi = {
     accept: (input) => call('schedules:accept', input),
     reminders: () => call('reminders:list'),
     stopReminder: (input) => call('reminders:remove', input),
+    addReminder: (input) => call('reminders:add', input),
   },
   huddle: {
     start: (input) => call('huddle:start', input),
