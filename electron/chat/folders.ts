@@ -174,7 +174,7 @@ function isFolderNoteDir(dir: string): boolean {
 export interface FolderNoteChat {
   id: number;
   title: string;
-  /** Relative to chats\ (`ZestSSH/2026-11-25 Marketing (6)`). */
+  /** Relative to chats\ (`Skylark/2026-11-25 Marketing (6)`). */
   folder: string;
   who: string;
   cwd: string;
@@ -207,9 +207,9 @@ export function folderNoteMarkdown(name: string, chats: readonly FolderNoteChat[
     '',
     '<!-- Nightport writes this file and rewrites it whenever a chat here changes; edits here are lost. -->',
     '',
-    `These chats are all in affluent's **${name}** folder in Nightport: they belong to the same work. ` +
-      "Each one's folder sits beside this file, with its transcript (named after the folder), affluent's notes.md, " +
-      "the files affluent attached (files) and what the models made (artifacts). Read another chat's transcript to see " +
+    `These chats are all in the user's **${name}** folder in Nightport: they belong to the same work. ` +
+      "Each one's folder sits beside this file, with its transcript (named after the folder), the user's notes.md, " +
+      "the files the user attached (files) and what the models made (artifacts). Read another chat's transcript to see " +
       'what it knows or has done before repeating it. Claude and Codex chats can also send one a message with ' +
       'message_chat.',
     '',

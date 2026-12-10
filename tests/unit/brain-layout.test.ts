@@ -24,7 +24,7 @@ const mkNode = (id: string, type: GraphNode['type'], extra: Partial<GraphNode> =
 function sampleGraph(): KnowledgeGraph {
   const nodes: GraphNode[] = [
     mkNode('p:1', 'project', { label: 'Nightport', project: 1, size: 12 }),
-    mkNode('p:2', 'project', { label: 'ZestSSH', project: 2, size: 8 }),
+    mkNode('p:2', 'project', { label: 'Skylark', project: 2, size: 8 }),
     mkNode('p:3', 'project', { label: 'DemoApp', project: 3, size: 6 }),
     mkNode('c:10', 'chat', { label: 'Core chat', project: 1, provider: 'claude', chatId: 10 }),
     mkNode('c:11', 'chat', { label: 'Core review', project: 1, provider: 'codex', chatId: 11 }),

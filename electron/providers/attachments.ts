@@ -71,12 +71,12 @@ export function chatFolderNote(folder: string | undefined, canWrite: boolean, wr
       // Made by the model when it writes, if not here.
     }
   const write = canWrite
-    ? ` Save documents, mockups, diagrams, builds and other things you make for affluent (not changes to the project) in ${artifacts}${writeWithoutAsking ? '; writing there needs no approval' : ''}. Tell affluent the file name when you do.`
+    ? ` Save documents, mockups, diagrams, builds and other things you make for the user (not changes to the project) in ${artifacts}${writeWithoutAsking ? '; writing there needs no approval' : ''}. Tell the user the file name when you do.`
     : '';
   const temp = huddle
-    ? ` This is a huddle: its folder is temporary and deleted when Nightport closes, so put nothing affluent should keep there${canWrite ? `; ${artifacts} is in affluent's Downloads and stays` : ''}.`
+    ? ` This is a huddle: its folder is temporary and deleted when Nightport closes, so put nothing the user should keep there${canWrite ? `; ${artifacts} is in the user's Downloads and stays` : ''}.`
     : '';
-  return `This chat has its own folder, ${folder}. Files affluent attaches are copied into ${files}.${write}${temp}`;
+  return `This chat has its own folder, ${folder}. Files the user attaches are copied into ${files}.${write}${temp}`;
 }
 
 /**
@@ -86,9 +86,9 @@ export function chatFolderNote(folder: string | undefined, canWrite: boolean, wr
 export function listFolderNote(f: ListFolderInfo | undefined, canMessage: boolean): string {
   if (!f) return '';
   return (
-    `This chat is one of affluent's "${f.name}" chats: they all work on the same thing. ${f.note} lists them, ` +
+    `This chat is one of the user's "${f.name}" chats: they all work on the same thing. ${f.note} lists them, ` +
     `with who answers each and where it works, and each one's folder in ${f.dir} holds its transcript. ` +
-    "Read another chat's transcript when its work matters here, instead of asking affluent to repeat it." +
+    "Read another chat's transcript when its work matters here, instead of asking the user to repeat it." +
     (canMessage ? ' To ask one of them something or hand it a task, use message_chat (list_chats shows them).' : '')
   );
 }

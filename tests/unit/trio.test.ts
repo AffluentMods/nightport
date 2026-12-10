@@ -5,7 +5,7 @@ const accounts: TrioAccount[] = [
   { id: 'personal', name: 'Personal', isDefault: true },
   { id: 'work', name: 'Work', isDefault: false },
 ];
-const names: Record<number, string> = { 3: 'ZestSSH', 2: 'zest-marketing', 4: 'DemoApp' };
+const names: Record<number, string> = { 3: 'Skylark', 2: 'sky-marketing', 4: 'DemoApp' };
 const name = (id: number) => names[id]!;
 const chat = (projectId: number, provider: TrioChat['provider'], claudeAccount: string | null = null): TrioChat => ({
   projectId,
@@ -18,26 +18,26 @@ describe('Add Trio', () => {
     expect(planTrio([chat(3, 'ollama')], name, accounts)).toEqual({
       projectId: 3,
       add: [
-        { provider: 'gemini', claudeAccount: null, title: 'ZestSSH' },
-        { provider: 'codex', claudeAccount: null, title: 'ZestSSH' },
-        { provider: 'claude', claudeAccount: null, title: 'ZestSSH 1' },
-        { provider: 'claude', claudeAccount: 'work', title: 'ZestSSH 2' },
+        { provider: 'gemini', claudeAccount: null, title: 'Skylark' },
+        { provider: 'codex', claudeAccount: null, title: 'Skylark' },
+        { provider: 'claude', claudeAccount: null, title: 'Skylark 1' },
+        { provider: 'claude', claudeAccount: 'work', title: 'Skylark 2' },
       ],
     });
   });
 
-  it('adds only what is missing, on the repo most of the folder works in (my ZestSSH folder)', () => {
-    const zest = [
-      chat(2, 'claude'), // Marketing, in zest-marketing
-      chat(3, 'claude'), // ZestSSH 1, personal
-      chat(3, 'claude', 'work'), // ZestSSH Support
+  it('adds only what is missing, on the repo most of the folder works in (my Skylark folder)', () => {
+    const sky = [
+      chat(2, 'claude'), // Marketing, in sky-marketing
+      chat(3, 'claude'), // Skylark 1, personal
+      chat(3, 'claude', 'work'), // Skylark Support
       chat(3, 'codex'),
       chat(3, 'ollama'),
-      chat(3, 'claude', 'work'), // ZestSSH 2
+      chat(3, 'claude', 'work'), // Skylark 2
     ];
-    expect(planTrio(zest, name, accounts)).toEqual({
+    expect(planTrio(sky, name, accounts)).toEqual({
       projectId: 3,
-      add: [{ provider: 'gemini', claudeAccount: null, title: 'ZestSSH' }],
+      add: [{ provider: 'gemini', claudeAccount: null, title: 'Skylark' }],
     });
   });
 
@@ -79,7 +79,7 @@ describe('whether Add Trio applies (the menu greys it, main refuses it)', () => 
       ok: false,
       why: 'full',
       hint: 'All four are here',
-      message: 'This folder already has Gemini, Codex and Claude on each account for ZestSSH.',
+      message: 'This folder already has Gemini, Codex and Claude on each account for Skylark.',
     });
     // With one Claude account, three make the set.
     expect(checkTrio([chat(3, 'gemini'), chat(3, 'codex'), chat(3, 'claude')], name, [accounts[0]!])).toMatchObject({
@@ -107,7 +107,7 @@ describe('whether Add Trio applies (the menu greys it, main refuses it)', () => 
     const check = checkTrio(most, name, accounts);
     expect(check.ok && check.plan).toEqual(planTrio(most, name, accounts));
     expect(check.ok && check.plan.projectId).toBe(3);
-    expect(check.ok && check.plan.add.map((a) => a.title)).toEqual(['ZestSSH', 'ZestSSH 2']);
+    expect(check.ok && check.plan.add.map((a) => a.title)).toEqual(['Skylark', 'Skylark 2']);
     expect(checkTrio([chat(4, 'ollama')], name, accounts).ok).toBe(true);
     expect(checkTrio([], name, accounts)).toMatchObject({ ok: false, why: 'empty' });
   });

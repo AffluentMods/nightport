@@ -30,6 +30,20 @@ describe("the City's feed", () => {
     b = store.addProject('C:\\code\\beta', 'Beta').id;
   });
 
+  it("leaves out temporary chats: a huddle's stand-ins and the assistant's scratch chat", () => {
+    const real = chat(a, 'Parser', 'claude');
+    say(real, 'fix the parser');
+    const scratch = store.createTempChat(a, 'Assistant', '.huddles/assistant-1', {
+      provider: 'claude',
+      claudeAccount: null,
+      profileId: null,
+    });
+    say(scratch.id, 'set up a folder');
+    const titles = cityWork(db).chats.map((c) => c.title);
+    expect(titles).toContain('Parser');
+    expect(titles).not.toContain('Assistant');
+  });
+
   it('sizes every chat by its words and messages, and dates it by its last message', () => {
     const c = chat(a, 'Plan', 'claude');
     say(c, 'the secret plan is here', '2026-11-02 10:00:00');

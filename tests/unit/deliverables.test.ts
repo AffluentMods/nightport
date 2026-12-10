@@ -23,7 +23,7 @@ import type { ChatEvent } from '../../electron/providers/types';
 import { contract, parseInput } from '../../electron/ipc/contract';
 
 // The review feed (Milestone 2): a chat hands work in with submit_for_review; it always starts pending
-// and only affluent decides it. A playtest attaches to the build it tested. Approve is not Allow.
+// and only the user decides it. A playtest attaches to the build it tested. Approve is not Allow.
 
 let db: DatabaseSync;
 let store: Store;
@@ -262,19 +262,19 @@ describe('submit_for_review, the crew tool', () => {
 const LONG_DASHES = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
 
 describe('what the chat hears', () => {
-  it('approval is an OK on the work only, never an allow; changes come as affluent words', () => {
+  it('approval is an OK on the work only, never an allow; changes come as the user words', () => {
     const r = new Deliverables(db);
     const d = r.decide(r.create(base()).id, 'approved', 'Ship it to me for a play.');
     const m = approvedMessage(d);
-    expect(m).toContain(`affluent approved your build "Slice build: crates stack and sell" (deliverable ${d.id})`);
+    expect(m).toContain(`the user approved your build "Slice build: crates stack and sell" (deliverable ${d.id})`);
     expect(m).toContain('it allows no tool, upload, publish or merge');
     expect(m).toContain('any card still waiting in this chat still needs its own answer');
-    expect(m).toContain("affluent's note with it:\nShip it to me for a play.");
+    expect(m).toContain("the user's note with it:\nShip it to me for a play.");
     const c = r.decide(r.create(base({ kind: 'design_doc' })).id, 'changes_asked', 'Cut the boats.');
     expect(changesNote(c)).toBe(
-      `affluent asked for changes on the design doc "Slice build: crates stack and sell" (deliverable ${c.id}); their note follows as their message.`,
+      `the user asked for changes on the design doc "Slice build: crates stack and sell" (deliverable ${c.id}); their note follows as their message.`,
     );
-    expect(submittedText(r.create(base()))).toContain("is in affluent's review feed, waiting");
+    expect(submittedText(r.create(base()))).toContain("is in the user's review feed, waiting");
   });
 
   it('no dashes of the long kinds in anything it says', () => {

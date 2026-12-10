@@ -566,7 +566,7 @@ function Key({ onClose }: { onClose(): void }) {
       </dl>
       <p className="nc-key-hint">
         Click a block for its chat, double-click to open it. Click a building's name for the project. Ctrl+K finds a
-        chat or runs a command, Ctrl+N starts a chat, Ctrl+Shift+F searches every chat, Ctrl+B hides the sidebar.
+        chat or runs a command, Ctrl+N starts a chat, Ctrl+F searches every chat, Ctrl+B hides the sidebar.
       </p>
     </aside>
   );

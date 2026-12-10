@@ -6,7 +6,7 @@ export const ASK_LOCAL_MAX = 20_000;
 const ASK_TIMEOUT_MS = 180_000;
 
 export const ASK_LOCAL_DESCRIPTION =
-  "Hand a quick text job to the local model on affluent's PC (Ollama: free, private, no usage limits): summarize, " +
+  "Hand a quick text job to the local model on the user's PC (Ollama: free, private, no usage limits): summarize, " +
   'reword, draft short text, sort or classify, pull fields out of text, translate. It sees only the prompt you ' +
   'give it, so put the text it needs in the prompt. It is a smaller model: check what it returns. ' +
   "Not for code changes or anything that needs this project's files.";
@@ -29,7 +29,7 @@ export const ASK_LOCAL_DEF = {
 export const MAKE_IMAGE_DESCRIPTION =
   "Make an image and save it in this chat's artifacts folder (never in the project). with: 'gemini' (Google's " +
   'Nano Banana: the best quality, for reference images before 3D work; about 3 cents an image) or ' +
-  "'local' (ComfyUI with Qwen-Image on affluent's PC: free, slow the first time while it loads). Leave it out " +
+  "'local' (ComfyUI with Qwen-Image on the user's PC: free, slow the first time while it loads). Leave it out " +
   'to use Gemini when its key is set, else local. aspect: 1:1 (default), 4:3, 3:4, 16:9 or 9:16. Describe the ' +
   'picture fully in the prompt. Returns the saved file. Images only: there is no video maker yet.';
 

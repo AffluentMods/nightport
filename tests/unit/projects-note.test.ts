@@ -3,7 +3,7 @@ import { otherProjectFolders, projectsNote } from '../../electron/projects-note'
 import type { Project } from '../../electron/shared/types';
 import { projectReadRules } from '../../electron/vault/rules';
 
-// "Check zestssh" from any chat: every model is told where my other projects are, and may read them.
+// "Check skylark" from any chat: every model is told where my other projects are, and may read them.
 
 const project = (id: number, name: string, path: string): Project => ({
   id,
@@ -15,18 +15,18 @@ const project = (id: number, name: string, path: string): Project => ({
 });
 const PROJECTS = [
   project(1, 'Chats', 'C:\\Users\\me\\Nightport\\.workspace'),
-  project(2, 'ZestSSH', 'C:\\Users\\me\\StudioProjects\\ZestSSH'),
+  project(2, 'Skylark', 'C:\\Users\\me\\StudioProjects\\Skylark'),
   project(3, 'Nightport', 'C:\\Users\\me\\StudioProjects\\SwitchBoard'),
 ];
 
 describe('my projects, for every model', () => {
   it("lists the other projects by name and folder, not this chat's or Chats", () => {
     const note = projectsNote(PROJECTS, 3, [1]);
-    expect(note).toContain("affluent's other projects on this PC");
-    expect(note).toContain('- ZestSSH: C:\\Users\\me\\StudioProjects\\ZestSSH');
+    expect(note).toContain("the user's other projects on this PC");
+    expect(note).toContain('- Skylark: C:\\Users\\me\\StudioProjects\\Skylark');
     expect(note).not.toContain('SwitchBoard');
     expect(note).not.toContain('.workspace');
-    expect(note).toContain("don't change anything there unless affluent asks");
+    expect(note).toContain("don't change anything there unless the user asks");
   });
 
   it('says nothing when there is no other project', () => {
@@ -35,14 +35,14 @@ describe('my projects, for every model', () => {
 
   it('gives a chat in Chats every project of mine to read', () => {
     expect(otherProjectFolders(PROJECTS, 1, [1])).toEqual([
-      'C:\\Users\\me\\StudioProjects\\ZestSSH',
+      'C:\\Users\\me\\StudioProjects\\Skylark',
       'C:\\Users\\me\\StudioProjects\\SwitchBoard',
     ]);
   });
 
   it("turns the folders into Claude Code read rules, and skips a path rules can't hold", () => {
-    expect(projectReadRules(['C:\\Users\\me\\StudioProjects\\ZestSSH', 'C:\\odd (copy)'])).toEqual([
-      'Read(//c/Users/me/StudioProjects/ZestSSH/**)',
+    expect(projectReadRules(['C:\\Users\\me\\StudioProjects\\Skylark', 'C:\\odd (copy)'])).toEqual([
+      'Read(//c/Users/me/StudioProjects/Skylark/**)',
     ]);
   });
 });

@@ -124,7 +124,7 @@ desktop's chats and huddles, send images from the phone, and take the desktop's 
 crews. Build against this. The desktop's implementation lands on `main` after this section; until
 then the phone tests against a fake server that follows it.
 
-affluent's own browser phone access (`electron/remote/`, `/api/call`) stays as it is, behind his
+the user's own browser phone access (`electron/remote/`, `/api/call`) stays as it is, behind his
 reverse proxy. It is not this API and the phone app never uses it.
 
 ### Principles
@@ -231,7 +231,7 @@ HuddleSummary{ id, topic, status: 'running' | 'paused' | 'ended', chatIds: strin
 ```
 
 `name` is who to show: the profile's name for a profile chat, or "Claude", "Codex" or "Gemini"
-for affluent's subscription chats. `kind: 'subscription'` chats exist only in the private
+for the user's subscription chats. `kind: 'subscription'` chats exist only in the private
 edition; the phone shows them like the others and never needs to know more.
 
 ### Events

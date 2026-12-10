@@ -94,7 +94,7 @@ describe('model-profile chats', () => {
     manager.send(chat.id, 'hello');
     await vi.waitFor(() => expect(manager.isBusy(chat.id)).toBe(false), { timeout: 5000 });
     let items = manager.snapshot(chat.id).items.flatMap((i) => (i.type === 'message' ? [`${i.author}:${i.text}`] : []));
-    expect(items).toEqual(['affluent:hello', 'claude:hi from model-a']);
+    expect(items).toEqual([`${'affluent'}:hello`, 'claude:hi from model-a']);
     expect(sent[0]!.url).toBe('https://api.anthropic.com/v1/messages');
 
     manager.setProfile(chat.id, blue.id);

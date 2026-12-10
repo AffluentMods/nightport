@@ -19,11 +19,11 @@ afterEach(() => db.close());
 describe('huddle chats', () => {
   it("copy my chat's model and account, live in a hidden folder, and appear in no list", () => {
     const p = store.addProject('C:\code\alpha', 'alpha');
-    const mine = store.createChat(p.id, 'ZestSSH 2', 'claude', { claudeAccount: 'work' });
+    const mine = store.createChat(p.id, 'Skylark 2', 'claude', { claudeAccount: 'work' });
     const folder = store.createFolder('Room');
     store.setChatListFolder(mine.id, folder.id);
     store.setStarred(mine.id, true);
-    const t = store.createHuddleChat(mine.id, 'Huddle · ZestSSH 2', '.huddles/huddle-1-1');
+    const t = store.createHuddleChat(mine.id, 'Huddle · Skylark 2', '.huddles/huddle-1-1');
     expect(t).toMatchObject({
       provider: 'claude',
       claudeAccount: 'work',

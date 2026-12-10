@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Author, Project, ProviderId, SearchHit, VaultHit } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { Icon, ModelTag, isModelId } from './Icon';
@@ -57,8 +57,11 @@ export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
   // Notes have no model or author, so those filters search messages only.
   const notesApply = !provider && !author;
 
+  /** Counts searches, so an older one that answers late is dropped. */
+  const asked = useRef(0);
   const run = async () => {
     if (!query.trim()) return;
+    const mine = ++asked.current;
     const since = days ? new Date(Date.now() - Number(days) * 86_400_000).toISOString().slice(0, 10) : undefined;
     const project = projectId ? Number(projectId) : undefined;
     try {
@@ -74,6 +77,7 @@ export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
         ),
         notesApply ? unwrap(api.vault.search({ query, projectId: project })) : Promise.resolve(null),
       ]);
+      if (asked.current !== mine) return;
       const after = since ? Date.parse(since) : 0;
       setHits(messages);
       setNotes(vault && vault.filter((n) => Date.parse(n.modifiedAt) >= after));
@@ -81,6 +85,20 @@ export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
       onError(e instanceof Error ? e.message : String(e));
     }
   };
+
+  // Results follow what I type and the filters, a moment after I stop. Enter and Search still work.
+  useEffect(() => {
+    if (query.trim().length < 2) {
+      asked.current++;
+      if (!query.trim()) {
+        setHits(null);
+        setNotes(null);
+      }
+      return;
+    }
+    const t = setTimeout(() => void run(), 250);
+    return () => clearTimeout(t);
+  }, [query, projectId, provider, author, days]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <section className="settings search" data-testid="search-pane">

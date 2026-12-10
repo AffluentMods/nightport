@@ -23,7 +23,7 @@ describe('folders hold chats', () => {
     const p = store.addProject('C:\\code\\a', 'a');
     const chat = store.createChat(p.id, 'One', 'claude');
     expect(chat.listFolderId).toBeNull();
-    const f = store.createFolder('Earloom');
+    const f = store.createFolder('Lanternfish');
     expect(store.setChatListFolder(chat.id, f.id)).toMatchObject({ listFolderId: f.id, projectId: p.id });
     expect(store.setChatListFolder(chat.id, null).listFolderId).toBeNull();
   });

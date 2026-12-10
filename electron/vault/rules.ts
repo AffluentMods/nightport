@@ -36,7 +36,7 @@ export function secretFolderRules(dirs: readonly string[]): string[] {
 
 /**
  * The Claude accounts' own folders (claude-accounts\<id>, each one's CLAUDE_CONFIG_DIR). My accounts
- * share what they know (affluent, 2026-12-01): any chat may read every account's skills, plugins,
+ * share what they know (the user, 2026-12-01): any chat may read every account's skills, plugins,
  * transcripts and prompt history. Never its sign-in: the token, the account file (which also
  * holds its MCP servers and their settings), its settings and their backups. Nothing in there may
  * be changed.

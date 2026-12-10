@@ -209,7 +209,7 @@ export class Handoffs {
   }
 
   private decide(id: number, by: Decider): Handoff {
-    if (by !== 'affluent') throw new UserError('Only affluent decides a handoff.', 'sb_only_human_decides');
+    if (by !== 'affluent') throw new UserError('Only the user decides a handoff.', 'sb_only_human_decides');
     const h = this.get(id);
     if (h.status !== 'draft') throw new UserError(`This handoff was already ${h.status}.`, 'sb_bad_transition');
     return h;

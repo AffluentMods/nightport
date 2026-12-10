@@ -71,9 +71,9 @@ describe('edit and resend', () => {
     manager.editAndResend(chatId, two.id, 'two, better');
     await idle();
     expect(texts()).toEqual([
-      'affluent: one',
+      `${'affluent'}: one`,
       'claude: Echo from claude: one',
-      'affluent: two, better',
+      `${'affluent'}: two, better`,
       'claude: Echo from claude: two, better',
     ]);
     const fresh = claude.sessions.at(-1)!;
@@ -105,7 +105,7 @@ describe('edit and resend', () => {
     await idle();
     const fresh = claude.sessions.at(-1)!.opts;
     expect(fresh).toMatchObject({ resume: null, resumeAt: null });
-    expect(fresh.recap).toContain('affluent: one again');
+    expect(fresh.recap).toContain('the user: one again');
     expect(fresh.recap).not.toContain('two again');
   });
 
@@ -118,7 +118,7 @@ describe('edit and resend', () => {
     await idle(c);
     const fresh = codex.sessions.at(-1)!;
     expect(fresh.opts.resume).toBeNull();
-    expect(fresh.opts.recap).toContain('affluent: first idea');
+    expect(fresh.opts.recap).toContain('the user: first idea');
     expect(fresh.opts.recap).toContain('You: Echo from codex: first idea');
     expect(fresh.opts.recap).not.toContain('second idea');
   });
@@ -142,9 +142,9 @@ describe('retry', () => {
     manager.retry(chatId);
     await idle();
     expect(texts()).toEqual([
-      'affluent: one',
+      `${'affluent'}: one`,
       'claude: Echo from claude: one',
-      'affluent: two',
+      `${'affluent'}: two`,
       'claude: Echo from claude: two',
     ]);
     expect(claude.sessions.at(-1)!.sent.map((s) => s.text)).toEqual(['two']);
@@ -162,7 +162,7 @@ describe('the recap', () => {
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: 'hello' },
     ])!;
-    expect(r).toContain('affluent: hi\n\nYou: hello');
+    expect(r).toContain('the user: hi\n\nYou: hello');
     const long = recapOf([{ role: 'user', content: 'x'.repeat(70_000) }])!;
     expect(long).toContain('[earlier messages left out]');
     expect(long.length).toBeLessThan(61_000);

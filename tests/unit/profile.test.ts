@@ -12,7 +12,7 @@ import { inVault, obsidianVaults } from '../../electron/vault/obsidian';
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), 'nightport-profile-'));
 
 describe('the profile', () => {
-  it('starts as affluent with no picture, and keeps a name and a picture once set', () => {
+  it('starts as the user with no picture, and keeps a name and a picture once set', () => {
     const dir = tmp();
     const store = new Store(openDatabase(':memory:'));
     const p = new ProfileStore(store, path.join(dir, 'profile'));

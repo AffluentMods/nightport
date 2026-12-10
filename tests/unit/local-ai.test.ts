@@ -263,7 +263,7 @@ describe('local AI and images', () => {
       cost_usd: number;
     };
     expect(row).toEqual({ provider: 'images', model: 'gemini-nano-banana-2.1', cost_usd: expect.closeTo(0.0336, 4) });
-    expect(madeImageText(m)).toContain('Tell affluent the file name');
+    expect(madeImageText(m)).toContain('Tell the user the file name');
   });
 
   it('uses ComfyUI when asked for local, or when there is no Gemini key, for free', async () => {

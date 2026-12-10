@@ -104,7 +104,7 @@ export function VoiceSettings({
             rows={4}
             value={words}
             spellCheck={false}
-            placeholder={'One per line: names, products, commands\nZestSSH\nAstryx'}
+            placeholder={'One per line: names, products, commands\nNightport\nHarbor Game'}
             onChange={(e) => setWords(e.target.value)}
             onBlur={() => words !== s.words && save({ words })}
             data-testid="voice-words"

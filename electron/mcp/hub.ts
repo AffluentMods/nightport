@@ -36,7 +36,8 @@ export class McpHub {
   private known = new Map<string, HubTool>();
 
   constructor(
-    private readonly servers: () => ResolvedMcpServer[],
+    /** With a project: the servers its chats get. With none: every server that is on. */
+    private readonly servers: (projectId?: number) => ResolvedMcpServer[],
     private readonly connect: (s: ResolvedMcpServer) => Promise<McpLive>,
   ) {}
 
@@ -56,10 +57,14 @@ export class McpHub {
     return live;
   }
 
-  /** The tools of every server that's on, as names a chat can call. Servers turned off are closed. */
-  async tools(waitMs = LIST_WAIT_MS): Promise<HubTool[]> {
-    const servers = this.servers();
-    const on = new Set(servers.map((s) => s.name));
+  /**
+   * The tools of every server that's on for a chat in this project, as names the chat can call.
+   * Servers turned off are closed.
+   */
+  async tools(projectId?: number, waitMs = LIST_WAIT_MS): Promise<HubTool[]> {
+    const servers = this.servers(projectId);
+    // Every server that's on, whichever project it's for: another project's server stays connected.
+    const on = new Set(this.servers().map((s) => s.name));
     for (const [name, c] of this.conns)
       if (!on.has(name)) {
         this.conns.delete(name);
@@ -92,24 +97,29 @@ export class McpHub {
       }),
     );
     const all = lists.flat();
-    this.known = new Map(all.map((t) => [t.name, t]));
+    // Kept across projects: find() checks the asking chat's project each time.
+    for (const [name, t] of this.known)
+      if (!on.has(t.server) || servers.some((s) => s.name === t.server)) this.known.delete(name);
+    for (const t of all) this.known.set(t.name, t);
     return all;
   }
 
   /** A tool from the last list, or after listing again. */
-  async find(name: string): Promise<HubTool | null> {
-    if (!this.known.has(name)) await this.tools();
+  async find(name: string, projectId?: number): Promise<HubTool | null> {
+    if (!this.known.has(name)) await this.tools(projectId);
     const t = this.known.get(name);
     if (!t) return null;
-    // Trust taken back in Settings counts at once, not only after the next list.
-    const s = this.servers().find((x) => x.name === t.server);
-    return { ...t, readOnly: t.readOnly && s?.trustReadOnly === true };
+    // A server turned off, or not for this chat's project, has no tools here. And trust taken back
+    // in Settings counts at once, not only after the next list.
+    const s = this.servers(projectId).find((x) => x.name === t.server);
+    if (!s) return null;
+    return { ...t, readOnly: t.readOnly && s.trustReadOnly === true };
   }
 
   /** Runs one tool on its server. */
-  async call(t: HubTool, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-    const s = this.servers().find((x) => x.name === t.server);
-    if (!s) throw new Error(`The ${t.server} server is turned off in Settings.`);
+  async call(t: HubTool, args: Record<string, unknown>, projectId?: number): Promise<{ ok: boolean; text: string }> {
+    const s = this.servers(projectId).find((x) => x.name === t.server);
+    if (!s) throw new Error(`The ${t.server} server is turned off in Settings, or isn't for this project's chats.`);
     const r = await (await this.conn(s)).call(t.tool, args, CALL_TIMEOUT_MS);
     return {
       ok: r.ok,

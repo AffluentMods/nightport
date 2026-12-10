@@ -2,6 +2,7 @@
 // Uses the same model path and budget check as the Brain prompt bar (electron/brain/assistant.ts).
 // Treats all source text strictly as untrusted data, validates JSON output with zod, and NEVER
 // writes a file to disk (the UI previews the draft and only cards.create writes on user Save).
+import { authorShown } from '../shared/types';
 import Anthropic from '@anthropic-ai/sdk';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -134,7 +135,7 @@ export function readChatSource(db: DatabaseSync, chatId: number): string {
   const parts: string[] = [];
   let len = header.length;
   for (const row of chronological) {
-    const line = `${row.author}: ${redactText(row.text).value.trim()}\n\n`;
+    const line = `${authorShown(row.author)}: ${redactText(row.text).value.trim()}\n\n`;
     if (len + line.length > MAX_SOURCE_CHARS) break;
     parts.push(line);
     len += line.length;

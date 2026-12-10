@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { EDITION, LAYER_ALIAS } from './edition.config';
+import { EDITION, EDITION_PLUGINS, LAYER_ALIAS } from './edition.config';
 
 // The Agent SDK stays out of the bundle: it locates its native Claude Code binary relative to its
 // own package, so it is loaded from node_modules at runtime (packaging copies it, see forge.config.mts).
@@ -8,6 +8,7 @@ export default defineConfig({
   define: {
     __NIGHTPORT_EDITION__: JSON.stringify(EDITION),
   },
+  plugins: EDITION_PLUGINS,
   resolve: { alias: LAYER_ALIAS },
   build: {
     rollupOptions: {

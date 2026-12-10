@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-// The pieces every Settings page is built from, as ZestSSH's Settings draws them: a group is a
+// The pieces every Settings page is built from, as Skylark's Settings draws them: a group is a
 // small heading and a line on what it holds, over a card of rows; a row is the setting's name (and
 // a line of help) on the left and its control on the right. Long controls (a text box, a list) go
 // under the words instead (`stack`).

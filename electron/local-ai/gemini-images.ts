@@ -1,4 +1,4 @@
-// Images from Gemini (Google's "Nano Banana" models) through the Gemini API, with affluent's API key.
+// Images from Gemini (Google's "Nano Banana" models) through the Gemini API, with the user's API key.
 // The key comes from Google AI Studio and needs billing on: image models have no free tier. It is
 // read from the safeStorage store only for a request and sent only to generativelanguage.googleapis.com,
 // in the x-goog-api-key header (never in a URL), with redirects refused. No Electron imports.

@@ -113,7 +113,7 @@ export function TierSettings({ onError }: { onError(message: string): void }) {
         </li>
         <li>
           <strong>Homelab assistant.</strong> Your lab's read-only tools, from <code>/lab</code>. Your local model can
-          look things up there when you ask it about your servers. Set up under MCP servers.
+          look things up there when you ask it about your servers. Set up under Settings, Tools.
         </li>
         <li>
           <strong>Commands.</strong> <code>/status</code>, <code>/helper</code> and the rest run in Nightport itself and

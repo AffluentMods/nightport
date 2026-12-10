@@ -145,6 +145,15 @@ const api: NightportApi = {
     brief: (input) => call('graph:brief', input),
     reveal: (input) => call('graph:reveal', input),
   },
+  assistant: {
+    get: () => call('assistant:get'),
+    ask: (input) => call('assistant:ask', input),
+    setModel: (input) => call('assistant:setModel', input),
+    reset: () => call('assistant:reset'),
+    stop: () => call('assistant:stop'),
+    answer: (input) => call('assistant:answer', input),
+    undo: (input) => call('assistant:undo', input),
+  },
   cards: {
     list: (input) => call('cards:list', input),
     get: (input) => call('cards:get', input),
@@ -284,6 +293,7 @@ const api: NightportApi = {
     remove: (input) => call('mcp:remove', input),
     setEnabled: (input) => call('mcp:setEnabled', input),
     test: (input) => call('mcp:test', input),
+    probe: (input) => call('mcp:probe', input),
     setLabForClaude: (input) => call('mcp:setLabForClaude', input),
     labTools: () => call('lab:tools'),
   },

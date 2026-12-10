@@ -45,6 +45,9 @@ export function applyEvent(s: ChatSnapshot, e: UiEvent): ChatSnapshot {
       return { ...s, items: s.items.filter((i) => i.ord < e.ord), draft: '', interrupted: false };
     case 'handoffs':
     case 'deliverables':
+    case 'assistant-did':
+    case 'assistant-changed':
+    case 'assistant-open':
     case 'tasks':
     case 'plan':
       // Handled by the handoff banner, Needs you, the sidebar counts and Tasks, which load their own state.

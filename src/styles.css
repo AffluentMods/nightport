@@ -2934,7 +2934,7 @@ button.destructive:hover {
   container: settings / inline-size;
 }
 
-/* Settings, as ZestSSH draws it: its pages listed on the left under their groups, with the search
+/* Settings, as Skylark draws it: its pages listed on the left under their groups, with the search
    over them; the page beside them, its settings in cards. */
 .settings-layout {
   flex: 1;
@@ -6865,7 +6865,7 @@ button.room-toggle:hover {
   }
 }
 
-/* "Earloom (Audiobook) >": the chevron right after the name, as Claude's shows a folder. */
+/* "Lanternfish (Audiobook) >": the chevron right after the name, as Claude's shows a folder. */
 .folder-row .label {
   flex: 0 1 auto;
 }
@@ -11938,4 +11938,446 @@ button.pub-seg-btn.active {
 .needs-allclear span {
   font-size: var(--text-sm);
   color: var(--color-text-2);
+}
+
+/* Earlier handoffs in Needs you: folded away under one line. */
+.handoffs-decided {
+  margin-top: 8px;
+}
+
+.handoffs-decided > summary {
+  cursor: pointer;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  padding: 6px 0;
+}
+
+.handoffs-decided > summary:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.handoffs-decided > ul {
+  margin-top: 6px;
+}
+
+/* The assistant at the top of the window: a labeled box in the top bar, and a wide panel that
+   opens under the bar, in the middle of the window. */
+.asst {
+  display: flex;
+  align-items: center;
+}
+
+button.asst-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-button);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+button.asst-field:hover,
+button.asst-field.active {
+  border-color: var(--color-brand);
+  background: var(--color-raised);
+  color: var(--color-text);
+}
+
+.asst-field-short {
+  display: none;
+}
+
+.asst-field-key {
+  margin-left: 14px;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.asst-field-wait {
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.asst-dot {
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--color-brand);
+}
+
+.asst-dim {
+  position: fixed;
+  inset: var(--titlebar-h) 0 0 0;
+  z-index: 59;
+  background: oklch(0 0 0 / 0.35);
+  -webkit-app-region: no-drag;
+}
+
+.asst-panel {
+  position: fixed;
+  top: calc(var(--titlebar-h) + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: min(700px, calc(100vw - 32px));
+  max-height: calc(100vh - var(--titlebar-h) - 28px);
+  display: flex;
+  flex-direction: column;
+  background: var(--color-overlay);
+  border: 1px solid var(--color-border-button);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+  -webkit-app-region: no-drag;
+  user-select: text;
+}
+
+.asst-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 18px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.asst-head strong {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.asst-model select {
+  padding: 4px 8px;
+  font-size: var(--text-sm);
+}
+
+/* What it can and can't do: always on screen, side by side. */
+.asst-limits {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-text-2);
+}
+
+.asst-limits > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 18px;
+}
+
+.asst-limits > div + div {
+  border-left: 1px solid var(--color-border-subtle);
+}
+
+.asst-limits strong {
+  display: block;
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.asst-limits .icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--color-text-3);
+}
+
+.asst-limits .yes .icon {
+  color: var(--color-ok);
+}
+
+.asst-examples {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 12px 4px;
+}
+
+.asst-examples button {
+  text-align: left;
+  white-space: normal;
+  color: var(--color-text-2);
+}
+
+.asst-thread {
+  flex: 1;
+  min-height: 60px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+}
+
+.asst-msg {
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.asst-msg p {
+  margin: 0;
+}
+
+.asst-msg.mine {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 7px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 12px;
+  background: var(--color-raised);
+  white-space: pre-wrap;
+}
+
+/* What it did, once: a row each, with a button for what it made. */
+.asst-did {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-chrome);
+}
+
+.asst-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+.asst-row + .asst-row {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.asst-row-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--color-ok-soft);
+  color: var(--color-ok);
+}
+
+.asst-row.no .asst-row-tile {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.asst-row.key .asst-row-tile {
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+}
+
+.asst-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.asst-row-text strong {
+  font-weight: 500;
+}
+
+.asst-row-text > span {
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.asst-row-ctl {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+.asst-output,
+.asst-cmd {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--color-page);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A card waiting for my Accept. */
+.asst-card {
+  border: 1px solid var(--color-brand);
+  border-radius: var(--radius-md);
+  background: var(--color-brand-soft);
+}
+
+.asst-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  font-size: var(--text-sm);
+}
+
+.asst-card .asst-cmd {
+  margin: 0 12px 8px;
+  font-size: var(--text-sm);
+}
+
+.asst-card-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid color-mix(in oklch, var(--color-brand) 25%, transparent);
+  font-size: var(--text-sm);
+}
+
+.asst-card-row input {
+  accent-color: var(--color-brand);
+}
+
+.asst-card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.asst-card-text strong {
+  font-weight: 500;
+}
+
+.asst-card-text span {
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--color-text-2);
+}
+
+.asst-from {
+  color: var(--color-text-2);
+  text-decoration: line-through;
+}
+
+.asst-to {
+  font-weight: 600;
+}
+
+.asst-card-row > .icon {
+  flex: none;
+  color: var(--color-text-3);
+}
+
+.asst-card-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid color-mix(in oklch, var(--color-brand) 25%, transparent);
+}
+
+.asst-ask {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 12px 14px 6px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.asst-ask textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  font-size: var(--text-sm);
+}
+
+.asst-foot {
+  margin: 0;
+  padding: 0 18px 10px;
+  font-size: var(--text-xs);
+}
+
+/* A chat's own header shares the bar: the box is its short name, so it never sits over the chat's buttons. */
+.topbar-slot:not(:empty) ~ .topbar-end .asst-field-long {
+  display: none;
+}
+
+.topbar-slot:not(:empty) ~ .topbar-end .asst-field-short {
+  display: inline;
+}
+
+.topbar-slot:not(:empty) ~ .topbar-end .asst-field-key {
+  display: none;
+}
+
+/* A tighter top bar: first the short name, then only the icon (its name stays for screen readers). */
+@container topbar (max-width: 1040px) {
+  .asst-field-long {
+    display: none;
+  }
+
+  .asst-field-short {
+    display: inline;
+  }
+}
+
+@container topbar (max-width: 720px) {
+  .asst-field-short,
+  .asst-field-key {
+    display: none;
+  }
+}
+
+/* With a chat's header in the bar there is less room: the icon alone, sooner. */
+@container topbar (max-width: 1100px) {
+  .topbar-slot:not(:empty) ~ .topbar-end .asst-field-short {
+    display: none;
+  }
+
+  .topbar-slot:not(:empty) ~ .topbar-end .asst-field {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 640px) {
+  .asst-limits {
+    grid-template-columns: 1fr;
+  }
+
+  .asst-limits > div + div {
+    border-left: 0;
+    border-top: 1px solid var(--color-border-subtle);
+  }
 }

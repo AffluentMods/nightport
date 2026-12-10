@@ -2,12 +2,16 @@
 // NIGHTPORT_EDITION=public, or when there is no electron/private (the public repo has none).
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { neutralWordsPlugin } from './scripts/release/neutral-words.mjs';
 
 const ROOT = import.meta.dirname;
 const PRIVATE_LAYER = path.join(ROOT, 'electron', 'private', 'layer.ts');
 
 export const EDITION: 'public' | 'private' =
   process.env.NIGHTPORT_EDITION === 'public' || !existsSync(PRIVATE_LAYER) ? 'public' : 'private';
+
+/** For the public build: the person the app works for is "the user", never a name (scripts/release/neutral-words.mjs). */
+export const EDITION_PLUGINS = EDITION === 'public' ? [neutralWordsPlugin()] : [];
 
 export const LAYER_ALIAS = {
   '#edition-layer': EDITION === 'private' ? PRIVATE_LAYER : path.join(ROOT, 'electron', 'public-layer.ts'),

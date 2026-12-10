@@ -124,7 +124,7 @@ describe('huddles', () => {
     expect(w.sent[0]!.text).toContain('no AGREE or DISAGREE line yet');
     expect(w.sent[0]!.text).toContain('false premise');
     // From round 2 the vote is about the others, not about my topic.
-    expect(w.sent[2]!.text).toContain("about the others, not about affluent's topic");
+    expect(w.sent[2]!.text).toContain("about the others, not about the user's topic");
   });
 
   it('round 1 never ends it, even if everyone writes AGREE before reading the others', async () => {
@@ -158,7 +158,7 @@ describe('huddles', () => {
     // The paused time was given back to the clock.
     expect(end.endsAt).toBeGreaterThan(limit);
     expect(end.entries.map((e) => e.text)).toEqual(
-      expect.arrayContaining(['Paused by affluent: no new round until Resume.', 'Resumed by affluent.']),
+      expect.arrayContaining(['Paused by the user: no new round until Resume.', 'Resumed by the user.']),
     );
   });
 
@@ -203,7 +203,7 @@ describe('huddles', () => {
     const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2] });
     const end = await h.run();
     expect(tries).toEqual([true]);
-    expect(end.entries.map((e) => e.text)).toContain('affluent gave it another 2 minutes.');
+    expect(end.entries.map((e) => e.text)).toContain('the user gave it another 2 minutes.');
     expect(end.round).toBeGreaterThan(8);
     expect(end.status).toBe('timeout');
     // Once it has ended, there is nothing to extend.
@@ -334,7 +334,7 @@ describe('the huddle room', () => {
     expect(end.status).toBe('agreed');
     const round2 = w.sent.slice(2);
     expect(
-      round2.every((s) => s.text.includes('affluent says:') && s.text.includes('Use the cache we already have.')),
+      round2.every((s) => s.text.includes('the user says:') && s.text.includes('Use the cache we already have.')),
     ).toBe(true);
     expect(round2.map((s) => s.files)).toEqual([[5], [6]]);
     expect(end.entries.filter((e) => e.from === 'affluent').map((e) => e.text)).toEqual([
@@ -400,9 +400,9 @@ describe("a chat's huddle", () => {
 
   it('the chat itself is told it leads with its context; the fresh ones that it has it', () => {
     const lead = firstMessage(gemini, [codex], 'Ship it?', 20, gemini);
-    expect(lead).toContain('You are the chat affluent has been working in');
+    expect(lead).toContain('You are the chat the user has been working in');
     const fresh = firstMessage(codex, [gemini], 'Ship it?', 20, gemini);
-    expect(fresh).toContain('Gemini ("DemoApp") is the chat affluent has been working in');
+    expect(fresh).toContain('Gemini ("DemoApp") is the chat the user has been working in');
     expect(firstMessage(codex, [gemini], 'Ship it?', 20)).not.toContain('working in');
   });
 
@@ -416,8 +416,8 @@ describe("a chat's huddle", () => {
       memberIds: [2, 3],
     }).run();
     expect(end).toMatchObject({ status: 'agreed', chatId: 2, folderId: 0 });
-    expect(w.sent[0]!.text).toContain('You are the chat affluent has been working in');
-    expect(w.sent[1]!.text).toContain('is the chat affluent has been working in');
+    expect(w.sent[0]!.text).toContain('You are the chat the user has been working in');
+    expect(w.sent[1]!.text).toContain('is the chat the user has been working in');
   });
 });
 

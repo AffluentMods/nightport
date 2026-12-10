@@ -91,7 +91,7 @@ export class ChatHuddles {
     void this.startWhenFree(chatId, topic, extras, mode);
     const who = extras.map((x) => (x.provider === 'api' ? 'a model profile' : x.provider)).join(' and ');
     return (
-      `The huddle with ${who} starts as soon as this turn ends, so finish your turn now (tell affluent in a line). ` +
+      `The huddle with ${who} starts as soon as this turn ends, so finish your turn now (tell the user in a line). ` +
       'Its rounds come to you in this chat; you take part as yourself, with what you know. When it ends, Nightport ' +
       (mode === 'plan'
         ? 'asks you here for the final plan, then tells you to start on it.'

@@ -60,6 +60,7 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'mcp:remove',
   'mcp:setEnabled',
   'mcp:test',
+  'mcp:probe',
   'mcp:setLabForClaude',
   'chats:setWorkspaceAccess',
   'tiers:set',
@@ -149,6 +150,14 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'createStudio:denyJob',
   // Brain Watch Agents live highlight: desktop-only.
   'graph:watchActivity',
+  // The assistant sets things up across every chat: the PC's alone.
+  'assistant:get',
+  'assistant:ask',
+  'assistant:setModel',
+  'assistant:reset',
+  'assistant:stop',
+  'assistant:answer',
+  'assistant:undo',
   // The Brain's cards read and write files in project folders: desktop-only.
   'cards:list',
   'cards:get',

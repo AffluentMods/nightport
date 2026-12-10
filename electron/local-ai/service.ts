@@ -230,7 +230,7 @@ export class LocalAi {
       const limit = this.geminiDailyLimit();
       if (this.geminiToday() >= limit)
         throw new UserError(
-          `${limit === 0 ? 'Gemini images are off today' : limit === 1 ? "That's the one Gemini image allowed today" : `That's the ${limit} Gemini images allowed today`}. affluent can change the limit in Settings, or use the local maker.`,
+          `${limit === 0 ? 'Gemini images are off today' : limit === 1 ? "That's the one Gemini image allowed today" : `That's the ${limit} Gemini images allowed today`}. the user can change the limit in Settings, or use the local maker.`,
         );
       made = await this.deps.gemini.generate({ prompt, aspect, signal: o.signal });
     } else {
@@ -264,4 +264,4 @@ export class LocalAi {
 
 /** What a model reads after make_image. */
 export const madeImageText = (m: MadeImage) =>
-  `Saved ${m.path} (${m.maker === 'gemini' ? `Gemini, ${m.model}, about $${m.costUsd.toFixed(3)}` : 'ComfyUI on this PC, free'}, ${m.aspect}). Tell affluent the file name.`;
+  `Saved ${m.path} (${m.maker === 'gemini' ? `Gemini, ${m.model}, about $${m.costUsd.toFixed(3)}` : 'ComfyUI on this PC, free'}, ${m.aspect}). Tell the user the file name.`;

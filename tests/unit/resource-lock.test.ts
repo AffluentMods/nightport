@@ -71,7 +71,7 @@ describe('ResourceLockManager', () => {
     expect(mgr.releaseForChat(5)).toBe(1);
     expect(mgr.get('studio').state).toBe('free');
 
-    // Forced stop (affluent stops the chat) frees even during cleanup
+    // Forced stop (the user stops the chat) frees even during cleanup
     const got2 = mgr.acquire('studio', { chatId: 5, holderLabel: 'Playtester' });
     expect(got2.ok).toBe(true);
     mgr.setCleanupHold('studio', 5, true);

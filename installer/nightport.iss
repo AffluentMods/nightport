@@ -11,7 +11,7 @@
 ;
 ; Signing: off unless ISCC is given /DSIGN and a sign tool named "nightportsign"
 ; (/Snightportsign=<command with $f>). build-windows.ps1 does that only when
-; NIGHTPORT_SIGNTOOL is set. Signing is affluent's step (docs/RELEASE.md).
+; NIGHTPORT_SIGNTOOL is set. Signing is the user's step (docs/RELEASE.md).
 
 #define AppName "Nightport"
 #define AppPublisher "Affluent Labs LLC"

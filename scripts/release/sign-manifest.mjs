@@ -19,7 +19,7 @@
  * never printed, copied or written anywhere, and must never be put in a repository.
  *
  * What is signed (the app, electron/update/manifest.ts, checks exactly this; the format is
- * ZestSSH's): the UTF-8 bytes of "Nightport update manifest v1\n" followed by the manifest's
+ * Skylark's): the UTF-8 bytes of "Nightport update manifest v1\n" followed by the manifest's
  * canonical JSON: every key but "signature", object keys sorted by UTF-16 code units at every
  * level, no white space, strings as JSON.stringify writes them, whole numbers only. The signature
  * is Ed25519, base64, in the manifest's "signature" field.

@@ -51,43 +51,43 @@ const base = () => ({
   },
 });
 
-describe('canonical bytes (ZestSSH format)', () => {
-  // The example manifest of ZestSSH docs/update-manifest-spec.md, and the bytes its rules give.
-  const zestExample = {
+describe('canonical bytes (Skylark format)', () => {
+  // The example manifest of Skylark docs/update-manifest-spec.md, and the bytes its rules give.
+  const skyExample = {
     version: '4.0.0',
     build: 310,
-    url: 'https://zestssh.com/download',
+    url: 'https://skylark.com/download',
     notes: 'One or two lines about the release.',
     critical: false,
     platforms: {
       windows: {
-        url: 'https://zestssh.com/downloads/ZestSSH-4.0.0-Setup.exe',
+        url: 'https://skylark.com/downloads/Skylark-4.0.0-Setup.exe',
         sha256: '<64 hex digits>',
         size: 22123456,
       },
       linux: {
-        url: 'https://zestssh.com/downloads/ZestSSH-4.0.0-linux-x64.tar.gz',
+        url: 'https://skylark.com/downloads/Skylark-4.0.0-linux-x64.tar.gz',
         sha256: '<64 hex digits>',
         size: 31234567,
       },
-      macos: { url: 'https://zestssh.com/downloads/ZestSSH-4.0.0.dmg', sha256: '<64 hex digits>', size: 41234567 },
+      macos: { url: 'https://skylark.com/downloads/Skylark-4.0.0.dmg', sha256: '<64 hex digits>', size: 41234567 },
     },
     signature: '<base64 Ed25519 signature>',
   };
   const expected =
     '{"build":310,"critical":false,"notes":"One or two lines about the release.","platforms":{' +
-    '"linux":{"sha256":"<64 hex digits>","size":31234567,"url":"https://zestssh.com/downloads/ZestSSH-4.0.0-linux-x64.tar.gz"},' +
-    '"macos":{"sha256":"<64 hex digits>","size":41234567,"url":"https://zestssh.com/downloads/ZestSSH-4.0.0.dmg"},' +
-    '"windows":{"sha256":"<64 hex digits>","size":22123456,"url":"https://zestssh.com/downloads/ZestSSH-4.0.0-Setup.exe"}},' +
-    '"url":"https://zestssh.com/download","version":"4.0.0"}';
+    '"linux":{"sha256":"<64 hex digits>","size":31234567,"url":"https://skylark.com/downloads/Skylark-4.0.0-linux-x64.tar.gz"},' +
+    '"macos":{"sha256":"<64 hex digits>","size":41234567,"url":"https://skylark.com/downloads/Skylark-4.0.0.dmg"},' +
+    '"windows":{"sha256":"<64 hex digits>","size":22123456,"url":"https://skylark.com/downloads/Skylark-4.0.0-Setup.exe"}},' +
+    '"url":"https://skylark.com/download","version":"4.0.0"}';
 
   it("matches the spec example's canonical JSON and signed bytes exactly", () => {
-    const { signature: _s, ...rest } = zestExample;
+    const { signature: _s, ...rest } = skyExample;
     expect(canonicalJson(rest)).toBe(expected);
-    expect(signedBytes(zestExample, 'ZestSSH update manifest v1\n').toString('utf8')).toBe(
-      `ZestSSH update manifest v1\n${expected}`,
+    expect(signedBytes(skyExample, 'Skylark update manifest v1\n').toString('utf8')).toBe(
+      `Skylark update manifest v1\n${expected}`,
     );
-    expect(signedBytes(zestExample).toString('utf8')).toBe(`Nightport update manifest v1\n${expected}`);
+    expect(signedBytes(skyExample).toString('utf8')).toBe(`Nightport update manifest v1\n${expected}`);
   });
 
   it('sorts keys at every level, keeps arrays in order, and refuses fractions', () => {

@@ -1,4 +1,4 @@
-// Add Trio: fills a sidebar folder with the chats affluent works with on one repo, each on the same
+// Add Trio: fills a sidebar folder with the chats the user works with on one repo, each on the same
 // project as the folder's other chats. One Gemini and one Codex chat, and a Claude chat on each of
 // his Claude accounts: the personal one is "<Project> 1", the work one "<Project> 2". Only what's
 // missing is added. No Electron imports.

@@ -36,11 +36,14 @@ export function SettingsPane({
   onError,
   onEditNote,
   onStartProfileChat,
+  onOpenPage,
   focusAnchor,
 }: {
   onError(message: string): void;
   onEditNote(path: string): void;
   onStartProfileChat?(profile: ModelProfile): void;
+  /** Opens a page that sits under Settings but has its own screen: notes, skills, usage limits. */
+  onOpenPage?(page: 'notes' | 'skills' | 'orchestrator'): void;
   /** Deep-link target from Command Palette, Brain, or operator cards (e.g. 'mcp-servers', 'lab-for-claude'). */
   focusAnchor?: { id: string; nonce: number } | null;
 }) {
@@ -290,6 +293,33 @@ export function SettingsPane({
         {count !== null && count > 0 && <span className="settings-nav-count">{count}</span>}
       </button>,
     );
+  }
+
+  // What the models use more than I do: each opens its own page.
+  if (onOpenPage && !searching) {
+    navItems.push(
+      <div key="group-for-models" className="settings-nav-group" role="presentation">
+        What your AIs use
+      </div>,
+    );
+    for (const link of [
+      { page: 'notes', label: 'Notes', icon: 'notes', testId: 'settings-nav-notes' },
+      { page: 'skills', label: 'Skills', icon: 'book', testId: 'settings-nav-skills' },
+      { page: 'orchestrator', label: 'Usage limits', icon: 'gauge', testId: 'settings-nav-limits' },
+    ] as const)
+      navItems.push(
+        <button
+          key={link.page}
+          type="button"
+          className="settings-nav-item"
+          onClick={() => onOpenPage(link.page)}
+          data-testid={link.testId}
+        >
+          <Icon name={link.icon} size={16} className="settings-nav-icon" />
+          <span className="settings-nav-label">{link.label}</span>
+          <Icon name="chevronRight" size={14} className="settings-nav-icon" />
+        </button>,
+      );
   }
 
   return (

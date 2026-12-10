@@ -22,7 +22,15 @@ export interface McpServerView {
    * Off unless I turn it on: the server labels its own tools, so the label is only as good as the server.
    */
   trustReadOnly: boolean;
+  /** The projects whose chats get it, or null for every chat. */
+  projectIds: number[] | null;
 }
+
+/** Whether a chat in this project gets the server. With no project given, only servers for every chat. */
+export const mcpServesProject = (s: { projectIds: number[] | null }, projectId: number | null | undefined): boolean =>
+  s.projectIds === null || (projectId != null && s.projectIds.includes(projectId));
+
+export const MAX_MCP_PROJECTS = 200;
 
 /** A server as the page sends it to be saved. */
 export interface McpServerInput {
@@ -36,6 +44,8 @@ export interface McpServerInput {
   enabled?: boolean;
   /** Left out: keeps what was saved (off for a new server). */
   trustReadOnly?: boolean;
+  /** The projects whose chats get it; null for every chat. Left out: keeps what was saved (every chat for a new one). */
+  projectIds?: number[] | null;
 }
 
 /** A server read from pasted JSON, filled into the form for me to check. */

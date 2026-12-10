@@ -74,11 +74,11 @@ export function readMemory(root: string): Memory {
  */
 export function memoryPreamble(m: Memory, notes: string[]): string {
   const parts: string[] = [];
-  if (m.aboutMe) parts.push(`About affluent, the person you are working with (from memory/about-me.md):\n${m.aboutMe}`);
-  if (m.rules) parts.push(`affluent's rules (from memory/rules.md). Follow them in everything you do:\n${m.rules}`);
+  if (m.aboutMe) parts.push(`About the user, the person you are working with (from memory/about-me.md):\n${m.aboutMe}`);
+  if (m.rules) parts.push(`the user's rules (from memory/rules.md). Follow them in everything you do:\n${m.rules}`);
   if (notes.length)
     parts.push(
-      `Notes affluent approved for this project. Follow them unless the user says otherwise:\n${notes.map((n) => `- ${n}`).join('\n')}`,
+      `Notes the user approved for this project. Follow them unless the user says otherwise:\n${notes.map((n) => `- ${n}`).join('\n')}`,
     );
   return parts.join('\n\n');
 }
@@ -103,7 +103,7 @@ export function skillsNote(
     .map((s) => `- ${s.name}: ${s.description || '(no description)'} (${s.file})`);
   if (!mine.length && !claude.length) return '';
   return [
-    `affluent keeps skills (instructions for particular tasks) in ${path.join(root, VAULT.skills)}. When a task matches one, read its SKILL.md first and follow it:`,
+    `the user keeps skills (instructions for particular tasks) in ${path.join(root, VAULT.skills)}. When a task matches one, read its SKILL.md first and follow it:`,
     ...mine,
     ...(claude.length ? ["Claude Code's skills, which you can use the same way:", ...claude] : []),
   ].join('\n');

@@ -4,6 +4,7 @@
 // Settings, whose keys stay here. A message to another chat goes at once; a Settings tool its
 // server doesn't mark read-only waits for my OK on a card in the chat. Claude does all
 // of this in process. No Electron imports.
+import { ASSISTANT_TOOL, ASSISTANT_TOOL_DESCRIPTION } from './assistant';
 import { randomUUID } from 'node:crypto';
 import type { ChatEvent, PermissionAnswer } from '../providers/types';
 import { huddleArgs, messageArgs, remindArgs, renameArgs, submitArgs, type CrewLink } from './crew';
@@ -32,6 +33,28 @@ export interface PipeToolDef {
   inputSchema: Record<string, unknown>;
 }
 
+/** nightport_do's arguments: an action and whatever it needs (checked by Nightport). */
+const ASSISTANT_SCHEMA = {
+  type: 'object',
+  properties: {
+    action: { type: 'string' },
+    chat: { type: ['number', 'string'] },
+    text: { type: 'string' },
+    wait: { type: 'boolean' },
+    project: { type: 'string' },
+    model: { type: 'string' },
+    title: { type: 'string' },
+    folder: { type: 'string' },
+    message: { type: 'string' },
+    name: { type: 'string' },
+    topic: { type: 'string' },
+    mode: { type: 'string' },
+    minutes: { type: 'number' },
+    page: { type: 'string' },
+  },
+  required: ['action'],
+};
+
 export class ChatSeat {
   private key: string | null = null;
   private readonly asking = new Map<string, (a: PermissionAnswer) => void>();
@@ -43,6 +66,8 @@ export class ChatSeat {
     private readonly access: PipeAccess,
     private readonly chatId: number,
     private readonly onEvent: (e: ChatEvent) => void,
+    /** The chat's project: it gets the Settings servers that are for every chat or for this project. */
+    private readonly projectId?: number,
   ) {}
 
   get address(): string {
@@ -59,24 +84,36 @@ export class ChatSeat {
   private call = async (tool: string, args: Record<string, unknown>): Promise<string> => {
     if (!this.open) throw new Error('This chat is closed.');
     if (tool === PIPE_LIST_TOOLS) {
-      const tools = (await this.access.hub?.tools()) ?? [];
+      const tools = (await this.access.hub?.tools(this.projectId)) ?? [];
       const defs: PipeToolDef[] = tools.map((t) => ({
         name: t.name,
         description:
           `[${t.server}] ${t.description}`.slice(0, 1000) +
-          (t.readOnly ? '' : ' (affluent approves each use on a card in the chat first.)'),
+          (t.readOnly ? '' : ' (the user approves each use on a card in the chat first.)'),
         inputSchema: t.inputSchema,
       }));
+      // The assistant's chat alone is offered its one tool.
+      if (this.access.link.assistantChatId === this.chatId)
+        defs.unshift({ name: ASSISTANT_TOOL, description: ASSISTANT_TOOL_DESCRIPTION, inputSchema: ASSISTANT_SCHEMA });
       return JSON.stringify(defs);
     }
-    if (tool === PIPE_CALL_TOOL) return this.settingsTool(args);
+    if (tool === PIPE_CALL_TOOL) {
+      if (args.name === ASSISTANT_TOOL) {
+        const crewNow = this.access.link.tools;
+        if (!crewNow?.assistant) throw new Error("Nightport's assistant isn't ready yet.");
+        const input =
+          args.arguments && typeof args.arguments === 'object' ? (args.arguments as Record<string, unknown>) : {};
+        return crewNow.assistant(this.chatId, input);
+      }
+      return this.settingsTool(args);
+    }
     if (tool === 'update_memory') {
       // My about-me or rules: always my OK first, never remembered (memory-guard.ts).
       if (!this.access.editMemory) throw new Error("Nightport can't change memory from this chat.");
       const answer = await this.ask(MEMORY_TOOL, args, false);
       if (!answer.allow)
         throw new Error(
-          `affluent said no to that memory change.${answer.message ? ` They said: ${answer.message}` : ''}`,
+          `the user said no to that memory change.${answer.message ? ` They said: ${answer.message}` : ''}`,
         );
       return this.access.editMemory(args);
     }
@@ -93,7 +130,7 @@ export class ChatSeat {
       const input = huddleArgs(args);
       const answer = await this.ask('mcp__switchboard__start_huddle', input, false);
       if (!answer.allow)
-        throw new Error(`affluent said no to the huddle.${answer.message ? ` They said: ${answer.message}` : ''}`);
+        throw new Error(`the user said no to the huddle.${answer.message ? ` They said: ${answer.message}` : ''}`);
       return crew.startHuddle(this.chatId, input);
     }
     if (tool !== 'message_chat') throw new Error(`Unknown tool: ${tool}`);
@@ -106,7 +143,7 @@ export class ChatSeat {
     const name = typeof args.name === 'string' ? args.name : '';
     const input =
       args.arguments && typeof args.arguments === 'object' ? (args.arguments as Record<string, unknown>) : {};
-    const t = hub ? await hub.find(name) : null;
+    const t = hub ? await hub.find(name, this.projectId) : null;
     if (!hub || !t) throw new Error(`There's no tool named ${name} (the servers in Settings may have changed).`);
     // My browser's steps and Android's go to Nightport's rule each time, never remembered here.
     const gated = t.server === 'browser' || t.server === 'android_device';
@@ -114,10 +151,10 @@ export class ChatSeat {
     if ((!t.readOnly || t.server === 'android_device') && (gated || !this.toolsAllowed.has(t.name))) {
       const answer = await this.ask(`mcp__${t.server}__${t.tool}`, input, !gated);
       if (!answer.allow)
-        throw new Error(`affluent said no to ${t.tool}.${answer.message ? ` They said: ${answer.message}` : ''}`);
+        throw new Error(`the user said no to ${t.tool}.${answer.message ? ` They said: ${answer.message}` : ''}`);
       if (answer.remember && !gated) this.toolsAllowed.add(t.name);
     }
-    const r = await hub.call(t, input);
+    const r = await hub.call(t, input, this.projectId);
     if (!r.ok) throw new Error(r.text || `${t.tool} failed.`);
     return r.text;
   }

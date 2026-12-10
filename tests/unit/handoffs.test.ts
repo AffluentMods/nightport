@@ -17,7 +17,7 @@ import { handle, type ServerState } from '../../electron/memory/stdio-server';
 import type { Chat, ProviderId } from '../../electron/shared/types';
 import type { Logger } from '../../electron/log';
 
-// Phase 10.4: approved handoffs. A model proposes; only affluent sends, as his own message.
+// Phase 10.4: approved handoffs. A model proposes; only the user sends, as his own message.
 
 const log: Logger = { file: '', info: () => undefined, warn: () => undefined, error: () => undefined };
 const FAKE_KEY = `sk-ant-api03-${'Zx9'.repeat(12)}`;
@@ -171,7 +171,7 @@ describe('deciding', () => {
     expect(handoffs.waiting()).toBe(0);
   });
 
-  it('lets only affluent decide (sb_only_human_decides), and only once (sb_bad_transition)', () => {
+  it('lets only the user decide (sb_only_human_decides), and only once (sb_bad_transition)', () => {
     const h = propose('codex', 'claude');
     const send = (by: 'affluent' | ProviderId) => () =>
       handoffs.send(h.id, by, { text: 'go', target: chat.claude, confirmed: true });

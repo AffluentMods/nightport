@@ -28,7 +28,7 @@ const request = (fetch: TranscribeRequest['fetch'], extra: Partial<TranscribeReq
   model: 'gpt-transcribe',
   audio: new Uint8Array([1, 2, 3]),
   mime: 'audio/webm',
-  keywords: ['ZestSSH', 'Nightport'],
+  keywords: ['Skylark', 'Nightport'],
   label: 'My OpenAI',
   fetch,
   ...extra,
@@ -36,12 +36,12 @@ const request = (fetch: TranscribeRequest['fetch'], extra: Partial<TranscribeReq
 
 describe('speech to text', () => {
   it('keeps keyword hints the API takes: one line, no angle brackets, no repeats, at most 200', () => {
-    expect(keywordsFor(['ZestSSH', ' zestssh ', 'a<b', 'two\nlines', '', 'Claude  Code', 'x'.repeat(81)])).toEqual([
-      'ZestSSH',
+    expect(keywordsFor(['Skylark', ' skylark ', 'a<b', 'two\nlines', '', 'Claude  Code', 'x'.repeat(81)])).toEqual([
+      'Skylark',
       'Claude Code',
     ]);
     expect(keywordsFor(Array.from({ length: 300 }, (_, i) => `w${i}`))).toHaveLength(200);
-    expect(wordsFromText('ZestSSH\nKestrelbay, Proxmox\n\n')).toEqual(['ZestSSH', 'Kestrelbay', 'Proxmox']);
+    expect(wordsFromText('Skylark\nKestrelbay, Proxmox\n\n')).toEqual(['Skylark', 'Kestrelbay', 'Proxmox']);
   });
 
   it('sends gpt-transcribe the file, a prompt and keywords[]; a Whisper-style model gets the words in its prompt', async () => {
@@ -49,20 +49,20 @@ describe('speech to text', () => {
       model: 'gpt-transcribe',
       audio: new Uint8Array([1]),
       mime: 'audio/webm',
-      keywords: ['ZestSSH', 'Kestrelbay'],
+      keywords: ['Skylark', 'Kestrelbay'],
     });
     expect(form.get('model')).toBe('gpt-transcribe');
-    expect(form.getAll('keywords[]')).toEqual(['ZestSSH', 'Kestrelbay']);
+    expect(form.getAll('keywords[]')).toEqual(['Skylark', 'Kestrelbay']);
     expect((form.get('file') as File).name).toBe('speech.webm');
     expect((form.get('file') as File).type).toBe('audio/webm');
     const whisper = transcriptionForm({
       model: 'Systran/faster-whisper-large-v3',
       audio: new Uint8Array([1]),
       mime: 'audio/ogg',
-      keywords: ['ZestSSH'],
+      keywords: ['Skylark'],
     });
     expect(whisper.getAll('keywords[]')).toEqual([]);
-    expect(String(whisper.get('prompt'))).toContain('ZestSSH');
+    expect(String(whisper.get('prompt'))).toContain('Skylark');
     expect((whisper.get('file') as File).name).toBe('speech.ogg');
   });
 
@@ -71,10 +71,10 @@ describe('speech to text', () => {
     const text = await transcribe(
       request(async (url, init) => {
         seen.push({ url, init });
-        return new Response(JSON.stringify({ text: '  Check the ZestSSH build.  ', languages: [{ code: 'en' }] }));
+        return new Response(JSON.stringify({ text: '  Check the Skylark build.  ', languages: [{ code: 'en' }] }));
       }),
     );
-    expect(text).toBe('Check the ZestSSH build.');
+    expect(text).toBe('Check the Skylark build.');
     expect(seen[0]!.url).toBe('https://api.openai.com/v1/audio/transcriptions');
     expect(seen[0]!.init.redirect).toBe('error');
     expect((seen[0]!.init.headers as Record<string, string>).authorization).toBe('Bearer sk-test');
@@ -125,8 +125,8 @@ describe('speech to text', () => {
       setSetting: (k: string, v: unknown) => void map.set(k, v),
     };
     expect(getVoice(store)).toEqual({ connectionId: null, model: 'gpt-transcribe', words: '' });
-    setVoice(store, { connectionId: 'x', model: '  ', words: 'ZestSSH' });
-    expect(getVoice(store)).toEqual({ connectionId: 'x', model: 'gpt-transcribe', words: 'ZestSSH' });
+    setVoice(store, { connectionId: 'x', model: '  ', words: 'Skylark' });
+    expect(getVoice(store)).toEqual({ connectionId: 'x', model: 'gpt-transcribe', words: 'Skylark' });
   });
 
   it('lets only the app page use the microphone, and only for audio', () => {

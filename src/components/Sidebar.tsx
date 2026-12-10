@@ -190,7 +190,7 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
   search: {
     icon: 'search',
     label: 'Search',
-    title: 'Search every chat and note (Ctrl+Shift+F)',
+    title: 'Search every chat and note (Ctrl+F)',
     testId: 'search-button',
   },
   notes: {

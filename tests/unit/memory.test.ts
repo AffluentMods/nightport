@@ -1,3 +1,4 @@
+import { authorShown } from '../../electron/shared/types';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../../electron/store/db';
@@ -108,7 +109,7 @@ describe('memory tools', () => {
     expect(getChatTool(db, { projectId: pA }, { chat_id: otherChat })).toMatch(/isn't available/);
     const out = getChatTool(db, { projectId: pA }, { chat_id: claudeChat });
     expect(out).toContain('Chat "Parser work" (2 messages');
-    expect(out).toContain('author="affluent"');
+    expect(out).toContain(`author="${authorShown('affluent')}"`);
     expect(getChatTool(db, { projectId: pA }, { chat_id: claudeChat, from: 1, to: 2 })).not.toContain(
       'Fix the tokenizer',
     );
@@ -130,7 +131,7 @@ describe('memory tools', () => {
     expect(approvedNotes(db, pA)).toEqual(['Use pnpm, not npm.', 'Global rule']);
     expect(approvedNotes(db, pB)).toEqual(['Global rule']);
     expect(notesPreamble(['a', 'b'])).toBe(
-      'Notes affluent approved for this project. Follow them unless the user says otherwise:\n- a\n- b',
+      'Notes the user approved for this project. Follow them unless the user says otherwise:\n- a\n- b',
     );
     expect(notesPreamble([])).toBe('');
   });
@@ -196,7 +197,7 @@ describe('export', () => {
     const md = chatToMarkdown(chat, store.getProject(pA), history.list(claudeChat), new Date('2026-11-16T12:00:00Z'));
     expect(md).toContain('# Parser work');
     expect(md).toContain('- Project: alpha (C:\\code\\alpha)');
-    expect(md).toContain('## affluent');
+    expect(md).toContain('## the user');
     expect(md).toContain('## Claude (opus)');
     expect(md).toContain('The tokenizer now handles unicode escapes.');
     expect(safeFileName('a/b:c*?"<>|')).toBe('a b c');

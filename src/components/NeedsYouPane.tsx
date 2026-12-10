@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Deliverable, DeliverableStatus, PendingCards } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { formatWhen } from '../format';
+import { HandoffsSection } from './Handoffs';
 import { BrandMark, Icon, MODEL_NAMES, ModelTag } from './Icon';
 import { MarkupLightbox } from './MarkupLightbox';
 import { PermissionCard } from './PermissionCard';
@@ -41,7 +42,13 @@ export function NeedsYouPane({
   onOpenChat,
   onChanged,
   onError,
+  onOpenHandoff,
+  handoffsWaiting = 0,
 }: {
+  /** Opens one piece of work a model wants to pass on, to read and decide. */
+  onOpenHandoff?(id: number): void;
+  /** How many of those wait for me (they count as waiting here too). */
+  handoffsWaiting?: number;
   onOpenChat(projectId: number, chatId: number): void;
   /** Something was decided or answered here: the sidebar count follows. */
   onChanged(): void;
@@ -109,7 +116,7 @@ export function NeedsYouPane({
     decided();
   };
 
-  const total = goAheads.length + waiting.length;
+  const total = goAheads.length + waiting.length + handoffsWaiting;
   const projectsWaiting = new Set([...goAheads.map((g) => g.chat.projectId), ...waiting.map((d) => d.projectId)]).size;
 
   return (
@@ -222,6 +229,8 @@ export function NeedsYouPane({
             </div>
           );
         })}
+
+        {onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
       </div>
     </section>
   );

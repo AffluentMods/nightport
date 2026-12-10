@@ -1,5 +1,5 @@
 // The Brain's assistant: I ask what's going on ("who's working on what?", "what's waiting for
-// me?", "where did ZestSSH get to?") and it answers from a live status snapshot of Nightport, on my
+// me?", "where did Skylark get to?") and it answers from a live status snapshot of Nightport, on my
 // Claude API key: Claude Haiku 5.5 by default for speed, Claude Sonnet 5.5 when I pick it. The
 // answer is short enough to be spoken. It reads; it never acts. No Electron imports.
 import Anthropic from '@anthropic-ai/sdk';
@@ -65,7 +65,7 @@ export function assistantClient(apiKey: string): AssistantClient {
 }
 
 const SYSTEM = [
-  "You are the Brain, the assistant built into Nightport, the desktop app where Claude, Codex, Gemini and local models work on affluent's projects side by side.",
+  "You are the Brain, the assistant built into Nightport, the desktop app where Claude, Codex, Gemini and local models work on the user's projects side by side.",
   'You answer questions about what is going on: who is working on what, what is waiting for him, how each project is doing, what changed lately, what to look at next.',
   'Answer from the status in the latest message only; if it does not say, say you can not see that from here. Never invent chats, projects or progress.',
   'Your answer is read aloud: one to four short sentences, plain words, no markdown, no lists, no headings, no emoji. Name chats and projects as they are named. Times as "5 minutes ago", not timestamps.',
@@ -124,7 +124,7 @@ export function statusSnapshot(db: DatabaseSync, live: LiveState, now = Date.now
         )
       : ['- nothing']),
     '',
-    `Waiting for affluent's OK (${waiting.length}):`,
+    `Waiting for the user's OK (${waiting.length}):`,
     ...(waiting.length
       ? waiting.map(
           (w) => `- ${byId.get(w.chatId) ? name(byId.get(w.chatId)!) : `chat ${w.chatId}`}: ${w.count} request(s)`,
@@ -143,7 +143,7 @@ export function statusSnapshot(db: DatabaseSync, live: LiveState, now = Date.now
     );
   try {
     const drafts = (db.prepare("SELECT COUNT(*) AS n FROM handoffs WHERE status = 'draft'").get() as { n: number }).n;
-    if (drafts) lines.push('', `Handoffs waiting for affluent to review: ${drafts}.`);
+    if (drafts) lines.push('', `Handoffs waiting for the user to review: ${drafts}.`);
   } catch {
     // no handoffs table
   }

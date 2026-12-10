@@ -8,6 +8,7 @@ import {
   joinCommandLine,
   looksLikePlaceholder,
   mcpName,
+  mcpServesProject,
   parseMcpJson,
   splitCommandLine,
 } from '../../electron/shared/mcp';
@@ -155,6 +156,7 @@ describe('the servers I add', () => {
         url: null,
         secretNames: ['GITHUB_TOKEN'],
         trustReadOnly: false,
+        projectIds: null,
       },
     ]);
     expect(JSON.stringify([...settings])).not.toContain('ghp_secret123');
@@ -209,6 +211,48 @@ describe('the servers I add', () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it('a server is for every chat, or only for the projects I tick', () => {
+    const { dir, servers } = setup();
+    dirs.push(dir);
+    const base = { transport: 'stdio' as const, command: 'npx', secrets: [] };
+    expect(servers.save({ ...base, name: 'everyone' }, null).projectIds).toBeNull();
+    expect(servers.save({ ...base, name: 'game_only', projectIds: [3, 3, 5] }, null).projectIds).toEqual([3, 5]);
+    expect(() => servers.save({ ...base, name: 'nobody', projectIds: [] }, null)).toThrow(/Tick at least one project/);
+    expect(() => servers.save({ ...base, name: 'bad', projectIds: [0] }, null)).toThrow(/can't be used/);
+    // Every server that is on; then what a chat in a project gets.
+    expect(servers.enabled().map((s) => s.name)).toEqual(['everyone', 'game_only']);
+    expect(servers.enabled(5).map((s) => s.name)).toEqual(['everyone', 'game_only']);
+    expect(servers.enabled(4).map((s) => s.name)).toEqual(['everyone']);
+    // An edit that doesn't say keeps the choice; null opens it to every chat again.
+    expect(servers.save({ ...base, name: 'game_only', command: 'uvx' }, 'game_only').projectIds).toEqual([3, 5]);
+    expect(servers.save({ ...base, name: 'game_only', projectIds: null }, 'game_only').projectIds).toBeNull();
+    // One saved before this choice existed is for every chat.
+    expect(mcpServesProject({ projectIds: null }, 9)).toBe(true);
+    expect(mcpServesProject({ projectIds: [2] }, null)).toBe(false);
+  });
+
+  it('a draft is checked like a save, keeps saved values left blank, and writes nothing', () => {
+    const { dir, servers } = setup();
+    dirs.push(dir);
+    const input = { name: 'echo', transport: 'stdio' as const, command: 'node', args: ['x.mjs'], secrets: [] };
+    expect(servers.draft({ ...input, secrets: [{ name: 'TOKEN', value: 'typed' }] }, null)).toMatchObject({
+      name: 'echo',
+      command: 'node',
+      env: { TOKEN: 'typed' },
+    });
+    expect(servers.list()).toEqual([]);
+    expect(readdirSync(dir)).toEqual([]);
+    expect(() => servers.draft({ ...input, secrets: [{ name: 'TOKEN', value: null }] }, null)).toThrow(
+      /Fill in a value/,
+    );
+    expect(() => servers.draft({ ...input, name: 'lab' }, null)).toThrow(/Nightport uses/);
+    // Editing: a value left blank is the saved one, and the saved server is untouched.
+    servers.save({ ...input, secrets: [{ name: 'TOKEN', value: 'saved-1' }] }, null);
+    const d = servers.draft({ ...input, command: 'bun', secrets: [{ name: 'TOKEN', value: null }] }, 'echo');
+    expect(d).toMatchObject({ command: 'bun', env: { TOKEN: 'saved-1' } });
+    expect(servers.list()[0]).toMatchObject({ command: 'node' });
+  });
+
   it('refuses what would be unsafe or confusing', () => {
     const { dir, servers } = setup();
     dirs.push(dir);
@@ -239,6 +283,7 @@ describe('what a Claude chat gets', () => {
     env: { TOKEN: 't' },
     headers: {},
     trustReadOnly: false,
+    projectIds: null,
   });
   const win = (files: string[]) => ({
     platform: 'win32' as const,
@@ -291,6 +336,7 @@ describe('testing a server', () => {
     env,
     headers: {},
     trustReadOnly: false,
+    projectIds: null,
   });
 
   it('lists the tools of a server it starts, passing its environment variables', async () => {
@@ -367,6 +413,7 @@ describe('testing a server', () => {
       env: {},
       headers: { Authorization: auth },
       trustReadOnly: false,
+      projectIds: null,
     });
 
     it('sends its headers and lists its tools', async () => {

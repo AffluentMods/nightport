@@ -354,7 +354,7 @@ export class Store {
         provider,
         provider === 'claude' ? (extra.claudeAccount ?? null) : null,
         extra.helperOf ?? null,
-        // New Claude, Gemini and Codex chats start in Auto (affluent, 2026-12-01 and 2026-12-04).
+        // New Claude, Gemini and Codex chats start in Auto (the user, 2026-12-01 and 2026-12-04).
         startMode(provider),
         norm?.name ?? null,
         norm?.instruction ?? null,
@@ -434,6 +434,34 @@ export class Store {
           )
           .get(title, folder, of)) as unknown as ChatRow | undefined;
     if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  /**
+   * A temporary chat that stands for nothing else (the assistant's scratch chat): in a hidden folder,
+   * never listed, gone when Nightport quits or starts. It starts in the default mode, so nothing it
+   * tries runs without a card.
+   */
+  createTempChat(
+    projectId: number,
+    title: string,
+    folder: string,
+    as: { provider: ProviderId; claudeAccount: string | null; profileId: string | null },
+  ): Chat {
+    this.getProject(projectId);
+    const row = this.db
+      .prepare(
+        `INSERT INTO chats (project_id, title, provider, claude_account, permission_mode, folder, temp, profile_id)
+         VALUES (?, ?, ?, ?, 'default', ?, 1, ?) RETURNING ${CHAT_COLUMNS}`,
+      )
+      .get(
+        projectId,
+        title,
+        as.provider,
+        as.provider === 'claude' ? as.claudeAccount : null,
+        folder,
+        as.provider === 'api' ? as.profileId : null,
+      ) as unknown as ChatRow;
     return toChat(row);
   }
 

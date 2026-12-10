@@ -1,3 +1,4 @@
+import { ASSISTANT_BRIEF } from './chat/assistant';
 import {
   BrowserWindow,
   Menu,
@@ -547,15 +548,15 @@ function main(): void {
      * The servers every chat gets: the ones I turned on in Settings, my browser while it's on,
      * and the Android device bridge while it's on.
      */
-    const chatServers = () => {
+    const chatServers = (projectId?: number) => {
       const own = [theBrowser?.server(), android?.server()].filter((s): s is NonNullable<typeof s> => Boolean(s));
-      return [...mcpServers.enabled(), ...own];
+      return [...mcpServers.enabled(projectId), ...own];
     };
     // Connections, model profiles and crews; API keys stay in secrets.
     const profiles = new Profiles(db, EDITION, (cid) => secrets.hasConnection(cid));
     // What a Claude chat gets: the servers I turned on, and the lab once I've let Claude use it.
     const mcpLink: McpLink = {
-      servers: () => Object.fromEntries(chatServers().map((s) => [s.name, claudeConfig(s)])),
+      servers: (projectId) => Object.fromEntries(chatServers(projectId).map((s) => [s.name, claudeConfig(s)])),
       lab: () => (lab && store.getSetting<unknown>(LAB_FOR_CLAUDE_KEY, false) === true ? lab : null),
     };
     const tiers = new Tiers(db);
@@ -667,7 +668,7 @@ function main(): void {
       .catch((e: unknown) => log.warn('crew_bridge_failed', { error: e instanceof Error ? e.message : String(e) }));
     // My Settings servers for Codex and Gemini: Nightport connects to them itself, so their keys stay here.
     const hub = new McpHub(
-      () => chatServers(),
+      (projectId) => chatServers(projectId),
       (s) => connectMcp(s, { version: app.getVersion() }),
     );
     mcpHub = hub;
@@ -692,7 +693,7 @@ function main(): void {
     ];
     const database = db;
     const pluginDir = path.join(userData, 'vault-plugin');
-    // affluent's go-ahead for messages between chats: one secret for this install, each chat's code from it.
+    // the user's go-ahead for messages between chats: one secret for this install, each chat's code from it.
     let goAheadSecret = store.getSetting<string>(GO_AHEAD_SECRET_KEY, '');
     if (!/^[a-f0-9]{64}$/.test(goAheadSecret)) {
       goAheadSecret = newSecret();
@@ -735,7 +736,12 @@ function main(): void {
     chats = new ChatManager({
       turnUsage: (chatId, usage) => budgetLink.usage?.(chatId, usage),
       budgetGuard: (chatId) => budgetLink.guard?.(chatId) ?? null,
-      forModel: (chatId, text) => goAhead.reveal(chatId, text),
+      forModel: (chatId, text) =>
+        // The assistant's brief rides along with each message: the model reads it, nothing stores it.
+        crew.assistantChatId === chatId
+          ? `${ASSISTANT_BRIEF}\n\nthe user says:\n${goAhead.reveal(chatId, text)}`
+          : goAhead.reveal(chatId, text),
+      isAssistant: (chatId) => crew.assistantChatId === chatId,
       onTurnEnded: (chatId, stopped) => {
         resourceLocks.releaseForChat(chatId, { force: stopped });
       },
@@ -786,7 +792,7 @@ function main(): void {
           theVault.preamble(projectId),
           // The knowledge base, when the vault has one: where to start reading, in one paragraph.
           theVault.knowledgeNote(),
-          // Where my other projects are, so "check zestssh" works from any chat. Chats itself isn't one.
+          // Where my other projects are, so "check skylark" works from any chat. Chats itself isn't one.
           projectsNote(store.listProjects(), projectId, generalIds()),
           // Claude, Gemini and Codex are told what I let them do, not a tier; local models keep Tier 1's.
           isEditorProvider(provider)
@@ -811,7 +817,7 @@ ${CREW_LINE}`
               brief: (args) => memory.graph('project_brief', args),
               proposeHandoff: (args) => {
                 const h = propose({ chat, to: args.to, summary: args.summary, body: args.body });
-                return `Draft saved for affluent to review (handoff ${h.id}, to Tier ${h.targetTier}). Nothing has been sent. Tell affluent it is waiting on the Handoffs page.`;
+                return `Draft saved for the user to review (handoff ${h.id}, to Tier ${h.targetTier}). Nothing has been sent. Tell the user it is waiting on the Handoffs page.`;
               },
               // My homelab's read-only tools, once /lab (or an earlier call) has listed them.
               lab: lab ? { tools: () => lab!.known(), call: (name, args) => lab!.call(name, args) } : undefined,
@@ -1099,11 +1105,8 @@ ${CREW_LINE}`
     quickAsk.init();
 
     const artworkVault = new ArtworkVaultService(db, path.join(userData, 'artwork-vault'));
-    const createStudio = new CreateStudioService(
-      db,
-      secrets,
-      path.join(userData, 'create-studio'),
-      () => store.getSetting<string>('comfyUrl', 'http://127.0.0.1:8188'),
+    const createStudio = new CreateStudioService(db, secrets, path.join(userData, 'create-studio'), () =>
+      store.getSetting<string>('comfyUrl', 'http://127.0.0.1:8188'),
     );
 
     const ipc = registerIpc({

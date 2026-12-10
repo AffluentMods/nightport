@@ -1,32 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
+// Usage limits page (Settings -> Usage limits).
+// Answers one calm question: "Do I want to cap how much of my plans a project may use?"
+// Everything here is optional. Main-process role/routing code is left untouched until decided.
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  EFFORT_LEVELS,
-  PROVIDER_IDS,
   PROVIDER_NAMES,
-  TASK_DOMAINS,
   type BudgetTierId,
   type BudgetWindow,
-  type Chat,
-  type EffortLevel,
   type LimitPolicy,
-  type ModelRef,
-  type OrchestratorRole,
   type OrchestratorState,
   type ProviderId,
+  type ProviderStatus,
   type ProviderTierView,
-  type RoleAssignment,
   type SubOrchestrator,
-  type TaskDomain,
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { Icon } from './Icon';
-import { SettingRow, SettingsGroup } from './SettingsKit';
+import { SettingsGroup } from './SettingsKit';
+import './limits.css';
 
-// The Orchestrator page: which plan each provider is on and where its usage stands, each game's
-// budget and routed team, the specialist roles, and the ranked order of models per kind of task.
-// Routing picks who does the work. It never allows a tool: every card still asks.
-
-const TIER_LABEL: Record<BudgetTierId, string> = {
+const PLAN_SIZE_LABEL: Record<BudgetTierId, string> = {
   tier_20: '$20 plan',
   tier_100: '$100 plan',
   tier_200: '$200 plan',
@@ -34,789 +26,728 @@ const TIER_LABEL: Record<BudgetTierId, string> = {
   ollama_local: 'Local, free',
   custom: 'Custom',
 };
+
 const WINDOW_LABEL: Record<BudgetWindow, string> = {
   five_hour: 'Last 5 hours',
   weekly: 'Last 7 days',
   monthly: 'This month',
 };
-const POLICY_OPTIONS: { id: LimitPolicy; label: string }[] = [
-  { id: 'pause', label: 'Pause' },
-  { id: 'downgrade_effort', label: 'Lower effort, then pause' },
-];
-const DOMAIN_LABEL: Record<TaskDomain, string> = {
-  coding: 'Coding',
-  architecture: 'Architecture',
-  ui_vision: 'UI and vision',
-  art_3d: '3D art',
-  audio: 'Audio',
-  playtest: 'Playtest',
-  security_review: 'Security review',
-  boilerplate: 'Boilerplate',
-};
-const STATUS_LABEL: Record<SubOrchestrator['status'], string> = {
-  idle: 'No goal yet',
-  active: 'Working',
-  paused: 'Paused',
-  blocked: 'Blocked by its budget',
+
+const WINDOW_SHORT: Record<BudgetWindow, string> = {
+  five_hour: '5 hours',
+  weekly: '7 days',
+  monthly: 'this month',
 };
 
-const OWN_NAMES: Partial<Record<ProviderId, string>> = {
+const POLICY_OPTIONS: readonly { id: 'pause' | 'downgrade_effort'; label: string }[] = [
+  { id: 'pause', label: 'Pause the project' },
+  { id: 'downgrade_effort', label: 'Lower the effort' },
+];
+
+const PLAN_NAMES: Partial<Record<ProviderId, string>> = {
   api: 'API key models',
   'claude-api': 'Claude (API key)',
 };
-const name = (p: ProviderId) => OWN_NAMES[p] ?? PROVIDER_NAMES[p] ?? p;
-const millions = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
-const report = (onError: (m: string) => void) => (e: unknown) => onError(e instanceof Error ? e.message : String(e));
 
-function Meter({ percent, limit, testId }: { percent: number | null; limit?: number | null; testId?: string }) {
-  const p = percent ?? 0;
-  const over = limit !== undefined && limit !== null && p >= limit;
+export function planDisplayName(p: ProviderId): string {
+  return PLAN_NAMES[p] ?? PROVIDER_NAMES[p] ?? p;
+}
+
+export interface ConnectedPlanContext {
+  connected: readonly ProviderId[];
+  statuses?: readonly ProviderStatus[];
+  hasClaudeApiKey: boolean;
+  hasApiKeyConnection: boolean;
+}
+
+/** Keeps only plans the person actually has connected; API key rows appear only when a key is saved. */
+export function visiblePlans(
+  plans: readonly ProviderTierView[],
+  ctx: ConnectedPlanContext,
+): ProviderTierView[] {
+  const connectedSet = new Set<ProviderId>(ctx.connected);
+  const statusById = new Map<ProviderId, ProviderStatus>((ctx.statuses ?? []).map((s) => [s.id, s]));
+  return plans.filter((p) => {
+    if (p.provider === 'claude-api') return ctx.hasClaudeApiKey;
+    if (p.provider === 'api') return ctx.hasApiKeyConnection;
+    if (!connectedSet.has(p.provider)) return false;
+    const st = statusById.get(p.provider);
+    if (st && (!st.ok || st.unused)) return false;
+    return true;
+  });
+}
+
+/** True when a project has any combined or per-model percentage limit set. */
+export function projectHasLimit(project: Pick<SubOrchestrator, 'budget'>): boolean {
+  const b = project.budget;
+  if (b.globalMaxPercent !== null) return true;
+  return Object.values(b.perProvider).some((v) => typeof v === 'number');
+}
+
+/** Plain-language sentence describing a project's limit for its list row. */
+export function describeProjectLimit(project: Pick<SubOrchestrator, 'budget'>): string {
+  const b = project.budget;
+  const perEntries = (Object.entries(b.perProvider) as [ProviderId, number | undefined][]).filter(
+    (entry): entry is [ProviderId, number] => typeof entry[1] === 'number',
+  );
+  if (b.globalMaxPercent === null && perEntries.length === 0) return 'No limit';
+
+  const verb = b.onLimitReached === 'downgrade_effort' ? 'Lowers effort at' : 'Stops at';
+  const parts: string[] = [];
+  if (b.globalMaxPercent !== null) parts.push(`${b.globalMaxPercent}% of all plans`);
+  for (const [prov, pct] of perEntries) {
+    parts.push(`${pct}% of ${planDisplayName(prov)}`);
+  }
+  return `${verb} ${parts.join(', ')}, counted over ${WINDOW_SHORT[b.windowKind]}`;
+}
+
+export interface LimitDraft {
+  globalPercent: string;
+  windowKind: BudgetWindow;
+  onLimitReached: 'pause' | 'downgrade_effort';
+  perProvider: Record<string, string>;
+  paused: boolean;
+}
+
+export interface ParsedLimitDraft {
+  globalMaxPercent: number | null;
+  windowKind: BudgetWindow;
+  onLimitReached: LimitPolicy;
+  perProvider: Partial<Record<ProviderId, number>>;
+  paused: boolean;
+}
+
+/** Validates the dialog form fields and returns either parsed values or a plain error sentence. */
+export function validateLimitDraft(
+  draft: LimitDraft,
+  meteredProviders: readonly ProviderId[],
+): { ok: true; value: ParsedLimitDraft } | { ok: false; error: string } {
+  const parsePct = (raw: string, label: string): { ok: true; value: number | null } | { ok: false; error: string } => {
+    const trimmed = raw.trim();
+    if (!trimmed) return { ok: true, value: null };
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n < 1 || n > 100) {
+      return { ok: false, error: `${label} must be a number between 1 and 100.` };
+    }
+    return { ok: true, value: Math.round(n * 10) / 10 };
+  };
+
+  const globalRes = parsePct(draft.globalPercent, 'The combined plan limit');
+  if (!globalRes.ok) return globalRes;
+
+  const per: Partial<Record<ProviderId, number>> = {};
+  for (const p of meteredProviders) {
+    const res = parsePct(draft.perProvider[p] ?? '', `The limit for ${planDisplayName(p)}`);
+    if (!res.ok) return res;
+    if (res.value !== null) per[p] = res.value;
+  }
+
+  return {
+    ok: true,
+    value: {
+      globalMaxPercent: globalRes.value,
+      windowKind: draft.windowKind,
+      onLimitReached: draft.onLimitReached,
+      perProvider: per,
+      paused: draft.paused,
+    },
+  };
+}
+
+function UsageMeter({ percent, label }: { percent: number | null; label: string }) {
+  const clamped = percent === null ? 0 : Math.min(100, Math.max(0, Math.round(percent)));
+  const tone = percent !== null && percent >= 95 ? 'full' : percent !== null && percent >= 80 ? 'high' : '';
   return (
-    <div className="orch-meter" data-testid={testId}>
+    <div className="ul-meter-wrap">
       <div
-        className={`orch-meter-bar ${over ? 'over' : p >= 80 ? 'high' : ''}`}
+        className={`ul-meter ${tone}`}
         role="meter"
+        aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={p}
+        aria-valuenow={clamped}
       >
-        <span style={{ width: `${Math.min(100, p)}%` }} />
-        {limit !== undefined && limit !== null && <i style={{ left: `${Math.min(100, limit)}%` }} />}
+        <span style={{ width: `${clamped}%` }} />
       </div>
-      <span className="orch-meter-text">{percent === null ? 'No limit' : `${p}%`}</span>
+      <span className="ul-meter-value">{percent === null ? 'Unlimited' : `${clamped}%`}</span>
     </div>
   );
 }
 
-export function OrchestratorPane({ onError }: { onError(message: string): void }) {
-  const [tiers, setTiers] = useState<ProviderTierView[]>([]);
-  const [state, setState] = useState<OrchestratorState | null>(null);
-  const [checking, setChecking] = useState(false);
-  const fail = report(onError);
-
-  const load = useCallback(() => {
-    unwrap(api.budgets.tiers()).then(setTiers).catch(report(onError));
-    unwrap(api.orchestrator.state()).then(setState).catch(report(onError));
-  }, [onError]);
-
-  useEffect(() => {
-    load();
-    // Usage moves as turns end: the page follows.
-    return api.chats.onEvent(({ event }) => {
-      if (event.kind === 'busy' && !event.busy) load();
-    });
-  }, [load]);
-
-  const recheck = () => {
-    setChecking(true);
-    unwrap(api.budgets.recheck({}))
-      .then(setTiers)
-      .catch(fail)
-      .finally(() => {
-        setChecking(false);
-        load();
-      });
-  };
-
-  return (
-    <section className="settings orchestrator" data-testid="orchestrator-pane">
-      <div className="page">
-        <h1>Team routing</h1>
-        <p className="page-intro">
-          Give each project a goal and a share of your plans. Nightport picks which model takes each role inside that
-          share. Every tool that asks for your OK still asks.
-        </p>
-
-        <SettingsGroup
-          title="Plans and pacing"
-          description="Tokens are counted locally after every turn. Your real usage is checked again each time enough of them have gone by, and the percent is corrected."
-          actions={
-            <button
-              type="button"
-              className="secondary"
-              disabled={checking}
-              onClick={recheck}
-              data-testid="budgets-recheck"
-            >
-              <Icon name="refresh" size={14} />
-              {checking ? 'Checking' : 'Re-check usage'}
-            </button>
-          }
-          testId="orch-tiers"
-        >
-          {tiers.map((t) => (
-            <TierRow key={t.provider} tier={t} onChanged={load} onError={onError} />
-          ))}
-        </SettingsGroup>
-
-        <SettingsGroup
-          title="Projects"
-          description="One routing plan per project. A project at its limit pauses or lowers effort, as you choose."
-          bare
-          testId="orch-games"
-        >
-          {state && state.games.length === 0 && (
-            <div className="set-card">
-              <p className="muted orch-empty">No projects yet. Add a project folder in the sidebar, then give it a goal here.</p>
-            </div>
-          )}
-          {state?.games.map((g) => (
-            <GameCard key={g.gameId} game={g} connected={state.connected} onChanged={load} onError={onError} />
-          ))}
-        </SettingsGroup>
-
-        {state && <RolesGroup state={state} onChanged={load} onError={onError} />}
-        {state && <MatrixGroup state={state} onChanged={load} onError={onError} />}
-      </div>
-    </section>
-  );
-}
-
-function TierRow({
-  tier,
+function PlanRow({
+  plan,
   onChanged,
   onError,
 }: {
-  tier: ProviderTierView;
+  plan: ProviderTierView;
   onChanged(): void;
-  onError(m: string): void;
+  onError(message: string): void;
 }) {
-  const [cap, setCap] = useState(tier.monthlyUsdCap === null ? '' : String(tier.monthlyUsdCap));
-  useEffect(() => setCap(tier.monthlyUsdCap === null ? '' : String(tier.monthlyUsdCap)), [tier.monthlyUsdCap]);
-  const set = (tierId: BudgetTierId, monthlyUsdCap?: number | null) =>
+  const idPrefix = useId();
+  const [cap, setCap] = useState(plan.monthlyUsdCap === null ? '' : String(plan.monthlyUsdCap));
+  useEffect(() => setCap(plan.monthlyUsdCap === null ? '' : String(plan.monthlyUsdCap)), [plan.monthlyUsdCap]);
+
+  const update = (tierId: BudgetTierId, monthlyUsdCap?: number | null) => {
     void unwrap(
       api.budgets.setTier({
-        provider: tier.provider,
+        provider: plan.provider,
         tierId,
         ...(monthlyUsdCap === undefined ? {} : { monthlyUsdCap }),
       }),
     )
       .then(onChanged)
-      .catch(report(onError));
-  const usd = tier.tierId === 'api_usd';
-  const hint =
-    tier.tierId === 'ollama_local'
-      ? 'Runs on this PC. Never limited.'
-      : usd
-        ? tier.monthlyUsdCap
-          ? `Spend this month against $${tier.monthlyUsdCap}.`
-          : 'Set a monthly cap to measure spend against.'
-        : `${tier.calibrated ? 'Checked against real usage' : 'An estimate until the first check'}. Next check in ${millions(tier.tokensUntilProbe)} tokens.`;
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+  };
+
+  const isApiUsd = plan.tierId === 'api_usd';
+  const name = planDisplayName(plan.provider);
+
   return (
-    <SettingRow label={name(tier.provider)} hint={hint} testId={`tier-${tier.provider}`}>
-      <div className="orch-tier">
-        <Meter percent={tier.projectedPercent} testId={`tier-meter-${tier.provider}`} />
-        {usd && (
+    <div className="set-row ul-plan-row" data-testid={`limit-plan-${plan.provider}`}>
+      <label className="set-row-label ul-plan-name" htmlFor={`${idPrefix}-size`}>
+        {name}
+      </label>
+      <div className="ul-plan-controls">
+        {isApiUsd && (
           <input
-            className="text-input orch-num"
+            className="text-input ul-cap-input"
             type="number"
             min={0}
             step={1}
             placeholder="$ cap"
-            aria-label={`${name(tier.provider)} monthly cap in dollars`}
+            aria-label={`${name} monthly dollar cap`}
             value={cap}
             onChange={(e) => setCap(e.target.value)}
-            onBlur={() => set('api_usd', cap.trim() === '' ? null : Math.max(0, Number(cap) || 0))}
-            data-testid={`tier-cap-${tier.provider}`}
+            onBlur={() => update('api_usd', cap.trim() === '' ? null : Math.max(0, Number(cap) || 0))}
+            data-testid={`limit-plan-cap-${plan.provider}`}
           />
         )}
         <select
-          className="text-input"
-          aria-label={`${name(tier.provider)} plan`}
-          value={tier.tierId}
-          onChange={(e) => set(e.target.value as BudgetTierId)}
-          data-testid={`tier-select-${tier.provider}`}
+          id={`${idPrefix}-size`}
+          className="text-input ul-plan-select"
+          value={plan.tierId}
+          onChange={(e) => update(e.target.value as BudgetTierId)}
+          data-testid={`limit-plan-select-${plan.provider}`}
         >
-          {(Object.keys(TIER_LABEL) as BudgetTierId[]).map((id) => (
+          {(Object.keys(PLAN_SIZE_LABEL) as BudgetTierId[]).map((id) => (
             <option key={id} value={id}>
-              {TIER_LABEL[id]}
+              {PLAN_SIZE_LABEL[id]}
             </option>
           ))}
         </select>
+        <UsageMeter percent={plan.projectedPercent} label={`${name} plan usage`} />
       </div>
-    </SettingRow>
+    </div>
   );
 }
 
-function Assignment({ a }: { a: RoleAssignment }) {
-  const where =
-    a.status === 'assigned' && a.provider
-      ? `${name(a.provider)}${a.model ? ` ${a.model}` : ''}${a.effort ? `, ${a.effort}` : ''}`
-      : a.status === 'paused'
-        ? 'Waiting on the budget'
-        : 'No model available';
-  return (
-    <span
-      className={`badge orch-assign ${a.status}`}
-      title={a.reasons.join(' ') || undefined}
-      data-testid={`assign-${a.roleId}`}
-      data-status={a.status}
-    >
-      <strong>{a.roleName}</strong>
-      {where}
-      {a.crossModelApplied && <Icon name="shield" size={12} />}
-    </span>
-  );
-}
-
-function GameCard({
-  game,
-  connected,
-  onChanged,
-  onError,
+function LimitDialog({
+  project,
+  meteredProviders,
+  onSaved,
+  onClose,
 }: {
-  game: SubOrchestrator;
-  connected: ProviderId[];
-  onChanged(): void;
-  onError(m: string): void;
+  project: SubOrchestrator;
+  meteredProviders: readonly ProviderId[];
+  onSaved(): void;
+  onClose(): void;
 }) {
-  const b = game.budget;
-  const [windowKind, setWindowKind] = useState(b.windowKind);
-  const [global, setGlobal] = useState(b.globalMaxPercent === null ? '' : String(b.globalMaxPercent));
-  const [per, setPer] = useState<Record<string, string>>(
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const idPrefix = useId();
+  const b = project.budget;
+  const hasExisting = projectHasLimit(project) || b.paused;
+
+  const [globalPercent, setGlobalPercent] = useState(b.globalMaxPercent === null ? '' : String(b.globalMaxPercent));
+  const [windowKind, setWindowKind] = useState<BudgetWindow>(b.windowKind);
+  const [onLimitReached, setOnLimitReached] = useState<'pause' | 'downgrade_effort'>(
+    b.onLimitReached === 'downgrade_effort' ? 'downgrade_effort' : 'pause',
+  );
+  const [perProvider, setPerProvider] = useState<Record<string, string>>(
     Object.fromEntries(Object.entries(b.perProvider).map(([k, v]) => [k, String(v)])),
   );
-  const [policy, setPolicy] = useState<LimitPolicy>(
-    b.onLimitReached === 'reroute_fallback' ? 'pause' : b.onLimitReached,
-  );
-  const [goal, setGoal] = useState('');
-  const [projectChats, setProjectChats] = useState<Chat[]>([]);
-  const [targetChatId, setTargetChatId] = useState<number | null>(null);
+  const [paused, setPaused] = useState(b.paused);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const pid = Number(game.gameId);
-    if (!Number.isInteger(pid) || pid <= 0) return;
-    void unwrap(api.chats.list({ projectId: pid }))
-      .then((list) => {
-        setProjectChats(list);
-        const lead =
-          list.find((c) => c.teamRoleName && /lead/i.test(c.teamRoleName)) ?? list[list.length - 1] ?? null;
-        setTargetChatId((prev) => (prev && list.some((c) => c.id === prev) ? prev : (lead?.id ?? null)));
-      })
-      .catch(() => undefined);
-  }, [game.gameId]);
-  const fail = report(onError);
-  const run = (p: Promise<unknown>) => {
+  useLayoutEffect(() => {
+    const el = dialogRef.current;
+    if (el && !el.open) el.showModal();
+    return () => {
+      if (el?.open) el.close();
+    };
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setError(null);
+
+    const parsed = validateLimitDraft(
+      { globalPercent, windowKind, onLimitReached, perProvider, paused },
+      meteredProviders,
+    );
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+
     setBusy(true);
-    void p
-      .then(onChanged)
-      .catch(fail)
-      .finally(() => setBusy(false));
-  };
-  const pct = (s: string) => Math.min(100, Math.max(0, Number(s) || 0));
-  const save = () =>
-    run(
-      unwrap(
+    try {
+      await unwrap(
         api.budgets.setGame({
-          gameId: game.gameId,
-          windowKind,
-          globalMaxPercent: global.trim() === '' ? null : pct(global),
-          perProvider: Object.fromEntries(
-            Object.entries(per)
-              .filter(([, v]) => v.trim() !== '')
-              .map(([k, v]) => [k, pct(v)]),
-          ),
-          onLimitReached: policy,
+          gameId: project.gameId,
+          windowKind: parsed.value.windowKind,
+          globalMaxPercent: parsed.value.globalMaxPercent,
+          perProvider: parsed.value.perProvider,
+          onLimitReached: parsed.value.onLimitReached,
         }),
-      ),
-    );
-  const metered = connected.filter((p) => p !== 'ollama');
-  return (
-    <div className="set-card orch-game" data-testid={`orch-game-${game.gameId}`} data-status={game.status}>
-      <div className="orch-game-head">
-        <strong>{game.gameName}</strong>
-        <span className={`badge orch-status ${game.status}`} data-testid="orch-game-status">
-          {STATUS_LABEL[game.status]}
-        </span>
-        <button
-          type="button"
-          className="secondary small orch-push"
-          disabled={busy}
-          onClick={() =>
-            run(unwrap(api.orchestrator.setPaused({ gameId: game.gameId, paused: game.status !== 'paused' })))
-          }
-          data-testid="orch-game-pause"
-        >
-          <Icon name={game.status === 'paused' ? 'play' : 'pause'} size={13} />
-          {game.status === 'paused' ? 'Resume' : 'Pause'}
-        </button>
-      </div>
-      {game.goal && <p className="orch-goal">{game.goal}</p>}
-
-      <div className="orch-usage">
-        <span className="small-label">Used across all models, {WINDOW_LABEL[b.windowKind].toLowerCase()}</span>
-        <Meter percent={game.usage.globalPercent} limit={b.globalMaxPercent} testId="orch-game-meter" />
-      </div>
-      {game.usage.providers.length > 0 && (
-        <div className="orch-usage-lines small-label">
-          {game.usage.providers.map((p) => (
-            <span key={p.provider}>
-              {name(p.provider)}: {p.percent === null ? 'no limit' : `${p.percent}%`} ({millions(p.weightedTokens)}{' '}
-              tokens)
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div className="orch-team" data-testid="orch-game-team">
-        {game.assignments.map((a) => (
-          <Assignment key={a.roleId} a={a} />
-        ))}
-      </div>
-
-      <div className="orch-budget">
-        <label className="orch-field">
-          <span>Max of all plans</span>
-          <span className="orch-pct">
-            <input
-              className="text-input orch-num"
-              type="number"
-              min={0}
-              max={100}
-              placeholder="none"
-              value={global}
-              onChange={(e) => setGlobal(e.target.value)}
-              data-testid="orch-game-max"
-            />
-            %
-          </span>
-        </label>
-        {metered.map((p) => (
-          <label className="orch-field" key={p}>
-            <span>Max of {name(p)}</span>
-            <span className="orch-pct">
-              <input
-                className="text-input orch-num"
-                type="number"
-                min={0}
-                max={100}
-                placeholder="none"
-                value={per[p] ?? ''}
-                onChange={(e) => setPer((cur) => ({ ...cur, [p]: e.target.value }))}
-                data-testid={`orch-game-max-${p}`}
-              />
-              %
-            </span>
-          </label>
-        ))}
-        <label className="orch-field">
-          <span>Counted over</span>
-          <select
-            className="text-input"
-            value={windowKind}
-            onChange={(e) => setWindowKind(e.target.value as BudgetWindow)}
-          >
-            {(Object.keys(WINDOW_LABEL) as BudgetWindow[]).map((w) => (
-              <option key={w} value={w}>
-                {WINDOW_LABEL[w]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="orch-field">
-          <span>At the limit</span>
-          <select
-            className="text-input"
-            value={policy}
-            onChange={(e) => setPolicy(e.target.value as LimitPolicy)}
-            data-testid="orch-game-policy"
-          >
-            {POLICY_OPTIONS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" className="secondary" disabled={busy} onClick={save} data-testid="orch-game-save">
-          Save budget
-        </button>
-      </div>
-
-      <div className="orch-delegate">
-        {projectChats.length > 0 && (
-          <select
-            className="text-input orch-target-chat"
-            aria-label={`Target chat for ${game.gameName}`}
-            value={targetChatId ?? ''}
-            onChange={(e) => setTargetChatId(Number(e.target.value) || null)}
-            data-testid="orch-game-target"
-          >
-            {projectChats.map((c) => (
-              <option key={c.id} value={c.id}>
-                Send to: {c.title}
-              </option>
-            ))}
-          </select>
-        )}
-        <input
-          className="text-input"
-          placeholder="A goal for this project. Sent to the chosen chat as your message."
-          aria-label={`Goal for ${game.gameName}`}
-          value={goal}
-          maxLength={8000}
-          onChange={(e) => setGoal(e.target.value)}
-          data-testid="orch-game-goal"
-        />
-        <button
-          type="button"
-          disabled={busy || !goal.trim() || game.status === 'paused'}
-          onClick={() =>
-            run(
-              unwrap(
-                api.orchestrator.delegate({
-                  gameId: game.gameId,
-                  goal,
-                  ...(targetChatId ? { chatId: targetChatId } : {}),
-                }),
-              ).then(() => setGoal('')),
-            )
-          }
-          data-testid="orch-game-delegate"
-        >
-          <Icon name="send" size={14} />
-          Send goal
-        </button>
-      </div>
-    </div>
-  );
-}
-
-const EMPTY_ROLE = {
-  name: '',
-  taskDomain: 'coding' as TaskDomain,
-  instruction: '',
-  defaultProvider: null as ProviderId | null,
-  defaultModel: '',
-  effort: null as EffortLevel | null,
-  allowedMcps: '',
-  fallback: [] as ProviderId[],
-};
-
-function RolesGroup({
-  state,
-  onChanged,
-  onError,
-}: {
-  state: OrchestratorState;
-  onChanged(): void;
-  onError(m: string): void;
-}) {
-  // undefined: closed. null: a new role. A role: editing it.
-  const [editing, setEditing] = useState<OrchestratorRole | null | undefined>(undefined);
-  const [draft, setDraft] = useState(EMPTY_ROLE);
-  const fail = report(onError);
-  const open = (r: OrchestratorRole | null) => {
-    setEditing(r);
-    setDraft(
-      r
-        ? {
-            name: r.name,
-            taskDomain: r.taskDomain,
-            instruction: r.instruction,
-            defaultProvider: r.defaultProvider,
-            defaultModel: r.defaultModel ?? '',
-            effort: r.effort,
-            allowedMcps: r.allowedMcps.join(', '),
-            fallback: r.fallbackChain.map((f) => f.provider),
-          }
-        : EMPTY_ROLE,
-    );
-  };
-  const save = () =>
-    void unwrap(
-      api.orchestrator.saveRole({
-        ...(editing ? { id: editing.id } : {}),
-        name: draft.name,
-        taskDomain: draft.taskDomain,
-        instruction: draft.instruction,
-        defaultProvider: draft.defaultProvider,
-        defaultModel: draft.defaultModel.trim() || null,
-        effort: draft.effort,
-        allowedMcps: draft.allowedMcps
-          .split(',')
-          .map((m) => m.trim())
-          .filter(Boolean),
-        fallbackChain: draft.fallback.map((provider) => ({ provider })),
-      }),
-    )
-      .then(() => {
-        setEditing(undefined);
-        onChanged();
-      })
-      .catch(fail);
-  return (
-    <SettingsGroup
-      title="Roles"
-      description="A role is a job description for a specialist. It grants nothing: permissions stay with each chat and its cards."
-      actions={
-        <button type="button" className="secondary" onClick={() => open(null)} data-testid="orch-role-add">
-          <Icon name="plus" size={14} />
-          Add a role
-        </button>
+      );
+      if (parsed.value.paused !== b.paused) {
+        await unwrap(api.orchestrator.setPaused({ gameId: project.gameId, paused: parsed.value.paused }));
       }
-      testId="orch-roles"
-    >
-      {state.roles.map((r) => (
-        <SettingRow
-          key={r.id}
-          label={r.name}
-          hint={`${DOMAIN_LABEL[r.taskDomain]}${r.defaultProvider ? `, ${name(r.defaultProvider)}${r.defaultModel ? ` ${r.defaultModel}` : ''}` : ', by the matrix'}${r.effort ? `, ${r.effort} effort` : ''}`}
-          testId={`orch-role-${r.id}`}
-        >
-          <div className="row-actions">
-            <button type="button" className="secondary small" onClick={() => open(r)} data-testid="orch-role-edit">
-              Edit
-            </button>
-            {!r.isBuiltin && (
-              <button
-                type="button"
-                className="secondary small danger"
-                onClick={() =>
-                  void unwrap(api.orchestrator.removeRole({ id: r.id }))
-                    .then(onChanged)
-                    .catch(fail)
-                }
-                data-testid="orch-role-remove"
-              >
-                Remove
-              </button>
-            )}
-          </div>
-        </SettingRow>
-      ))}
-      {editing !== undefined && (
-        <div className="orch-role-form" data-testid="orch-role-form">
-          <div className="orch-form-grid">
-            <label className="orch-field">
-              <span>Name</span>
-              <input
-                className="text-input"
-                value={draft.name}
-                maxLength={60}
-                autoFocus
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                data-testid="orch-role-name"
-              />
-            </label>
-            <label className="orch-field">
-              <span>Kind of task</span>
-              <select
-                className="text-input"
-                value={draft.taskDomain}
-                onChange={(e) => setDraft({ ...draft, taskDomain: e.target.value as TaskDomain })}
-                data-testid="orch-role-domain"
-              >
-                {TASK_DOMAINS.map((d) => (
-                  <option key={d} value={d}>
-                    {DOMAIN_LABEL[d]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="orch-field">
-              <span>Model</span>
-              <select
-                className="text-input"
-                value={draft.defaultProvider ?? ''}
-                onChange={(e) => setDraft({ ...draft, defaultProvider: (e.target.value || null) as ProviderId | null })}
-              >
-                <option value="">Auto-picked</option>
-                {PROVIDER_IDS.map((p) => (
-                  <option key={p} value={p}>
-                    {name(p)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="orch-field">
-              <span>Model name (optional)</span>
-              <input
-                className="text-input mono"
-                value={draft.defaultModel}
-                maxLength={200}
-                disabled={!draft.defaultProvider}
-                onChange={(e) => setDraft({ ...draft, defaultModel: e.target.value })}
-              />
-            </label>
-            <label className="orch-field">
-              <span>Effort</span>
-              <select
-                className="text-input"
-                value={draft.effort ?? ''}
-                onChange={(e) => setDraft({ ...draft, effort: (e.target.value || null) as EffortLevel | null })}
-              >
-                <option value="">The model's own</option>
-                {EFFORT_LEVELS.map((x) => (
-                  <option key={x} value={x}>
-                    {x}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="orch-field">
-              <span>MCP servers it uses (names, comma separated)</span>
-              <input
-                className="text-input mono"
-                value={draft.allowedMcps}
-                placeholder="android_device, browser"
-                onChange={(e) => setDraft({ ...draft, allowedMcps: e.target.value })}
-              />
-            </label>
-          </div>
-          <label className="orch-field">
-            <span>
-              Instruction <span className="muted">{draft.instruction.length} of 1200</span>
-            </span>
-            <textarea
-              className="text-input"
-              rows={4}
-              maxLength={1200}
-              value={draft.instruction}
-              onChange={(e) => setDraft({ ...draft, instruction: e.target.value })}
-              data-testid="orch-role-instruction"
-            />
-          </label>
-          <RankEditor
-            label="Fallbacks, in order"
-            ranking={draft.fallback}
-            onChange={(fallback) => setDraft({ ...draft, fallback })}
-            testId="orch-role-fallback"
-          />
-          <div className="row-actions">
-            <button type="button" disabled={!draft.name.trim()} onClick={save} data-testid="orch-role-save">
-              Save role
-            </button>
-            <button type="button" className="secondary" onClick={() => setEditing(undefined)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-    </SettingsGroup>
-  );
-}
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
-/** An ordered list of providers: move up, remove, add. */
-function RankEditor({
-  label,
-  ranking,
-  onChange,
-  testId,
-}: {
-  label: string;
-  ranking: ProviderId[];
-  onChange(next: ProviderId[]): void;
-  testId: string;
-}) {
-  const left = PROVIDER_IDS.filter((p) => !ranking.includes(p));
+  const handleRemove = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await unwrap(
+        api.budgets.setGame({
+          gameId: project.gameId,
+          windowKind: 'weekly',
+          globalMaxPercent: null,
+          perProvider: {},
+          onLimitReached: 'pause',
+        }),
+      );
+      if (b.paused) {
+        await unwrap(api.orchestrator.setPaused({ gameId: project.gameId, paused: false }));
+      }
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="orch-rank" data-testid={testId}>
-      <span className="small-label">{label}</span>
-      <div className="orch-rank-list">
-        {ranking.length === 0 && <span className="muted">None</span>}
-        {ranking.map((p, i) => (
-          <span className="badge orch-rank-item" key={p} data-testid={`${testId}-item`}>
-            <span className="muted">{i + 1}</span>
-            {name(p)}
-            {i > 0 && (
-              <button
-                type="button"
-                className="link-button inline"
-                title="Move up"
-                aria-label={`Move ${name(p)} up`}
-                onClick={() => onChange(ranking.map((x, j) => (j === i - 1 ? p : j === i ? ranking[i - 1]! : x)))}
-              >
-                <Icon name="chevronLeft" size={12} />
-              </button>
-            )}
+    <dialog
+      ref={dialogRef}
+      className="modal-dialog ul-dialog"
+      aria-labelledby={`${idPrefix}-title`}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current && !busy) onClose();
+      }}
+      data-testid="limit-dialog"
+    >
+      <form className="modal-card ul-dialog-card" noValidate onSubmit={(e) => void handleSave(e)}>
+        <header className="modal-head">
+          <div>
+            <h2 id={`${idPrefix}-title`}>Limit for {project.gameName}</h2>
+            <p className="muted">Leave blank if you do not want a combined cap.</p>
+          </div>
+          <button
+            type="button"
+            className="ghost small icon-only"
+            aria-label="Close limit dialog"
+            disabled={busy}
+            onClick={onClose}
+            data-testid="limit-dialog-close"
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </header>
+
+        <div className="ul-dialog-fields">
+          <div className="ul-field">
+            <label htmlFor={`${idPrefix}-global`}>Stop at</label>
+            <div className="ul-inline-unit">
+              <input
+                id={`${idPrefix}-global`}
+                className="text-input ul-pct-input"
+                type="number"
+                min={1}
+                max={100}
+                step={1}
+                placeholder="No cap"
+                value={globalPercent}
+                onChange={(e) => {
+                  setGlobalPercent(e.target.value);
+                  if (error) setError(null);
+                }}
+                data-testid="limit-input-global"
+              />
+              <span className="muted">% of all my plans</span>
+            </div>
+          </div>
+
+          <div className="ul-field">
+            <label htmlFor={`${idPrefix}-window`}>Counted over</label>
+            <select
+              id={`${idPrefix}-window`}
+              className="text-input"
+              value={windowKind}
+              onChange={(e) => {
+                setWindowKind(e.target.value as BudgetWindow);
+                if (error) setError(null);
+              }}
+              data-testid="limit-input-window"
+            >
+              {(Object.keys(WINDOW_LABEL) as BudgetWindow[]).map((w) => (
+                <option key={w} value={w}>
+                  {WINDOW_LABEL[w]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="ul-field">
+            <label htmlFor={`${idPrefix}-policy`}>When it gets there</label>
+            <select
+              id={`${idPrefix}-policy`}
+              className="text-input"
+              value={onLimitReached}
+              onChange={(e) => {
+                setOnLimitReached(e.target.value as 'pause' | 'downgrade_effort');
+                if (error) setError(null);
+              }}
+              data-testid="limit-input-policy"
+            >
+              {POLICY_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {meteredProviders.length > 0 && (
+            <details className="ul-disclosure" data-testid="limit-per-model-details">
+              <summary>Limit each model separately</summary>
+              <div className="ul-per-model-grid">
+                {meteredProviders.map((p) => (
+                  <div className="ul-field" key={p}>
+                    <label htmlFor={`${idPrefix}-p-${p}`}>{planDisplayName(p)}</label>
+                    <div className="ul-inline-unit">
+                      <input
+                        id={`${idPrefix}-p-${p}`}
+                        className="text-input ul-pct-input"
+                        type="number"
+                        min={1}
+                        max={100}
+                        step={1}
+                        placeholder="No cap"
+                        value={perProvider[p] ?? ''}
+                        onChange={(e) => {
+                          setPerProvider((cur) => ({ ...cur, [p]: e.target.value }));
+                          if (error) setError(null);
+                        }}
+                        data-testid={`limit-input-${p}`}
+                      />
+                      <span className="muted">%</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+
+          <label className="ul-checkbox-row">
+            <input
+              type="checkbox"
+              checked={paused}
+              onChange={(e) => {
+                setPaused(e.target.checked);
+                if (error) setError(null);
+              }}
+              data-testid="limit-input-paused"
+            />
+            <span>Pause this project now</span>
+          </label>
+        </div>
+
+        {error && (
+          <p className="ul-error-text" role="alert" data-testid="limit-dialog-error">
+            {error}
+          </p>
+        )}
+
+        <footer className="modal-foot ul-dialog-foot">
+          {hasExisting && (
             <button
               type="button"
-              className="link-button inline"
-              title="Remove"
-              aria-label={`Remove ${name(p)}`}
-              onClick={() => onChange(ranking.filter((x) => x !== p))}
+              className="secondary"
+              disabled={busy}
+              onClick={() => void handleRemove()}
+              data-testid="limit-remove-btn"
             >
-              <Icon name="x" size={12} />
+              Remove limit
             </button>
-          </span>
-        ))}
-        {left.length > 0 && (
-          <select
-            className="text-input orch-rank-add"
-            aria-label={`Add to ${label}`}
-            value=""
-            onChange={(e) => e.target.value && onChange([...ranking, e.target.value as ProviderId])}
-            data-testid={`${testId}-add`}
+          )}
+          <span className="ul-spacer" />
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={onClose}
+            data-testid="limit-cancel-btn"
           >
-            <option value="">Add</option>
-            {left.map((p) => (
-              <option key={p} value={p}>
-                {name(p)}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-    </div>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={busy} data-testid="limit-save-btn">
+            {busy ? 'Saving...' : 'Save limit'}
+          </button>
+        </footer>
+      </form>
+    </dialog>
   );
 }
 
-function MatrixGroup({
-  state,
-  onChanged,
-  onError,
-}: {
-  state: OrchestratorState;
-  onChanged(): void;
-  onError(m: string): void;
-}) {
-  const fail = report(onError);
-  const set = (taskDomain: TaskDomain, providers: ProviderId[], old: ModelRef[]) =>
-    void unwrap(
-      api.orchestrator.setMatrix({
-        taskDomain,
-        // A model name set elsewhere stays with its provider.
-        ranking: providers.map((provider) => old.find((r) => r.provider === provider) ?? { provider }),
+export function UsageLimitsPane({ onError }: { onError(message: string): void }) {
+  const [plans, setPlans] = useState<ProviderTierView[]>([]);
+  const [state, setState] = useState<OrchestratorState | null>(null);
+  const [statuses, setStatuses] = useState<ProviderStatus[]>([]);
+  const [hasClaudeApiKey, setHasClaudeApiKey] = useState(false);
+  const [hasApiKeyConnection, setHasApiKeyConnection] = useState(false);
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [resumingId, setResumingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const load = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setLoading(true);
+    setLoadError(null);
+    try {
+      const [planRows, orchState, settingsRes, connRes, statusRes] = await Promise.all([
+        unwrap(api.budgets.tiers()),
+        unwrap(api.orchestrator.state()),
+        api.settings.get().catch(() => ({ ok: false as const, error: '' })),
+        api.connections.list().catch(() => ({ ok: false as const, error: '' })),
+        api.providers.status().catch(() => ({ ok: false as const, error: '' })),
+      ]);
+      setPlans(planRows);
+      setState(orchState);
+      if (settingsRes.ok) setHasClaudeApiKey(Boolean(settingsRes.data.apiKeys.tier2));
+      if (connRes.ok) {
+        setHasApiKeyConnection(connRes.data.some((c) => c.hasKey && c.kind !== 'ollama'));
+      }
+      if (statusRes.ok) setStatuses(statusRes.data);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setLoadError(msg);
+      onError(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, [onError]);
+
+  useEffect(() => {
+    void load(true);
+    return api.chats.onEvent(({ event }) => {
+      if (event.kind === 'busy' && !event.busy) void load(false);
+    });
+  }, [load]);
+
+  const shownPlans = useMemo(
+    () =>
+      visiblePlans(plans, {
+        connected: state?.connected ?? [],
+        statuses,
+        hasClaudeApiKey,
+        hasApiKeyConnection,
       }),
-    )
-      .then(onChanged)
-      .catch(fail);
+    [plans, state?.connected, statuses, hasClaudeApiKey, hasApiKeyConnection],
+  );
+
+  const meteredProviders = useMemo(
+    () => shownPlans.filter((p) => p.tierId !== 'ollama_local').map((p) => p.provider),
+    [shownPlans],
+  );
+
+  const anyUncalibrated = useMemo(
+    () => shownPlans.some((p) => p.tierId !== 'ollama_local' && p.tierId !== 'api_usd' && !p.calibrated),
+    [shownPlans],
+  );
+
+  const editingProject = useMemo(
+    () => (editingId ? (state?.games.find((g) => g.gameId === editingId) ?? null) : null),
+    [editingId, state?.games],
+  );
+
+  const handleRecheck = async () => {
+    setChecking(true);
+    try {
+      const refreshed = await unwrap(api.budgets.recheck({}));
+      setPlans(refreshed);
+      await load(false);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleResume = async (projectId: string) => {
+    setResumingId(projectId);
+    try {
+      await unwrap(api.orchestrator.setPaused({ gameId: projectId, paused: false }));
+      await load(false);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setResumingId(null);
+    }
+  };
+
   return (
-    <SettingsGroup
-      title="Model order per kind of task"
-      description="Your ranking. A role with no model of its own goes to the first one here that is connected and inside the project's budget."
-      testId="orch-matrix"
-    >
-      <SettingRow
-        label="Review with a different model"
-        hint="With two or more model families connected, the security review goes to another family than the one that built the project."
-        htmlFor="orch-cross"
-      >
-        <input
-          id="orch-cross"
-          type="checkbox"
-          className="switch"
-          checked={state.crossModelReview}
-          onChange={(e) =>
-            void unwrap(api.orchestrator.setCrossReview({ on: e.target.checked }))
-              .then(onChanged)
-              .catch(fail)
-          }
-          data-testid="orch-cross-review"
-        />
-      </SettingRow>
-      {state.matrix.map((m) => (
-        <SettingRow key={m.taskDomain} label={DOMAIN_LABEL[m.taskDomain]} stack testId={`orch-matrix-${m.taskDomain}`}>
-          <RankEditor
-            label="Ranked"
-            ranking={m.ranking.map((r) => r.provider).filter((p, i, a) => a.indexOf(p) === i)}
-            onChange={(next) => set(m.taskDomain, next, m.ranking)}
-            testId={`orch-rank-${m.taskDomain}`}
+    <section className="settings ul-page" data-testid="usage-limits-pane">
+      <div className="page">
+        <h1>Usage limits</h1>
+        <p className="page-intro">
+          Nothing here is required. Set a limit only if you want a project to stop or slow down before it uses too much
+          of your plans.
+        </p>
+
+        {loading && (
+          <div className="set-card ul-state-card" data-testid="usage-limits-loading">
+            <p className="muted">Loading your plans and project limits...</p>
+          </div>
+        )}
+
+        {!loading && loadError && (
+          <div className="set-card ul-state-card" role="alert" data-testid="usage-limits-error">
+            <p className="ul-error-text">{loadError}</p>
+            <div>
+              <button type="button" className="secondary small" onClick={() => void load(true)}>
+                Retry loading
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!loading && !loadError && (
+          <>
+            <SettingsGroup
+              title="Your plans"
+              actions={
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled={checking}
+                  onClick={() => void handleRecheck()}
+                  data-testid="limits-recheck"
+                >
+                  <Icon name="refresh" size={13} />
+                  {checking ? 'Checking...' : 'Re-check usage'}
+                </button>
+              }
+              testId="limits-plans-group"
+            >
+              {shownPlans.length === 0 ? (
+                <div className="ul-empty-row muted" data-testid="limits-no-plans">
+                  No plans connected yet. Connect an AI in Settings to track plan usage here.
+                </div>
+              ) : (
+                shownPlans.map((p) => (
+                  <PlanRow key={p.provider} plan={p} onChanged={() => void load(false)} onError={onError} />
+                ))
+              )}
+            </SettingsGroup>
+            {shownPlans.length > 0 && (
+              <p className="ul-card-footnote muted" data-testid="limits-plans-footnote">
+                {anyUncalibrated
+                  ? 'Estimates are based on local token counts until the first check with your provider.'
+                  : 'Checked against your plans and updated from local counts between checks.'}
+              </p>
+            )}
+
+            <SettingsGroup title="Project limits" testId="limits-projects-group">
+              {!state || state.games.length === 0 ? (
+                <div className="ul-empty-row muted" data-testid="limits-empty-projects">
+                  No projects yet. Add a project folder in the sidebar to set optional usage limits.
+                </div>
+              ) : (
+                state.games.map((proj) => {
+                  const hasLimit = projectHasLimit(proj);
+                  const paused = proj.budget.paused || proj.status === 'paused';
+                  const used = Math.round(proj.usage.globalPercent);
+                  return (
+                    <div
+                      key={proj.gameId}
+                      className="set-row ul-project-row"
+                      data-testid={`limit-project-${proj.gameId}`}
+                      data-paused={paused ? 'true' : 'false'}
+                    >
+                      <div className="set-row-text">
+                        <div className="ul-project-head">
+                          <span className="set-row-label">{proj.gameName}</span>
+                          {paused && (
+                            <span className="badge ul-badge-paused" data-testid={`limit-paused-badge-${proj.gameId}`}>
+                              Paused
+                            </span>
+                          )}
+                        </div>
+                        <div className="set-row-hint">
+                          {describeProjectLimit(proj)} · {used}% used
+                        </div>
+                      </div>
+                      <div className="ul-project-actions">
+                        {paused && (
+                          <button
+                            type="button"
+                            className="secondary small"
+                            disabled={resumingId === proj.gameId}
+                            onClick={() => void handleResume(proj.gameId)}
+                            data-testid={`limit-resume-${proj.gameId}`}
+                          >
+                            {resumingId === proj.gameId ? 'Resuming...' : 'Resume project'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="secondary small"
+                          onClick={() => setEditingId(proj.gameId)}
+                          data-testid={`limit-edit-${proj.gameId}`}
+                        >
+                          {hasLimit ? 'Change limit' : 'Set a limit'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </SettingsGroup>
+          </>
+        )}
+
+        {editingProject && (
+          <LimitDialog
+            project={editingProject}
+            meteredProviders={meteredProviders}
+            onSaved={() => void load(false)}
+            onClose={() => setEditingId(null)}
           />
-        </SettingRow>
-      ))}
-    </SettingsGroup>
+        )}
+      </div>
+    </section>
   );
 }
+
+/** Backwards-compatible alias while Settings navigation is wired. */
+export { UsageLimitsPane as OrchestratorPane };

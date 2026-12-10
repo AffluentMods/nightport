@@ -2,7 +2,7 @@
 
 Downloads and docs for Nightport, meant for `nightport.affluentlabs.dev`. SvelteKit 2 as a
 Cloudflare Worker: pages and static files come from the `ASSETS` binding, installers and
-`latest.json` from the `DOWNLOADS` R2 bucket. Same stack as the ZestSSH website. Not deployed:
+`latest.json` from the `DOWNLOADS` R2 bucket. Same stack as the Skylark website. Not deployed:
 `wrangler.jsonc` has no route yet.
 
 ```sh
@@ -21,7 +21,7 @@ in `src/lib/csp.js`.
 
 ## Releases
 
-Put the installers and a `latest.json` (ZestSSH's update manifest format, with the platforms
+Put the installers and a `latest.json` (Skylark's update manifest format, with the platforms
 `windows`, `macos`, `linux` for the AppImage and `linux-deb`) in the R2 bucket. The home and
 download pages read `latest.json` on each request (`src/lib/server/release.js`) and link only to
 `/downloads/<file name>` on this site, whatever host the manifest's urls name. With no manifest,

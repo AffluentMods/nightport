@@ -18,7 +18,7 @@ export interface Packed {
 }
 
 const label = (i: Extract<HistoryItem, { type: 'message' }>) =>
-  i.author === 'affluent' ? 'affluent (me)' : i.model ? `${i.author} (${i.model})` : i.author;
+  i.author === 'affluent' ? 'the user (me)' : i.model ? `${i.author} (${i.model})` : i.author;
 
 export function packContext({ request, items, diff, budget }: PackInput): Packed {
   const messages = items.filter(

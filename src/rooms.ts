@@ -1,7 +1,7 @@
 // Rooms in the sidebar: a folder's chats that are the same work on different models (Add Trio
-// makes "ZestSSH" on Claude, Codex and Gemini) show as one row, a room, with a face per model.
+// makes "Skylark" on Claude, Codex and Gemini) show as one row, a room, with a face per model.
 // Each chat keeps its own session underneath; the room is only how the sidebar shows them. Chats
-// named for other work ("ZestSSH Support", "Marketing") stay rows of their own. No React here.
+// named for other work ("Skylark Support", "Marketing") stay rows of their own. No React here.
 import type { Chat } from '../electron/shared/types';
 
 /** What makes chats one room: the name, ignoring case, spacing and a number at the end. */

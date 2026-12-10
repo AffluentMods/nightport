@@ -80,6 +80,24 @@ const vaultPath = z
 const question = z.string().trim().min(1).max(2000);
 /** An MCP server's name as saved (shared/mcp.ts). */
 const mcpServerName = z.string().regex(MCP_NAME);
+/** A server as the form has it: saved by mcp:save, tried without saving by mcp:probe. */
+const mcpSave = z.strictObject({
+  server: z.strictObject({
+    name: z.string().trim().min(1).max(40),
+    transport: z.enum(MCP_TRANSPORTS),
+    command: z.string().max(500).nullable().optional(),
+    args: z.array(z.string().max(2000)).max(100).optional(),
+    url: z.string().max(2000).nullable().optional(),
+    // A value of null keeps the one already saved.
+    secrets: z
+      .array(z.strictObject({ name: z.string().trim().min(1).max(100), value: z.string().max(10_000).nullable() }))
+      .max(50),
+    enabled: z.boolean().optional(),
+    trustReadOnly: z.boolean().optional(),
+    projectIds: z.array(z.number().int().positive()).max(200).nullable().optional(),
+  }),
+  replacing: mcpServerName.nullable().optional(),
+});
 
 /** A project/workspace budget target id. */
 const gameId = z.string().trim().min(1).max(120);
@@ -433,6 +451,22 @@ export const contract = {
   'graph:node': z.strictObject({ id: z.string().min(1).max(1200) }),
   'graph:brief': z.strictObject({ id: z.string().min(1).max(1200) }),
   'graph:reveal': z.strictObject({ id: z.string().min(1).max(1200) }),
+  // The assistant at the top of the window (electron/chat/assistant.ts).
+  'assistant:get': none,
+  'assistant:ask': z.strictObject({ text: z.string().trim().min(1).max(8000) }),
+  'assistant:setModel': z.strictObject({
+    provider: z.enum(PROVIDER_IDS),
+    claudeAccount: z.string().max(80).nullable().optional(),
+    profileId: z.string().max(80).nullable().optional(),
+  }),
+  'assistant:reset': none,
+  'assistant:answer': z.strictObject({
+    id: z.number().int().positive(),
+    accept: z.boolean(),
+    only: z.array(z.string().max(60)).max(8).optional(),
+  }),
+  'assistant:undo': z.strictObject({ id: z.number().int().positive() }),
+  'assistant:stop': none,
   // The Brain's cards: Markdown notes with properties, indexed from the files (electron/cards).
   'cards:list': z
     .strictObject({
@@ -615,22 +649,8 @@ export const contract = {
   'settings:setVaultExcluded': z.strictObject({ folders: z.array(z.string().trim().min(1).max(120)).max(30) }),
   'settings:setTier2Cap': z.strictObject({ usd: z.number().min(0).max(100_000).nullable() }),
   'mcp:list': none,
-  'mcp:save': z.strictObject({
-    server: z.strictObject({
-      name: z.string().trim().min(1).max(40),
-      transport: z.enum(MCP_TRANSPORTS),
-      command: z.string().max(500).nullable().optional(),
-      args: z.array(z.string().max(2000)).max(100).optional(),
-      url: z.string().max(2000).nullable().optional(),
-      // A value of null keeps the one already saved.
-      secrets: z
-        .array(z.strictObject({ name: z.string().trim().min(1).max(100), value: z.string().max(10_000).nullable() }))
-        .max(50),
-      enabled: z.boolean().optional(),
-      trustReadOnly: z.boolean().optional(),
-    }),
-    replacing: mcpServerName.nullable().optional(),
-  }),
+  'mcp:save': mcpSave,
+  'mcp:probe': mcpSave,
   'mcp:remove': z.strictObject({ name: mcpServerName }),
   'mcp:setEnabled': z.strictObject({ name: mcpServerName, enabled: z.boolean() }),
   'mcp:test': z.strictObject({ name: mcpServerName }),

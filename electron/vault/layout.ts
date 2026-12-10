@@ -36,7 +36,7 @@ export function isHiddenRel(rel: string): boolean {
 
 /**
  * A path under chats\ from the chat folder down, past the sidebar folder's directory it may sit in
- * (chats/ZestSSH/2026-11-25 Marketing (6)/notes.md gives [2026-11-25 Marketing (6), notes.md]).
+ * (chats/Skylark/2026-11-25 Marketing (6)/notes.md gives [2026-11-25 Marketing (6), notes.md]).
  * Null outside chats\.
  */
 function chatParts(parts: string[]): string[] | null {
@@ -99,6 +99,6 @@ export const absOf = (root: string, rel: string) => path.join(root, ...rel.split
 
 /**
  * A chat's transcript relative to the vault, from its folder relative to chats\, which may sit in a
- * sidebar folder's directory: chats/ZestSSH/2026-11-25 Marketing (6)/2026-11-25 Marketing (6).md.
+ * sidebar folder's directory: chats/Skylark/2026-11-25 Marketing (6)/2026-11-25 Marketing (6).md.
  */
 export const transcriptRelOf = (folder: string) => `${VAULT.chats}/${folder}/${folder.split('/').pop()!}.md`;

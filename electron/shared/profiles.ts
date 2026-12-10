@@ -8,7 +8,7 @@ export const PROFILES_CONTRACT = 1;
 
 /**
  * Where a model runs. The public edition has the API kinds; the private edition adds the
- * subscription kinds (affluent's own sign-ins), which the public build never contains.
+ * subscription kinds (the user's own sign-ins), which the public build never contains.
  */
 export const PUBLIC_CONNECTION_KINDS = ['anthropic', 'openai', 'gemini', 'openai-compatible', 'ollama'] as const;
 export const PRIVATE_CONNECTION_KINDS = ['claude-subscription', 'codex-subscription', 'gemini-subscription'] as const;

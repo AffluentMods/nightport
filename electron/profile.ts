@@ -8,7 +8,7 @@ import { EDITION } from './edition';
 import type { Profile } from './shared/types';
 import type { Store } from './store/repo';
 
-/** Until I set one in Settings: the public edition says "You"; the private one is affluent's own. */
+/** Until I set one in Settings: the public edition says "You"; the private one is the user's own. */
 export const DEFAULT_NAME = EDITION === 'public' ? 'You' : 'affluent';
 const NAME_KEY = 'profile.name';
 

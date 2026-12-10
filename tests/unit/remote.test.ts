@@ -180,6 +180,7 @@ describe('remote wire format', () => {
       'claudeAccounts:add',
       'mcp:save',
       'mcp:test',
+      'mcp:probe',
       'tiers:set',
       'chats:setWorkspaceAccess',
       'link:pair',

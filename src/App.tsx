@@ -27,6 +27,7 @@ import { ArchivedPane } from './components/ArchivedPane';
 import { SkillsPane } from './components/SkillsPane';
 import { AssetsHubPane } from './components/AssetsHubPane';
 import { HivemindDialog } from './components/HivemindDialog';
+import { AssistantBar } from './components/AssistantBar';
 import { DistillDialog } from './brain/DistillDialog';
 import { ConnectAIsModal } from './components/ConnectAIsPanel';
 
@@ -399,6 +400,13 @@ export function App() {
     setFolders(folderList);
     return list;
   }, []);
+
+  /** The assistant made or moved something: the folders, projects and every project's chats again. */
+  const reloadSidebar = useCallback(() => {
+    void loadProjects()
+      .then((list) => Promise.all(list.map((p) => loadChats(p.id))))
+      .catch(() => undefined);
+  }, [loadProjects, loadChats]);
 
   const loadPinned = useCallback(async () => {
     setPinned(await unwrap(api.chats.pinned()));
@@ -849,7 +857,7 @@ export function App() {
             run: () => void showFolder(f),
           };
         }),
-        { id: 'search', label: 'Search all chats', hint: 'Ctrl+Shift+F', run: () => setView({ kind: 'search' }) },
+        { id: 'search', label: 'Search all chats', hint: 'Ctrl+F', run: () => setView({ kind: 'search' }) },
         { id: 'notes', label: 'Notes', run: () => setView({ kind: 'notes' }) },
         { id: 'folder', label: 'Open the Nightport folder', run: () => void api.app.openFolder() },
         {
@@ -864,7 +872,13 @@ export function App() {
         },
         { id: 'settings', label: 'Settings', hint: 'Ctrl+,', run: () => setView({ kind: 'settings' }) },
         ...(profilesStore.edition === 'private'
-          ? [{ id: 'mcp', label: 'MCP servers (add, test, manage)', run: () => openSettingsAt('mcp-servers') }]
+          ? [
+              {
+                id: 'mcp',
+                label: 'Tool servers, also called MCP servers (add, test, manage)',
+                run: () => openSettingsAt('mcp-servers'),
+              },
+            ]
           : []),
         { id: 'account-usage', label: 'Account & Usage (your Claude plan)', run: () => setUsageFor(usageAccount) },
         { id: 'usage-page', label: 'Usage: tokens and cost by model', run: () => setView({ kind: 'usage' }) },
@@ -913,7 +927,7 @@ export function App() {
       setPalette(commands);
     });
 
-  // Keyboard shortcuts. Ctrl+K palette, Ctrl+N new chat, Ctrl+Shift+F search, Ctrl+, settings,
+  // Keyboard shortcuts. Ctrl+K palette, Ctrl+N new chat, Ctrl+F search, Ctrl+, settings,
   // Ctrl+B sidebar.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -926,7 +940,9 @@ export function App() {
       } else if (k === 'n' && !e.shiftKey) {
         e.preventDefault();
         void newChat(currentChat?.projectId ?? null, false, 'claude');
-      } else if (k === 'f' && e.shiftKey) {
+      } else if (k === 'f') {
+        // Ctrl+F (and the older Ctrl+Shift+F) opens Search. Settings has its own search box for Ctrl+F.
+        if (view.kind === 'settings' && !e.shiftKey) return;
         e.preventDefault();
         setView({ kind: 'search' });
       } else if (k === ',') {
@@ -1001,23 +1017,33 @@ export function App() {
   const openApprovals = () => {
     // Handoffs first, then Needs you (cards and reviews), then notes waiting.
     const asking = Object.entries(activity).find(([, a]) => a.waiting > 0);
-    if (handoffsWaiting > 0) setView({ kind: 'handoffs' });
+    if (handoffsWaiting > 0) setView({ kind: 'needs' });
     else if (reviewsWaiting > 0) setView({ kind: 'needs' });
     else if (asking) openChat(Number(asking[0]));
     else setView({ kind: 'notes' });
   };
 
+  /** A page the assistant asked to show. */
+  const openAssistantPage = (page: string) => {
+    if (page === 'home') setView({ kind: 'home' });
+    else if (page === 'needs') setView({ kind: 'needs' });
+    else if (page === 'assets') setView({ kind: 'artwork' });
+    else if (page === 'brain') setView({ kind: 'city' });
+    else if (page === 'usage') setView({ kind: 'usage' });
+    else if (page === 'settings') setView({ kind: 'settings' });
+    else if (page === 'tools') openSettingsAt('mcp-servers');
+    else if (page === 'tasks') setTasksOpen(true);
+  };
+
   /** The apps at the top of the sidebar, with their counts. */
   const sidebarPages: { page: SidebarPage; count?: number; pressed?: boolean }[] = [
     { page: 'home' },
-    { page: 'needs', count: needsYou },
+    // Work a model wants to pass on waits on me too: it counts, and shows, in Needs you.
+    { page: 'needs', count: needsYou + handoffsWaiting },
     { page: 'artwork' },
-    { page: 'orchestrator' },
-    { page: 'search' },
-    { page: 'notes' },
-    { page: 'handoffs', count: handoffsWaiting },
-    { page: 'skills' },
     { page: 'city' },
+    // Search is the magnifier at the top; notes, skills and usage limits are in Settings (the
+    // models use those more than I do).
   ];
   const openPage = (page: SidebarPage) => {
     if (
@@ -1139,26 +1165,39 @@ export function App() {
             {...nav}
             location={location}
             end={
-              // Tasks, at the top right: what's running in every chat, its subagents, and today's finished work.
-              <button
-                type="button"
-                className={`ghost small tasks-top ${tasksOpen ? 'active' : ''}`}
-                aria-pressed={tasksOpen}
-                onClick={() => setTasksOpen((open) => !open)}
-                title="What's running in every chat (and its subagents), and what finished today"
-                data-testid="tasks-button"
-              >
-                <Icon name="activity" size={15} />
-                <span className="btn-label">Tasks</span>
-                {tasks.turns.length + tasks.tasks.length > 0 && (
-                  <>
-                    <span className="tasks-count" data-testid="tasks-button-count">
-                      {tasks.turns.length + tasks.tasks.length}
-                    </span>
-                    <span className="visually-hidden"> running</span>
-                  </>
+              <>
+                {/* The assistant: ask for something to be set up, on the model I pick. The PC's alone. */}
+                {!isRemote && (
+                  <AssistantBar
+                    edition={profilesStore.edition}
+                    profiles={profilesStore.profiles}
+                    onOpenChat={openChatIn}
+                    onOpenPage={openAssistantPage}
+                    onChanged={reloadSidebar}
+                    onError={setError}
+                  />
                 )}
-              </button>
+                {/* Tasks, at the top right: what's running in every chat, its subagents, and today's finished work. */}
+                <button
+                  type="button"
+                  className={`ghost small tasks-top ${tasksOpen ? 'active' : ''}`}
+                  aria-pressed={tasksOpen}
+                  onClick={() => setTasksOpen((open) => !open)}
+                  title="What's running in every chat (and its subagents), and what finished today"
+                  data-testid="tasks-button"
+                >
+                  <Icon name="activity" size={15} />
+                  <span className="btn-label">Tasks</span>
+                  {tasks.turns.length + tasks.tasks.length > 0 && (
+                    <>
+                      <span className="tasks-count" data-testid="tasks-button-count">
+                        {tasks.turns.length + tasks.tasks.length}
+                      </span>
+                      <span className="visually-hidden"> running</span>
+                    </>
+                  )}
+                </button>
+              </>
             }
           />
           {error && (
@@ -1201,6 +1240,7 @@ export function App() {
                   onEditNote={(path) => setView({ kind: 'note', path, edit: true })}
                   onStartProfileChat={(profile) => void newProfileChat(newChatProject?.id ?? null, profile.id)}
                   focusAnchor={settingsAnchor}
+                  onOpenPage={(page) => setView({ kind: page })}
                 />
               )}
               {view.kind === 'search' && (
@@ -1310,7 +1350,13 @@ export function App() {
                 />
               )}
               {view.kind === 'needs' && (
-                <NeedsYouPane onOpenChat={openChatIn} onChanged={loadReviews} onError={setError} />
+                <NeedsYouPane
+                  onOpenChat={openChatIn}
+                  onChanged={loadReviews}
+                  onError={setError}
+                  onOpenHandoff={(id) => setView({ kind: 'handoff', id })}
+                  handoffsWaiting={handoffsWaiting}
+                />
               )}
               {view.kind === 'orchestrator' && <OrchestratorPane onError={setError} />}
               {view.kind === 'artwork' && <AssetsHubPane initialTab="all" onError={setError} />}

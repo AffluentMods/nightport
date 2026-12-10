@@ -27,7 +27,7 @@ export function setEditor(store: SettingStore, provider: EditorProvider, canEdit
 
 /** Whether a chat on this AI may change files and run commands. */
 /**
- * Claude, Gemini and Codex all change files and run commands (affluent, 2026-12-03: "remove the
+ * Claude, Gemini and Codex all change files and run commands (the user, 2026-12-03: "remove the
  * 'who can edit' gate"); Ollama and Claude through the API only answer.
  */
 export function canEdit(_store: SettingStore, provider: ProviderId): boolean {
@@ -43,6 +43,6 @@ export function roleLine(provider: ProviderId, editor: boolean): string {
     .map((p) => NAMES[p])
     .join(' and ');
   return editor
-    ? `You can change files and run commands in this project. affluent often works with ${others} on the same repo at the same time, so keep to the files your task needs and say which files you changed.`
-    : "You review code and offer suggestions and ideas; in this app you can't change files or run commands that change anything. Put fixes in your reply (as a patch or exact edits) for affluent or an editor chat to apply.";
+    ? `You can change files and run commands in this project. the user often works with ${others} on the same repo at the same time, so keep to the files your task needs and say which files you changed.`
+    : "You review code and offer suggestions and ideas; in this app you can't change files or run commands that change anything. Put fixes in your reply (as a patch or exact edits) for the user or an editor chat to apply.";
 }

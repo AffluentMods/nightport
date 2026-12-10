@@ -1,14 +1,14 @@
 # Releasing the desktop app (public edition)
 
-How a public Nightport release is built for Windows, Linux and macOS, which steps are affluent's,
+How a public Nightport release is built for Windows, Linux and macOS, which steps are the user's,
 and where the files land. Every build here is the **public edition** (`NIGHTPORT_EDITION=public`,
 see `edition.config.ts`); the scripts refuse a package that holds private code.
 
 | Platform | Built on | Script | What it makes (in `out/release/`) | Signed by |
 |---|---|---|---|---|
-| Windows x64 | this PC | `scripts/release/build-windows.ps1` | `Nightport-<version>-Setup-x64.exe` (Inno Setup) | affluent: Azure Trusted Signing, through the script's hook |
+| Windows x64 | this PC | `scripts/release/build-windows.ps1` | `Nightport-<version>-Setup-x64.exe` (Inno Setup) | the user: Azure Trusted Signing, through the script's hook |
 | Linux x64 | WSL Ubuntu | `scripts/release/build-linux.sh` | `nightport_<version>_amd64.deb`, `Nightport-<version>-x86_64.AppImage` | not signed (see below) |
-| macOS (universal) | the Mac mini | `scripts/release/build-mac.sh`, then `notarize-mac.sh` | `Nightport-<version>-mac-universal.dmg` | affluent: Developer ID, notarized by Apple |
+| macOS (universal) | the Mac mini | `scripts/release/build-mac.sh`, then `notarize-mac.sh` | `Nightport-<version>-mac-universal.dmg` | the user: Developer ID, notarized by Apple |
 
 Each file gets a `.sha256` beside it. `out/` is in `.gitignore`: no build output is ever
 committed.
@@ -47,7 +47,7 @@ an uninstaller. Users can choose an install for everyone in Setup's first dialog
 edition's Inno `AppId` is `{6E2C1B9A-4F7D-4C3E-9A51-2D8B7E0F3C64}`: never change it, or Windows
 treats the next version as a different app.
 
-### Signing (affluent)
+### Signing (the user)
 
 Signing is off unless `NIGHTPORT_SIGNTOOL` is set to a sign command with `$f` where the file
 goes. Then the script signs `Nightport.exe` before packing it, and ISCC signs Setup and its
@@ -133,16 +133,16 @@ NIGHTPORT_NOTARY_PROFILE=nightport-notary scripts/release/notarize-mac.sh out/re
 Check on another Mac: open the dmg, drag Nightport to Applications, start it. Gatekeeper should
 open it without a warning.
 
-## Publishing (affluent)
+## Publishing (the user)
 
-These steps are affluent's alone, never a script's or a helper's:
+These steps are the user's alone, never a script's or a helper's:
 
 1. **Signing**: Windows (Azure Trusted Signing) and macOS (Developer ID), above.
 2. **Notarization**: macOS, above.
 3. **Uploads to R2**: the files in each machine's `out/release/` and their `.sha256` files, into
    the downloads bucket under the version, for example with
    `npx wrangler r2 object put <bucket>/desktop/<version>/<file> --file out/release/<file>`.
-4. **The in-app updater's `latest.json`** (ZestSSH's format, signed with the release key) once the
+4. **The in-app updater's `latest.json`** (Skylark's format, signed with the release key) once the
    updater lands (`electron/update/`). Not built yet.
 5. **Publishing**: the downloads page and changelog on the website, and the GitHub release.
 

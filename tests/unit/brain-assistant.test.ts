@@ -22,9 +22,9 @@ beforeEach(() => {
   db = openDatabase(':memory:');
   const store = new Store(db);
   const history = new History(db);
-  const p = store.addProject('C:\\code\\zest', 'ZestSSH');
-  parser = store.createChat(p.id, 'ZestSSH 1', 'claude').id;
-  review = store.createChat(p.id, 'ZestSSH', 'codex').id;
+  const p = store.addProject('C:\\code\\sky', 'Skylark');
+  parser = store.createChat(p.id, 'Skylark 1', 'claude').id;
+  review = store.createChat(p.id, 'Skylark', 'codex').id;
   history.addMessage({ chatId: parser, author: 'affluent', kind: 'text', text: 'Fix reconnect' });
   history.addMessage({
     chatId: parser,
@@ -40,9 +40,9 @@ const live = (over: Partial<LiveState> = {}): LiveState => ({
   isBusy: (id) => id === parser,
   waiting: () => [{ chatId: review, count: 2 }],
   huddles: () => [
-    { folder: 'ZestSSH', round: 2, minutesLeft: 14, members: ['ZestSSH 1', 'ZestSSH'], status: 'running' },
+    { folder: 'Skylark', round: 2, minutesLeft: 14, members: ['Skylark 1', 'Skylark'], status: 'running' },
   ],
-  graphMap: () => 'Projects (1): ZestSSH',
+  graphMap: () => 'Projects (1): Skylark',
   ...over,
 });
 
@@ -58,7 +58,7 @@ function fake(reply: { text?: string; stop?: string; model?: string } = {}) {
         role: 'assistant',
         model: reply.model ?? p.model,
         stop_reason: reply.stop ?? 'end_turn',
-        content: [{ type: 'text', text: reply.text ?? 'ZestSSH 1 is fixing reconnect.' }],
+        content: [{ type: 'text', text: reply.text ?? 'Skylark 1 is fixing reconnect.' }],
         usage: { input_tokens: 2000, output_tokens: 60, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
       } as never;
     },
@@ -71,11 +71,11 @@ const base = { history: [], monthStart: MONTH, budget: { spentElsewhere: 0, cap:
 describe("The Brain's assistant", () => {
   it('the snapshot says who is working, who is waiting, the huddles, the latest replies and the map', () => {
     const s = statusSnapshot(db, live());
-    expect(s).toContain('Working right now (1):\n- "ZestSSH 1" (Claude, project ZestSSH)');
-    expect(s).toContain('Waiting for affluent\'s OK (1):\n- "ZestSSH" (Codex, project ZestSSH): 2 request(s)');
-    expect(s).toContain('folder ZestSSH: running, round 2, 14 min left');
+    expect(s).toContain('Working right now (1):\n- "Skylark 1" (Claude, project Skylark)');
+    expect(s).toContain('Waiting for the user\'s OK (1):\n- "Skylark" (Codex, project Skylark): 2 request(s)');
+    expect(s).toContain('folder Skylark: running, round 2, 14 min left');
     expect(s).toContain('"Reconnect now backs off exponentially."');
-    expect(s).toContain('Projects (1): ZestSSH');
+    expect(s).toContain('Projects (1): Skylark');
   });
 
   it('asks Haiku by default (Sonnet when picked), with the status in the question, and records the spend', async () => {
@@ -94,7 +94,7 @@ describe("The Brain's assistant", () => {
     const last = f.sent[0]!.messages.at(-1)!;
     expect(String(last.content)).toContain('<nightport_status>');
     expect(String(last.content)).toMatch(/What is going on\?$/);
-    expect(a.text).toBe('ZestSSH 1 is fixing reconnect.');
+    expect(a.text).toBe('Skylark 1 is fixing reconnect.');
     // Haiku 5.5: $0.10 in and $0.50 out per million tokens.
     expect(a.costUsd).toBeCloseTo((2000 * 0.1 + 60 * 0.5) / 1e6, 10);
     expect(spentThisMonth(db, MONTH)).toBeCloseTo(a.costUsd, 10);

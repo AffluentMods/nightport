@@ -15,7 +15,7 @@ export function huddlePromptOf(item: HistoryItem): 'round' | 'ask' | null {
 
 /** The topic's first line, from a huddle's first message. */
 export function huddleTopicOf(text: string): string {
-  const m = /affluent's topic:\n"""\n([\s\S]*?)\n"""/.exec(text);
+  const m = /the user's topic:\n"""\n([\s\S]*?)\n"""/.exec(text);
   const line = (m?.[1] ?? '').trim().split(/\r?\n/)[0] ?? '';
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 }

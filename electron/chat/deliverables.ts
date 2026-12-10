@@ -1,9 +1,9 @@
-// Deliverables: the review feed. A chat hands work in for affluent's review with submit_for_review (a
+// Deliverables: the review feed. A chat hands work in for the user's review with submit_for_review (a
 // design doc, a build, an asset). A row only points at files already on disk and a commit; it always
-// starts pending, and only affluent sets the verdict: approved, or changes asked with a note. A
+// starts pending, and only the user sets the verdict: approved, or changes asked with a note. A
 // playtest's result is attached to the build it tested, never a deliverable of its own.
 //
-// Approve is not Allow: approving records affluent's OK on finished work. It never answers a tool's
+// Approve is not Allow: approving records the user's OK on finished work. It never answers a tool's
 // permission card, never touches the disk, never uploads, publishes or merges. No Electron imports.
 import type { DatabaseSync } from 'node:sqlite';
 import { existsSync, statSync } from 'node:fs';
@@ -110,7 +110,7 @@ export class Deliverables {
     ).n;
     if (waiting >= MAX_PENDING_PER_CHAT)
       throw new UserError(
-        `This chat already has ${MAX_PENDING_PER_CHAT} deliverables waiting for affluent. Wait for their review.`,
+        `This chat already has ${MAX_PENDING_PER_CHAT} deliverables waiting for the user. Wait for their review.`,
       );
     const r = this.db
       .prepare(
@@ -152,7 +152,7 @@ export class Deliverables {
     return (this.db.prepare(sql).all(...args) as unknown as Row[]).map(toDeliverable);
   }
 
-  /** How many wait for affluent's review. */
+  /** How many wait for the user's review. */
   waitingCount(): number {
     return (
       this.db
@@ -180,8 +180,8 @@ export class Deliverables {
   }
 
   /**
-   * affluent's verdict. Only a pending deliverable can be decided, so a double click never tells the
-   * chat twice; asking for changes needs a note (it's sent to the chat as affluent's message).
+   * the user's verdict. Only a pending deliverable can be decided, so a double click never tells the
+   * chat twice; asking for changes needs a note (it's sent to the chat as the user's message).
    */
   decide(id: number, verdict: 'approved' | 'changes_asked', note?: string | null): Deliverable {
     const d = this.get(id);
@@ -293,26 +293,26 @@ export function playtestOf(a: Record<string, unknown>): PlaytestInput {
   };
 }
 
-/** What the chat hears when affluent approves its deliverable: their OK on the work, and nothing more. */
+/** What the chat hears when the user approves its deliverable: their OK on the work, and nothing more. */
 export function approvedMessage(d: Deliverable): string {
   return (
-    `From Nightport: affluent approved your ${KIND_NAMES[d.kind]} "${d.title}" (deliverable ${d.id}) in the review feed. ` +
+    `From Nightport: the user approved your ${KIND_NAMES[d.kind]} "${d.title}" (deliverable ${d.id}) in the review feed. ` +
     'This records their OK on the work only: it allows no tool, upload, publish or merge, and any card still waiting ' +
     'in this chat still needs its own answer.' +
-    (d.reviewerNote ? `\n\naffluent's note with it:\n${d.reviewerNote}` : '')
+    (d.reviewerNote ? `\n\nthe user's note with it:\n${d.reviewerNote}` : '')
   );
 }
 
-/** The app note shown in the chat just before affluent's own words asking for changes. */
+/** The app note shown in the chat just before the user's own words asking for changes. */
 export const changesNote = (d: Deliverable) =>
-  `affluent asked for changes on the ${KIND_NAMES[d.kind]} "${d.title}" (deliverable ${d.id}); their note follows as their message.`;
+  `the user asked for changes on the ${KIND_NAMES[d.kind]} "${d.title}" (deliverable ${d.id}); their note follows as their message.`;
 
 /** submit_for_review's answer to the chat. */
 export function submittedText(d: Deliverable): string {
   return (
-    `Handed in: ${KIND_NAMES[d.kind]} "${d.title}" (deliverable ${d.id}) is in affluent's review feed, waiting. ` +
+    `Handed in: ${KIND_NAMES[d.kind]} "${d.title}" (deliverable ${d.id}) is in the user's review feed, waiting. ` +
     `${d.files.length} file${d.files.length === 1 ? '' : 's'}${d.commitSha ? `, commit ${d.commitSha.slice(0, 12)}` : ''}${d.branch ? ` on ${d.branch}` : ''}. ` +
-    'Only affluent decides it: an approval arrives here as a note from Nightport, and a change they ask for arrives as their own message. ' +
+    'Only the user decides it: an approval arrives here as a note from Nightport, and a change they ask for arrives as their own message. ' +
     'Approval never allows a tool: anything that needs a card still asks.'
   );
 }

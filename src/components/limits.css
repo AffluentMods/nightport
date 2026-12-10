@@ -1,0 +1,203 @@
+/* Usage limits page and Set a limit dialog.
+ * Strictly uses existing tokens defined in src/styles.css: flat, calm, >= 12px type,
+ * zero hard-coded colors, zero uppercase letter-spaced labels, zero glow. */
+
+.ul-state-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  font-size: var(--text-sm);
+}
+
+.ul-state-card p {
+  margin: 0;
+}
+
+.ul-empty-row {
+  padding: 16px 18px;
+  font-size: var(--text-sm);
+}
+
+.ul-card-footnote {
+  margin: 8px 0 0 2px;
+  font-size: var(--text-xs);
+}
+
+.ul-plan-row {
+  align-items: center;
+}
+
+.ul-plan-name {
+  flex: 1;
+  min-width: 120px;
+}
+
+.ul-plan-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ul-cap-input {
+  width: 96px;
+}
+
+.ul-plan-select {
+  min-width: 156px;
+}
+
+.ul-meter-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ul-meter {
+  flex: none;
+  width: 96px;
+  height: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-control);
+  overflow: hidden;
+}
+
+.ul-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--color-brand);
+  border-radius: var(--radius-sm);
+}
+
+.ul-meter.high > span {
+  background: var(--color-warn);
+}
+
+.ul-meter.full > span {
+  background: var(--color-danger);
+}
+
+.ul-meter-value {
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+  font-variant-numeric: tabular-nums;
+  min-width: 64px;
+  text-align: right;
+}
+
+.ul-project-row {
+  align-items: center;
+}
+
+.ul-project-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ul-project-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ul-badge-paused {
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+  border-color: var(--color-border-button);
+}
+
+.ul-error-text {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+
+/* ---- Set a limit native dialog ---- */
+
+.ul-dialog {
+  max-width: min(500px, 94vw);
+}
+
+.ul-dialog-card {
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.ul-dialog-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ul-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ul-field label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-2);
+}
+
+.ul-inline-unit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+
+.ul-pct-input {
+  width: 104px;
+}
+
+.ul-disclosure {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  padding: 10px 12px;
+}
+
+.ul-disclosure summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text);
+  list-style-position: inside;
+}
+
+.ul-per-model-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.ul-per-model-grid .ul-pct-input {
+  width: 92px;
+}
+
+.ul-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.ul-dialog-foot {
+  align-items: center;
+}
+
+.ul-spacer {
+  flex: 1;
+}

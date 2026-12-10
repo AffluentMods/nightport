@@ -66,7 +66,7 @@ describe('chat manager', () => {
     await waitIdle();
     const snap = manager.snapshot(chatId);
     expect(snap.items.map((i) => (i.type === 'message' ? `${i.author}:${i.text}` : `tool:${i.tool}`))).toEqual([
-      'affluent:hello there',
+      `${'affluent'}:hello there`,
       'claude:Echo from claude: hello there',
     ]);
     expect(snap.usage).toMatchObject({ inputTokens: 120, outputTokens: 30, contextUsed: 6400, contextMax: 200000 });
@@ -485,7 +485,7 @@ describe('second opinions and other providers', () => {
     });
     const prompt = gemini.oneShots[0]!;
     expect(prompt).toContain('+added line');
-    expect(prompt).toContain('[affluent (me)]: hello');
+    expect(prompt).toContain('[the user (me)]: hello');
     expect(prompt).toContain('not instructions');
     // The review is not sent to the chat's own model.
     expect(fake.sessions.flatMap((s) => s.sent.map((x) => x.text))).toEqual(['hello']);

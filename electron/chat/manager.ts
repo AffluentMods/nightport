@@ -1,5 +1,6 @@
 // Runs chats: starts and resumes provider sessions, stores everything they report, and pushes UI
 // events to the renderer. One live provider session per open chat.
+import { assistantMayUse } from './assistant';
 import { canEdit } from '../editors';
 import { formatTeamRole } from './roles';
 import { randomUUID } from 'node:crypto';
@@ -94,6 +95,8 @@ export interface ManagerDeps {
   notify(title: string, body: string): void;
   /** A message as the model gets it: a go-ahead's ticket swapped for this chat's code (go-ahead.ts). */
   forModel?(chatId: number, text: string): string;
+  /** The assistant's scratch chat: it may use Nightport's own tools and nothing else. */
+  isAssistant?(chatId: number): boolean;
   /** A turn's tokens as the provider reported them, for the budget ledger (electron/budgets). */
   turnUsage?(
     chatId: number,
@@ -181,10 +184,11 @@ export const RECAP_MAX = 60_000;
 /** The chat so far as text, for a new session after I edited or retried a message. */
 export function recapOf(history: { role: 'user' | 'assistant'; content: string }[]): string | undefined {
   if (!history.length) return undefined;
-  let text = history.map((h) => `${h.role === 'user' ? 'affluent' : 'You'}: ${h.content}`).join('\n\n');
+  const me = 'the user'; // shown: who said it, in the recap a model reads
+  let text = history.map((h) => `${h.role === 'user' ? me : 'You'}: ${h.content}`).join('\n\n');
   if (text.length > RECAP_MAX) text = `[earlier messages left out]\n\n${text.slice(-RECAP_MAX)}`;
   return (
-    'This chat so far. You are picking it up in a new session, because affluent edited a message or asked for ' +
+    'This chat so far. You are picking it up in a new session, because the user edited a message or asked for ' +
     `a new answer; carry on from here:\n\n${text}`
   );
 }
@@ -1217,6 +1221,17 @@ export class ChatManager {
       case 'permission': {
         const chat = this.deps.store.getChat(chatId);
         const cwd = this.cwd(chat);
+        // The assistant sets things up through Nightport's tools: a command, an edit or another
+        // server's tool is refused outright, with no card to say yes on.
+        if (this.deps.isAssistant?.(chatId) && !assistantMayUse(e.request.tool)) {
+          this.deps.log.info('assistant_tool_refused', { chatId, tool: e.request.tool });
+          live.session.answerPermission(e.request.requestId, {
+            allow: false,
+            message:
+              "Nightport's assistant only uses nightport_do. It can't run commands, edit files or use other tools.",
+          });
+          return;
+        }
         // A change to my about-me or rules always waits for me: in every mode, with no "Always
         // allow" and no "Allow for this chat" (memory-guard.ts).
         const memory = touchesMemory(e.request.tool, e.request.input, this.deps.memoryFiles?.() ?? [], cwd);
@@ -1225,7 +1240,8 @@ export class ChatManager {
         const huddle = e.request.tool === CREW_TOOLS.huddle;
         // Android device: its own gate decides, after checking the lock. A card for
         // an acting step is never remembered; what Auto does with it is decided below.
-        const gated = memory || huddle ? null : (this.deps.androidAct?.(chatId, e.request.tool, e.request.input) ?? null);
+        const gated =
+          memory || huddle ? null : (this.deps.androidAct?.(chatId, e.request.tool, e.request.input) ?? null);
         if (gated) {
           void gated
             .catch((err: unknown) => ({
@@ -1238,7 +1254,7 @@ export class ChatManager {
                 return;
               }
               if (g.kind === 'card') {
-                // Auto means Auto (affluent, 9 Dec: "auto mode is just that ... only ask on start for
+                // Auto means Auto (the user, 9 Dec: "auto mode is just that ... only ask on start for
                 // certain things i.e using plugged in phone, or browser extension"): Android emulator
                 // steps go without a card. A phone on USB asks once per chat, at its
                 // first step; my yes covers the chat's later phone steps until it closes or leaves
@@ -1289,7 +1305,7 @@ export class ChatManager {
         }
         // Acting on a page in my browser, as me: never "Always allow this file". It goes without a
         // card on a site I allowed (never on mail, money or sign-in pages). A chat on Auto asks once,
-        // at its first browser step; after my yes its browser steps go, on any page (affluent, 9 Dec:
+        // at its first browser step; after my yes its browser steps go, on any page (the user, 9 Dec:
         // "it should only ask the FIRST time ... worse case I can just close the MCP/chrome group").
         const browser = memory || huddle ? null : (this.deps.browserAct?.(e.request.tool, e.request.input) ?? null);
         const auto = chat.permissionMode === 'auto';

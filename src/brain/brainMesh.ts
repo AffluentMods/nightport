@@ -44,7 +44,7 @@ interface DecodedIcbm {
 
 let cachedPromise: Promise<DecodedIcbm> | null = null;
 
-function decodeBinary(buf: ArrayBuffer): DecodedIcbm {
+export function decodeBinary(buf: ArrayBuffer): DecodedIcbm {
   const view = new DataView(buf);
   if (view.byteLength < 20 || view.getUint32(0, true) !== MAGIC) {
     throw new Error('Invalid ICBM152 brain mesh binary');
@@ -498,10 +498,14 @@ function buildSubcorticalWireframe(): { subcortical: THREE.BufferGeometry; corpu
 }
 
 /**
- * Builds a conservative spherical radial lookup hull from the real ICBM152 left-hemisphere vertices
- * (mirrored symmetrically for the right hemisphere) so no 3D graph dot ever floats off the brain.
+ * The brain's outer envelope as a radial lookup, from the real ICBM152 left-hemisphere vertices
+ * (mirrored for the right): for each direction from the hemisphere's centre, how far the cortex's
+ * outer surface is. It follows the gyral crowns, not the bottoms of the sulci: taking the deepest
+ * vertex in each direction (as this once did) gave a shell at about 57% of the true radius, and
+ * every node was packed into the middle of the brain. The layout keeps nodes inside this by a
+ * margin, so they fill the whole shape and none floats off it.
  */
-function buildBrainHull(posL: Float32Array, nv: number): BrainHull {
+export function buildBrainHull(posL: Float32Array, nv: number): BrainHull {
   let sx = 0;
   let sy = 0;
   let sz = 0;
@@ -516,62 +520,59 @@ function buildBrainHull(posL: Float32Array, nv: number): BrainHull {
 
   const AZ = 48;
   const EL = 24;
-  const grid = new Float32Array(AZ * EL);
-  grid.fill(Infinity);
-
+  const cells: number[][] = Array.from({ length: AZ * EL }, () => []);
+  const cellOf = (ux: number, uy: number, uz: number) => {
+    const az = Math.atan2(uz, ux); // [-PI, PI]
+    const el = Math.asin(Math.max(-1, Math.min(1, uy))); // [-PI/2, PI/2]
+    const ia = Math.min(AZ - 1, Math.max(0, Math.floor(((az + Math.PI) / (2 * Math.PI)) * AZ)));
+    const ie = Math.min(EL - 1, Math.max(0, Math.floor(((el + Math.PI / 2) / Math.PI) * EL)));
+    return ie * AZ + ia;
+  };
   for (let i = 0; i < nv; i++) {
     const dx = posL[i * 3]! - cx;
     const dy = posL[i * 3 + 1]! - cy;
     const dz = posL[i * 3 + 2]! - cz;
     const r = Math.hypot(dx, dy, dz);
     if (r < 1e-4) continue;
-    const az = Math.atan2(dz, dx); // [-PI, PI]
-    const el = Math.asin(Math.max(-1, Math.min(1, dy / r))); // [-PI/2, PI/2]
-    const ia = Math.min(AZ - 1, Math.max(0, Math.floor(((az + Math.PI) / (2 * Math.PI)) * AZ)));
-    const ie = Math.min(EL - 1, Math.max(0, Math.floor(((el + Math.PI / 2) / Math.PI) * EL)));
-    const idx = ie * AZ + ia;
-    if (r < grid[idx]!) grid[idx] = r;
+    cells[cellOf(dx / r, dy / r, dz / r)]!.push(r);
   }
-
-  // Fill any sparse/empty angular cells from neighbors, then apply a 3x3 conservative min-blur.
-  for (let pass = 0; pass < 4; pass++) {
-    for (let ie = 0; ie < EL; ie++) {
+  // Each direction's outer surface: the 80th percentile of its radii (the crowns, without one
+  // stray far vertex deciding it). Empty cells are filled from their neighbours.
+  const grid = new Float32Array(AZ * EL).fill(NaN);
+  for (let c = 0; c < cells.length; c++) {
+    const list = cells[c]!;
+    if (!list.length) continue;
+    list.sort((a, b) => a - b);
+    grid[c] = list[Math.min(list.length - 1, Math.floor(list.length * 0.8))]!;
+  }
+  const around = (src: Float32Array, ie: number, ia: number) => {
+    let sum = 0;
+    let cnt = 0;
+    for (let de = -1; de <= 1; de++) {
+      const ne = Math.max(0, Math.min(EL - 1, ie + de));
+      for (let da = -1; da <= 1; da++) {
+        const v = src[ne * AZ + ((ia + da + AZ) % AZ)]!;
+        if (Number.isFinite(v)) {
+          sum += v;
+          cnt++;
+        }
+      }
+    }
+    return cnt ? sum / cnt : NaN;
+  };
+  for (let pass = 0; pass < 6; pass++)
+    for (let ie = 0; ie < EL; ie++)
       for (let ia = 0; ia < AZ; ia++) {
         const idx = ie * AZ + ia;
-        if (Number.isFinite(grid[idx]!)) continue;
-        let sum = 0;
-        let cnt = 0;
-        for (let de = -1; de <= 1; de++) {
-          const ne = Math.max(0, Math.min(EL - 1, ie + de));
-          for (let da = -1; da <= 1; da++) {
-            const na = (ia + da + AZ) % AZ;
-            const v = grid[ne * AZ + na]!;
-            if (Number.isFinite(v)) {
-              sum += v;
-              cnt++;
-            }
-          }
-        }
-        if (cnt > 0) grid[idx] = sum / cnt;
+        if (!Number.isFinite(grid[idx]!)) grid[idx] = around(grid, ie, ia);
       }
-    }
-  }
-  const safe = new Float32Array(AZ * EL);
-  for (let ie = 0; ie < EL; ie++) {
+  // One gentle smoothing pass, so the boundary has no steps between neighbouring directions.
+  const smooth = new Float32Array(AZ * EL);
+  for (let ie = 0; ie < EL; ie++)
     for (let ia = 0; ia < AZ; ia++) {
-      let best = grid[ie * AZ + ia]!;
-      if (!Number.isFinite(best)) best = 0.35;
-      for (let de = -1; de <= 1; de++) {
-        const ne = Math.max(0, Math.min(EL - 1, ie + de));
-        for (let da = -1; da <= 1; da++) {
-          const na = (ia + da + AZ) % AZ;
-          const v = grid[ne * AZ + na]!;
-          if (Number.isFinite(v) && v < best) best = v;
-        }
-      }
-      safe[ie * AZ + ia] = best;
+      const v = around(grid, ie, ia);
+      smooth[ie * AZ + ia] = Number.isFinite(v) ? v : 0.35;
     }
-  }
 
   return {
     cx,
@@ -579,12 +580,7 @@ function buildBrainHull(posL: Float32Array, nv: number): BrainHull {
     cz,
     maxRadius(side: -1 | 1, ux: number, uy: number, uz: number): number {
       // Mirror right-hemisphere directions into left-hemisphere space.
-      const lx = side > 0 ? -ux : ux;
-      const az = Math.atan2(uz, lx);
-      const el = Math.asin(Math.max(-1, Math.min(1, uy)));
-      const ia = Math.min(AZ - 1, Math.max(0, Math.floor(((az + Math.PI) / (2 * Math.PI)) * AZ)));
-      const ie = Math.min(EL - 1, Math.max(0, Math.floor(((el + Math.PI / 2) / Math.PI) * EL)));
-      return safe[ie * AZ + ia]!;
+      return smooth[cellOf(side > 0 ? -ux : ux, uy, uz)]!;
     },
   };
 }

@@ -2,7 +2,7 @@
 // Nightport's, and that the file it downloads for it is the one that was released. No Electron
 // imports, so it is tested on plain Node.
 //
-// The format is ZestSSH's (ZestSSH docs/update-manifest-spec.md, lib/services/update_manifest.dart),
+// The format is Skylark's (Skylark docs/update-manifest-spec.md, lib/services/update_manifest.dart),
 // with Nightport's own prefix, host and file kinds. The site serves one static file:
 //
 //   {

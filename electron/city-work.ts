@@ -54,7 +54,7 @@ export function cityWork(db: DatabaseSync): CityWork {
            SELECT chat_id, COUNT(*) AS memories FROM notes WHERE status = 'approved' AND chat_id IS NOT NULL
             GROUP BY chat_id
          ) n ON n.chat_id = c.id
-        WHERE c.archived_at IS NULL
+        WHERE c.archived_at IS NULL AND c.temp = 0
         ORDER BY c.id`,
     )
     .all() as unknown as ChatRow[];

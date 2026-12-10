@@ -24,7 +24,7 @@ export interface CatalogModel {
 export const PROVIDER_IDS = ['claude', 'codex', 'gemini', 'ollama', 'claude-api', 'api'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
-/** How each model is named to affluent. */
+/** How each model is named to the user. */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
   claude: 'Claude',
   codex: 'Codex',
@@ -59,6 +59,10 @@ export type ChatPermissionMode = (typeof PERMISSION_MODES)[number];
 
 export const AUTHORS = ['affluent', 'claude', 'codex', 'gemini', 'ollama', 'app'] as const;
 export type Author = (typeof AUTHORS)[number];
+
+const ME_SHOWN = 'the user'; // shown: my name where a model or a file reads who said something
+/** An author as shown to a model or written in a file. The stored id never changes. */
+export const authorShown = (author: string): string => (author === AUTHORS[0] ? ME_SHOWN : author);
 
 /**
  * Every model that can sit in a tier: Tier 1 Local (Ollama), Tier 2 Plan (Codex), Tier 3 Build (Claude).
@@ -698,6 +702,12 @@ export type UiEvent =
   | { kind: 'notice'; text: string; action?: NoticeAction }
   /** A handoff from this chat was proposed, sent, rejected or expired: refresh counts and banners. */
   | { kind: 'handoffs' }
+  /** The assistant did something: its list of what it did grew. */
+  | { kind: 'assistant-did' }
+  /** The assistant made or moved something the sidebar shows: reload the folders and chats. */
+  | { kind: 'assistant-changed' }
+  /** The assistant wants something shown in the window: a chat, or a page. */
+  | { kind: 'assistant-open'; chatId: number | null; projectId: number | null; page: string | null }
   /** A deliverable from this chat was handed in, decided or given a playtest: refresh Needs you. */
   | { kind: 'deliverables' }
   /** This chat's running turn or tasks changed (11.3): refresh Tasks. */
@@ -891,7 +901,7 @@ export interface ClaudeSkill {
   name: string;
   description: string;
   argumentHint: string;
-  /** vault: our own skills plugin; plugin: another plugin's; own: affluent's user or project skills. */
+  /** vault: our own skills plugin; plugin: another plugin's; own: the user's user or project skills. */
   source: 'vault' | 'plugin' | 'own';
 }
 
@@ -1587,6 +1597,24 @@ export interface NightportApi {
     /** Shows a project doc or file in Explorer (never opens it). */
     reveal(input: { id: string }): Promise<Result<null>>;
   };
+  /** The assistant at the top of the window: sets things up for me, on the model I pick. */
+  assistant: {
+    get(): Promise<Result<AssistantState>>;
+    /** Asks it something. It works in a hidden scratch chat; its events arrive as that chat's. */
+    ask(input: { text: string }): Promise<Result<AssistantState>>;
+    setModel(input: {
+      provider: ProviderId;
+      claudeAccount?: string | null;
+      profileId?: string | null;
+    }): Promise<Result<AssistantState>>;
+    /** Forgets the conversation: the next question starts clean. */
+    reset(): Promise<Result<AssistantState>>;
+    stop(): Promise<Result<AssistantState>>;
+    /** My answer to a card: accept (all of it, or only some settings) or not now. A command runs before this returns. */
+    answer(input: { id: number; accept: boolean; only?: string[] }): Promise<Result<AssistantState>>;
+    /** Puts back the settings a change I accepted replaced. */
+    undo(input: { id: number }): Promise<Result<AssistantState>>;
+  };
   /** The Brain's cards: Markdown notes with properties, indexed from the files on disk. */
   cards: {
     list(input?: BrainCardQuery): Promise<Result<BrainCardList>>;
@@ -1797,6 +1825,8 @@ export interface NightportApi {
     setEnabled(input: { name: string; enabled: boolean }): Promise<Result<McpState>>;
     /** Connects to a saved server and lists its tools. */
     test(input: { name: string }): Promise<Result<McpProbeResult>>;
+    /** Connects to a server as the form has it now and lists its tools. Nothing is saved. */
+    probe(input: { server: McpServerInput; replacing?: string | null }): Promise<Result<McpProbeResult>>;
     setLabForClaude(input: { enabled: boolean }): Promise<Result<McpState>>;
     /** The lab's read-only tools, asked of the lab now (signs in through the browser with no app key). */
     labTools(): Promise<Result<{ tools: { name: string; description: string }[]; excluded: string[] }>>;
@@ -2582,3 +2612,46 @@ export interface BrainCardDetail {
   links: { id: string; title: string }[];
   backlinks: { id: string; title: string }[];
 }
+
+// ---- The assistant at the top of the window ----
+
+export interface AssistantState {
+  /** Its scratch chat right now (events and the snapshot come from it), or null before a first ask. */
+  chatId: number | null;
+  model: { provider: ProviderId; claudeAccount: string | null; profileId: string | null };
+  modelName: string;
+  busy: boolean;
+  /** What it did since it was last reset, oldest first. */
+  did: AssistantDid[];
+  /** Cards waiting for my Accept. Nothing changes or runs before it. */
+  proposals: AssistantProposal[];
+  /** How many questions I've asked since Start over. */
+  turn: number;
+}
+
+/** One thing the assistant did, shown once as a row under its answer. */
+export interface AssistantDid {
+  id: number;
+  at: number;
+  /** Which question of mine it belongs to (1 for the first). */
+  turn: number;
+  text: string;
+  detail?: string;
+  /** Looking and reading: not worth a row. */
+  quiet?: boolean;
+  /** 'no': it failed. 'key': something is left for me to finish. */
+  tone?: 'no' | 'key';
+  /** What its button opens. */
+  open?:
+    | { kind: 'chat'; chatId: number; projectId: number }
+    | { kind: 'tool-server'; setup: string; projectIds: number[] }
+    | { kind: 'output'; output: string };
+  /** A settings change that "Put back" can undo. */
+  undo?: boolean;
+}
+
+/** A card the assistant put up for me to accept. */
+export type AssistantProposal = { id: number; at: number; turn: number } & (
+  | { kind: 'settings'; changes: { setting: string; label: string; where: string; from: string; to: string }[] }
+  | { kind: 'command'; command: string; why: string }
+);

@@ -1,6 +1,6 @@
 // The edition layer (docs/PUBLIC-PLAN.md): what the core asks of the private edition's parts,
 // so the core never imports them. The private edition's implementation is electron/private/layer.ts
-// (affluent's subscription sign-ins: two Claude accounts, Codex and Gemini, and his homelab's lab);
+// (the user's subscription sign-ins: two Claude accounts, Codex and Gemini, and his homelab's lab);
 // the public one is electron/public-layer.ts. The build picks one through the '#edition-layer'
 // alias (vite.main.config.mts), and the public repo has no electron/private at all.
 // No Electron imports.
@@ -72,7 +72,8 @@ export interface LabLayerDeps {
 
 /** What a Claude chat gets: my MCP servers, and the lab once I've let Claude chats use it. */
 export interface McpLink {
-  servers(): Record<string, ClaudeMcpConfig>;
+  /** For a chat in this project: the servers for every chat and the ones for this project. */
+  servers(projectId?: number): Record<string, ClaudeMcpConfig>;
   lab(): {
     listTools(): Promise<{ tools: LabToolInfo[] }>;
     call(name: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string; refused?: boolean }>;

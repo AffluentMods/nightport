@@ -248,7 +248,7 @@ describe('the graph tools', () => {
     expect(d.outline.map((h) => h.text)).toEqual(['Alpha rules', 'Build']);
     expect(d.neighbors[0]!.node.id).toBe(`p:${alpha}`);
     const c = nodeDetail(db, `c:${parser}`)!;
-    expect(c.excerpt).toContain('affluent asked');
+    expect(c.excerpt).toContain('the user asked');
     expect(nodeDetail(db, 'nope')).toBeNull();
   });
 

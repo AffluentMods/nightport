@@ -1,7 +1,7 @@
 import type { AttachmentInfo, Chat, HistoryItem, Project } from '../shared/types';
 
 export const NAMES: Record<string, string> = {
-  affluent: 'affluent',
+  affluent: 'the user', // shown: the name on my messages in a transcript
   claude: 'Claude',
   codex: 'Codex',
   gemini: 'Gemini',

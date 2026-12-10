@@ -198,7 +198,7 @@ describe("the lead's review when its huddle ends", () => {
     const h = new ChatHuddles(w.d);
     h.began(5, 1);
     w.busy.add(1);
-    const first = h.ended(ended({ round: 1, status: 'stopped' }), 1, new Map(), 'Stopped by affluent.');
+    const first = h.ended(ended({ round: 1, status: 'stopped' }), 1, new Map(), 'Stopped by the user.');
     await w.settle();
     // Run 2 begins and ends before the lead is free: the live status isn't "running" any more.
     h.began(5, 2);
@@ -329,8 +329,8 @@ describe('a huddle the lead leads', () => {
   });
 
   it('reviewRequest says how it ended', () => {
-    expect(reviewRequest({ status: 'stopped', round: 2, topic: 't' }, 'Stopped by affluent.', [])).toContain(
-      'it was stopped in round 2 (Stopped by affluent)',
+    expect(reviewRequest({ status: 'stopped', round: 2, topic: 't' }, 'Stopped by the user.', [])).toContain(
+      'it was stopped in round 2 (Stopped by the user)',
     );
   });
 });

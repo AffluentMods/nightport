@@ -3,6 +3,7 @@
 // safeStorage (secrets.ts) and are never sent to the page, the log or a model. No Electron imports.
 import type { Secrets } from '../secrets';
 import {
+  MAX_MCP_PROJECTS,
   MAX_MCP_SERVERS,
   MCP_NAME,
   MCP_SECRET_NAME,
@@ -11,6 +12,7 @@ import {
   type McpServerView,
   type McpTransport,
   RESERVED_MCP_NAMES,
+  mcpServesProject,
 } from '../shared/mcp';
 import { type Store, UserError } from '../store/repo';
 
@@ -31,6 +33,8 @@ export interface ResolvedMcpServer {
   headers: Record<string, string>;
   /** Its own read-only labels may skip the card (McpServerView.trustReadOnly). */
   trustReadOnly: boolean;
+  /** The projects whose chats get it, or null for every chat. */
+  projectIds: number[] | null;
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -54,6 +58,9 @@ function cleanView(raw: unknown): McpServerView | null {
     url: typeof r.url === 'string' ? r.url : null,
     secretNames: strings(r.secretNames),
     trustReadOnly: r.trustReadOnly === true,
+    projectIds: Array.isArray(r.projectIds)
+      ? r.projectIds.filter((x): x is number => Number.isInteger(x) && (x as number) > 0)
+      : null,
   };
 }
 
@@ -74,6 +81,28 @@ export class McpServers {
 
   /** Adds a server, or changes the one named `replacing` (which may be renamed). */
   save(input: McpServerInput, replacing: string | null): McpServerView {
+    const { view, values, before, list } = this.check(input, replacing);
+    // The values first: a server never shows as saved without the keys it needs.
+    this.secrets.setMcp(view.name, values);
+    if (before && before.name !== view.name) this.secrets.setMcp(before.name, null);
+    this.write(before ? list.map((s) => (s.name === before.name ? view : s)) : [...list, view]);
+    return view;
+  }
+
+  /**
+   * A server as the form has it now, with its values, for a test before anything is saved. The
+   * same checks as saving; nothing is written.
+   */
+  draft(input: McpServerInput, replacing: string | null): ResolvedMcpServer {
+    const { view, values } = this.check(input, replacing);
+    return this.withValues(view, values);
+  }
+
+  /** Checks a server as the page sent it. Throws in words for the form; writes nothing. */
+  private check(
+    input: McpServerInput,
+    replacing: string | null,
+  ): { view: McpServerView; values: Record<string, string>; before: McpServerView | null; list: McpServerView[] } {
     const list = this.list();
     const before = replacing === null ? null : (list.find((s) => s.name === replacing) ?? null);
     if (replacing !== null && !before) throw new UserError(`There's no server named ${replacing} any more.`);
@@ -133,6 +162,14 @@ export class McpServers {
       values[key] = value;
     }
 
+    let projectIds = input.projectIds === undefined ? (before?.projectIds ?? null) : input.projectIds;
+    if (projectIds !== null) {
+      projectIds = [...new Set(projectIds)];
+      if (projectIds.some((id) => !Number.isInteger(id) || id <= 0) || projectIds.length > MAX_MCP_PROJECTS)
+        throw new UserError("Those projects can't be used.");
+      if (projectIds.length === 0) throw new UserError('Tick at least one project, or choose All chats.');
+    }
+
     const view: McpServerView = {
       name,
       enabled: input.enabled ?? before?.enabled ?? true,
@@ -142,12 +179,9 @@ export class McpServers {
       url,
       secretNames: Object.keys(values),
       trustReadOnly: input.trustReadOnly ?? before?.trustReadOnly ?? false,
+      projectIds,
     };
-    // The values first: a server never shows as saved without the keys it needs.
-    this.secrets.setMcp(name, values);
-    if (before && before.name !== name) this.secrets.setMcp(before.name, null);
-    this.write(before ? list.map((s) => (s.name === before.name ? view : s)) : [...list, view]);
-    return view;
+    return { view, values, before, list };
   }
 
   remove(name: string): void {
@@ -172,15 +206,21 @@ export class McpServers {
     return s ? this.resolve(s) : null;
   }
 
-  /** The servers that are on, with their values, for a Claude chat. */
-  enabled(): ResolvedMcpServer[] {
+  /**
+   * The servers that are on, with their values. With a project: the ones its chats get. With none:
+   * every one that is on (for closing connections and for Settings).
+   */
+  enabled(projectId?: number | null): ResolvedMcpServer[] {
     return this.list()
-      .filter((s) => s.enabled)
+      .filter((s) => s.enabled && (projectId === undefined || mcpServesProject(s, projectId)))
       .map((s) => this.resolve(s));
   }
 
   private resolve(s: McpServerView): ResolvedMcpServer {
-    const values = this.secrets.getMcp(s.name);
+    return this.withValues(s, this.secrets.getMcp(s.name));
+  }
+
+  private withValues(s: McpServerView, values: Record<string, string>): ResolvedMcpServer {
     const own = Object.fromEntries(s.secretNames.filter((n) => n in values).map((n) => [n, values[n]!]));
     return {
       name: s.name,
@@ -191,6 +231,7 @@ export class McpServers {
       env: s.transport === 'stdio' ? own : {},
       headers: s.transport === 'stdio' ? {} : own,
       trustReadOnly: s.trustReadOnly,
+      projectIds: s.projectIds,
     };
   }
 }

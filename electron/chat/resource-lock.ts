@@ -298,7 +298,7 @@ export class ResourceLockManager {
 
   /**
    * Timeout or disconnect: puts the resource into 'reconciling' so no other chat can take it
-   * until Studio/resource state is verified (or affluent explicitly forces release).
+   * until Studio/resource state is verified (or the user explicitly forces release).
    */
   markReconciling(resource: string, reason: string): ResourceLockSnapshot {
     const e = this.ensure(resource);
@@ -328,7 +328,7 @@ export class ResourceLockManager {
   }
 
   /**
-   * Owner-triggered takeover/release (affluent's explicit action from the UI).
+   * Owner-triggered takeover/release (the user's explicit action from the UI).
    * Frees either a held or reconciling lock and bumps generation so any in-flight call's stale token fails.
    */
   forceRelease(resource: string, _reason?: string): ResourceLockSnapshot {

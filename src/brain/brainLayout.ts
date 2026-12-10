@@ -148,7 +148,7 @@ export function hemisphereSurface(
   // Lateral coordinate t in [-1, 1]: -1 faces the midline fissure, +1 faces the outer temple.
   const t = ux * side;
   const wOut = 0.37;
-  const wIn = 0.30;
+  const wIn = 0.3;
   // Flat medial wall facing the longitudinal fissure, full convex lateral wall.
   const asym = t >= 0 ? wOut * t : wIn * (Math.tanh(t * 1.95) / TANH_FLAT);
 
@@ -257,43 +257,98 @@ export function clampInsideBrain(p: Vec3, hemi: -1 | 0 | 1, margin = 0.82, hull?
     if (p.y < -0.14) p.y = -0.14;
     if (Math.abs(p.z) > 0.56) p.z = Math.sign(p.z) * 0.56;
   }
-  // Never let leaf nodes drop below the brain's inferior sagittal floor (occipital notch / orbital shelf).
-  const floorY = p.z < -0.22 ? -0.14 : p.z > 0.32 ? -0.16 : -0.28;
-  if (p.y < floorY) p.y = floorY;
+  // The stand-in shape has no real underside: keep nodes off its floor. The real hull has its own.
+  if (!hull) {
+    const floorY = p.z < -0.22 ? -0.14 : p.z > 0.32 ? -0.16 : -0.28;
+    if (p.y < floorY) p.y = floorY;
+  }
 }
 
-// ---------- anatomical slots for projects ----------
-
-const CORTICAL_SLOTS: readonly { region: string; hemi: -1 | 1; pos: Vec3 }[] = [
-  { region: 'L-FRONTAL', hemi: -1, pos: { x: -0.34, y: 0.16, z: 0.52 } },
-  { region: 'R-FRONTAL', hemi: 1, pos: { x: 0.34, y: 0.16, z: 0.52 } },
-  { region: 'L-PARIETAL', hemi: -1, pos: { x: -0.4, y: 0.38, z: -0.16 } },
-  { region: 'R-PARIETAL', hemi: 1, pos: { x: 0.4, y: 0.38, z: -0.16 } },
-  { region: 'L-TEMPORAL', hemi: -1, pos: { x: -0.52, y: -0.14, z: 0.1 } },
-  { region: 'R-TEMPORAL', hemi: 1, pos: { x: 0.52, y: -0.14, z: 0.1 } },
-  { region: 'L-OCCIPITAL', hemi: -1, pos: { x: -0.32, y: 0.12, z: -0.66 } },
-  { region: 'R-OCCIPITAL', hemi: 1, pos: { x: 0.32, y: 0.12, z: -0.66 } },
-  { region: 'L-PREFRONTAL', hemi: -1, pos: { x: -0.24, y: 0.02, z: 0.78 } },
-  { region: 'R-PREFRONTAL', hemi: 1, pos: { x: 0.24, y: 0.02, z: 0.78 } },
-  { region: 'L-MOTOR', hemi: -1, pos: { x: -0.38, y: 0.35, z: 0.22 } },
-  { region: 'R-MOTOR', hemi: 1, pos: { x: 0.38, y: 0.35, z: 0.22 } },
-  { region: 'L-POST-TEMP', hemi: -1, pos: { x: -0.46, y: -0.04, z: -0.36 } },
-  { region: 'R-POST-TEMP', hemi: 1, pos: { x: 0.46, y: -0.04, z: -0.36 } },
-  { region: 'L-CINGULATE', hemi: -1, pos: { x: -0.19, y: 0.32, z: 0.02 } },
-  { region: 'R-CINGULATE', hemi: 1, pos: { x: 0.19, y: 0.32, z: 0.02 } },
-];
-
-function extraSlot(i: number, hemi: -1 | 1): { region: string; hemi: -1 | 1; pos: Vec3 } {
-  const a = i * 2.3999632;
-  const u = 0.55 - ((i % 7) / 6) * 0.75;
-  const r = Math.sqrt(Math.max(0.05, 1 - u * u));
-  const pos: Vec3 = {
-    x: hemi * (0.18 + Math.abs(Math.cos(a)) * r * 0.42),
-    y: u * 0.46 + 0.08,
-    z: Math.sin(a) * r * 0.74,
+/** A hemisphere's centre in brain space, and how far its outer surface is in a direction. */
+function hemisphereShape(hull: BrainHull | null | undefined, side: -1 | 1) {
+  const cx = hull ? (side < 0 ? hull.cx : -hull.cx) : side * 0.34;
+  const cy = hull ? hull.cy : 0.06;
+  const cz = hull ? hull.cz : 0;
+  const radius = (ux: number, uy: number, uz: number): number => {
+    if (hull) return hull.maxRadius(side, ux, uy, uz);
+    const surf = hemisphereSurface(side, ux, uy, uz, false);
+    return Math.hypot(surf.x - cx, surf.y - cy, surf.z - cz);
   };
-  clampInsideBrain(pos, hemi, 0.78);
-  return { region: `${hemi < 0 ? 'L' : 'R'}-CORTEX ${i + 1}`, hemi, pos };
+  return { cx, cy, cz, radius };
+}
+
+/**
+ * Where a hemisphere's projects sit: `count` directions spread as far from each other as they go
+ * over the side of the hemisphere that faces out (not into the gap between the halves, not
+ * straight down, and leaving the far back for notes that belong to no project). Each project then
+ * sits part of the way out along its direction, so together they fill the whole lobe instead of
+ * crowding its middle.
+ */
+export function lobeSlots(count: number, side: -1 | 1, hull?: BrainHull | null): { region: string; pos: Vec3 }[] {
+  if (count <= 0) return [];
+  // The right half is the left one mirrored, exactly.
+  if (side === 1)
+    return lobeSlots(count, -1, hull).map((sl) => ({
+      region: sl.region.replace(/^L-/, 'R-'),
+      pos: { x: -sl.pos.x, y: sl.pos.y, z: sl.pos.z },
+    }));
+  const shape = hemisphereShape(hull, side);
+  const candidates: { ux: number; uy: number; uz: number }[] = [];
+  const N = 240;
+  for (let i = 0; i < N; i++) {
+    const uy = 1 - (2 * (i + 0.5)) / N;
+    const r = Math.sqrt(Math.max(0, 1 - uy * uy));
+    const a = i * 2.3999632;
+    const ux = Math.cos(a) * r;
+    const uz = Math.sin(a) * r;
+    if (ux * side < -0.05 || uy < -0.55 || uz < -0.72) continue;
+    candidates.push({ ux, uy, uz });
+  }
+  // Every direction at two depths is a place a project could sit. Pick them one at a time, always
+  // the place farthest (in space, not just in direction) from all those picked: that spaces the
+  // regions evenly through the lobe however long or shallow it is.
+  const lobeOf = (d: { ux: number; uy: number; uz: number }) =>
+    d.uz > 0.45
+      ? 'FRONTAL'
+      : d.uz < -0.4
+        ? 'OCCIPITAL'
+        : d.uy > 0.4
+          ? 'PARIETAL'
+          : d.uy < -0.15
+            ? 'TEMPORAL'
+            : 'CENTRAL';
+  const places: { region: string; pos: Vec3 }[] = [];
+  for (const d of candidates)
+    for (const depth of [0.64, 0.4]) {
+      const R = shape.radius(d.ux, d.uy, d.uz) * depth;
+      places.push({
+        region: `${side < 0 ? 'L' : 'R'}-${lobeOf(d)}`,
+        pos: { x: shape.cx + d.ux * R, y: shape.cy + d.uy * R, z: shape.cz + d.uz * R },
+      });
+    }
+  const dist = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  // Start at the front and side.
+  const front: Vec3 = { x: shape.cx + side * 0.2, y: shape.cy + 0.1, z: shape.cz + 0.55 };
+  let first = places[0]!;
+  for (const p of places) if (dist(p.pos, front) < dist(first.pos, front)) first = p;
+  const picked = [first];
+  while (picked.length < count && picked.length < places.length) {
+    let best = places[0]!;
+    let bestGap = -1;
+    for (const p of places) {
+      let gap = Infinity;
+      for (const q of picked) gap = Math.min(gap, dist(p.pos, q.pos));
+      if (gap > bestGap) {
+        bestGap = gap;
+        best = p;
+      }
+    }
+    picked.push(best);
+  }
+  return Array.from({ length: count }, (_, i) => {
+    const p = picked[i % picked.length]!;
+    return { region: p.region, pos: { ...p.pos } };
+  });
 }
 
 /** Visual 3D radius per node type and weight: jewel-precision Obsidian synapse proportions. */
@@ -308,7 +363,8 @@ export function radius3DOf(n: GraphNode): number {
     case 'note':
       return 0.0085 + Math.min(0.005, Math.log10(1 + n.size) * 0.0012 + (n.degree ?? 0) * 0.0004);
     case 'file':
-      return 0.007 + Math.min(0.0045, Math.sqrt(Math.max(0, n.size)) * 0.0009);
+      // Changed files are many: small, quiet dots around their project, never the main event.
+      return 0.0042 + Math.min(0.0022, Math.sqrt(Math.max(0, n.size)) * 0.0005);
     case 'memory':
       return 0.0095;
     case 'tag':
@@ -354,6 +410,8 @@ export class BrainLayout3D {
   private gridCellY = new Int32Array(0);
   private gridCellZ = new Int32Array(0);
   private hull: BrainHull | null = null;
+  /** The graph last laid out, kept so the layout can be redone when the real hull arrives. */
+  private graph: Pick<KnowledgeGraph, 'nodes' | 'edges'> | null = null;
 
   constructor(graph: Pick<KnowledgeGraph, 'nodes' | 'edges'>, prior?: Map<string, Vec3>, hull?: BrainHull | null) {
     this.hull = hull ?? null;
@@ -361,25 +419,21 @@ export class BrainLayout3D {
     this.set(graph, prior);
   }
 
-  /** Attaches the real ICBM152 cortical hull and re-clamps every node strictly inside it. */
+  /**
+   * Attaches the real ICBM152 hull and lays the graph out again for the real shape: the stand-in
+   * shape is smaller, so the regions are placed afresh and every node settles inside the surface.
+   */
   setHull(hull: BrainHull): void {
     this.hull = hull;
-    for (const n of this.nodes) {
-      const m = n.node.type === 'project' ? 0.72 : 0.78;
-      const anchor = { x: n.ax, y: n.ay, z: n.az };
-      clampInsideBrain(anchor, n.hemi, m, this.hull);
-      n.ax = anchor.x;
-      n.ay = anchor.y;
-      n.az = anchor.z;
-      clampInsideBrain(n, n.hemi, m, this.hull);
-    }
-    this.alpha = Math.max(this.alpha, 0.25);
-    this.settle(60);
+    if (this.graph) this.set(this.graph, new Map());
+    this.alpha = 1;
+    this.settle(220);
   }
 
   /** Updates the layout with fresh graph data, preserving prior coordinates for stability. */
   set(graph: Pick<KnowledgeGraph, 'nodes' | 'edges'>, prior?: Map<string, Vec3>): void {
     const old = prior ?? new Map(this.nodes.map((n) => [n.id, { x: n.x, y: n.y, z: n.z }]));
+    this.graph = graph;
     this.bridges = analyzeBridges(graph);
     const nodes = graph.nodes;
     const edges = graph.edges;
@@ -415,12 +469,10 @@ export class BrainLayout3D {
         (a[0]!.project ?? 0) - (b[0]!.project ?? 0),
     );
 
-    const leftSlots = CORTICAL_SLOTS.filter((s) => s.hemi === -1);
-    const rightSlots = CORTICAL_SLOTS.filter((s) => s.hemi === 1);
-    let li = 0;
-    let ri = 0;
     let leftWeight = 0;
     let rightWeight = 0;
+    const leftProjects: GraphNode[] = [];
+    const rightProjects: GraphNode[] = [];
 
     const projectAnchor = new Map<number, { pos: Vec3; region: string; hemi: -1 | 0 | 1 }>();
     if (centerProject?.project !== undefined) {
@@ -434,14 +486,30 @@ export class BrainLayout3D {
       const hemi: -1 | 1 = leftWeight <= rightWeight ? -1 : 1;
       for (const p of grp) {
         if (p.project === undefined) continue;
-        const idx = hemi < 0 ? li++ : ri++;
-        const slot = (hemi < 0 ? leftSlots[idx] : rightSlots[idx]) ?? extraSlot(idx, hemi);
-        projectAnchor.set(p.project, { pos: { ...slot.pos }, region: slot.region, hemi });
+        (hemi < 0 ? leftProjects : rightProjects).push(p);
         const w = 1 + Math.max(1, p.size);
         if (hemi < 0) leftWeight += w;
         else rightWeight += w;
       }
     }
+    // Each hemisphere's projects get regions spread through its whole lobe (folder-mates are next
+    // to each other in the list, so they land in neighbouring regions).
+    for (const [list, hemi] of [
+      [leftProjects, -1],
+      [rightProjects, 1],
+    ] as const) {
+      const slots = lobeSlots(list.length, hemi, this.hull);
+      list.forEach((p, i) => {
+        const slot = slots[i]!;
+        projectAnchor.set(p.project!, { pos: { ...slot.pos }, region: slot.region, hemi });
+      });
+    }
+    // How much room a project's own nodes take: more of them, a wider cloud around its hub.
+    const memberCount = new Map<number, number>();
+    for (const n of nodes)
+      if (n.type !== 'project' && n.project !== undefined)
+        memberCount.set(n.project, (memberCount.get(n.project) ?? 0) + 1);
+    const spread = (project: number) => Math.min(1.5, 0.8 + Math.sqrt(memberCount.get(project) ?? 0) * 0.045);
 
     // 2. Compute anchor + deterministic initial position for every node.
     const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -524,11 +592,14 @@ export class BrainLayout3D {
         // Fibonacci-sphere orbit around the project hub.
         const phi = Math.acos(1 - 2 * ((k * 0.6180339887 + hashStr(n.id) * 0.15) % 1 || 0.5));
         const theta = k * 2.3999632 + hashStr(`${n.id}:t`) * 0.5;
-        const shellR = n.type === 'chat' ? 0.15 : n.type === 'doc' ? 0.19 : 0.22;
+        // Chats closest to the hub, then docs and notes, and changed files as an outer halo: each
+        // shell has some depth, so it reads as a cloud, not a ball's skin.
+        const base = n.type === 'chat' ? 0.1 : n.type === 'doc' ? 0.15 : n.type === 'file' ? 0.215 : 0.18;
+        const shellR = base * spread(n.project) * (0.82 + hashStr(`${n.id}:r`) * 0.36);
         ax = pa.pos.x + Math.sin(phi) * Math.cos(theta) * shellR;
-        ay = pa.pos.y + Math.cos(phi) * shellR * 0.85;
+        ay = pa.pos.y + Math.cos(phi) * shellR * 0.9;
         az = pa.pos.z + Math.sin(phi) * Math.sin(theta) * shellR;
-        anchorK = n.type === 'chat' ? 0.055 : 0.04;
+        anchorK = n.type === 'chat' ? 0.06 : n.type === 'file' ? 0.05 : 0.045;
       } else {
         // Note, tag, memory, or folder tied to one project or standalone vault item.
         const ps = [...(this.bridges.nodeProjects.get(n.id) ?? [])];
@@ -558,16 +629,23 @@ export class BrainLayout3D {
           } else {
             hemi = hashStr(`${n.id}:h`) < 0.5 ? -1 : 1;
             region = 'VAULT CORTEX';
-            ax = hemi * (0.14 + hashStr(`${n.id}:vx`) * 0.34);
-            ay = -0.06 + (hashStr(`${n.id}:vy`) - 0.5) * 0.48;
-            az = -0.25 + (hashStr(`${n.id}:vz`) - 0.5) * 0.9;
-            anchorK = 0.03;
+            // The back of the brain is theirs: a direction in the rear cone, at any depth.
+            const shape = hemisphereShape(this.hull, hemi);
+            const ux = hemi * (0.1 + hashStr(`${n.id}:vx`) * 0.75);
+            const uy = (hashStr(`${n.id}:vy`) - 0.42) * 1.3;
+            const uz = -(0.75 + hashStr(`${n.id}:vz`) * 0.6);
+            const len = Math.hypot(ux, uy, uz) || 1;
+            const out = shape.radius(ux / len, uy / len, uz / len) * (0.3 + hashStr(`${n.id}:vr`) * 0.5);
+            ax = shape.cx + (ux / len) * out;
+            ay = shape.cy + (uy / len) * out;
+            az = shape.cz + (uz / len) * out;
+            anchorK = 0.05;
           }
         }
       }
 
       const anchorVec: Vec3 = { x: ax, y: ay, z: az };
-      clampInsideBrain(anchorVec, hemi, n.type === 'project' ? 0.76 : 0.82);
+      clampInsideBrain(anchorVec, hemi, n.type === 'project' ? 0.78 : 0.9, this.hull);
       ax = anchorVec.x;
       ay = anchorVec.y;
       az = anchorVec.z;
@@ -577,7 +655,7 @@ export class BrainLayout3D {
         y: ay + (hashStr(`${n.id}:sy`) - 0.5) * 0.02,
         z: az + (hashStr(`${n.id}:sz`) - 0.5) * 0.02,
       };
-      clampInsideBrain(start, hemi, 0.83);
+      clampInsideBrain(start, hemi, 0.9, this.hull);
 
       return {
         id: n.id,
@@ -745,7 +823,7 @@ export class BrainLayout3D {
         const dy = q.y - p.y;
         const dz = q.z - p.z;
         const d = Math.hypot(dx, dy, dz) || 0.01;
-        const minGap = 0.34;
+        const minGap = 0.3;
         if (d < minGap) {
           const f = ((minGap - d) / d) * 0.14 * a;
           p.vx -= dx * f;
@@ -777,7 +855,7 @@ export class BrainLayout3D {
       n.x += n.vx;
       n.y += n.vy;
       n.z += n.vz;
-      clampInsideBrain(n, n.hemi, n.node.type === 'project' ? 0.72 : 0.78, this.hull);
+      clampInsideBrain(n, n.hemi, n.node.type === 'project' ? 0.78 : 0.9, this.hull);
     }
 
     this.alpha *= 0.972;

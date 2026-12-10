@@ -26,9 +26,9 @@ const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, 
 beforeAll(() => {
   Object.assign(process.env, {
     GIT_AUTHOR_NAME: 'affluent',
-    GIT_AUTHOR_EMAIL: 'affluent@example.invalid',
+    GIT_AUTHOR_EMAIL: 'the user@example.invalid',
     GIT_COMMITTER_NAME: 'affluent',
-    GIT_COMMITTER_EMAIL: 'affluent@example.invalid',
+    GIT_COMMITTER_EMAIL: 'the user@example.invalid',
   });
 });
 

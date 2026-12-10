@@ -2,7 +2,7 @@
  * The current release, read from latest.json in the DOWNLOADS R2 bucket at
  * request time, so publishing a release is an upload and nothing else.
  *
- * latest.json uses ZestSSH's update manifest format:
+ * latest.json uses Skylark's update manifest format:
  *
  *   { "version": "1.3.0", "notes": "...", "platforms": {
  *       "windows":   { "url": ".../downloads/Nightport-1.3.0-Setup.exe", "sha256": "...", "size": 123 },

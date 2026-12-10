@@ -1,4 +1,4 @@
-// Every model knows where my projects are, so "check zestssh" works from any chat: the list goes in
+// Every model knows where my projects are, so "check skylark" works from any chat: the list goes in
 // the preamble, and Claude, Codex and Gemini may read those folders (never change them without my
 // approval). No Electron imports.
 import type { Project } from './shared/types';
@@ -11,8 +11,8 @@ export function projectsNote(projects: readonly Project[], currentId: number, sk
   const others = projects.filter((p) => p.id !== currentId && !skipIds.includes(p.id)).slice(0, MAX);
   if (!others.length) return '';
   return [
-    "affluent's other projects on this PC. When affluent names one, its code is in that folder, and you may read it " +
-      "without asking. It isn't this chat's project: don't change anything there unless affluent asks.",
+    "the user's other projects on this PC. When the user names one, its code is in that folder, and you may read it " +
+      "without asking. It isn't this chat's project: don't change anything there unless the user asks.",
     ...others.map((p) => `- ${p.name}: ${p.path}`),
   ].join('\n');
 }

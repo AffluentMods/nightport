@@ -399,16 +399,16 @@ describe('memory every model reads', () => {
     expect(readFileSync(about, 'utf8')).toMatch(/^<!--/);
     // The template's hint is a comment, so a model sees nothing until I write something.
     expect(readMemory(root)).toEqual({ aboutMe: '', rules: '' });
-    writeFileSync(about, 'I am affluent. I like short answers.\n<!-- private aside -->\n');
+    writeFileSync(about, 'I am the user. I like short answers.\n<!-- private aside -->\n');
     write('memory/rules.md', '---\ntags: [rules]\n---\nNever push to main.\n');
     vault.init();
     vault.init();
-    expect(readFileSync(about, 'utf8')).toBe('I am affluent. I like short answers.\n<!-- private aside -->\n');
-    expect(readMemory(root)).toEqual({ aboutMe: 'I am affluent. I like short answers.', rules: 'Never push to main.' });
+    expect(readFileSync(about, 'utf8')).toBe('I am the user. I like short answers.\n<!-- private aside -->\n');
+    expect(readMemory(root)).toEqual({ aboutMe: 'I am the user. I like short answers.', rules: 'Never push to main.' });
     const preamble = vault.preamble(projectId);
-    expect(preamble).toContain('About affluent');
+    expect(preamble).toContain('About the user');
     expect(preamble).toContain('I like short answers.');
-    expect(preamble).toContain("affluent's rules");
+    expect(preamble).toContain("the user's rules");
     expect(preamble).toContain('Never push to main.');
     expect(preamble).not.toContain('private aside');
   });

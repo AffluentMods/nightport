@@ -8,30 +8,30 @@ const chat = (id: number, title: string, provider: Chat['provider'], openedAt: s
 describe('rooms in the sidebar', () => {
   it('one room per name (case, spacing and a trailing number aside); other work stays a row', () => {
     const items = groupRooms([
-      chat(1, 'ZestSSH', 'claude'),
-      chat(2, 'ZestSSH', 'gemini'),
-      chat(3, 'ZestSSH Support', 'claude'),
-      chat(4, 'zestssh', 'codex'),
+      chat(1, 'Skylark', 'claude'),
+      chat(2, 'Skylark', 'gemini'),
+      chat(3, 'Skylark Support', 'claude'),
+      chat(4, 'skylark', 'codex'),
       chat(5, 'Marketing', 'claude'),
-      chat(6, 'DungeonWithFriends 2', 'claude'),
-      chat(7, 'DungeonWithFriends', 'gemini'),
+      chat(6, 'HarborGame 2', 'claude'),
+      chat(7, 'HarborGame', 'gemini'),
     ]);
     expect(items.map((i) => (i.kind === 'room' ? `room:${i.title}:${i.chats.map((c) => c.id)}` : i.chat.id))).toEqual([
-      'room:ZestSSH:1,2,4',
+      'room:Skylark:1,2,4',
       3,
       5,
-      'room:DungeonWithFriends:6,7',
+      'room:HarborGame:6,7',
     ]);
-    expect(roomKey('  Recipe   Spellbook 12 ')).toBe('recipe spellbook');
+    expect(roomKey('  Pantry   Planner 12 ')).toBe('pantry planner');
   });
 
   it('a room is always Claude, Gemini, Claude (work), Codex, whatever order they were made in', () => {
-    const work = { ...chat(4, 'ZestSSH', 'claude'), claudeAccount: 'work' } as Chat;
+    const work = { ...chat(4, 'Skylark', 'claude'), claudeAccount: 'work' } as Chat;
     const [room] = groupRooms([
-      chat(1, 'ZestSSH', 'codex'),
+      chat(1, 'Skylark', 'codex'),
       work,
-      chat(3, 'ZestSSH', 'gemini'),
-      { ...chat(2, 'ZestSSH', 'claude'), claudeAccount: 'personal' } as Chat,
+      chat(3, 'Skylark', 'gemini'),
+      { ...chat(2, 'Skylark', 'claude'), claudeAccount: 'personal' } as Chat,
     ]);
     expect(room?.kind === 'room' && room.chats.map((c) => c.id)).toEqual([2, 3, 4, 1]);
   });
@@ -47,11 +47,11 @@ describe('rooms in the sidebar', () => {
   it('its name is how most of its chats write it; a click opens the open one, else the last used', () => {
     expect(
       roomTitle([
-        chat(1, 'recipespellbook', 'claude'),
-        chat(2, 'recipespellbook', 'codex'),
-        chat(3, 'RecipeSpellbook', 'gemini'),
+        chat(1, 'pantryplanner', 'claude'),
+        chat(2, 'pantryplanner', 'codex'),
+        chat(3, 'PantryPlanner', 'gemini'),
       ]),
-    ).toBe('recipespellbook');
+    ).toBe('pantryplanner');
     const room = [
       chat(1, 'A', 'claude', '2026-12-03 09:00:00'),
       chat(2, 'A', 'codex', '2026-12-04 09:00:00'),

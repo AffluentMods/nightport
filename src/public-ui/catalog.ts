@@ -266,8 +266,7 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Connect AIs & MCP',
     icon: 'plug',
     group: 'models',
-    summary:
-      'Link all of your AIs, local open models (Ollama), and copy/paste the MCP setup prompt for external AIs.',
+    summary: 'Link all of your AIs, local open models (Ollama), and copy/paste the MCP setup prompt for external AIs.',
     desktopOnly: true,
   },
   {
@@ -320,7 +319,7 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Tools',
     icon: 'plug',
     group: 'chats',
-    summary: 'MCP servers, the lab and your browser: tools your chats can use.',
+    summary: 'Tool servers, the lab and your browser: more your chats can do.',
     privateOnly: true,
     desktopOnly: true,
   },

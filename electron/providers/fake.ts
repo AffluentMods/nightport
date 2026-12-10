@@ -50,7 +50,7 @@ const FAKE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M
 const DESIGN_SAMPLE = [
   "It's the ID of a Reddit **app** you register on your account. You find it at **reddit.com/prefs/apps**: create an app of type `script`, and the client ID is the short string under the app's name.",
   'Before going down that road, test the no-credentials route. Reddit still serves public listings as JSON (add `.json` to the URL), about 10 requests a minute:',
-  '```python\nimport requests\nr = requests.get("https://www.reddit.com/r/androidapps/new.json?limit=5",\n                 headers={"User-Agent": "zest-watch/test"}, timeout=20)\nprint(r.status_code, len(r.json()["data"]["children"]))\n```',
+  '```python\nimport requests\nr = requests.get("https://www.reddit.com/r/androidapps/new.json?limit=5",\n                 headers={"User-Agent": "sample-watch/test"}, timeout=20)\nprint(r.status_code, len(r.json()["data"]["children"]))\n```',
   '- **200 and 5 posts:** switching from `.rss` to `.json` is a small change, and no keys are needed.\n- **403 or 429:** Reddit blocks that too, and the approval form is the only route.',
   'Sources: [Reddit API keys: your options](https://example.com/reddit-keys) and [How to get a Reddit API key](https://example.com/reddit-howto).',
 ].join('\n\n');
@@ -200,9 +200,35 @@ export class FakeSession implements ProviderSession {
 
   private async script(lower: string, original: string): Promise<void> {
     await sleep(10);
+    // As Nightport's assistant: each "do: {json}" line is one nightport_do call, then a short answer.
+    if (original.includes("You are Nightport's assistant")) {
+      // Like a model that follows its brief: it passes on what it read and what it couldn't do, and
+      // leaves what it did to the rows Nightport shows under its answer.
+      const said: string[] = [];
+      let calls = 0;
+      let failed = 0;
+      const chatId = this.opts.scope.chatId;
+      const passedOn = ['overview', 'read_chat', 'settings', 'change_settings', 'run_command', 'tool_server'];
+      for (const m of original.matchAll(/^do: (\{.*\})\s*$/gm)) {
+        calls++;
+        try {
+          if (!this.crew?.tools?.assistant || chatId === undefined) throw new Error('no assistant tool');
+          const args = JSON.parse(m[1]!) as Record<string, unknown>;
+          const result = await this.crew.tools.assistant(chatId, args);
+          if (passedOn.includes(String(args.action)) || (args.action === 'message_chat' && args.wait !== false))
+            said.push(result);
+        } catch (e) {
+          failed++;
+          said.push(e instanceof Error ? e.message : String(e));
+        }
+      }
+      const lead = calls === 0 ? 'What should I set up?' : failed === calls ? '' : 'Done.';
+      await this.reply([lead, ...said].filter(Boolean).join('\n\n'));
+      return;
+    }
     // A huddle on a "quick plan" topic: a view in round 1, AGREE after, and the plan when asked.
     if (original.includes('From Nightport (management)')) {
-      if (lower.includes('quick plan') && original.includes('affluent started a huddle with you'))
+      if (lower.includes('quick plan') && original.includes('the user started a huddle with you'))
         this.quickHuddle = true;
       if (original.includes('Start on your part now') || original.includes('Start on the plan you just wrote')) {
         await this.reply(`Starting on my part: ${this.providerId === 'claude' ? 'the parser' : 'the tests'}.`);
@@ -211,19 +237,19 @@ export class FakeSession implements ProviderSession {
       if (this.quickHuddle) {
         if (original.includes('You write it up for everyone') || original.includes('Now write the final plan'))
           await this.reply('Retries for the uploader.\n\n## Claude\nThe parser.\n\n## Codex\nThe tests.');
-        else if (original.includes('affluent started a huddle with you'))
+        else if (original.includes('the user started a huddle with you'))
           await this.reply(`Split it: ${this.providerId === 'claude' ? 'Claude the parser' : 'Codex the tests'}.`);
         else await this.reply('AGREE');
         return;
       }
     }
-    // A message from another chat with affluent's go-ahead: only this chat's own code counts.
-    const goAhead = /\[affluent's go-ahead, checked by Nightport: code ([^\]]+)\]/.exec(original);
+    // A message from another chat with the user's go-ahead: only this chat's own code counts.
+    const goAhead = /\[the user's go-ahead, checked by Nightport: code ([^\]]+)\]/.exec(original);
     if (goAhead) {
       const quoted = /^> (.*)$/m.exec(original)?.[1] ?? '';
       await this.reply(
         this.opts.goAheadCode && goAhead[1] === this.opts.goAheadCode
-          ? `Going ahead: affluent told that chat "${quoted}".`
+          ? `Going ahead: the user told that chat "${quoted}".`
           : "That go-ahead isn't checked, so I'm treating it as the other chat's request.",
       );
       return;
@@ -422,7 +448,7 @@ export class FakeSession implements ProviderSession {
       const input = {
         to: '3',
         summary: 'Build the export button',
-        body: 'affluent wants an export button. Please build it.',
+        body: 'the user wants an export button. Please build it.',
       };
       this.emit({ kind: 'tool-start', toolUseId, tool: 'propose_handoff', input });
       const r = await runTier2Tool('propose_handoff', input, this.opts.tier2, this.opts.scope);
@@ -647,7 +673,7 @@ export class FakeProvider implements Provider {
     return this.id === 'claude' ? this.cat : null;
   }
 
-  /** What a fake Claude Code loads: one skill of affluent's own, one from a plugin, and the vault's. */
+  /** What a fake Claude Code loads: one skill of the user's own, one from a plugin, and the vault's. */
   async catalog(o: { projectId: number | null }): Promise<ClaudeCatalog | null> {
     if (this.id !== 'claude') return null;
     this.cat = {

@@ -1,7 +1,7 @@
 // The two editions never share data (docs/PUBLIC-PLAN.md). Each data folder says which edition made
 // it, in a small marker file. The private edition keeps the folder names it always had; the public
 // edition uses the same plain names, unless a folder with those names already belongs to the private
-// edition (only on affluent's own PC), and then it uses "Nightport Public" instead. The public
+// edition (only on the user's own PC), and then it uses "Nightport Public" instead. The public
 // edition has never shipped, so a plain folder without a marker is the private edition's. No Electron
 // imports, so it can be tested on plain Node.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';

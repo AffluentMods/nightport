@@ -24,7 +24,7 @@ describe('editing my notes in Nightport', () => {
     expect(isEditableRel('chats/2026-11-20 Fix (12)/notes.md')).toBe(true);
     expect(isEditableRel('memory/notes.md')).toBe(false);
     expect(isEditableRel('chats/2026-11-20 Fix (12)/2026-11-20 Fix (12).md')).toBe(false);
-    expect(isEditableRel('projects/ZestSSH.md')).toBe(false);
+    expect(isEditableRel('projects/Skylark.md')).toBe(false);
     expect(isEditableRel('../outside.md')).toBe(false);
     expect(() => saveNote(root, 'projects/x.md', 'no')).toThrow();
   });

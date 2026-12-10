@@ -111,7 +111,11 @@ export function ReviewEditor({
 }
 
 /** The Handoffs page: drafts waiting for me, then the ones I decided. */
-export function HandoffsPane({ onOpen, onError }: { onOpen(id: number): void; onError(message: string): void }) {
+/**
+ * Work a model wants to pass on to a stronger one, waiting for my yes. It sits in Needs you: it is
+ * one more thing that waits on me. Shows nothing at all when there has never been one.
+ */
+export function HandoffsSection({ onOpen, onError }: { onOpen(id: number): void; onError(message: string): void }) {
   const [list, setList] = useState<Handoff[]>([]);
   const load = useCallback(() => {
     unwrap(api.handoffs.list({})).then(setList).catch(report(onError));
@@ -124,32 +128,45 @@ export function HandoffsPane({ onOpen, onError }: { onOpen(id: number): void; on
   }, [load]);
   const waiting = list.filter((h) => h.status === 'draft');
   const decided = list.filter((h) => h.status !== 'draft').slice(0, 30);
+  if (!waiting.length && !decided.length) return null;
+  return (
+    <>
+      <h2>
+        Work to pass on <span className="count">{waiting.length}</span>
+      </h2>
+      <p className="small-label">
+        A model thinks this job needs a stronger one. Read what it wrote, change it if you like, and send it as your own
+        message, or turn it down. Nothing moves until you do.
+      </p>
+      <ul className="notes needs-list" data-testid="handoffs-waiting">
+        {waiting.length === 0 && <li className="muted">Nothing is waiting to be passed on.</li>}
+        {waiting.map((h) => (
+          <HandoffRow key={h.id} h={h} onOpen={onOpen} />
+        ))}
+      </ul>
+      {decided.length > 0 && (
+        <details className="handoffs-decided">
+          <summary>
+            Earlier ones <span className="count">{decided.length}</span>
+          </summary>
+          <ul className="notes needs-list" data-testid="handoffs-decided">
+            {decided.map((h) => (
+              <HandoffRow key={h.id} h={h} onOpen={onOpen} />
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+/** The same list on a page of its own (the command palette still opens it). */
+export function HandoffsPane({ onOpen, onError }: { onOpen(id: number): void; onError(message: string): void }) {
   return (
     <section className="settings" data-testid="handoffs-pane">
       <div className="page">
-        <h1>Handoffs</h1>
-        <p className="page-intro">
-          A model can propose moving work up a tier: from a question to a plan, or from a plan to building. Nothing
-          moves until you read it, edit it if you like, and send it as your own message.
-        </p>
-        <h2>
-          Waiting for you <span className="count">{waiting.length}</span>
-        </h2>
-        <ul className="notes" data-testid="handoffs-waiting">
-          {waiting.length === 0 && <li className="muted">Nothing waiting for you.</li>}
-          {waiting.map((h) => (
-            <HandoffRow key={h.id} h={h} onOpen={onOpen} />
-          ))}
-        </ul>
-        <h2>
-          Decided <span className="count">{decided.length}</span>
-        </h2>
-        <ul className="notes" data-testid="handoffs-decided">
-          {decided.length === 0 && <li className="muted">None yet.</li>}
-          {decided.map((h) => (
-            <HandoffRow key={h.id} h={h} onOpen={onOpen} />
-          ))}
-        </ul>
+        <h1>Work to pass on</h1>
+        <HandoffsSection onOpen={onOpen} onError={onError} />
       </div>
     </section>
   );
@@ -158,20 +175,22 @@ export function HandoffsPane({ onOpen, onError }: { onOpen(id: number): void; on
 const STATUS: Record<Handoff['status'], string> = {
   draft: 'Waiting',
   sent: 'Sent',
-  rejected: 'Rejected',
+  rejected: 'Turned down',
   expired: 'Expired',
 };
 
 function HandoffRow({ h, onOpen }: { h: Handoff; onOpen(id: number): void }) {
+  const to = h.targetProvider ? MODEL_NAMES[h.targetProvider] : 'a stronger model';
   return (
     <li data-testid={`handoff-${h.id}`}>
       <div className="handoff-head">
         <strong className="handoff-summary">{h.summary}</strong>
-        <span className={`badge handoff-status ${h.status}`}>{STATUS[h.status]}</span>
+        {/* A waiting one is under "waiting" already: only an earlier one says how it ended. */}
+        {h.status !== 'draft' && <span className={`badge handoff-status ${h.status}`}>{STATUS[h.status]}</span>}
       </div>
       <div className="small-label handoff-meta">
-        <ModelTag provider={h.proposer} /> in "{h.chatTitle}", Tier {h.fromTier} to Tier {h.targetTier}
-        {h.targetProvider ? ` (${MODEL_NAMES[h.targetProvider]})` : ''}, {formatWhen(h.createdAt).toLowerCase()}
+        <ModelTag provider={h.proposer} /> in "{h.chatTitle}" wants {to} to take this,{' '}
+        {formatWhen(h.createdAt).toLowerCase()}
       </div>
       <div className="row-actions">
         <button
@@ -180,7 +199,7 @@ function HandoffRow({ h, onOpen }: { h: Handoff; onOpen(id: number): void }) {
           onClick={() => onOpen(h.id)}
           data-testid={`review-handoff-${h.id}`}
         >
-          {h.status === 'draft' ? 'Review' : 'Open'}
+          {h.status === 'draft' ? 'Read and decide' : 'Open'}
         </button>
       </div>
     </li>

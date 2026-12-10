@@ -1043,6 +1043,7 @@ export class AndroidService {
       headers: { Authorization: `Bearer ${this.mcpKey}` },
       // Nightport's own gate decides every tool, never readOnlyHint.
       trustReadOnly: false,
+      projectIds: null,
     };
   }
 
@@ -1055,7 +1056,7 @@ export class AndroidService {
         description:
           spec.description +
           (act
-            ? ' Acting: affluent approves it on a card, unless the chat is on Auto. A phone on USB asks first, looking included (once per chat on Auto).'
+            ? ' Acting: the user approves it on a card, unless the chat is on Auto. A phone on USB asks first, looking included (once per chat on Auto).'
             : ' Reading only: no card on an emulator. A phone on USB asks first (once per chat on Auto).'),
         inputSchema: spec.inputSchema,
         readOnly: !act,
