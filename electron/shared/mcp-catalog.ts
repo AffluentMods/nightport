@@ -264,6 +264,29 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
     setupText: jsonStdio('godot', 'npx', ['-y', '@coding-solo/godot-mcp']),
     tags: ['game', 'gdscript', '2d', '3d'],
   },
+  {
+    name: 'unreal',
+    title: 'Unreal Engine 5.8',
+    category: 'engines',
+    maintainer: 'official',
+    auth: 'local_bridge',
+    blurb:
+      'Connect chats to an open Unreal Engine 5.8 editor through Epic Games experimental built-in MCP server to inspect scenes, Blueprints, and run editor tests.',
+    canDo: [
+      'Inspect levels, actors, materials, and Blueprints inside an open Unreal Engine 5.8 editor',
+      'Edit scenes, run automation tests, or trigger editor tools when you approve each call',
+    ],
+    cannotDo: [
+      'Experimental: requires Unreal Engine 5.8+ with Model Context Protocol and Toolset Registry plugins enabled',
+      'Cannot package store builds or access your Epic Games account',
+    ],
+    setupUrl: 'https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-mcp-in-unreal-editor',
+    setupSite: 'dev.epicgames.com',
+    needs: 'Unreal Engine 5.8+ open with the experimental Model Context Protocol plugin started on port 8000',
+    transport: 'http',
+    setupText: jsonRemote('unreal', 'http://127.0.0.1:8000/mcp'),
+    tags: ['game', 'ue5', 'ue58', 'unrealengine', '3d', 'blueprints'],
+  },
 
   // ---- Cloud and deploy ----
   {
@@ -482,6 +505,29 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
     tags: ['browser', 'testing', 'e2e', 'web', 'screenshots'],
   },
   {
+    name: 'maestro',
+    title: 'Maestro Mobile QA',
+    category: 'code_docs',
+    maintainer: 'official',
+    auth: 'local_bridge',
+    blurb:
+      'Official Mobile-Dev-Inc Maestro MCP server. Lets chats inspect live UI hierarchies and run mobile flows on iOS Simulators, Android Emulators, or connected devices.',
+    canDo: [
+      'Inspect live mobile screen hierarchies and capture screenshots on emulators or simulators',
+      'Tap buttons, enter text, and run repeatable Maestro YAML flows when you approve',
+    ],
+    cannotDo: [
+      'Requires Maestro CLI and Java 17+ (JAVA_HOME) installed on this PC with a simulator or emulator running',
+      'Cannot sign or upload builds to the App Store or Google Play',
+    ],
+    setupUrl: 'https://docs.maestro.dev/getting-started/maestro-mcp',
+    setupSite: 'docs.maestro.dev',
+    needs: 'Maestro CLI (maestro on PATH), Java 17+, and an open emulator or simulator',
+    transport: 'stdio',
+    setupText: jsonStdio('maestro', 'maestro', ['mcp']),
+    tags: ['mobile', 'ios', 'android', 'emulator', 'simulator', 'testing', 'e2e', 'qa'],
+  },
+  {
     name: 'firecrawl',
     title: 'Firecrawl',
     category: 'code_docs',
@@ -577,6 +623,29 @@ export function findCatalogPlugin(idOrName: string): McpPluginEntry | null {
       (p) => p.name === key || p.title.toLowerCase() === key || p.tags?.some((t) => t.toLowerCase() === key),
     ) ?? null
   );
+}
+
+function normalizeRemoteUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw.trim());
+    const pathname = u.pathname.replace(/\/+$/, '') || '/';
+    return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Matches a remote MCP server URL against verified entries in MCP_PLUGIN_CATALOG. */
+export function findCatalogPluginByUrl(rawUrl: string): McpPluginEntry | null {
+  const target = normalizeRemoteUrl(rawUrl);
+  if (!target) return null;
+  for (const entry of MCP_PLUGIN_CATALOG) {
+    if (entry.transport === 'stdio') continue;
+    const match = /"url"\s*:\s*"([^"]+)"/.exec(entry.setupText);
+    if (!match?.[1]) continue;
+    if (normalizeRemoteUrl(match[1]) === target) return entry;
+  }
+  return null;
 }
 
 export function searchMcpCatalog(query?: string, category?: McpPluginCategory | 'all'): McpPluginEntry[] {

@@ -82,16 +82,17 @@ npm ci --no-audit --no-fund
 
 say "Packaging and making the .deb"
 rm -rf out/Nightport-linux-x64 out/make/deb
-NIGHTPORT_EDITION=public npx electron-forge make --platform linux --arch x64 --targets @electron-forge/maker-deb
+NIGHTPORT_EDITION=public NIGHTPORT_OFFICIAL=1 npx electron-forge make --platform linux --arch x64 --targets @electron-forge/maker-deb
 
 APP="$REPO/out/Nightport-linux-x64"
 [ -x "$APP/Nightport" ] || fail "no packaged app in $APP"
 DEB_BUILT="$(find out/make/deb -name "nightport_${VERSION}_amd64.deb" | head -1)"
 [ -n "$DEB_BUILT" ] || fail "the deb maker made no nightport_${VERSION}_amd64.deb"
 
-# The private edition ships the subscription SDKs beside its bundle; the public one never does.
-if node -e "for (const f of require('@electron/asar').listPackage(process.argv[1])) console.log(f)" \
-  "$APP/resources/app.asar" | grep -E 'claude-agent-sdk|codex-sdk|/private/'; then
+# Only the private edition ships the Claude Agent SDK and private code, or names the SDK in its
+# package.json; the public one never does.
+if node -e "const a = require('@electron/asar'); for (const f of a.listPackage(process.argv[1])) console.log(f); console.log(a.extractFile(process.argv[1], 'package.json').toString())" \
+  "$APP/resources/app.asar" | grep -E 'claude-agent-sdk|/private/'; then
   fail "this is not the public edition"
 fi
 

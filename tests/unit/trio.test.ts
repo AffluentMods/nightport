@@ -26,7 +26,7 @@ describe('Add Trio', () => {
     });
   });
 
-  it('adds only what is missing, on the repo most of the folder works in (my Skylark folder)', () => {
+  it('adds only what is missing, on the repo most of the folder works in', () => {
     const sky = [
       chat(2, 'claude'), // Marketing, in sky-marketing
       chat(3, 'claude'), // Skylark 1, personal
@@ -41,7 +41,7 @@ describe('Add Trio', () => {
     });
   });
 
-  it('adds the Claude account that is not in use (my DemoApp folder has work, Codex and Gemini)', () => {
+  it('adds the Claude account that is not in use', () => {
     const tale = [chat(4, 'claude', 'work'), chat(4, 'codex'), chat(4, 'gemini')];
     expect(planTrio(tale, name, accounts)!.add).toEqual([
       { provider: 'claude', claudeAccount: null, title: 'DemoApp 1' },
@@ -88,7 +88,7 @@ describe('whether Add Trio applies (the menu greys it, main refuses it)', () => 
     });
   });
 
-  it('chats each in their own repo (my small projects folder): no repo wins, so no plan', () => {
+  it('chats each in their own repo: no repo wins, so no plan', () => {
     const small = [chat(2, 'claude'), chat(3, 'claude'), chat(4, 'gemini')];
     expect(planTrio(small, name, accounts)).toBeNull();
     expect(checkTrio(small, name, accounts)).toMatchObject({

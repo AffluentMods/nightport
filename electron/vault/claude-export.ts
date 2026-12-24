@@ -122,12 +122,19 @@ function taggedChat(c: Conversation): number | null {
   return null;
 }
 
-/** Writes one note per conversation into claude.ai\. Returns what was imported and linked. */
-export function importConversations(
+/** How long the app may be kept waiting at a time: an export can hold thousands of conversations. */
+const SLICE_MS = 12;
+
+/**
+ * Writes one note per conversation into claude.ai\, a few at a time so the app keeps answering.
+ * Returns what was imported and linked. `written` hears of each note as it lands.
+ */
+export async function importConversations(
   root: string,
   list: unknown[],
   lookupChat: (id: number) => ChatRef | null,
-): ImportSummary & { skipped: number } {
+  written: (rel: string) => void = () => undefined,
+): Promise<ImportSummary & { skipped: number }> {
   const dir = absOf(root, VAULT.claudeAi);
   mkdirSync(dir, { recursive: true });
   // A conversation renamed on claude.ai gets a new file name; the old one goes.
@@ -139,7 +146,12 @@ export function importConversations(
   let conversations = 0;
   let linked = 0;
   let skipped = 0;
+  let since = performance.now();
   for (const raw of list) {
+    if (performance.now() - since >= SLICE_MS) {
+      await new Promise<void>((done) => setImmediate(done));
+      since = performance.now();
+    }
     const parsed = conversation.safeParse(raw);
     if (!parsed.success) {
       skipped++;
@@ -154,6 +166,7 @@ export function importConversations(
     const old = byUuid.get(short);
     if (old && old !== name) rmSync(path.join(dir, old), { force: true });
     writeIfChanged(path.join(dir, name), conversationMarkdown(c, chat));
+    written(`${VAULT.claudeAi}/${name}`);
     conversations++;
     if (chat) linked++;
   }

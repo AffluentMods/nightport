@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Deliverable, DeliverableStatus, PendingCards } from '../../electron/shared/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDraft } from './useDraft';
+import { SetupProposals } from './SetupProposals';
+import type { Deliverable, DeliverableStatus, HuddleSummary, PendingCards } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useNewest } from '../newest';
+import { useRedactor } from '../recording';
 import { formatWhen } from '../format';
 import { HandoffsSection } from './Handoffs';
-import { BrandMark, Icon, MODEL_NAMES, ModelTag } from './Icon';
+import { Icon, MODEL_NAMES, ModelTag } from './Icon';
+import { findBeforeAfterPair, type BeforeAfterPair } from './beforeAfter';
 import { MarkupLightbox } from './MarkupLightbox';
 import { PermissionCard } from './PermissionCard';
+import { createBusyDebouncer, needsYouTotal } from './needsYouLogic';
+import './project-profiles.css';
 
 // Needs you: everything waiting on me across all chats, grouped by the answer it needs.
 //  - Go-aheads: every chat's waiting permission cards. Each gets its own answer (never batched), with
@@ -13,6 +20,7 @@ import { PermissionCard } from './PermissionCard';
 //  - To review: what chats handed in with submit_for_review. Approve records my OK and tells the chat;
 //    Ask for changes sends my note to that chat as my message. Approve is not Allow: it never answers a
 //    tool card, uploads, publishes or merges.
+//  - Huddles whose rounds are over: I end them for the write-up, or keep talking.
 
 type Filter = 'pending' | 'changes_asked' | 'approved' | 'all';
 
@@ -44,34 +52,69 @@ export function NeedsYouPane({
   onError,
   onOpenHandoff,
   handoffsWaiting = 0,
+  handoffProjectIds = [],
+  huddles = [],
+  onOpenHuddle,
 }: {
+  /** The huddles waiting for me (their rounds are over). */
+  huddles?: HuddleSummary[];
+  onOpenHuddle?(h: HuddleSummary): void;
   /** Opens one piece of work a model wants to pass on, to read and decide. */
   onOpenHandoff?(id: number): void;
   /** How many of those wait for me (they count as waiting here too). */
   handoffsWaiting?: number;
+  /** The projects of the handoffs waiting, so the summary counts their projects too. */
+  handoffProjectIds?: number[];
   onOpenChat(projectId: number, chatId: number): void;
   /** Something was decided or answered here: the sidebar count follows. */
   onChanged(): void;
   onError(message: string): void;
 }) {
+  const r = useRedactor();
   const [cards, setCards] = useState<PendingCards[]>([]);
   const [items, setItems] = useState<Deliverable[]>([]);
+  /** What has answered: "All caught up" is said only once both have. */
+  const [read, setRead] = useState({ cards: false, items: false });
+  const [setupCount, setSetupCount] = useState(0);
   const [filter, setFilter] = useState<Filter>('pending');
+  const [showArchive, setShowArchive] = useState(false);
 
   const loadCards = useCallback(() => {
-    unwrap(api.deliverables.pendingCards()).then(setCards).catch(report(onError));
+    unwrap(api.deliverables.pendingCards())
+      .then((c) => {
+        setCards(c);
+        setRead((r) => (r.cards ? r : { ...r, cards: true }));
+      })
+      .catch(report(onError));
   }, [onError]);
   const loadItems = useCallback(() => {
-    unwrap(api.deliverables.list({})).then(setItems).catch(report(onError));
+    unwrap(api.deliverables.list({}))
+      .then((i) => {
+        setItems(i);
+        setRead((r) => (r.items ? r : { ...r, items: true }));
+      })
+      .catch(report(onError));
   }, [onError]);
 
+  const busyDebouncerRef = useRef<{ trigger(): void; cancel(): void } | null>(null);
   useEffect(() => {
+    const debouncer = createBusyDebouncer(loadCards, 250);
+    busyDebouncerRef.current = debouncer;
     loadCards();
     loadItems();
-    return api.chats.onEvent(({ event }) => {
-      if (event.kind === 'permission' || event.kind === 'permission-resolved' || event.kind === 'busy') loadCards();
+    const unsub = api.chats.onEvent(({ event }) => {
+      if (event.kind === 'permission' || event.kind === 'permission-resolved') {
+        debouncer.cancel();
+        loadCards();
+      } else if (event.kind === 'busy') {
+        debouncer.trigger();
+      }
       if (event.kind === 'deliverables') loadItems();
     });
+    return () => {
+      unsub();
+      debouncer.cancel();
+    };
   }, [loadCards, loadItems]);
 
   const goAheads = useMemo(() => cards.flatMap((c) => c.pending.map((request) => ({ chat: c, request }))), [cards]);
@@ -91,7 +134,7 @@ export function NeedsYouPane({
   const answer = (
     chatId: number,
     requestId: string,
-    a: { allow: boolean; message?: string; remember?: boolean; always?: boolean },
+    a: { allow: boolean; message?: string; remember?: boolean; always?: boolean; server?: 'once' | 'always' },
   ) =>
     void unwrap(api.chats.answerPermission({ chatId, requestId, ...a }))
       .catch(report(onError))
@@ -116,128 +159,199 @@ export function NeedsYouPane({
     decided();
   };
 
-  const total = goAheads.length + waiting.length + handoffsWaiting;
-  const projectsWaiting = new Set([...goAheads.map((g) => g.chat.projectId), ...waiting.map((d) => d.projectId)]).size;
+  const total = needsYouTotal({
+    goAheads: goAheads.length,
+    deliverablesWaiting: waiting.length,
+    handoffsWaiting,
+    setupProposals: setupCount,
+    huddlesWaiting: huddles.length,
+  });
+  const projectsWaiting = new Set([
+    ...goAheads.map((g) => g.chat.projectId),
+    ...waiting.map((d) => d.projectId),
+    ...handoffProjectIds,
+  ]).size;
+  const approvedCount = items.filter((d) => d.status === 'approved').length;
+  const changesCount = items.filter((d) => d.status === 'changes_asked').length;
+  const hasHistory = items.length > 0;
+  const showColumns = total > 0 || hasHistory || showArchive;
 
   return (
     <section className="settings needs-you" data-testid="needs-you-pane">
       <div className="page">
         <h1>Needs you</h1>
-        {total === 0 ? (
-          <div className="needs-allclear" data-testid="needs-you-clear">
-            <BrandMark size={40} />
+        {total === 0 && !(read.cards && read.items) ? null : total === 0 ? (
+          <div className={`needs-allclear ${!showColumns ? 'is-calm' : ''}`} data-testid="needs-you-clear">
+            <span className="needs-check-circle" aria-hidden="true">
+              <Icon name="check" size={20} />
+            </span>
             <div>
-              <strong>All clear.</strong>
+              <strong>All caught up</strong>
               <span data-testid="needs-you-summary">
-                Nothing is waiting for you. Anything that needs your OK shows up here, one card each.
+                No tool calls, setup cards, or reviews are waiting on you. Anything that needs your OK appears here, one
+                card each.
               </span>
             </div>
           </div>
         ) : (
           <p className="page-intro" data-testid="needs-you-summary">
-            {total} waiting, across {projectsWaiting} project{projectsWaiting === 1 ? '' : 's'}.
+            {total} waiting
+            {projectsWaiting > 0 ? `, across ${projectsWaiting} project${projectsWaiting === 1 ? '' : 's'}` : ''}.
           </p>
         )}
 
-        {/* Two columns when there is room: what is paused on me on the left, what to review on the right. */}
-        <div className="needs-cols">
-          <div className="needs-col">
-            <h2>
-              Go-aheads <span className="count">{goAheads.length}</span>
-            </h2>
-            <p className="small-label">A tool is paused until you answer. Each request gets its own answer.</p>
-            <ul className="notes needs-list" data-testid="needs-goaheads">
-              {goAheads.length === 0 && <li className="muted">No tool is waiting for you.</li>}
-              {goAheads.map(({ chat, request }) => (
-                <li key={`${chat.chatId}:${request.requestId}`} data-testid={`needs-goahead-${chat.chatId}`}>
-                  <div className="needs-head">
-                    <ModelTag provider={chat.provider} account={chat.claudeAccount} />
-                    <strong className="needs-title">{chat.chatTitle}</strong>
-                    <span className="small-label">{chat.projectName}</span>
-                    <button
-                      type="button"
-                      className="secondary needs-open"
-                      onClick={() => onOpenChat(chat.projectId, chat.chatId)}
-                      data-testid="needs-goahead-open"
-                    >
-                      Open chat
-                    </button>
-                  </div>
-                  <PermissionCard
-                    request={request}
-                    providerName={MODEL_NAMES[chat.provider]}
-                    cwd={chat.cwd}
-                    onAnswer={(a) => answer(chat.chatId, request.requestId, a)}
-                  />
-                </li>
-              ))}
-            </ul>
+        {/* Setup another AI proposed (propose_setup): only shows while one waits. */}
+        <SetupProposals onError={onError} onCountChange={setSetupCount} />
 
-            {/* Work a model wants to pass on waits on me too: before the reviews, which can run long. */}
-            {onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
+        {/* Nothing waits, but earlier handoffs stay reachable (it shows nothing if there never was one). */}
+        {total === 0 && onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
+
+        {/* Calm empty state: when nothing waits and no past reviews exist, skip empty columns and zero tabs. */}
+        {!showColumns ? (
+          <div className="needs-archive-bar" data-testid="needs-archive-bar">
+            <span>
+              Past decisions ({approvedCount} approved, {changesCount} changes asked)
+            </span>
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => setShowArchive(true)}
+              data-testid="needs-show-archive"
+            >
+              Show archive
+            </button>
           </div>
-          <div className="needs-col">
-            <h2>
-              To review <span className="count">{waiting.length}</span>
-            </h2>
-            <p className="small-label">Approving records your OK. It never allows a tool, uploads or publishes.</p>
-            <div className="seg needs-filters" role="group" aria-label="Show" data-testid="needs-filters">
-              {FILTERS.map((f) => {
-                const n = f.id === 'all' ? items.length : items.filter((d) => d.status === f.id).length;
+        ) : (
+          <div className={`needs-cols ${total === 0 ? 'is-history-only' : ''}`}>
+            {total > 0 && (
+              <div className="needs-col">
+                <h2>
+                  Go-aheads <span className="count">{goAheads.length}</span>
+                </h2>
+                <p className="small-label">A tool is paused until you answer. Each request gets its own answer.</p>
+                <ul className="notes needs-list" data-testid="needs-goaheads">
+                  {goAheads.length === 0 && <li className="muted">No tool is waiting for you.</li>}
+                  {goAheads.map(({ chat, request }) => (
+                    <li key={`${chat.chatId}:${request.requestId}`} data-testid={`needs-goahead-${chat.chatId}`}>
+                      <div className="needs-head">
+                        <ModelTag provider={chat.provider} account={chat.claudeAccount} />
+                        <strong className="needs-title">{r.name(chat.chatTitle)}</strong>
+                        <span className="small-label">{r.name(chat.projectName)}</span>
+                        <button
+                          type="button"
+                          className="secondary needs-open"
+                          onClick={() => onOpenChat(chat.projectId, chat.chatId)}
+                          data-testid="needs-goahead-open"
+                        >
+                          Open chat
+                        </button>
+                      </div>
+                      <PermissionCard
+                        request={request}
+                        providerName={MODEL_NAMES[chat.provider]}
+                        cwd={chat.cwd}
+                        onAnswer={(a) => answer(chat.chatId, request.requestId, a)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+
+                {huddles.length > 0 && onOpenHuddle && (
+                  <>
+                    <h2>
+                      Huddles <span className="count">{huddles.length}</span>
+                    </h2>
+                    <p className="small-label">
+                      They are done talking. End one for its final write-up, or keep talking.
+                    </p>
+                    <ul className="notes needs-list" data-testid="needs-huddles">
+                      {huddles.map((h) => (
+                        <li key={h.id}>
+                          <div className="needs-head">
+                            <Icon name="opinion" size={15} />
+                            <strong className="needs-title">{r.name(h.topic.replace(/\s+/g, ' ').trim())}</strong>
+                            <button
+                              type="button"
+                              className="secondary needs-open"
+                              onClick={() => onOpenHuddle(h)}
+                              data-testid={`needs-huddle-open-${h.id}`}
+                            >
+                              Open huddle
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+
+                {/* Work a model wants to pass on waits on me too: before the reviews, which can run long. */}
+                {onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
+              </div>
+            )}
+            <div className="needs-col">
+              <h2>
+                {total === 0 ? 'Past decisions' : 'To review'} <span className="count">{waiting.length}</span>
+              </h2>
+              <p className="small-label">Approving records your OK. It never allows a tool, uploads or publishes.</p>
+              <div className="seg needs-filters" role="group" aria-label="Show" data-testid="needs-filters">
+                {FILTERS.map((f) => {
+                  const n = f.id === 'all' ? items.length : items.filter((d) => d.status === f.id).length;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      className={filter === f.id ? 'on' : ''}
+                      aria-pressed={filter === f.id}
+                      onClick={() => setFilter(f.id)}
+                      data-testid={`needs-filter-${f.id}`}
+                    >
+                      {f.label}
+                      <span className="muted">{n}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {groups.length === 0 && (
+                <ul className="notes needs-list">
+                  <li className="muted">{filter === 'pending' ? 'Nothing to review.' : 'None here.'}</li>
+                </ul>
+              )}
+              {groups.map(([projectId, g]) => {
+                const pending = g.list.filter((d) => d.status === 'pending');
                 return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className={filter === f.id ? 'on' : ''}
-                    aria-pressed={filter === f.id}
-                    onClick={() => setFilter(f.id)}
-                    data-testid={`needs-filter-${f.id}`}
-                  >
-                    {f.label}
-                    <span className="muted">{n}</span>
-                  </button>
+                  <div key={projectId} className="needs-group" data-testid={`needs-project-${projectId}`}>
+                    <div className="needs-group-head">
+                      <h3>{r.name(g.name)}</h3>
+                      {pending.length > 1 && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => void approveAll(pending)}
+                          data-testid={`needs-approve-all-${projectId}`}
+                        >
+                          <Icon name="check" size={14} />
+                          Approve all {pending.length}
+                        </button>
+                      )}
+                    </div>
+                    <ul className="notes needs-list" data-testid="needs-reviews">
+                      {g.list.map((d) => (
+                        <DeliverableCard
+                          key={d.id}
+                          d={d}
+                          onDecided={decided}
+                          onOpenChat={() => onOpenChat(d.projectId, d.chatId)}
+                          onError={onError}
+                        />
+                      ))}
+                    </ul>
+                  </div>
                 );
               })}
             </div>
-            {groups.length === 0 && (
-              <ul className="notes needs-list">
-                <li className="muted">{filter === 'pending' ? 'Nothing to review.' : 'None here.'}</li>
-              </ul>
-            )}
-            {groups.map(([projectId, g]) => {
-              const pending = g.list.filter((d) => d.status === 'pending');
-              return (
-                <div key={projectId} className="needs-group" data-testid={`needs-project-${projectId}`}>
-                  <div className="needs-group-head">
-                    <h3>{g.name}</h3>
-                    {pending.length > 1 && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => void approveAll(pending)}
-                        data-testid={`needs-approve-all-${projectId}`}
-                      >
-                        <Icon name="check" size={14} />
-                        Approve all {pending.length}
-                      </button>
-                    )}
-                  </div>
-                  <ul className="notes needs-list" data-testid="needs-reviews">
-                    {g.list.map((d) => (
-                      <DeliverableCard
-                        key={d.id}
-                        d={d}
-                        onDecided={decided}
-                        onOpenChat={() => onOpenChat(d.projectId, d.chatId)}
-                        onError={onError}
-                      />
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
           </div>
-        </div>
+        )}
       </div>
     </section>
   );
@@ -254,9 +368,11 @@ function DeliverableCard({
   onOpenChat(): void;
   onError(message: string): void;
 }) {
+  const r = useRedactor();
   const [image, setImage] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
-  const [note, setNote] = useState('');
+  // What I started to write back stays, and shows open again, when I come back to this page (useDraft.ts).
+  const [note, setNote] = useDraft(`nightport:draft:deliverable:${d.id}`);
+  const [asking, setAsking] = useState(() => Boolean(note));
   const [busy, setBusy] = useState(false);
   const act = (p: Promise<unknown>) => {
     setBusy(true);
@@ -269,10 +385,13 @@ function DeliverableCard({
       .catch(report(onError))
       .finally(() => setBusy(false));
   };
+  const newest = useNewest();
   const open = async (file: string) => {
+    const still = newest();
     try {
       if (/\.(png|jpe?g|webp|gif|bmp)$/i.test(file)) {
         const preview = await unwrap(api.chatFiles.preview({ chatId: d.chatId, path: file }));
+        if (!still()) return;
         if (preview.kind === 'image') {
           setImage(preview.dataUrl);
           return;
@@ -295,7 +414,7 @@ function DeliverableCard({
         </span>
       </div>
       <div className="small-label needs-meta">
-        <ModelTag provider={d.provider} /> in "{d.chatTitle}"
+        <ModelTag provider={d.provider} /> in "{r.name(d.chatTitle)}"
         {d.commitSha && (
           <>
             {' '}
@@ -310,7 +429,7 @@ function DeliverableCard({
             {' '}
             · <Icon name="branch" size={12} />{' '}
             <span className="mono" data-testid="deliverable-branch">
-              {d.branch}
+              {r.name(d.branch)}
             </span>
           </>
         )}{' '}
@@ -320,20 +439,27 @@ function DeliverableCard({
       {d.files.length > 0 && (
         <div className="needs-files" data-testid="deliverable-files">
           {d.files.map((f) => (
-            <button key={f} type="button" className="chip-button" title={f} onClick={() => open(f)}>
+            <button key={f} type="button" className="chip-button" title={r.path(f)} onClick={() => open(f)}>
               <Icon name="file" size={12} />
               {baseName(f)}
             </button>
           ))}
         </div>
       )}
+      {(() => {
+        const pair = findBeforeAfterPair(d);
+        return pair ? <BeforeAfterBlock chatId={d.chatId} pair={pair} onImage={setImage} /> : null;
+      })()}
       {d.checks && <PlaytestBlock d={d} onImage={setImage} />}
       {image && (
         <MarkupLightbox
           src={image}
           title={d.title}
           pending={d.status === 'pending'}
-          close={() => setImage(null)}
+          close={() => {
+            newest();
+            setImage(null);
+          }}
           approve={async () => {
             await unwrap(api.deliverables.approve({ id: d.id }));
             onDecided();
@@ -399,7 +525,14 @@ function DeliverableCard({
               <Icon name="send" size={14} />
               Send to the chat
             </button>
-            <button type="button" className="secondary" onClick={() => setAsking(false)}>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setAsking(false);
+                setNote('');
+              }}
+            >
               Cancel
             </button>
           </>
@@ -409,6 +542,127 @@ function DeliverableCard({
         </button>
       </div>
     </li>
+  );
+}
+
+/** Side-by-side or slider Before/After visual review when two or more screenshots are attached. */
+function BeforeAfterBlock({
+  chatId,
+  pair,
+  onImage,
+}: {
+  chatId: number;
+  pair: BeforeAfterPair;
+  onImage(src: string): void;
+}) {
+  const [beforeSrc, setBeforeSrc] = useState<string | null>(null);
+  const [afterSrc, setAfterSrc] = useState<string | null>(null);
+  const [mode, setMode] = useState<'side' | 'slider'>('side');
+  const [split, setSplit] = useState(50);
+
+  useEffect(() => {
+    let live = true;
+    setBeforeSrc(null);
+    setAfterSrc(null);
+    Promise.all([
+      unwrap(api.chatFiles.preview({ chatId, path: pair.beforePath })),
+      unwrap(api.chatFiles.preview({ chatId, path: pair.afterPath })),
+    ])
+      .then(([b, a]) => {
+        if (!live) return;
+        if (b.kind === 'image') setBeforeSrc(b.dataUrl);
+        if (a.kind === 'image') setAfterSrc(a.dataUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [chatId, pair.beforePath, pair.afterPath]);
+
+  if (!beforeSrc || !afterSrc) return null;
+
+  return (
+    <div className="ba-block" data-testid="deliverable-before-after">
+      <div className="ba-head">
+        <span className="small-label">
+          {pair.ordered ? 'Visual check (Before / After)' : 'Two pictures to compare'}
+        </span>
+        <div className="seg" role="group" aria-label="Comparison view">
+          <button
+            type="button"
+            className={mode === 'side' ? 'on' : ''}
+            aria-pressed={mode === 'side'}
+            onClick={() => setMode('side')}
+            data-testid="compare-mode-side"
+          >
+            Side by side
+          </button>
+          <button
+            type="button"
+            className={mode === 'slider' ? 'on' : ''}
+            aria-pressed={mode === 'slider'}
+            onClick={() => setMode('slider')}
+            data-testid="compare-mode-slider"
+          >
+            Slider
+          </button>
+        </div>
+      </div>
+
+      {mode === 'side' ? (
+        <div className="ba-side" data-testid="compare-side-view">
+          <div className="ba-pane">
+            <span className="ba-pane-label">{pair.beforeLabel}</span>
+            <button
+              type="button"
+              className="ba-img-btn"
+              aria-label={`Inspect ${pair.beforeLabel}`}
+              onClick={() => onImage(beforeSrc)}
+            >
+              <img src={beforeSrc} alt={pair.beforeLabel} />
+            </button>
+          </div>
+          <div className="ba-pane">
+            <span className="ba-pane-label">{pair.afterLabel}</span>
+            <button
+              type="button"
+              className="ba-img-btn"
+              aria-label={`Inspect ${pair.afterLabel}`}
+              onClick={() => onImage(afterSrc)}
+            >
+              <img src={afterSrc} alt={pair.afterLabel} />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="ba-slider-wrap" data-testid="compare-slider-view">
+          <div className="ba-stage">
+            <img src={beforeSrc} alt={pair.beforeLabel} />
+            <div className="ba-after-layer" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
+              <img src={afterSrc} alt={pair.afterLabel} />
+            </div>
+            <div className="ba-divider" style={{ left: `${split}%` }} aria-hidden="true" />
+          </div>
+          <div className="ba-controls">
+            <span>{pair.ordered ? 'Before' : 'First'}</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={split}
+              aria-label={pair.ordered ? 'Before and after split' : 'Split between the two pictures'}
+              onChange={(e) => setSplit(Number(e.target.value))}
+              data-testid="compare-slider-range"
+            />
+            <span>{pair.ordered ? 'After' : 'Second'}</span>
+          </div>
+        </div>
+      )}
+
+      <p className="ba-note">
+        Approving records your OK on this deliverable only. It never allows a tool, merges, or uploads a build.
+      </p>
+    </div>
   );
 }
 

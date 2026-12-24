@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { WorkspaceAccess } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { confirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
 
@@ -18,6 +19,8 @@ export function WorkspaceAccessButton({
   onError(e: unknown): void;
 }) {
   const [access, setAccess] = useState<WorkspaceAccess | null>(null);
+  // Recording mode hides the folder's path, like every other path on screen.
+  const r = useRedactor();
 
   useEffect(() => {
     let live = true;
@@ -36,7 +39,7 @@ export function WorkspaceAccessButton({
       if (!access.on) {
         const ok = await confirmDialog({
           title: 'Let this chat read the project?',
-          body: `It can list, read and search files in ${access.root}. What it reads is sent to ${
+          body: `It can list, read and search files in ${r.path(access.root)}. What it reads is sent to ${
             access.provider || 'the model provider'
           }. It can't change files or run anything, and secret files stay blocked.`,
           confirm: 'Allow reading',
@@ -56,7 +59,7 @@ export function WorkspaceAccessButton({
       aria-pressed={access.on}
       title={
         access.on
-          ? `Reading ${access.root}; what it reads goes to ${access.provider || 'the provider'}. Click to turn off.`
+          ? `Reading ${r.path(access.root)}; what it reads goes to ${access.provider || 'the provider'}. Click to turn off.`
           : 'Project access is off: this chat cannot read your files.'
       }
       onClick={() => void toggle()}

@@ -52,6 +52,8 @@ export function Assistant({
   const [model, setModel] = useState<Model>(() => (saved(MODEL_KEY) === 'sonnet' ? 'sonnet' : 'haiku'));
   const [voice, setVoice] = useState(() => saved(VOICE_KEY) !== 'off');
   const [key, setKey] = useState('');
+  // No key yet: a quiet line under the brain; the key box opens only when I ask for it.
+  const [addingKey, setAddingKey] = useState(false);
   const [micTip, setMicTip] = useState(false);
   const box = useRef<HTMLInputElement>(null);
 
@@ -128,6 +130,10 @@ export function Assistant({
   const asked = [...turns].reverse().find((t) => t.role === 'user');
   const state = busy ? 'thinking' : speaking ? 'speaking' : 'idle';
 
+  // Do not show a bottom API-key nag bar when no Claude API key is set: Ask Nightport already
+  // sits at top-center, so the Brain canvas stays clean unless the user configured a voice key.
+  if (!info || (!info.hasKey && !addingKey)) return null;
+
   return (
     <div className="jv" data-testid="brain-assistant">
       {(busy || answer) && (
@@ -160,7 +166,11 @@ export function Assistant({
             onChange={(e) => setKey(e.target.value)}
             placeholder="sk-ant-…"
             aria-label="Claude API key"
-            onKeyDown={(e) => e.key === 'Enter' && key.trim() && saveKey()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && key.trim()) saveKey();
+              if (e.key === 'Escape') setAddingKey(false);
+            }}
+            autoFocus
             data-testid="brain-key"
           />
           <button type="button" className="jv-go" onClick={saveKey} disabled={!key.trim()}>

@@ -1,14 +1,7 @@
 // Shared types and Zod validation for Nightport Asset Vault packs (.zip) and assets.
 import { z } from 'zod';
 
-export const ASSET_TIERS = [
-  'low_poly',
-  'mid_poly',
-  'high_poly',
-  'rigged_character',
-  'pbr_material',
-  'audio',
-] as const;
+export const ASSET_TIERS = ['low_poly', 'mid_poly', 'high_poly', 'rigged_character', 'pbr_material', 'audio'] as const;
 export type AssetTier = (typeof ASSET_TIERS)[number];
 
 export const ASSET_FORMATS = ['glb', 'fbx', 'png_pbr', 'ogg'] as const;
@@ -75,7 +68,16 @@ export const packManifestSchema = z.object({
   license: z.string().trim().min(1).max(120),
   author: z.string().trim().min(1).max(160),
   createdAt: z.string().trim().min(1).max(80),
-  assets: z.array(manifestAssetSchema).max(20_000),
+  assets: z
+    .array(manifestAssetSchema)
+    .max(20_000)
+    .superRefine((assets, ctx) => {
+      const seen = new Set<string>();
+      for (const a of assets) {
+        if (seen.has(a.id)) ctx.addIssue({ code: 'custom', message: `two assets are both called "${a.id}"` });
+        seen.add(a.id);
+      }
+    }),
 });
 
 export type ManifestAsset = z.output<typeof manifestAssetSchema>;

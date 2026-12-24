@@ -187,6 +187,9 @@ describe('Gemini images', () => {
       }).generate({ prompt: 'x', aspect: '1:1' });
     await expect(say(400, { error: { message: 'API key not valid.' } })).rejects.toThrow(/refused the API key/);
     await expect(say(429, { error: { message: 'quota' } })).rejects.toThrow(/billing/);
+    await expect(say(500, { error: { message: `got x-goog-api-key: ${KEY}` } })).rejects.toThrow(
+      'Gemini answered 500. got x-goog-api-key: [REDACTED]',
+    );
     await expect(say(200, { promptFeedback: { blockReason: 'SAFETY' } })).rejects.toThrow(
       "Gemini didn't make an image (SAFETY)",
     );

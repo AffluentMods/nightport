@@ -1,12 +1,14 @@
 // Android SDK, ADB, Emulator, and scrcpy-server discovery and streaming helpers.
 // Zero hardcoded personal paths: discovers tools from env vars, standard SDK locations, PATH, and
 // WinGet package directories on Windows. Never installs or downloads anything. No Electron imports.
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { isThere } from '../providers/find';
+import { runProgram, runProgramBytes, type ProgramError } from '../programs';
 import {
   SCRCPY_CODEC_H264,
   buildScrcpyBackPacket,
@@ -42,75 +44,58 @@ export interface ExecBufferResult {
   stderr: string;
 }
 
+/** The exit code: null when it never started or was ended. */
+const exitCode = (e: ProgramError | null) => (typeof e?.code === 'number' ? e.code : e ? null : 0);
+
 /** Runs an executable without a shell, returning UTF-8 stdout/stderr. */
-export function execBinary(exe: string, args: string[], timeoutMs = 30_000): Promise<ExecTextResult> {
-  return new Promise((resolve) => {
-    execFile(exe, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-      const code =
-        err && typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : err ? null : 0;
-      resolve({ ok: !err, code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
-    });
-  });
+export async function execBinary(exe: string, args: string[], timeoutMs = 30_000): Promise<ExecTextResult> {
+  const r = await runProgram(exe, args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
+  return { ok: !r.error, code: exitCode(r.error), stdout: r.stdout, stderr: r.stderr };
 }
 
 /** Runs an executable without a shell, returning raw binary stdout (e.g. PNG screenshot). */
-export function execBinaryBuffer(exe: string, args: string[], timeoutMs = 20_000): Promise<ExecBufferResult> {
-  return new Promise((resolve) => {
-    execFile(
-      exe,
-      args,
-      { encoding: 'buffer', timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
-      (err, stdout, stderr) => {
-        const code =
-          err && typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : err ? null : 0;
-        resolve({
-          ok: !err,
-          code,
-          stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? ''),
-          stderr: Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(stderr ?? ''),
-        });
-      },
-    );
-  });
+export async function execBinaryBuffer(exe: string, args: string[], timeoutMs = 20_000): Promise<ExecBufferResult> {
+  const r = await runProgramBytes(exe, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 });
+  return { ok: !r.error, code: exitCode(r.error), stdout: r.stdout, stderr: r.stderr };
 }
 
-function searchPath(
-  names: string[],
-  env: NodeJS.ProcessEnv,
-  exists: (p: string) => boolean,
-): string | null {
+/** Asked without holding up the main process: a look is about a hundred of these questions. */
+type Exists = (p: string) => boolean | Promise<boolean>;
+type ReadDir = (p: string) => string[] | Promise<string[]>;
+
+async function searchPath(names: string[], env: NodeJS.ProcessEnv, exists: Exists): Promise<string | null> {
   const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean);
   for (const dir of dirs) {
     for (const name of names) {
       const full = path.join(dir, name);
-      if (exists(full)) return full;
+      if (await exists(full)) return full;
     }
   }
   return null;
 }
 
-function findInWinget(
+async function findInWinget(
   prefix: string,
   subFile: string,
   env: NodeJS.ProcessEnv,
-  exists: (p: string) => boolean,
-  readDir: (p: string) => string[],
-): string | null {
+  exists: Exists,
+  readDir: ReadDir,
+): Promise<string | null> {
   const local = env.LOCALAPPDATA;
   if (!local) return null;
   const pkgs = path.join(local, 'Microsoft', 'WinGet', 'Packages');
-  if (!exists(pkgs)) return null;
+  if (!(await exists(pkgs))) return null;
   try {
-    const entries = readDir(pkgs).filter((d) => d.toLowerCase().startsWith(prefix.toLowerCase()));
+    const entries = (await readDir(pkgs)).filter((d) => d.toLowerCase().startsWith(prefix.toLowerCase()));
     for (const entry of entries) {
       const base = path.join(pkgs, entry);
       const direct = path.join(base, subFile);
-      if (exists(direct)) return direct;
+      if (await exists(direct)) return direct;
       // Many WinGet packages extract into a single versioned child directory.
       try {
-        for (const child of readDir(base)) {
+        for (const child of await readDir(base)) {
           const nested = path.join(base, child, subFile);
-          if (exists(nested)) return nested;
+          if (await exists(nested)) return nested;
         }
       } catch {
         // Ignore unreadable subdir.
@@ -123,18 +108,21 @@ function findInWinget(
 }
 
 /** Discovers installed Android SDK, ADB, Emulator, and scrcpy-server binaries on this PC. */
-export function findAndroidTools(o: {
-  env?: NodeJS.ProcessEnv;
-  platform?: NodeJS.Platform;
-  homedir?: string;
-  exists?: (p: string) => boolean;
-  readDir?: (p: string) => string[];
-} = {}): AndroidToolchain {
+export async function findAndroidTools(
+  o: {
+    env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+    homedir?: string;
+    exists?: Exists;
+    readDir?: ReadDir;
+  } = {},
+): Promise<AndroidToolchain> {
   const env = o.env ?? process.env;
   const platform = o.platform ?? process.platform;
   const home = o.homedir ?? os.homedir();
-  const exists = o.exists ?? existsSync;
-  const readDir = o.readDir ?? ((p: string) => readdirSync(p));
+  const exists = o.exists ?? isThere;
+  const readDir = o.readDir ?? ((p: string) => readdir(p));
+  const ifThere = async (p: string | null) => (p && (await exists(p)) ? p : null);
   const ext = platform === 'win32' ? '.exe' : '';
 
   const sdkCandidates = [
@@ -145,31 +133,29 @@ export function findAndroidTools(o: {
     path.join(home, 'Android', 'Sdk'),
   ].filter((p): p is string => Boolean(p && p.trim()));
 
-  const sdkRoot = sdkCandidates.find((d) => exists(d)) ?? null;
+  let sdkRoot: string | null = null;
+  for (const d of sdkCandidates) if ((sdkRoot = await ifThere(d))) break;
 
   const adbFromSdk = sdkRoot ? path.join(sdkRoot, 'platform-tools', `adb${ext}`) : null;
   const adb =
-    (adbFromSdk && exists(adbFromSdk) ? adbFromSdk : null) ??
-    searchPath([`adb${ext}`], env, exists) ??
-    (platform === 'win32' ? findInWinget('Google.PlatformTools', path.join('platform-tools', 'adb.exe'), env, exists, readDir) : null);
+    (await ifThere(adbFromSdk)) ??
+    (await searchPath([`adb${ext}`], env, exists)) ??
+    (platform === 'win32'
+      ? await findInWinget('Google.PlatformTools', path.join('platform-tools', 'adb.exe'), env, exists, readDir)
+      : null);
 
   const emuFromSdk = sdkRoot ? path.join(sdkRoot, 'emulator', `emulator${ext}`) : null;
-  const emulator =
-    (emuFromSdk && exists(emuFromSdk) ? emuFromSdk : null) ?? searchPath([`emulator${ext}`], env, exists);
+  const emulator = (await ifThere(emuFromSdk)) ?? (await searchPath([`emulator${ext}`], env, exists));
 
   const scrcpy =
-    searchPath([`scrcpy${ext}`], env, exists) ??
-    (platform === 'win32' ? findInWinget('Genymobile.scrcpy', 'scrcpy.exe', env, exists, readDir) : null);
+    (await searchPath([`scrcpy${ext}`], env, exists)) ??
+    (platform === 'win32' ? await findInWinget('Genymobile.scrcpy', 'scrcpy.exe', env, exists, readDir) : null);
 
-  let scrcpyServer: string | null = null;
-  if (env.SCRCPY_SERVER_PATH && exists(env.SCRCPY_SERVER_PATH)) {
-    scrcpyServer = env.SCRCPY_SERVER_PATH;
-  } else if (scrcpy) {
-    const sibling = path.join(path.dirname(scrcpy), 'scrcpy-server');
-    if (exists(sibling)) scrcpyServer = sibling;
-  }
+  let scrcpyServer =
+    (await ifThere(env.SCRCPY_SERVER_PATH || null)) ??
+    (await ifThere(scrcpy && path.join(path.dirname(scrcpy), 'scrcpy-server')));
   if (!scrcpyServer && platform === 'win32') {
-    scrcpyServer = findInWinget('Genymobile.scrcpy', 'scrcpy-server', env, exists, readDir);
+    scrcpyServer = await findInWinget('Genymobile.scrcpy', 'scrcpy-server', env, exists, readDir);
   }
 
   return { sdkRoot, adb, emulator, scrcpy, scrcpyServer, scrcpyVersion: null };
@@ -276,7 +262,11 @@ export class ScrcpySession {
     if (!pushed.ok) throw new Error(`adb copy scrcpy-server failed: ${pushed.stderr || pushed.stdout}`);
 
     this.localPort = await freeLoopbackPort();
-    const fwd = await execBinary(adb, ['-s', serial, 'forward', `tcp:${this.localPort}`, `localabstract:scrcpy_${scid}`], 10_000);
+    const fwd = await execBinary(
+      adb,
+      ['-s', serial, 'forward', `tcp:${this.localPort}`, `localabstract:scrcpy_${scid}`],
+      10_000,
+    );
     if (!fwd.ok) throw new Error(`adb forward failed: ${fwd.stderr || fwd.stdout}`);
 
     const maxSize = this.opts.maxSize ?? 960;
@@ -309,6 +299,9 @@ export class ScrcpySession {
     child.stdout?.on('data', recordLog);
     child.once('exit', () => {
       if (!this.closed) this.stop(errText.trim() || 'scrcpy-server exited');
+    });
+    child.once('error', (e) => {
+      if (!this.closed) this.stop(`adb couldn't start: ${e.message}`);
     });
 
     // Connect video socket (retry briefly while app_process binds the abstract socket).
@@ -360,7 +353,11 @@ export class ScrcpySession {
             if (buf.length < 64) break;
             const rawName = buf.subarray(0, 64);
             const nul = rawName.indexOf(0);
-            deviceName = rawName.subarray(0, nul >= 0 ? nul : 64).toString('utf8').trim() || serial;
+            deviceName =
+              rawName
+                .subarray(0, nul >= 0 ? nul : 64)
+                .toString('utf8')
+                .trim() || serial;
             buf = buf.subarray(64);
             stage = 'codec_meta';
             continue;

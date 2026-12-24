@@ -15,6 +15,9 @@ function fakeSpawn(fails: string[] = []) {
   return { calls, spawn };
 }
 
+// By its full path: Windows would run a cmd.exe that lies in the folder first.
+const cmd = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\cmd.exe`;
+
 describe('opening a terminal in a folder', () => {
   it('uses Windows Terminal with the folder as an argument, never a shell', async () => {
     const { calls, spawn } = fakeSpawn();
@@ -27,14 +30,14 @@ describe('opening a terminal in a folder', () => {
   it('falls back to a console when Windows Terminal is missing', async () => {
     const { calls, spawn } = fakeSpawn(['wt.exe']);
     expect(await openTerminal('C:\\code\\demo', spawn)).toBe('console');
-    expect(calls.map((c) => c.command)).toEqual(['wt.exe', 'cmd.exe']);
+    expect(calls.map((c) => c.command)).toEqual(['wt.exe', cmd]);
   });
 
   it('never hands Windows Terminal a path with ";" in it, which it would read as a second command', async () => {
     const { calls, spawn } = fakeSpawn();
     expect(await openTerminal('C:\\code\\a;new-tab calc', spawn)).toBe('console');
     expect(calls).toEqual([
-      { command: 'cmd.exe', args: [], options: expect.objectContaining({ cwd: 'C:\\code\\a;new-tab calc' }) },
+      { command: cmd, args: [], options: expect.objectContaining({ cwd: 'C:\\code\\a;new-tab calc' }) },
     ]);
   });
 });

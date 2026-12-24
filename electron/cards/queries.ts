@@ -56,14 +56,52 @@ function toCard(r: CardRow, names: Map<string, string>, now: Date): BrainCard {
   };
 }
 
-/** A scope from what someone typed: its slug, the project's name, or "playbooks". Null when unknown. */
+/**
+ * A scope from what someone typed: its slug, the project's name, or "playbooks". Null when unknown. Of two
+ * projects of one name the second's scope has its number (allCardRoots in ipc/handlers.ts): that is found by
+ * it, and by the name when the first has no notes, because its folder is gone for example.
+ */
 export function resolveScope(db: DatabaseSync, input: string): string | null {
   const want = input.trim().toLowerCase();
   if (!want) return null;
   const names = scopeNames(db);
-  if (names.has(want)) return want;
-  for (const [slug, name] of names) if (name.toLowerCase() === want || slugOf(name) === slugOf(want)) return slug;
-  return null;
+  const slug = names.has(want) ? want : slugOf(want);
+  if (slug === PLAYBOOKS) return slug;
+  const all = projects(db);
+  if (all.some((p) => `${p.slug}-${p.id}` === want && projectIn(db, want) === p.id)) return want;
+  const own = all.find((p) => p.slug === slug);
+  if (!own) return null;
+  // One without notes may have a name that reads like the scope of another one's: then its own number, and none.
+  return scopesNamed(db, slug)[0] ?? (projectIn(db, slug) === undefined ? slug : `${slug}-${own.id}`);
+}
+
+const projects = (db: DatabaseSync): { id: number; slug: string }[] =>
+  (db.prepare('SELECT id, name FROM projects ORDER BY id').all() as { id: number; name: string }[]).map((p) => ({
+    id: p.id,
+    slug: slugOf(p.name),
+  }));
+
+/** The project whose cards are in this scope; undefined when there are none. */
+const projectIn = (db: DatabaseSync, scope: string): number | null | undefined =>
+  (
+    db.prepare('SELECT project_id FROM brain_cards WHERE scope = ? LIMIT 1').get(scope) as
+      | { project_id: number | null }
+      | undefined
+  )?.project_id;
+
+/**
+ * The scopes with cards of the projects of this name, the plain one first. Whose cards they are is asked for:
+ * the number of a second "Game" can make its scope read like that of a project called "Game 2".
+ */
+function scopesNamed(db: DatabaseSync, slug: string): string[] {
+  const ids = projects(db)
+    .filter((p) => p.slug === slug)
+    .map((p) => p.id);
+  const plain = projectIn(db, slug);
+  return [
+    ...(ids.some((id) => id === plain) ? [slug] : []),
+    ...ids.filter((id) => projectIn(db, `${slug}-${id}`) === id).map((id) => `${slug}-${id}`),
+  ];
 }
 
 /** Keyword search inside some scopes, best first (BM25). */
@@ -233,6 +271,9 @@ export function brainGetIndexTool(
     return rows.length ? `${l0}\n\n${l1}` : `${names.get(s) ?? s}: no cards yet.`;
   };
   const parts = [block(scope)];
+  const own = projects(db).find((p) => p.id === projectIn(db, scope));
+  for (const s of own ? scopesNamed(db, own.slug) : [])
+    if (s !== scope) parts.push(`Another project has this name too. Its cards: project "${s}".`);
   if (args.include_playbooks && scope !== PLAYBOOKS) parts.push(block(PLAYBOOKS));
   return `${DATA_NOTE}\n\n${parts.join('\n\n')}\n\nRead a card with brain_read_cards and its id (the text in [[ ]]). Find one with brain_search.`;
 }

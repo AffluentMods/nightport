@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const MAX_TAGS = 20;
 
-// Words: front matter doesn't count; everything else does (as in Skyline).
+// Words: front matter doesn't count; everything else does.
 const FRONT_MATTER = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu;
 

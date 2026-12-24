@@ -222,7 +222,7 @@ function preloadCardsApi(): CardsApi | null {
 const NOT_WIRED_ERROR = 'The Brain card index is not connected in this build yet.';
 
 /**
- * Default adapter used by CardsView, CardDrawer, and DistillDialog.
+ * Default adapter used by the Brain and DistillDialog.
  * Delegates directly to window.switchboard.cards once main/preload exposes it.
  */
 export const cardsApi: CardsApi = {

@@ -1,7 +1,8 @@
 // The only bridge between the sandboxed renderer and the main process: named functions, one IPC
 // channel each. The main process validates every input (electron/ipc/contract.ts).
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import type { AndroidFrameEvent, ChatEventEnvelope, NightportApi, ResourceLockSnapshot } from './shared/types';
+import type { BroadcastSnapshot } from './shared/broadcast';
+import type { AndroidFrameEvent, AppAsk, ChatEventEnvelope, NightportApi, ResourceLockSnapshot } from './shared/types';
 
 const call = (channel: string, input?: unknown) => ipcRenderer.invoke(channel, input);
 
@@ -12,6 +13,9 @@ const api: NightportApi = {
     openClaudeUsage: () => call('app:openClaudeUsage'),
     edit: (input) => call('app:edit', input),
     openFolder: () => call('app:openFolder'),
+    markVersionSeen: () => call('app:markVersionSeen'),
+    setTitleBarColors: (input) => call('app:setTitleBarColors', input),
+    moveNoticeSeen: () => call('app:moveNoticeSeen'),
   },
   projects: {
     list: () => call('projects:list'),
@@ -32,6 +36,16 @@ const api: NightportApi = {
     createHivemind: (input) => call('projectFolders:createHivemind', input),
     move: (input) => call('projectFolders:move', input),
   },
+  teams: {
+    list: () => call('teams:list'),
+    create: (input) => call('teams:create', input),
+    setPaused: (input) => call('teams:setPaused', input),
+    setIdeas: (input) => call('teams:setIdeas', input),
+    setLead: (input) => call('teams:setLead', input),
+    addBuilder: (input) => call('teams:addBuilder', input),
+    removeBuilder: (input) => call('teams:removeBuilder', input),
+    end: (input) => call('teams:end', input),
+  },
   chats: {
     list: (input) => call('chats:list', input),
     setStarred: (input) => call('chats:setStarred', input),
@@ -40,9 +54,12 @@ const api: NightportApi = {
     openPath: (input) => call('chats:openPath', input),
     openLink: (input) => call('chats:openLink', input),
     markOpened: (input) => call('chats:markOpened', input),
+    watchDrafts: (input) => call('chats:watchDrafts', input),
     setListFolder: (input) => call('chats:setListFolder', input),
     place: (input) => call('chats:place', input),
     retarget: (input) => call('chats:retarget', input),
+    switchCost: (input) => call('chats:switchCost', input),
+    switchTo: (input) => call('chats:switchTo', input),
     helpers: (input) => call('chats:helpers', input),
     pinned: () => call('chats:pinned'),
     activity: () => call('chats:activity'),
@@ -60,13 +77,17 @@ const api: NightportApi = {
     restore: (input) => call('chats:restore', input),
     deleteForever: (input) => call('chats:deleteForever', input),
     discardIfEmpty: (input) => call('chats:discardIfEmpty', input),
+    setDraft: (input) => call('chats:setDraft', input),
     sendNow: (input) => call('chats:sendNow', input),
     editResend: (input) => call('chats:editResend', input),
     retry: (input) => call('chats:retry', input),
+    queueList: (input) => call('chats:queueList', input),
     queueEdit: (input) => call('chats:queueEdit', input),
     queueRemove: (input) => call('chats:queueRemove', input),
     queueSendNow: (input) => call('chats:queueSendNow', input),
     queueSendNext: (input) => call('chats:queueSendNext', input),
+    queueHold: (input) => call('chats:queueHold', input),
+    queueMove: (input) => call('chats:queueMove', input),
     interrupt: (input) => call('chats:interrupt', input),
     answerPermission: (input) => call('chats:answerPermission', input),
     setOptions: (input) => call('chats:setOptions', input),
@@ -114,8 +135,11 @@ const api: NightportApi = {
   huddle: {
     start: (input) => call('huddle:start', input),
     startChat: (input) => call('huddle:startChat', input),
+    guestModels: () => call('huddle:guestModels'),
+    setGuestModel: (input) => call('huddle:setGuestModel', input),
     say: (input) => call('huddle:say', input),
     continue: (input) => call('huddle:continue', input),
+    finish: (input) => call('huddle:finish', input),
     stop: (input) => call('huddle:stop', input),
     delete: (input) => call('huddle:delete', input),
     pause: (input) => call('huddle:pause', input),
@@ -148,6 +172,8 @@ const api: NightportApi = {
     node: (input) => call('graph:node', input),
     brief: (input) => call('graph:brief', input),
     reveal: (input) => call('graph:reveal', input),
+    open: (input) => call('graph:open', input),
+    attach: (input) => call('graph:attach', input),
   },
   assistant: {
     get: () => call('assistant:get'),
@@ -157,8 +183,23 @@ const api: NightportApi = {
     stop: () => call('assistant:stop'),
     answer: (input) => call('assistant:answer', input),
     undo: (input) => call('assistant:undo', input),
+    retry: (input) => call('assistant:retry', input),
     approveProposal: (input) => call('assistant:approveProposal', input),
     dismissProposal: (input) => call('assistant:dismissProposal', input),
+  },
+  broadcast: {
+    start: (input) => call('broadcast:start', input),
+    get: (input) => call('broadcast:get', input),
+    list: () => call('broadcast:list'),
+    stop: (input) => call('broadcast:stop', input),
+    retry: (input) => call('broadcast:retry', input),
+    onChanged: (listener) => {
+      const handler = (_event: IpcRendererEvent, snap: BroadcastSnapshot) => listener(snap);
+      ipcRenderer.on('broadcast:changed', handler);
+      return () => {
+        ipcRenderer.removeListener('broadcast:changed', handler);
+      };
+    },
   },
   cards: {
     list: (input) => call('cards:list', input),
@@ -175,6 +216,9 @@ const api: NightportApi = {
     list: () => call('skills:list'),
     refreshClaude: () => call('skills:refreshClaude'),
     create: (input) => call('skills:create', input),
+    draft: (input) => call('skills:draft', input),
+    draftStatus: (input) => call('skills:draftStatus', input),
+    draftEnd: (input) => call('skills:draftEnd', input),
   },
   usage: {
     report: () => call('usage:report'),
@@ -220,9 +264,16 @@ const api: NightportApi = {
   preview: {
     page: (input) => call('preview:page', input),
   },
+  links: {
+    open: (input) => call('links:open', input),
+  },
   chatFiles: {
     list: (input) => call('chatFiles:list', input),
     preview: (input) => call('chatFiles:preview', input),
+    bytes: (input) => call('chatFiles:bytes', input),
+    workspaceList: (input) => call('chatFiles:workspaceList', input),
+    workspacePreview: (input) => call('chatFiles:workspacePreview', input),
+    workspaceBytes: (input) => call('chatFiles:workspaceBytes', input),
     open: (input) => call('chatFiles:open', input),
     reveal: (input) => call('chatFiles:reveal', input),
     saveAs: (input) => call('chatFiles:saveAs', input),
@@ -233,6 +284,10 @@ const api: NightportApi = {
   },
   vault: {
     info: () => call('vault:info'),
+    cleanupInfo: () => call('vault:cleanupInfo'),
+    setCleanup: (input) => call('vault:setCleanup', input),
+    cleanupNow: () => call('vault:cleanupNow'),
+    undoCleanup: () => call('vault:undoCleanup'),
     search: (input) => call('vault:search', input),
     read: (input) => call('vault:read', input),
     source: (input) => call('vault:source', input),
@@ -260,6 +315,15 @@ const api: NightportApi = {
     exportChat: (input) => call('data:exportChat', input),
     backup: () => call('data:backup'),
   },
+  accounts: {
+    list: (input) => call('accounts:list', input),
+    add: (input) => call('accounts:add', input),
+    rename: (input) => call('accounts:rename', input),
+    remove: (input) => call('accounts:remove', input),
+    signIn: (input) => call('accounts:signIn', input),
+    setForNewChats: (input) => call('accounts:setForNewChats', input),
+    openFolder: (input) => call('accounts:openFolder', input),
+  },
   claudeAccounts: {
     list: (input) => call('claudeAccounts:list', input),
     add: (input) => call('claudeAccounts:add', input),
@@ -283,6 +347,10 @@ const api: NightportApi = {
     useBuiltInWorkflow: () => call('images:useBuiltInWorkflow'),
     stopComfy: () => call('images:stopComfy'),
   },
+  recording: {
+    get: () => call('recording:get'),
+    set: (input) => call('recording:set', input),
+  },
   settings: {
     get: () => call('settings:get'),
     setDenyRules: (input) => call('settings:setDenyRules', input),
@@ -292,6 +360,7 @@ const api: NightportApi = {
     setApiKey: (input) => call('settings:setApiKey', input),
     setTier2Cap: (input) => call('settings:setTier2Cap', input),
     setVaultExcluded: (input) => call('settings:setVaultExcluded', input),
+    setProjectProfile: (input) => call('settings:setProjectProfile', input),
   },
   mcp: {
     list: () => call('mcp:list'),
@@ -307,7 +376,7 @@ const api: NightportApi = {
     labTools: () => call('lab:tools'),
   },
   providers: {
-    status: () => call('providers:status'),
+    status: (input) => call('providers:status', input),
     models: (input) => call('providers:models', input),
     limits: (input) => call('providers:limits', input),
     ask: (input) => call('providers:ask', input),
@@ -332,6 +401,7 @@ const api: NightportApi = {
     resetPairing: () => call('browser:resetPairing'),
     setSites: (input) => call('browser:setSites', input),
     showExtension: () => call('browser:showExtension'),
+    extensionFolder: () => call('browser:extensionFolder'),
   },
   link: {
     status: () => call('link:status'),
@@ -339,6 +409,17 @@ const api: NightportApi = {
     setListen: (input) => call('link:setListen', input),
     pair: () => call('link:pair'),
     revoke: (input) => call('link:revoke', input),
+    setApproveRemote: (input) => call('link:setApproveRemote', input),
+    relay: () => call('link:relay'),
+    setRelay: (input) => call('link:setRelay', input),
+  },
+  account: {
+    status: () => call('account:status'),
+    signIn: () => call('account:signIn'),
+    cancelSignIn: () => call('account:cancelSignIn'),
+    signOut: () => call('account:signOut'),
+    refresh: () => call('account:refresh'),
+    upgrade: () => call('account:upgrade'),
   },
   edition: () => call('app:edition'),
   update: {
@@ -407,6 +488,12 @@ const api: NightportApi = {
     modelData: (input) => call('artworkVault:modelData', input),
     stageToGame: (input) => call('artworkVault:stageToGame', input),
     listProjectAssets: (input) => call('artworkVault:listProjectAssets', input),
+    projectMedia: (input) => call('artworkVault:projectMedia', input),
+  },
+  catalog: {
+    status: () => call('catalog:status'),
+    search: (input) => call('catalog:search', input),
+    add: (input) => call('catalog:add', input),
   },
   createStudio: {
     providers: () => call('createStudio:providers'),
@@ -473,12 +560,25 @@ const api: NightportApi = {
       };
     },
   },
+  asks: {
+    onAsk: (listener) => {
+      const handler = (_event: IpcRendererEvent, ask: AppAsk) => listener(ask);
+      ipcRenderer.on('app:ask', handler);
+      return () => {
+        ipcRenderer.removeListener('app:ask', handler);
+      };
+    },
+    seen: (input) => call('asks:seen', input),
+    answer: (input) => call('asks:answer', input),
+  },
   setup: {
     state: () => call('setup:state'),
     markDone: (input) => call('setup:markDone', input),
-    detectClients: () => call('setup:detectClients'),
+    detectClients: (input) => call('setup:detectClients', input),
     pasteText: (input) => call('setup:pasteText', input),
     connectClient: (input) => call('setup:connectClient', input),
+    proposals: () => call('setup:proposals'),
+    decideProposal: (input) => call('setup:decideProposal', input),
   },
 };
 

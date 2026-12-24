@@ -1,7 +1,8 @@
-// The edition layer (docs/PUBLIC-PLAN.md): what the core asks of the private edition's parts,
+// The edition layer: what the core asks of the private edition's parts,
 // so the core never imports them. The private edition's implementation is electron/private/layer.ts
-// (the user's subscription sign-ins: two Claude accounts, Codex and Gemini, and his homelab's lab);
-// the public one is electron/public-layer.ts. The build picks one through the '#edition-layer'
+// (the subscription models with the programs it ships, the homelab's lab); the public one is
+// electron/public-layer.ts (the same subscription models, run through the person's own installed
+// CLIs). Both have the browser extension. The build picks one through the '#edition-layer'
 // alias (vite.main.config.mts), and the public repo has no electron/private at all.
 // No Electron imports.
 import type { CrewLink } from './chat/crew';
@@ -74,6 +75,8 @@ export interface LabLayerDeps {
 export interface McpLink {
   /** For a chat in this project: the servers for every chat and the ones for this project. */
   servers(projectId?: number): Record<string, ClaudeMcpConfig>;
+  /** Called when a Claude session reports an MCP server connection error (triggers OAuth refresh check). */
+  onServerError?(name: string): void;
   lab(): {
     listTools(): Promise<{ tools: LabToolInfo[] }>;
     call(name: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string; refused?: boolean }>;
@@ -92,9 +95,10 @@ export interface AccountsApi {
   remove(id: string, chatsUsing: number): void;
   helper(): string | null;
   setHelper(id: string | null): void;
+  rename(id: string, name: string): ClaudeAccount;
 }
 
-// ---- My browser, for my chats: the Nightport extension (private edition only) ----
+// ---- My browser, for my chats: the Nightport extension (both editions) ----
 
 export interface BrowserLayerDeps {
   log: Logger;
@@ -107,6 +111,8 @@ export interface BrowserLayerDeps {
   /** The pairing key, kept encrypted. */
   getSecret(): string | null;
   setSecret(value: string | null): void;
+  /** Why a file may never be sent to a page (a key, a sign-in, .env), or null. */
+  refusedFile?(file: string): string | null;
   /** Tests only: told the models' MCP server each time the link starts, to call its tools directly. */
   announce?(server: ResolvedMcpServer): void;
 }
@@ -150,9 +156,9 @@ export interface SubscriptionDeps {
 
 export interface EditionLayer {
   readonly edition: Edition;
-  /** Claude accounts (none in the public edition). */
+  /** Claude accounts: one Claude Code sign-in per folder. */
   accounts(store: Store, root: string): AccountsApi;
-  /** The models signed in with a subscription: Claude, Codex and Gemini (none in the public edition). */
+  /** The models signed in with a subscription: Claude, Codex and Gemini, through their own CLIs. */
   providers(d: SubscriptionDeps): Partial<Record<ProviderId, Provider>>;
   /** Whether each of those is installed and signed in. */
   statuses(): Promise<ProviderStatus[]>;
@@ -160,10 +166,16 @@ export interface EditionLayer {
   accountStatus(folder: string | null): Promise<{ signedIn: boolean; detail: string }>;
   /** Opens Claude Code's own sign-in for an account's folder (null: the default one). */
   claudeSignIn(folder: string | null): Promise<void>;
+  /** Whether a Codex account's CODEX_HOME is signed in (null: the codex command's own). */
+  codexAccountStatus(folder: string | null): Promise<{ signedIn: boolean; detail: string }>;
+  /** What these three said is kept for some seconds: not any more, a sign-in may have changed. */
+  forgetStatuses(): void;
+  /** Opens Codex's own sign-in (codex login) for an account's CODEX_HOME (null: the default one). */
+  codexSignIn(folder: string | null): Promise<void>;
   /** The homelab's lab (null in the public edition). */
   lab(d: LabLayerDeps): LabApi | null;
   /** Told to Claude chats when the lab exists. */
   readonly labPreamble: string;
-  /** My browser through the Nightport extension (null in the public edition). */
+  /** My browser through the Nightport extension (null when a layer has none). */
   browser(d: BrowserLayerDeps): BrowserApi | null;
 }

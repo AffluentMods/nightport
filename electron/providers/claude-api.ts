@@ -26,12 +26,14 @@ const BUSY_MS = 10 * 60_000;
 
 /**
  * Published prices in US dollars per million tokens (checked 18 Nov 2026 against the Claude API
- * reference). Cache writes are 1.25 times input (5-minute cache).
+ * reference, and the 5.6 ones on 22 Dec 2026). Cache writes are 1.25 times input (5-minute cache).
  */
 const PRICES: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
+  'claude-sonnet-5-6': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   'claude-sonnet-5': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  'claude-opus-5-6': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
 
@@ -46,6 +48,42 @@ export function apiCost(
 type Message = Anthropic.Beta.BetaMessage;
 type MessageParam = Anthropic.Beta.BetaMessageParam;
 type Content = Anthropic.Beta.Messages.BetaMessageContentParam;
+
+const EPHEMERAL = { type: 'ephemeral' } as const;
+
+/**
+ * Prompt caching for a chat turn. The tools and the system prompt rarely change, so one breakpoint
+ * goes on the last tool and one on the system prompt; a third goes on the newest message, so every
+ * step of a turn (and the next turn) reads the conversation so far from the cache at a tenth of the
+ * price. The stored messages stay as they were: only the copy sent carries the marker.
+ */
+export function cachedRequest(
+  system: string,
+  tools: Anthropic.Beta.BetaTool[],
+  messages: MessageParam[],
+): { system: Anthropic.Beta.BetaTextBlockParam[]; tools: Anthropic.Beta.BetaTool[]; messages: MessageParam[] } {
+  const lastTool = tools.length - 1;
+  const out = messages.slice();
+  const i = out.length - 1;
+  if (i >= 0) {
+    const m = out[i]!;
+    type Block = Anthropic.Beta.BetaContentBlockParam;
+    const blocks: Block[] =
+      typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : ([...(m.content ?? [])] as Block[]);
+    const j = blocks.length - 1;
+    // Thinking blocks can't carry a marker; a turn always ends on something that can.
+    const last = blocks[j];
+    if (last && last.type !== 'thinking' && last.type !== 'redacted_thinking') {
+      blocks[j] = { ...last, cache_control: EPHEMERAL } as Block;
+      out[i] = { ...m, content: blocks } as MessageParam;
+    }
+  }
+  return {
+    system: [{ type: 'text', text: system, cache_control: EPHEMERAL }],
+    tools: tools.map((t, k) => (k === lastTool ? { ...t, cache_control: EPHEMERAL } : t)),
+    messages: out,
+  };
+}
 type CreateParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 
 /** The one call this provider makes. Tests pass a fake. */
@@ -55,9 +93,32 @@ export interface ApiClient {
   contextWindow?(model: string): Promise<number | null>;
 }
 
-/** The real client: the official SDK, the key passed explicitly (never read from the environment). */
+/**
+ * The official SDK, for every request on the Claude API key: to Anthropic's own address, whatever
+ * ANTHROPIC_BASE_URL says in the environment (a leftover from Claude Code behind a proxy would send the
+ * key there), and never on to another one by a redirect. The key is passed in, never read from there.
+ * ANTHROPIC_CUSTOM_HEADERS is for that proxy too, and a token in it would go to Anthropic in the key's
+ * place: the SDK reads it only while a client is made, so it isn't there for that moment.
+ */
+export function anthropicOnly(apiKey: string): Anthropic {
+  const headers = process.env.ANTHROPIC_CUSTOM_HEADERS;
+  delete process.env.ANTHROPIC_CUSTOM_HEADERS;
+  try {
+    return new Anthropic({
+      apiKey,
+      authToken: null,
+      baseURL: 'https://api.anthropic.com',
+      fetchOptions: { redirect: 'error' },
+      maxRetries: 2,
+    });
+  } finally {
+    if (headers !== undefined) process.env.ANTHROPIC_CUSTOM_HEADERS = headers;
+  }
+}
+
+/** The real client. */
 export function sdkClient(apiKey: string): ApiClient {
-  const client = new Anthropic({ apiKey, authToken: null, maxRetries: 2 });
+  const client = anthropicOnly(apiKey);
   return {
     create: (params, signal) => client.beta.messages.create(params, { signal }),
     contextWindow: async (model) => (await client.models.retrieve(model)).max_input_tokens ?? null,
@@ -181,17 +242,22 @@ export class ClaudeApiSession implements ProviderSession {
     let calls = 0;
     try {
       for (;;) {
+        const cached = cachedRequest(
+          this.system,
+          tier2ToolsFor(this.opts.tier2).map((t) => ({
+            name: t.name,
+            description: t.description,
+            input_schema: t.schema as Anthropic.Beta.BetaTool.InputSchema,
+          })),
+          this.messages,
+        );
         const resp = await client!.create(
           {
             model: this.model,
             max_tokens: 16000,
-            system: this.system,
-            messages: this.messages,
-            tools: tier2ToolsFor(this.opts.tier2).map((t) => ({
-              name: t.name,
-              description: t.description,
-              input_schema: t.schema as Anthropic.Beta.BetaTool.InputSchema,
-            })),
+            system: cached.system,
+            messages: cached.messages,
+            tools: cached.tools,
             tool_choice: calls >= MAX_TOOL_CALLS ? { type: 'none' } : { type: 'auto' },
             output_config: { effort: this.effort ?? 'low' },
             betas: ['server-side-fallback-2026-07-01'],
@@ -480,15 +546,27 @@ export class ClaudeApiProvider implements Provider {
         efforts: [...EFFORT_LEVELS],
       },
       {
+        value: 'claude-sonnet-5-6',
+        displayName: 'Sonnet 5.6',
+        description: 'The newest Sonnet, at the same price',
+        efforts: [...EFFORT_LEVELS],
+      },
+      {
         value: 'claude-haiku-5-5',
         displayName: 'Haiku 5.5',
         description: 'Fastest and cheapest',
         efforts: [...EFFORT_LEVELS],
       },
       {
+        value: 'claude-opus-5-6',
+        displayName: 'Opus 5.6',
+        description: 'Most capable, costs more',
+        efforts: [...EFFORT_LEVELS],
+      },
+      {
         value: 'claude-opus-5-5',
         displayName: 'Opus 5.5',
-        description: 'Most capable, costs more',
+        description: 'The one before, at the same price',
         efforts: [...EFFORT_LEVELS],
       },
     ];

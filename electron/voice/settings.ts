@@ -1,7 +1,7 @@
 // Settings, Voice: which connection transcribes, with which model, and my own words to listen for.
 // No Electron imports.
 import type { Connection } from '../shared/profiles';
-import type { VoiceSettings } from '../shared/types';
+import type { VoiceProblem, VoiceSettings } from '../shared/types';
 import { DEFAULT_VOICE_MODEL } from './transcribe';
 
 interface SettingStore {
@@ -14,7 +14,10 @@ export const VOICE_KEY = 'voice';
 /** The connection kinds that can transcribe: OpenAI, and any server that speaks its API. */
 export const canTranscribe = (c: Pick<Connection, 'kind'>) => c.kind === 'openai' || c.kind === 'openai-compatible';
 
-export function getVoice(store: SettingStore): Omit<VoiceSettings, 'connections'> {
+/** What's saved, without what's worked out from my connections. */
+type SavedVoice = Omit<VoiceSettings, 'connections' | 'problem'>;
+
+export function getVoice(store: SettingStore): SavedVoice {
   const saved = store.getSetting<Partial<Record<string, unknown>>>(VOICE_KEY, {});
   return {
     connectionId: typeof saved.connectionId === 'string' ? saved.connectionId : null,
@@ -23,7 +26,7 @@ export function getVoice(store: SettingStore): Omit<VoiceSettings, 'connections'
   };
 }
 
-export function setVoice(store: SettingStore, next: Omit<VoiceSettings, 'connections'>): void {
+export function setVoice(store: SettingStore, next: SavedVoice): void {
   store.setSetting(VOICE_KEY, {
     connectionId: next.connectionId,
     model: next.model.trim() || DEFAULT_VOICE_MODEL,
@@ -43,4 +46,25 @@ export function voiceConnection(picked: string | null, connections: readonly Con
     usable.find((c) => c.hasKey) ??
     null
   );
+}
+
+/**
+ * Why speech to text can't work now, and the part of Settings that fixes it; null when it can. The
+ * mic asks before it records, so I never talk into something that has nowhere to go.
+ */
+export function voiceProblem(picked: string | null, connections: readonly Connection[]): VoiceProblem | null {
+  const conn = voiceConnection(picked, connections);
+  if (!conn)
+    return connections.some(canTranscribe)
+      ? {
+          message: 'Speech to text needs to know which connection to use: pick one, or add a key to it.',
+          at: 'voice-settings',
+        }
+      : {
+          message: 'Speech to text needs an OpenAI API key, or your own server that speaks its API.',
+          at: 'settings-connections',
+        };
+  if (conn.kind === 'openai' && !conn.hasKey)
+    return { message: `Speech to text needs an API key on "${conn.label}".`, at: 'settings-connections' };
+  return null;
 }

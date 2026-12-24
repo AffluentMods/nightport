@@ -1,20 +1,26 @@
 import { useEffect, useState } from 'react';
 import type { RemotePairing, RemoteStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { confirmDialog } from './ConfirmDialog';
+import { LoadFailed } from './LoadFailed';
 import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { isRemote } from '../remote/bridge';
+import { useLoadingPhase } from './loadingPhase';
 
 const when = (t: number) =>
   new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 /**
- * Phone access (electron/remote): my phone runs this same Nightport over my VPN, on the PC address I
- * pick (a LAN one when the VPN routes into my network, or the PC's Tailscale one). Off by default.
+ * Phone access (electron/remote): a phone runs this same Nightport over a VPN, on the PC address I
+ * pick (a LAN one when the VPN routes into the network, or the PC's Tailscale one). Off by default.
  * Pairing shows a QR code holding the phone's own key; each phone can be removed here, which cuts
  * it off at once. A phone can't change any of this itself.
  */
 export function PhoneSettings({ onError }: { onError(message: string): void }) {
   const [status, setStatus] = useState<RemoteStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [again, setAgain] = useState(0);
+  const statusPhase = useLoadingPhase(status === null && !failed);
   const [pairing, setPairing] = useState<RemotePairing | null>(null);
   const [name, setName] = useState('My phone');
   /** The https address being typed (null: not edited, show the saved one). */
@@ -26,8 +32,12 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
     let live = true;
     const load = () =>
       void unwrap(api.remote.status())
-        .then((s) => live && setStatus(s))
-        .catch(() => undefined);
+        .then((s) => {
+          if (!live) return;
+          setStatus(s);
+          setFailed(false);
+        })
+        .catch(() => live && setFailed(true));
     load();
     // Kept current while Settings is open: a phone connecting or leaving shows here.
     const timer = setInterval(load, 4000);
@@ -35,7 +45,7 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
       live = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [again]);
 
   // The code is for one phone; once it has connected, it is closed.
   useEffect(() => {
@@ -56,13 +66,26 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
     void unwrap(api.remote.setEnabled({ enabled })).then(setStatus).catch(report);
   };
 
+  const remove = async (d: RemoteStatus['devices'][number]) => {
+    const ok = await confirmDialog({
+      title: `Remove "${d.name}"?`,
+      body: 'It is cut off at once. To use it again, pair it again with a new code.',
+      confirm: 'Remove phone',
+      danger: true,
+    });
+    if (!ok) return;
+    void unwrap(api.remote.revoke({ id: d.id }))
+      .then(setStatus)
+      .catch(report);
+  };
+
   return (
     <SettingsGroup
       title="A phone's browser"
       id="settings-phone-access"
       description="For a phone without the app: open Nightport in its browser, with everything the PC can do. Only a paired phone gets in, and Nightport has to be open on the PC."
     >
-      {status ? (
+      {status && statusPhase === 'ready' ? (
         <>
           <SettingRow
             label="Open Nightport in a phone's browser"
@@ -185,11 +208,7 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
                     <button
                       type="button"
                       className="ghost small"
-                      onClick={() =>
-                        void unwrap(api.remote.revoke({ id: d.id }))
-                          .then(setStatus)
-                          .catch(report)
-                      }
+                      onClick={() => void remove(d)}
                       data-testid={`remote-revoke-${d.id}`}
                     >
                       Remove
@@ -249,9 +268,11 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
             </div>
           )}
         </>
-      ) : (
-        <SettingNote>Loading...</SettingNote>
-      )}
+      ) : failed ? (
+        <LoadFailed what="phone access" onRetry={() => setAgain((n) => n + 1)} />
+      ) : statusPhase === 'loader' ? (
+        <SettingNote>Loading…</SettingNote>
+      ) : null}
     </SettingsGroup>
   );
 }

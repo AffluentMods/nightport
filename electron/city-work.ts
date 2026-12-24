@@ -10,6 +10,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { CityWork, CityWorkChat, CityWorkLink, ProviderId } from './shared/types';
 import { fromSqlUtc } from './vault/markdown';
+import { chatMessageStats, chatTokens } from './store/chat-stats';
 
 const ms = (s: string | null | undefined) => (s ? fromSqlUtc(s).getTime() : 0);
 
@@ -23,10 +24,6 @@ interface ChatRow {
   starred: number;
   group_id: string | null;
   role: 'build' | 'review' | null;
-  last_at: string | null;
-  words: number | null;
-  messages: number | null;
-  tokens: number | null;
   memories: number | null;
 }
 
@@ -34,22 +31,16 @@ export function cityWork(db: DatabaseSync): CityWork {
   const projects = db
     .prepare('SELECT id, name FROM projects WHERE archived_at IS NULL ORDER BY id')
     .all() as unknown as { id: number; name: string }[];
-  // Words are counted by spaces, near enough for a size, without sending text anywhere.
+  // Words are counted by spaces, near enough for a size, without sending text anywhere; only the
+  // chats whose messages changed since the last call are read again (chatMessageStats).
+  const stats = chatMessageStats(db);
+  const tokens = chatTokens(db);
   const rows = db
     .prepare(
       `SELECT c.id, c.project_id, c.title, c.provider, c.model, c.created_at, c.starred, c.group_id, c.role,
-              m.last_at, m.words, m.messages, u.tokens, n.memories
+              n.memories
          FROM chats c
          JOIN projects p ON p.id = c.project_id AND p.archived_at IS NULL
-         LEFT JOIN (
-           SELECT chat_id, MAX(created_at) AS last_at, COUNT(*) AS messages,
-                  SUM(CASE WHEN length(trim(text)) = 0 THEN 0
-                           ELSE length(trim(text)) - length(replace(trim(text), ' ', '')) + 1 END) AS words
-             FROM messages WHERE kind IN ('text', 'review') GROUP BY chat_id
-         ) m ON m.chat_id = c.id
-         LEFT JOIN (
-           SELECT chat_id, SUM(input_tokens + output_tokens) AS tokens FROM usage_events GROUP BY chat_id
-         ) u ON u.chat_id = c.id
          LEFT JOIN (
            SELECT chat_id, COUNT(*) AS memories FROM notes WHERE status = 'approved' AND chat_id IS NOT NULL
             GROUP BY chat_id
@@ -67,10 +58,10 @@ export function cityWork(db: DatabaseSync): CityWork {
       provider: r.provider,
       model: r.model,
       createdAt,
-      lastAt: Math.max(createdAt, ms(r.last_at)),
-      words: r.words ?? 0,
-      messages: r.messages ?? 0,
-      tokens: r.tokens ?? 0,
+      lastAt: Math.max(createdAt, ms(stats.get(r.id)?.lastAt)),
+      words: stats.get(r.id)?.words ?? 0,
+      messages: stats.get(r.id)?.messages ?? 0,
+      tokens: tokens.get(r.id) ?? 0,
       starred: r.starred === 1,
       groupId: r.group_id,
       role: r.role,

@@ -28,7 +28,7 @@ export function useContextMenu(): {
       setState({ x, y, label, items, from }),
     [],
   );
-  const open = (e: React.MouseEvent | React.KeyboardEvent, label: string, items: MenuItem[]) => {
+  const open = useCallback((e: React.MouseEvent | React.KeyboardEvent, label: string, items: MenuItem[]) => {
     e.preventDefault();
     e.stopPropagation();
     const target = e.currentTarget as HTMLElement;
@@ -43,7 +43,7 @@ export function useContextMenu(): {
       y = r.bottom;
     }
     setState({ x, y, label, items, from: target });
-  };
+  }, []);
   const menu = state ? <ContextMenuView {...state} onClose={() => setState(null)} /> : null;
   return { open, openAt, menu };
 }

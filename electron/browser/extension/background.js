@@ -1,0 +1,774 @@
+// Nightport's extension: asks Nightport (on this PC, 127.0.0.1 only) for the next step a chat wants,
+// does it in the "Nightport" tab group, and posts the result back. It never touches tabs outside
+// that group, never reads cookies, passwords, history or downloads, and stops when paused.
+'use strict';
+
+const PAIRING = /^nightport-browser:(\d{4,5}):([A-Za-z0-9_-]{32,64})$/;
+const PORTS = [47831, 47832, 47833, 47834, 47835, 47836, 47837, 47838, 47839, 47840];
+const LOAD_MS = 15000;
+const SETTLE_MS = 800;
+// Kept in step with GUARDED_PATHS in electron/browser/protocol.ts (a test checks).
+const GUARDED_PATHS_SOURCE =
+  '\\/(settings|account|accounts|billing|payment|payments|checkout|wallet|security|password|login|signin|sign-in|oauth|authorize)(\\/|$|\\?)';
+
+// ---- Signing: the pairing key signs each request and checks each step; it never travels ----
+
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+async function hmac(key, text) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', k, enc.encode(text)));
+}
+function newNonce() {
+  const b = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...b))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+/** Headers for one signed request to Nightport, and the nonce its answer must be signed with. */
+async function signed(token, path) {
+  const ts = Date.now();
+  const nonce = newNonce();
+  const sig = await hmac(token, ['nightport-ext', String(ts), nonce, path].join('|'));
+  return { nonce, headers: { 'x-nightport-auth': `${ts}.${nonce}.${sig}`, 'content-type': 'application/json' } };
+}
+
+let running = false;
+// Asked to start while it was still ending (Pair pressed just then): it goes round once more.
+let again = false;
+// The request waiting on Nightport for the next step: Pause and Forget end it at once.
+let asking = null;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** What the toolbar shows: the logo when chats can use this browser, dimmed when they can't. */
+async function setState(text, on) {
+  await chrome.storage.local.set({ state: text, stateAt: Date.now() });
+  const icon = (n) => `icon-${on ? '' : 'off-'}${n}.png`;
+  await chrome.action.setIcon({ path: { 16: icon(16), 24: icon(24), 32: icon(32) } }).catch(() => undefined);
+  await chrome.action.setTitle({ title: on ? 'Nightport' : `Nightport: ${text}` });
+  // A mark only when it needs me: a code it refused, or something else on Nightport's port.
+  const needsMe = !on && /refused|turned the connection down|^Something other/.test(text);
+  await chrome.action.setBadgeText({ text: needsMe ? '!' : '' });
+  await chrome.action.setBadgeBackgroundColor({ color: '#e0a040' });
+}
+
+// ---- A newer version on disk: this one reloads itself ----
+
+/** The Nightport group from before a reload, which forgets it: only within a minute, and only ours. */
+async function restoreGroup() {
+  const { keepGroup } = await chrome.storage.local.get('keepGroup');
+  if (!keepGroup) return;
+  await chrome.storage.local.remove('keepGroup');
+  if (Date.now() - keepGroup.at > 60000) return;
+  const g = await chrome.tabGroups.get(keepGroup.id).catch(() => null);
+  if (g && g.title === 'Nightport') await chrome.storage.session.set({ groupId: g.id });
+}
+const restored = restoreGroup().catch(() => undefined);
+
+/** Nightport wrote a newer version of this extension to its folder: load it, once per version. */
+async function reloadFor(version) {
+  if (!version || version === chrome.runtime.getManifest().version) return false;
+  const { reloadedFor } = await chrome.storage.local.get('reloadedFor');
+  if (reloadedFor === version) return false;
+  const { groupId } = await chrome.storage.session.get('groupId');
+  await chrome.storage.local.set({
+    reloadedFor: version,
+    ...(typeof groupId === 'number' ? { keepGroup: { id: groupId, at: Date.now() } } : {}),
+  });
+  chrome.runtime.reload();
+  return true;
+}
+
+async function pairing() {
+  const { pairing, paused } = await chrome.storage.local.get(['pairing', 'paused']);
+  if (paused || !pairing) return null;
+  return pairing;
+}
+
+// ---- The Nightport tab group: the only tabs this extension uses ----
+
+async function groupId() {
+  await restored;
+  const { groupId } = await chrome.storage.session.get('groupId');
+  if (typeof groupId !== 'number') return null;
+  try {
+    await chrome.tabGroups.get(groupId);
+    return groupId;
+  } catch {
+    return null;
+  }
+}
+
+async function ourTab(id) {
+  if (typeof id !== 'number') throw new Error('Open a page first (no tab given, and none used yet).');
+  let tab;
+  try {
+    tab = await chrome.tabs.get(id);
+  } catch {
+    throw new Error(`Tab ${id} is closed.`);
+  }
+  const g = await groupId();
+  if (g === null || tab.groupId !== g)
+    throw new Error(`Tab ${id} isn't in the Nightport tab group, so it can't be used.`);
+  return tab;
+}
+
+/** One at a time: two chats opening a page at once share the one group. */
+const newTab = (url) => inLine('group', () => makeTab(url));
+async function makeTab(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  let g = await groupId();
+  if (g === null) {
+    g = await chrome.tabs.group({ tabIds: [tab.id] });
+    await chrome.tabGroups.update(g, { title: 'Nightport', color: 'purple' });
+    await chrome.storage.session.set({ groupId: g });
+  } else {
+    await chrome.tabs.group({ groupId: g, tabIds: [tab.id] });
+  }
+  return tab;
+}
+
+/** Waits for the tab's page. One that is there while something embedded in it goes on loading (an ad that
+ *  never ends) counts as loaded after a moment; one on its way to another address doesn't. */
+async function loaded(id) {
+  const end = Date.now() + LOAD_MS;
+  let usable = 0;
+  await sleep(250);
+  while (Date.now() < end) {
+    const t = await chrome.tabs.get(id);
+    if (t.status === 'complete') return t;
+    const how = { target: { tabId: id, frameIds: [0] }, injectImmediately: true, func: () => document.readyState };
+    const [r] = t.pendingUrl ? [] : await soon(chrome.scripting.executeScript(how), []);
+    if (!r || r.result === 'loading') usable = 0;
+    else if (!usable) usable = Date.now();
+    else if (Date.now() - usable > SETTLE_MS) return t;
+    await sleep(200);
+  }
+  return chrome.tabs.get(id);
+}
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+/** An act goes only to the page Nightport approved it for. */
+function samePage(tab, expectUrl) {
+  if (!expectUrl) return;
+  let same = false;
+  try {
+    same = new URL(tab.url).origin === new URL(expectUrl).origin;
+  } catch {
+    same = false;
+  }
+  if (!same)
+    throw new Error(`The tab moved to ${hostOf(tab.url) || 'another page'} since it was read. Read it again first.`);
+}
+
+// ---- Reaching into the page (page.js does the work there; each embedded frame has its own) ----
+
+const VERSION = chrome.runtime.getManifest().version;
+/** Numbers in a frame start at its place in the list times this, so a number says which frame it's in. */
+const PER_FRAME = 1000;
+const MOST_FRAMES = 8;
+
+/** Runs one of page.js's functions in a frame, putting page.js there first if it isn't yet. */
+async function inFrame(tabId, frameId, name, ...args) {
+  // An embedded page is read as far as it has come: one that never finishes loading would never answer.
+  const how = { target: { tabId, frameIds: [frameId] }, injectImmediately: frameId !== 0 };
+  const go = async () => {
+    const [r] = await chrome.scripting.executeScript({
+      ...how,
+      args: [VERSION, name, args],
+      func: (version, fn, given) => {
+        const here = globalThis.__nightport;
+        return here && here.v === version ? here[fn](...given) : { missing: true };
+      },
+    });
+    return r ? r.result : null;
+  };
+  let r = await go();
+  if (r && r.missing) {
+    await chrome.scripting.executeScript({ ...how, files: ['page.js'] });
+    r = await go();
+  }
+  if (r && r.missing) throw new Error('The page could not be read. Reload it and try again.');
+  if (r && r.error) throw new Error(r.error);
+  return r;
+}
+
+/** How long an embedded frame may take to answer: an ad still loading there doesn't hold the page up. */
+const FRAME_MS = 2000;
+const soon = (work, late) => Promise.race([work.catch(() => late), sleep(FRAME_MS).then(() => late)]);
+
+/** The page's frames that show something, the page itself first. */
+async function framesOf(tabId) {
+  const size = () => ({ w: innerWidth, h: innerHeight });
+  const target = { tabId, allFrames: true };
+  const all = await soon(chrome.scripting.executeScript({ target, injectImmediately: true, func: size }), []);
+  const shown = all.filter((f) => f.frameId !== 0 && f.result && f.result.w >= 60 && f.result.h >= 24);
+  return [0, ...shown.map((f) => f.frameId)].slice(0, MOST_FRAMES);
+}
+/** The same, kept, so a number finds its frame again. `add`: the ones known keep their place. */
+async function numberedFrames(tabId, add) {
+  const now = await framesOf(tabId);
+  const known = add ? await frameList(tabId) : [0];
+  const list = [...known, ...now.filter((f) => !known.includes(f))].slice(0, MOST_FRAMES);
+  await chrome.storage.session.set({ [`frames:${tabId}`]: list });
+  return list;
+}
+const frameList = async (tabId) => {
+  const k = `frames:${tabId}`;
+  return (await chrome.storage.session.get(k))[k] || [0];
+};
+async function frameFor(tabId, ref) {
+  if (typeof ref !== 'number') return 0;
+  const id = (await frameList(tabId))[Math.floor(ref / PER_FRAME)];
+  if (id === undefined) throw new Error(`[${ref}] isn't on the page any more. Read it again.`);
+  return id;
+}
+
+// ---- Boxes a page puts up (alert, confirm, prompt) and windows it opens ----
+// They run in the page's own world, just while a step does its work: a box would otherwise hold the
+// page, and the step with it, until I answered it. The answer is No unless the step says Yes.
+
+function shimOn(accept, reply) {
+  if (window.__nightportBoxes) window.__nightportBoxes.off();
+  const said = [];
+  const opened = [];
+  const was = {
+    alert: window.alert,
+    confirm: window.confirm,
+    prompt: window.prompt,
+    open: window.open,
+    click: HTMLInputElement.prototype.click,
+    showPicker: HTMLInputElement.prototype.showPicker,
+  };
+  const now = {
+    alert: (m) => void said.push(['alert', String(m ?? '')]),
+    confirm: (m) => (said.push(['confirm', String(m ?? '')]), accept),
+    prompt: (m, d) => (said.push(['prompt', String(m ?? '')]), accept ? String(reply ?? d ?? '') : null),
+    open: (u, target, ...rest) => {
+      if (['_self', '_top', '_parent'].includes(target)) return was.open.call(window, u, target, ...rest);
+      try {
+        opened.push(new URL(String(u || ''), document.baseURI).href);
+      } catch {
+        // Not an address: nothing to open.
+      }
+      return null;
+    },
+  };
+  // A site that makes its file field on the spot: it goes to page.js instead of a file picker.
+  const hand = (own) =>
+    function (...a) {
+      if (this.type !== 'file') return own.apply(this, a);
+      const loose = !this.isConnected;
+      if (loose) {
+        this.style.display = 'none';
+        document.documentElement.append(this);
+      }
+      this.dispatchEvent(new Event('nightport-file-field', { bubbles: true, composed: true }));
+    };
+  now.click = hand(was.click);
+  now.showPicker = hand(was.showPicker);
+  for (const k of ['alert', 'confirm', 'prompt', 'open']) window[k] = now[k];
+  HTMLInputElement.prototype.click = now.click;
+  HTMLInputElement.prototype.showPicker = now.showPicker;
+  window.__nightportBoxes = {
+    said,
+    opened,
+    off() {
+      for (const k of ['alert', 'confirm', 'prompt', 'open']) if (window[k] === now[k]) window[k] = was[k];
+      if (HTMLInputElement.prototype.click === now.click) HTMLInputElement.prototype.click = was.click;
+      if (HTMLInputElement.prototype.showPicker === now.showPicker)
+        HTMLInputElement.prototype.showPicker = was.showPicker;
+      delete window.__nightportBoxes;
+    },
+  };
+}
+function shimOff() {
+  const b = window.__nightportBoxes;
+  if (!b) return null;
+  b.off();
+  return { said: b.said.slice(0, 5).map(([k, t]) => [k, t.slice(0, 300)]), opened: b.opened.slice(0, 5) };
+}
+const inPageWorld = async (tabId, frameId, func, args = []) => {
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId, frameIds: [frameId] },
+    world: 'MAIN',
+    func,
+    args,
+  });
+  return r ? r.result : null;
+};
+
+// ---- Pictures ----
+
+/** Longest side of a picture, in pixels: enough to read, and what models take without shrinking it again. */
+const PICTURE_MAX = 1600;
+
+/** The window's picture, cut to a box when asked, no larger than that; its size and scale kept for find. */
+async function picture(tabId, dataUrl, box, windowWidth) {
+  const shot = await createImageBitmap(await (await fetch(dataUrl)).blob());
+  const dense = shot.width / windowWidth;
+  const pad = 12;
+  const x = box ? Math.max(0, Math.round((box.x - pad) * dense)) : 0;
+  const y = box ? Math.max(0, Math.round((box.y - pad) * dense)) : 0;
+  const w = Math.max(1, Math.min(shot.width - x, box ? Math.round((box.w + 2 * pad) * dense) : shot.width));
+  const h = Math.max(1, Math.min(shot.height - y, box ? Math.round((box.h + 2 * pad) * dense) : shot.height));
+  const scale = Math.min(1, PICTURE_MAX / Math.max(w, h));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
+  const ink = canvas.getContext('2d');
+  ink.imageSmoothingQuality = 'high';
+  ink.drawImage(shot, x, y, w, h, 0, 0, canvas.width, canvas.height);
+  const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.75 })).arrayBuffer());
+  let raw = '';
+  for (let i = 0; i < bytes.length; i += 32768) raw += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  await chrome.storage.session.set({
+    [`shot:${tabId}`]: { per: 1 / (scale * dense), x: x / dense, y: y / dense, w: canvas.width, h: canvas.height },
+  });
+  return { image: `data:image/jpeg;base64,${btoa(raw)}`, w: canvas.width, h: canvas.height };
+}
+
+// ---- The steps ----
+
+const describe = (tab) => `tab ${tab.id}: ${tab.title || '(no title)'} | ${tab.url}`;
+
+/** One at a time where two would trip over each other: steps in the same tab, and pictures. */
+const lines = new Map();
+function inLine(key, work) {
+  const next = (lines.get(key) || Promise.resolve()).then(work, work);
+  const quiet = next.catch(() => undefined);
+  lines.set(key, quiet);
+  void quiet.then(() => lines.get(key) === quiet && lines.delete(key));
+  return next;
+}
+
+/** One of page.js's functions in every embedded frame at once; how many were still loading too. */
+async function inOthers(tabId, frames, name, arg) {
+  const late = {};
+  const got = await Promise.all(
+    frames.slice(1).map((f, i) => {
+      const work = inFrame(tabId, f, name, arg, (i + 1) * PER_FRAME).catch(() => null);
+      return soon(work, late);
+    }),
+  );
+  const others = got
+    .filter((f) => f && f !== late && (f.text || f.elements))
+    .map((f) => ({ url: f.url, text: f.text || '', elements: f.elements, refs: f.refs }));
+  return { others, late: got.filter((f) => f === late).length };
+}
+
+async function look(tab, a, base) {
+  const frames = await numberedFrames(tab.id, false);
+  const p = await inFrame(tab.id, 0, 'read', Boolean(a.full), 0);
+  const { others, late } = await inOthers(tab.id, frames, 'read', Boolean(a.full));
+  const text =
+    `Title: ${p.title}\nAddress: ${p.url}\nScrolled: ${p.where}% of the page\n\n` +
+    `Text${a.full ? '' : ' on screen'}:\n${p.text || '(none)'}${p.cut ? '\n(The page goes on: this is where read stops.)' : ''}\n\n` +
+    `Links, buttons and fields:\n${p.elements || '(none)'}${p.more ? '\n(There are more: scroll, or use find.)' : ''}` +
+    (late ? '\n\n(Something embedded in the page is still loading: read again if you miss it.)' : '');
+  return { ...base, url: p.url, title: p.title, doc: p.doc, refs: p.refs, frames: others, text };
+}
+
+async function findIn(tab, a, base) {
+  if (typeof a.x === 'number') {
+    const s = (await chrome.storage.session.get(`shot:${tab.id}`))[`shot:${tab.id}`];
+    if (!s) throw new Error('Take a screenshot of this tab first: x and y are a place in it.');
+    if (a.x > s.w || a.y > s.h) throw new Error(`That's outside the last screenshot, which is ${s.w} by ${s.h}.`);
+    const p = await inFrame(tab.id, 0, 'findAt', s.x + a.x * s.per, s.y + a.y * s.per, a.x, a.y);
+    return { ...base, url: p.url, title: p.title, doc: p.doc, refs: p.refs, text: `There:\n${p.elements}` };
+  }
+  const frames = await numberedFrames(tab.id, true);
+  const p = await inFrame(tab.id, 0, 'find', a.text, 0);
+  const { others } = await inOthers(tab.id, frames, 'find', a.text);
+  const none = `Nothing on the page says "${a.text}".${others.length ? '' : ' It may be further on, or worded another way: read with full, or take a screenshot.'}`;
+  return {
+    ...base,
+    url: p.url,
+    title: p.title,
+    doc: p.doc,
+    refs: p.refs,
+    frames: others,
+    text: p.elements ? `Found:\n${p.elements}` : none,
+  };
+}
+
+/** Chrome only pictures the tab in front, so ours comes forward for the moment it takes, then the tab
+ *  the user was on goes back in front: their view is never left on ours. */
+async function screenshot(tab, a, base) {
+  const front = async () => (await chrome.tabs.query({ active: true, windowId: tab.windowId }))[0];
+  const was = await front();
+  const borrowed = was && was.id !== tab.id ? was.id : null;
+  if (borrowed !== null) {
+    await chrome.tabs.update(tab.id, { active: true });
+    await sleep(250);
+  }
+  try {
+    const frame = await frameFor(tab.id, a.ref);
+    // A box in an embedded frame counts from the frame's corner, so that one gets the whole window.
+    const box = typeof a.ref === 'number' ? await inFrame(tab.id, frame, 'boxFor', a.ref) : null;
+    const { width } = await inFrame(tab.id, 0, 'state');
+    // Only ever a picture of its own tab: if another tab came to the front meanwhile, none.
+    if ((await front())?.id !== tab.id) throw new Error('Another tab came to the front; try again.');
+    let raw;
+    try {
+      raw = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 });
+    } catch {
+      throw new Error("The browser gave no picture: its window is minimized, or the page doesn't allow it. Use read.");
+    }
+    if ((await front())?.id !== tab.id) throw new Error('Another tab came to the front; try again.');
+    const shot = await picture(tab.id, raw, frame === 0 ? box : null, width);
+    // Where the tab is now: a page can move itself while its picture is taken.
+    const now = await chrome.tabs.get(tab.id);
+    return {
+      ...base,
+      url: now.pendingUrl || now.url,
+      title: now.title,
+      image: shot.image,
+      text: `The picture is ${shot.w} by ${shot.h}. find with x and y in it numbers what's at that spot.`,
+    };
+  } finally {
+    // Back to their tab, unless they picked another one meanwhile.
+    if (borrowed !== null && (await front())?.id === tab.id)
+      await chrome.tabs.update(borrowed, { active: true }).catch(() => undefined);
+  }
+}
+
+async function waitFor(tab, a, base) {
+  const end = Date.now() + Math.min(30, a.seconds || 10) * 1000;
+  let yes = false;
+  if (a.text) {
+    for (;;) {
+      const frames = await framesOf(tab.id);
+      const got = await Promise.all(frames.map((f) => soon(inFrame(tab.id, f, 'says', a.text), null)));
+      yes = got.some((r) => r && r.yes);
+      if (yes === !a.gone || Date.now() >= end) break;
+      await sleep(400);
+    }
+  } else await sleep(Math.max(0, end - Date.now()));
+  const t = await chrome.tabs.get(tab.id);
+  const text = !a.text
+    ? 'Waited.'
+    : yes === !a.gone
+      ? `"${a.text}" is ${a.gone ? 'gone' : 'there'}.`
+      : `"${a.text}" ${a.gone ? 'is still there' : "didn't show up"} after ${Math.min(30, a.seconds || 10)} seconds.`;
+  return { ...base, url: t.url, title: t.title, text: `${text} Read the page to see it.` };
+}
+
+/** A step that acts as me: only on the page and the element Nightport approved it for. */
+async function act(action, tab, a, base) {
+  samePage(tab, a.expectPage || a.expectUrl);
+  const frame = await frameFor(tab.id, a.ref);
+  if (typeof a.to === 'number' && (await frameFor(tab.id, a.to)) !== frame)
+    throw new Error('Both ends of a drag have to be in the same part of the page.');
+  const expect = { url: a.expectUrl || '', label: a.expectLabel, toLabel: a.expectTo, guarded: GUARDED_PATHS_SOURCE };
+  const before = await inFrame(tab.id, frame, 'state');
+  await inPageWorld(tab.id, frame, shimOn, [a.dialog === 'accept', a.answer ?? null]).catch(() => undefined);
+  let r;
+  let boxes = null;
+  try {
+    if (action === 'click')
+      r = await inFrame(tab.id, frame, 'click', a.ref, expect, { button: a.button, double: a.double });
+    else if (action === 'tick') r = await inFrame(tab.id, frame, 'tick', a.ref, a.on !== false, expect);
+    else if (action === 'select') r = await inFrame(tab.id, frame, 'select', a.ref, a.option, expect);
+    else if (action === 'type')
+      r = await inFrame(tab.id, frame, 'type', a.ref, a.text, { submit: a.submit, append: a.append }, expect);
+    else if (action === 'press_key')
+      r = await inFrame(tab.id, frame, 'key', a.key, { modifiers: a.modifiers || [], ref: a.ref ?? null }, expect);
+    else if (action === 'drag')
+      r = await inFrame(tab.id, frame, 'drag', a.ref, a.to ?? null, { x: a.dx || 0, y: a.dy || 0 }, expect);
+    else {
+      let first = true;
+      for (const [i, f] of a.data.entries())
+        for (let n = 0; n < Math.max(1, f.data.length); n += 4 * 1024 * 1024) {
+          await inFrame(tab.id, frame, 'filePart', i, f.name, f.type, f.data.slice(n, n + 4 * 1024 * 1024), first);
+          first = false;
+        }
+      r = await inFrame(tab.id, frame, 'upload', a.ref, expect);
+    }
+    await sleep(600);
+  } finally {
+    // Gone with its page when the step went to another one.
+    boxes = await inPageWorld(tab.id, frame, shimOff).catch(() => null);
+  }
+  const t = await loaded(tab.id);
+  const after = await inFrame(tab.id, frame, 'state').catch(() => null);
+  const main = frame === 0 ? after : await inFrame(tab.id, 0, 'state').catch(() => null);
+  const more = [];
+  for (const [kind, said] of (boxes && boxes.said) || []) {
+    const yes = a.dialog === 'accept';
+    const answered =
+      kind === 'alert'
+        ? ''
+        : yes
+          ? ` and got ${kind === 'prompt' && typeof a.answer === 'string' ? `"${a.answer}"` : 'Yes'}`
+          : ' and got No (to answer Yes, do the step again with dialog "accept")';
+    more.push(`The page ${kind === 'alert' ? 'said' : 'asked'} "${said}"${answered}.`);
+  }
+  for (const url of [...new Set([...(r && r.opens ? [r.opens] : []), ...((boxes && boxes.opened) || [])])].slice(
+    0,
+    3,
+  )) {
+    if (!/^https?:/.test(url)) continue;
+    const opened = await newTab(url);
+    more.push(`It opened a new tab, in Nightport's group: tab ${opened.id} (${hostOf(url)}).`);
+  }
+  const fresh = after ? after.notices.filter((n) => !before.notices.includes(n)) : [];
+  if (fresh.length) more.push(`The page now says: ${fresh.map((n) => `"${n}"`).join(' ')}`);
+  return {
+    ...base,
+    url: t.url,
+    title: t.title,
+    ...(main ? { doc: main.doc } : {}),
+    text: [(r && r.detail) || 'Done.', ...more, `The tab is now ${describe(t)}. Read it to see what changed.`].join(
+      ' ',
+    ),
+  };
+}
+
+async function go(action, tab, base) {
+  if (action === 'reload') await chrome.tabs.reload(tab.id);
+  else
+    try {
+      if (action === 'forward') await chrome.tabs.goForward(tab.id);
+      else await chrome.tabs.goBack(tab.id);
+    } catch {
+      // Some builds refuse this with history there; the page's own history works.
+      await inPageWorld(tab.id, 0, action === 'forward' ? () => history.forward() : () => history.back());
+    }
+  await sleep(600);
+  const t = await loaded(tab.id);
+  const did = { back: 'Back to', forward: 'Forward to', reload: 'Reloaded' }[action];
+  return { ...base, url: t.url, title: t.title, text: `${did} ${describe(t)}.` };
+}
+
+async function step(action, a) {
+  if (action === 'tabs') {
+    const g = await groupId();
+    const tabs = g === null ? [] : await chrome.tabs.query({ groupId: g });
+    return { text: tabs.length ? tabs.map(describe).join('\n') : 'No Nightport tabs open.' };
+  }
+  if (action === 'open') {
+    let tab;
+    if (typeof a.tab === 'number' && (await groupId()) !== null) {
+      try {
+        tab = await ourTab(a.tab);
+        tab = await chrome.tabs.update(tab.id, { url: a.url });
+      } catch {
+        tab = await newTab(a.url);
+      }
+    } else tab = await newTab(a.url);
+    tab = await loaded(tab.id);
+    return { tab: tab.id, url: tab.url, title: tab.title, text: `Opened ${describe(tab)}. Use read to see it.` };
+  }
+  const tab = await ourTab(a.tab);
+  const base = { tab: tab.id };
+  if (action === 'read') return look(tab, a, base);
+  if (action === 'find') return findIn(tab, a, base);
+  if (action === 'wait') return waitFor(tab, a, base);
+  if (action === 'screenshot') return inLine('picture', () => screenshot(tab, a, base));
+  if (['back', 'forward', 'reload'].includes(action)) return go(action, tab, base);
+  if (action === 'scroll') {
+    const r = await inFrame(
+      tab.id,
+      await frameFor(tab.id, a.ref),
+      'scroll',
+      a.direction,
+      a.screens || 1,
+      a.ref ?? null,
+    );
+    await sleep(400);
+    const text = `Scrolled ${a.direction}; now ${r.where}% of the way down. Read to see it.`;
+    return { ...base, url: tab.url, title: tab.title, text };
+  }
+  if (action === 'hover') {
+    const r = await inFrame(tab.id, await frameFor(tab.id, a.ref), 'hover', a.ref);
+    await sleep(400);
+    return { ...base, url: tab.url, title: tab.title, text: `${r.detail} Read to see what it opened.` };
+  }
+  if (action === 'close_tab') {
+    await chrome.tabs.remove(tab.id);
+    await chrome.storage.session.remove([`frames:${tab.id}`, `shot:${tab.id}`]);
+    return { ...base, text: `Closed tab ${tab.id}.` };
+  }
+  if (['click', 'tick', 'select', 'type', 'press_key', 'drag', 'upload'].includes(action))
+    return act(action, tab, a, base);
+  throw new Error(`Unknown step: ${action}`);
+}
+
+// ---- The link to Nightport ----
+
+async function base(p) {
+  return `http://127.0.0.1:${p.port}`;
+}
+
+/** Does one step and posts what came of it. */
+async function work(p, url, cmd) {
+  const args = cmd.args || {};
+  let result;
+  try {
+    result = await inLine(typeof args.tab === 'number' ? `tab ${args.tab}` : cmd.id, async () => {
+      // Paused between the asking and the answer: the step isn't done.
+      if (!(await pairing())) throw new Error('The browser is paused in the Nightport extension.');
+      return { id: cmd.id, ok: true, ...(await step(cmd.action, args)) };
+    });
+  } catch (e) {
+    result = { id: cmd.id, ok: false, error: String((e && e.message) || e) };
+  }
+  const r = await signed(p.token, '/ext/result');
+  await fetch(`${url}/ext/result`, { method: 'POST', headers: r.headers, body: JSON.stringify(result) }).catch(
+    () => undefined,
+  );
+}
+
+async function loop() {
+  if (running) {
+    again = true;
+    return;
+  }
+  running = true;
+  again = false;
+  // Keeps the worker awake while it waits on Nightport (an extension call resets its idle clock).
+  const awake = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+  try {
+    let saidHello = false;
+    for (;;) {
+      const p = await pairing();
+      if (!p) {
+        await setState((await chrome.storage.local.get('paused')).paused ? 'Paused' : 'Not paired', false);
+        break;
+      }
+      const url = await base(p);
+      let res;
+      let nonce;
+      try {
+        if (!saidHello) {
+          const h = await signed(p.token, '/ext/hello');
+          const hello = await fetch(`${url}/ext/hello`, {
+            method: 'POST',
+            headers: h.headers,
+            body: JSON.stringify({
+              agent: (navigator.userAgent.match(/Edg\/[\d.]+/) ||
+                navigator.userAgent.match(/Chrome\/[\d.]+/) || ['Chromium'])[0],
+              version: chrome.runtime.getManifest().version,
+            }),
+          });
+          if (hello.status === 401) {
+            await setState(
+              'Nightport refused the pairing code. Pair again with the code from Settings, Browser.',
+              false,
+            );
+            break;
+          }
+          if (!hello.ok) {
+            await setState(`Nightport turned the connection down (${hello.status}).`, false);
+            await sleep(5000);
+            continue;
+          }
+          await setState('Connected', true);
+          saidHello = true;
+          const said = await hello.json().catch(() => ({}));
+          const sig = await hmac(p.token, ['nightport-hello', h.nonce, String(said.version)].join('|'));
+          if (said.sig === sig && (await reloadFor(said.version))) break;
+        }
+        const n = await signed(p.token, '/ext/next');
+        nonce = n.nonce;
+        asking = new AbortController();
+        res = await fetch(`${url}/ext/next`, {
+          method: 'POST',
+          headers: n.headers,
+          cache: 'no-store',
+          signal: asking.signal,
+        });
+      } catch {
+        if (asking?.signal.aborted) {
+          asking = null;
+          continue;
+        }
+        saidHello = false;
+        await setState("Can't reach Nightport. Is it open, with the browser turned on?", false);
+        await sleep(5000);
+        continue;
+      }
+      if (res.status === 401) {
+        await setState('Nightport refused the pairing code. Pair again with the code from Settings, Browser.', false);
+        break;
+      }
+      if (res.status === 204) {
+        await setState('Connected', true);
+        continue;
+      }
+      if (!res.ok) {
+        await sleep(3000);
+        continue;
+      }
+      // Only a step signed with the pairing key for this request: anything else isn't Nightport.
+      let cmd;
+      try {
+        const body = await res.json();
+        const want = await hmac(p.token, ['nightport-step', nonce, String(body.cmd)].join('|'));
+        if (typeof body.cmd !== 'string' || body.sig !== want) throw new Error('unsigned');
+        cmd = JSON.parse(body.cmd);
+      } catch {
+        await setState('Something other than Nightport answered on its port. Steps from it are ignored.', false);
+        saidHello = false;
+        await sleep(5000);
+        continue;
+      }
+      // Not waited for: another chat's step in another tab goes on beside it (one tab's go in turn).
+      void work(p, url, cmd);
+    }
+  } finally {
+    clearInterval(awake);
+    running = false;
+    if (again) void loop();
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id) return;
+  if (msg && msg.type === 'pair') {
+    const m = PAIRING.exec(String(msg.code || '').trim());
+    if (!m || !PORTS.includes(Number(m[1]))) {
+      reply({ ok: false, error: "That isn't a Nightport pairing code. Copy it from Nightport's Settings, Browser." });
+      return;
+    }
+    chrome.storage.local.set({ pairing: { port: Number(m[1]), token: m[2] }, paused: false }).then(() => {
+      void loop();
+      reply({ ok: true });
+    });
+    return true;
+  }
+  if (msg && msg.type === 'pause') {
+    chrome.storage.local.set({ paused: Boolean(msg.paused) }).then(async () => {
+      if (msg.paused) {
+        asking?.abort();
+        await setState('Paused', false);
+      } else void loop();
+      reply({ ok: true });
+    });
+    return true;
+  }
+  if (msg && msg.type === 'forget') {
+    chrome.storage.local.remove(['pairing']).then(async () => {
+      asking?.abort();
+      await setState('Not paired', false);
+      reply({ ok: true });
+    });
+    return true;
+  }
+});
+
+chrome.runtime.onStartup.addListener(() => void loop());
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create('nightport', { periodInMinutes: 0.5 });
+  void loop();
+});
+chrome.alarms.onAlarm.addListener(() => void loop());
+void loop();

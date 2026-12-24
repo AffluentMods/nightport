@@ -1,0 +1,457 @@
+[
+  {
+    "version": "1.2.95",
+    "date": "2026-12-23",
+    "items": [
+      "Typing stays quick with many chats at work, while a build writes thousands of files, and while the disk is busy. Each could hold the window for seconds.",
+      "Nightport starts fewer programs after every answer, so a busy PC has more left for your work.",
+      "An update you put off isn't downloaded again at every start. It waits, checked, until you choose Install.",
+      "On Auto, a yes for a phone counts for that phone only, no longer for one you plug in later. Taking a chat off Auto ends every yes it had for your browser, your phones and your tool servers.",
+      "Usage limits shows the newest numbers when an answer ends while it checks your sign-ins.",
+      "A long chat's files show up without reading it all again every few seconds, and a long answer no longer slows the window as it grows.",
+      "Deleting a project's folder no longer keeps a processor core busy, and one put back in its place is read again.",
+      "Adding a project with thousands of notes no longer holds the window, and notes that change by the thousand no longer slip past search.",
+      "A note can no longer be saved into a build folder, where the Brain would have lost it.",
+      "Opening Home no longer leaves Android's adb running after Nightport closes.",
+      "Requests with your Claude API key always go to Claude's own address, whatever is set on your computer.",
+      "Chats on Google's program now keep to your rules for files in your home folder, such as ~/.ssh, and against changing files. A command can still get round them. On Linux, rules for whole folders hold for them too.",
+      "With project access on, a chat on an API key can't read, list or search private keys and the like, whatever your rules say.",
+      "A rule against reading files now covers the Brain and note search too, and open chats stop using an API key you change or remove.",
+      "Nightport runs only the git installed on your PC, never a program of that name in a project's folder.",
+      "The chat you are in now stands out most in the sidebar. A folder with a chat at work is blue, only quieter."
+    ]
+  },
+  {
+    "version": "1.2.94",
+    "date": "2026-12-23",
+    "items": [
+      "Teams: put one on a project folder, a game for example. One chat leads, up to eight others build. Start one with New team on the Crew page, or right-click a folder in the sidebar.",
+      "The lead splits the work into a list. Each task goes to a builder that is free, never two at once in the same files, and the lead checks every result before it counts as done.",
+      "A strip over the message box and a board on the Crew page show who is on what. You can pause the team, change its lead, add builders and read each report.",
+      "A team's lead can open a short huddle with the other AIs for ideas by itself, up to five a day. A switch on the team turns that off.",
+      "After a restart a team waits until you write to its lead or press Go on.",
+      "Google's program changed how it calls tools in its newest version. Its chats use Nightport's tools again, and one refused step no longer ends the answer.",
+      "When Google's service is down, the chat says so instead of showing nothing.",
+      "Ultracode is a switch in the model menu of a Claude chat. With it on, the chat splits bigger jobs across several agents. It uses your plan faster, and it is off until you turn it on.",
+      "Codex chats have the same switch, called Ultra, on the models that offer it.",
+      "Type the word ultracode in a message to a Claude chat to use it for that message alone.",
+      "A Codex chat shows a step while agents of its own are working."
+    ]
+  },
+  {
+    "version": "1.2.93",
+    "date": "2026-12-22",
+    "items": [
+      "The Brain has a new look: one solid, softly lit brain. A ring of light runs over it from a chat that is working and from files being read or changed.",
+      "When a chat asks another one something, the answer now comes back to it by itself.",
+      "Two chats changing the same file in one folder are told about each other.",
+      "A huddle's plan gives each chat a role (lead, builder, reviewer) and its own files. In a game project the reviewer playtests.",
+      "Huddles waiting for you count in Needs you and show on Home. Closing Nightport asks first while one waits.",
+      "Typing stays quick even when builds, renders or a game use the whole PC.",
+      "Ctrl+F searches the chat you are reading. Press it again, or Ctrl+Shift+F, to search every chat.",
+      "What you typed is still there after you look at another page, and Escape asks before it throws anything away.",
+      "Ctrl+Shift+A goes to the next chat that is waiting for you or has finished.",
+      "Drop files anywhere on a chat to attach them.",
+      "No extra model reads your messages to suggest a better one. Type /route suggest on if you want that back.",
+      "Chats left alone for an hour give their memory back to your PC and carry on where they were with your next message.",
+      "Removing a chat's own copy of a project can no longer empty a folder that is linked into it."
+    ]
+  },
+  {
+    "version": "1.2.92",
+    "date": "2026-12-22",
+    "items": [
+      "A blue link opens. Links to folders open in Explorer and links to files open in Nightport, wherever they are on your PC. Before, folders outside the project were refused.",
+      "Links with a normal Windows path, like D:\\sounds\\bench, did nothing when clicked. They work now.",
+      "File links also work in huddles, Ask Nightport, notes, skills and documents you open in Files.",
+      "Right-click a folder link to open it or copy its path.",
+      "Sounds, videos and 3D models have an Open button for their own app.",
+      "Email links open your mail app."
+    ]
+  },
+  {
+    "version": "1.2.91",
+    "date": "2026-12-22",
+    "items": [
+      "A chat on Auto asks once for a tool server you added, not for each of its tools. Before, a job with many steps could ask 15 times.",
+      "Allow once lets its tools run until the job is done; Always allow keeps them running in that chat until you take it off Auto.",
+      "A server whose address or command you change asks again."
+    ]
+  },
+  {
+    "version": "1.2.90",
+    "date": "2026-12-22",
+    "items": [
+      "Typing stays quick while many chats work at once, also with a long history and with another program saving files into a project.",
+      "Builds, renders and test browsers that chats start no longer slow down typing.",
+      "A huddle now ends when you say so: when its rounds are over it waits, with a button that ends it and has the final handoff written, or starts the plan they agreed on.",
+      "Or ignore the button and keep talking: they go on until every point you raised is answered, done or taken by one of them.",
+      "The same button is in the chat that leads the huddle, and the sidebar says when a huddle is waiting for you.",
+      "A message another chat has already read leaves the queue right away. Before, it stayed there and arrived a second time."
+    ]
+  },
+  {
+    "version": "1.2.89",
+    "date": "2026-12-22",
+    "items": [
+      "Chats that work together leave each other better messages: how urgent it is, what it's about and when it was sent.",
+      "A chat reads all its waiting messages in one go, instead of one turn for each. A newer one can replace an old one, so nobody acts on stale news.",
+      "The queue shows which chat each message came from. Yours always go first.",
+      "A long queue shows just the next two messages. Click to see the rest, and again to hide them.",
+      "Chats can now use every kind of control on a page: round buttons, checkboxes, a site's own dropdowns, sliders and file uploads. They can also find, hover, drag and wait.",
+      "Sending a file to a page shows you which file first, even on sites you allowed. Keys and sign-in files are never sent.",
+      "The browser extension has a new look, and shows whether it's connected right on its icon.",
+      "Pause it with one switch when you want your browser to yourself. A chat that was waiting on it stops at once.",
+      "See the tabs your chats have open and jump to one from the extension.",
+      "Reload the extension in your browser once more to get all this. After that it updates itself."
+    ]
+  },
+  {
+    "version": "1.2.88",
+    "date": "2026-12-22",
+    "items": [
+      "Switch a chat to another AI from its model menu. It stays the same chat, and tells you first about how much the new one has to read.",
+      "Opus 5.6 is now the default for Claude chats. An account that doesn't have it yet stays on 5.5.",
+      "Create now really makes and saves your 3D models, at the right price, and picks them up again after a restart. Requests still waiting need to be queued again.",
+      "Nothing you type is thrown away without asking: skills, profiles, reminders, settings and more.",
+      "Pages that couldn't load say so and let you try again, instead of looking empty.",
+      "Removing a phone, an account or a tool server asks first.",
+      "Several chats can use your browser at once without landing on each other's pages.",
+      "A page that opens slowly no longer pulls you off the one you went to since, and a renamed chat's folder always follows.",
+      "An error in the background no longer freezes your chats behind a box, or keeps Nightport from closing.",
+      "Less lag after each answer in very long chats, and when the Brain opens or a claude.ai export is imported.",
+      "Stopping a chat can't end its next answer any more, and tool servers stay signed in.",
+      "Ready for the next phone app: steps are shown in full before you allow them, and a message is never sent twice."
+    ]
+  },
+  {
+    "version": "1.2.87",
+    "date": "2026-12-21",
+    "items": [
+      "Nothing you type gets lost: a stray Escape, a click outside, a refused message or leaving a new chat no longer throws it away.",
+      "Codex remembers the chat after you change its model, effort or permissions.",
+      "Retry and Edit check that the message can go again before removing anything.",
+      "Queued messages keep their place and say why if they can't be sent. Stop always holds the queue.",
+      "Huddles say which member couldn't answer and why, and no longer wait on a dev server left running.",
+      "Tool servers that restart reconnect on their own in every chat.",
+      "Model profile chats say when a reply was cut off, and Claude ones can write much longer answers.",
+      "If speech to text fails, your recording is kept and you can try again.",
+      "Browser: chats can use dropdown lists, and pages can't trick a chat into reading your mail or bank. Reload the Nightport extension in your browser once.",
+      "Ready for the next phone app: project files, slash commands, file uploads, model picking and the queue."
+    ]
+  },
+  {
+    "version": "1.2.86",
+    "date": "2026-12-21",
+    "items": [
+      "Renaming a chat no longer freezes the app.",
+      "Less lag when a chat finishes or the Files panel opens, most of all in chats with lots of files.",
+      "A chat named after its project keeps that name in the sidebar."
+    ]
+  },
+  {
+    "version": "1.2.85",
+    "date": "2026-12-21",
+    "items": [
+      "The mic tells you before you start talking if speech to text isn't set up yet, with a button to set it up."
+    ]
+  },
+  {
+    "version": "1.2.84",
+    "date": "2026-12-21",
+    "items": [
+      "Pick the model and effort of the chats that join a huddle before it starts. Your picks are kept for the next one.",
+      "While a huddle runs, each member's model shows under its name. Click it to change it."
+    ]
+  },
+  {
+    "version": "1.2.83",
+    "date": "2026-12-21",
+    "items": [
+      "A file link in a chat opens in the viewer wherever the file is on your PC. Key, sign-in and .env files still stay closed."
+    ]
+  },
+  {
+    "version": "1.2.82",
+    "date": "2026-12-21",
+    "items": [
+      "Opus 5.6 and Sonnet 5.6 are in the model menu for Claude chats, even before Claude Code lists them for your account."
+    ]
+  },
+  {
+    "version": "1.2.81",
+    "date": "2026-12-13",
+    "items": [
+      "Tools on servers with your own certificate (a home lab's root, trusted in Windows) connect instead of saying \"fetch failed\"."
+    ]
+  },
+  {
+    "version": "1.2.80",
+    "date": "2026-12-13",
+    "items": [
+      "A chat you open at the bottom stays at the very bottom, instead of ending up a little above it once its last answer finishes drawing."
+    ]
+  },
+  {
+    "version": "1.2.79",
+    "date": "2026-12-13",
+    "items": [
+      "Long jobs with Tripo, ElevenLabs and other tools you signed in to no longer stop with \"sign-in dropped\". Nightport now hands each chat a fresh sign-in on every call instead of reconnecting the tool."
+    ]
+  },
+  {
+    "version": "1.2.78",
+    "date": "2026-12-13",
+    "items": [
+      "A queued message you're editing is never sent mid-edit. The queue waits until you save or cancel, then carries on.",
+      "A queued message can go to another chat instead: the arrow beside it lists your recent chats. If that chat is busy too, it waits in that chat's queue."
+    ]
+  },
+  {
+    "version": "1.2.77",
+    "date": "2026-12-13",
+    "items": [
+      "Only pinned folders go to the top of the sidebar now. A folder with a chat at work stays where it is and turns blue, so the order never jumps."
+    ]
+  },
+  {
+    "version": "1.2.76",
+    "date": "2026-12-13",
+    "items": [
+      "Faster with long chats: code in replies is highlighted without rebuilding the highlighter each time, and Home and the Brain only recount the chats that changed.",
+      "The Brain draws its first frame sooner.",
+      "Home, Brain, Needs you, Assets and the sidebar are tidier: Skills is in the main list, and Needs you shows one calm line when nothing is waiting.",
+      "Uninstalling asks once whether to delete your Nightport data too. It keeps it unless you say Yes, and never touches your notes folder.",
+      "Accounts says plainly that a default Claude or Codex sign-in is the one already on this PC, shared with their other apps."
+    ]
+  },
+  {
+    "version": "1.2.75",
+    "date": "2026-12-13",
+    "items": [
+      "Chats using your browser can tick checkboxes, pick radio buttons and click the plain boxes some sites use as buttons, like an account picker. A chat taking a picture of its tab no longer leaves your browser on that tab. Reload the Nightport extension once in your browser's extensions page to get it."
+    ]
+  },
+  {
+    "version": "1.2.74",
+    "date": "2026-12-13",
+    "items": [
+      "Reply to an answer: the arrow beside Copy puts it in your message box as a quote, and right-clicking words you picked gives Reply to selection.",
+      "A chat whose folder was deleted says so and names the folder, instead of a confusing error about Claude's program.",
+      "Chats using your browser can pick from drop-down lists. Reload the Nightport extension once in your browser's extensions page to get it."
+    ]
+  },
+  {
+    "version": "1.2.73",
+    "date": "2026-12-13",
+    "items": [
+      "Setting up your browser is three short steps, each with what to copy beside it: the extensions page, the folder to load and the pairing code. The extension now says Paired when it works.",
+      "On Auto, a yes to a chat's first step in your browser covers the rest of that chat again, instead of asking at every click.",
+      "Pro will be US$20 once, with nothing to renew. It isn't on sale yet.",
+      "The model suggestion under a message is a strip with Send to and Choose model, a Claude chat shows its usage once, and Ask Nightport opens narrower and centred.",
+      "Crew, Settings and Skills are tidier: one Huddle button, no repeated model names, readable 12px labels, and the Skills title sits over its list."
+    ]
+  },
+  {
+    "version": "1.2.72",
+    "date": "2026-12-12",
+    "items": [
+      "Faster everywhere: typing no longer waits on saving the draft, a long chat opens with its latest messages first, replies stream more smoothly, and the Brain turns without stutter.",
+      "The Brain's surface is earned: every file your chats changed and every asset you saved is a dot over its project, and a click shows what changed, who changed it and when.",
+      "Ask Nightport gets things done: it hands each task to the agent whose role fits, gives chats roles, and proposes notes for you to approve.",
+      "The sidebar is wider so folder names fit; a click on a closed folder shows its chats, a click on an open one goes into the project.",
+      "Nightport asks in its own window instead of a Windows message box, the Brain's side panel hides with [, Assets is a picture-first gallery, and Tokens today no longer counts cached tokens twice."
+    ]
+  },
+  {
+    "version": "1.2.71",
+    "date": "2026-12-12",
+    "items": [
+      "A project's Overview is its live view: the phone or game screen with Capture, the store checklist or the work not committed yet, what each agent is doing now with Pause and Open chat, what waits on you in this project, and the files changed lately.",
+      "Agents are named by role and model, like Builder · Claude, with Working, Needs you or Idle beside each one.",
+      "The sidebar is calmer: a folder's chats are one row each with their own name, the count stays when a folder opens and says when agents are at work, pinned and busy folders sit on top, and chats in no folder have their own Direct chats heading.",
+      "Assets has three clear tabs, Project Assets, Vault & Store and Create, and inside a project each one starts on that project. Create shows which services are connected and the day's spend in one bar.",
+      "Get started remembers where you were when you leave it and come back, shows Connected for tools already set up, and pages it opens have a Back to Get started bar."
+    ]
+  },
+  {
+    "version": "1.2.70",
+    "date": "2026-12-12",
+    "items": [
+      "A setup your AI proposed shows its new projects, profiles and crew as soon as you approve it, instead of after a restart."
+    ]
+  },
+  {
+    "version": "1.2.69",
+    "date": "2026-12-12",
+    "items": [
+      "Get started: tell Nightport what you already have, and it recommends who builds, who researches, who reviews and what runs free on a local model, then saves that model order to Team routing with one click. Home offers it on a first launch; the sidebar, Settings and Ctrl+K open it any time.",
+      "Claude Max, Ultra and Team plans include monthly Claude API credits. Get started shows how to claim them and add the key, so API chats and helpers use them.",
+      "Let your AI set it up: copy one prompt into the AI app you already use. It connects to Nightport, reads what is set up without any key, and proposes profiles, a crew and project folders. Nothing changes until you approve the card in Needs you.",
+      "Chats on a Claude API key cost less: the tools, the rules and the conversation so far are cached, so each step rereads them at a tenth of the price.",
+      "Ctrl+K opens at once, keeps Tab inside it and puts focus back where it was when it closes. Screen readers hear the active row and the Undo toast."
+    ]
+  },
+  {
+    "version": "1.2.68",
+    "date": "2026-12-12",
+    "items": [
+      "Needs you shows handoffs as cards that say who passes work to whom, in which project and when, with Review and send and Dismiss. Its counts match Home and the badge.",
+      "Your own messages show formatting like replies do, and long ones fold.",
+      "Assets fill the window, and .glb models show on their cards and open in a 3D viewer with triangles, size and materials.",
+      "A note's front matter shows every key as labels, with type, domain and status first.",
+      "Skills scrolls and fills the width, Reminders sits in two columns with quick starts, and Archived chats show their first message.",
+      "Broadcast tells chats with the same name apart by branch and what they are doing, and selects a whole folder in one click.",
+      "File-write cards in a chat have Diff and Open buttons."
+    ]
+  },
+  {
+    "version": "1.2.67",
+    "date": "2026-12-12",
+    "items": [
+      "Click a folder's name in the sidebar to open its project, with its agents. The arrow beside it shows and hides the folder's chats."
+    ]
+  },
+  {
+    "version": "1.2.66",
+    "date": "2026-12-12",
+    "items": ["The message box grows again as you type more lines, instead of scrolling inside one line."]
+  },
+  {
+    "version": "1.2.65",
+    "date": "2026-12-12",
+    "items": [
+      "The Brain shows work as it happens: when a chat or a huddle reads a note or changes a file, that spot lights up in the model's color.",
+      "A line under the Brain says who did what, like \"Codex changed hud.ts\"."
+    ]
+  },
+  {
+    "version": "1.2.64",
+    "date": "2026-12-12",
+    "items": [
+      "Codex chats work with the Codex app installed from the Microsoft Store, without installing Codex from npm.",
+      "When Codex isn't installed at all, the chat says how to install it."
+    ]
+  },
+  {
+    "version": "1.2.63",
+    "date": "2026-12-12",
+    "items": [
+      "Typing stays quick in long chats: a chat opens at its latest messages and loads older ones as you scroll up.",
+      "The Brain opens about three times faster."
+    ]
+  },
+  {
+    "version": "1.2.62",
+    "date": "2026-12-12",
+    "items": [
+      "Chats message each other without checking usage first: a message is always sent, and only a turn that fails says why.",
+      "Huddles show who is typing, with their faces and a bubble of dots.",
+      "The + sits inside the message box, with the microphone and send on the right.",
+      "The Brain is easier to read: colored regions, lines that light up on hover, and names only for projects and active chats unless you pick All.",
+      "A schedule's switch moves the moment you click it."
+    ]
+  },
+  {
+    "version": "1.2.61",
+    "date": "2026-12-12",
+    "items": [
+      "The window follows the new design: one title bar across the top, a status bar along the bottom, and Settings opens as a dialog over the app.",
+      "Project mode lists its specialist agents with what each is doing, and the device panel is laid out as a playtest lab.",
+      "The Overview has quick toggles and your plan's usage beside the greeting.",
+      "Nightport now updates itself: it checks Nightport's website once a day (or when you press Check for updates), and Install closes it, updates and opens it again."
+    ]
+  },
+  {
+    "version": "1.2.60",
+    "date": "2026-12-11",
+    "items": [
+      "A new layout: a panel rail beside each chat for changes, files, the device and tasks, and a project mode with its crew, assets and a Ship checklist.",
+      "Settings are regrouped with tabs on each page, and a new Appearance page has several dark themes and a compact density.",
+      "AIs and accounts lists every plan you sign in to in one place, and Codex can have several accounts.",
+      "The browser extension is in every build, with its own Settings page and a three-step setup.",
+      "Tool servers such as Tripo stay signed in instead of asking you to sign in again every few minutes. Sign in to them once more after updating.",
+      "Files a chat used but no longer needs move to the trash after a month untouched, with Undo in Settings.",
+      "A chat's attached files and the files it made stay out of other chats' searches.",
+      "Ask Nightport no longer says it finished without an answer when it did answer, and its setup cards for tool servers work again."
+    ]
+  },
+  {
+    "version": "1.2.59",
+    "date": "2026-12-11",
+    "items": [
+      "A new Brain: your projects as a glowing brain, a Clusters view that pulls them apart, and a timeline that replays how everything grew.",
+      "The Brain is one view now: the Map and Cards tabs are gone.",
+      "Messages that start with // or a file path are sent as messages, not run as commands.",
+      "Reaching the usage limit on one model no longer marks chats on other models as unavailable.",
+      "Copying an attached file out of a chat asks you first instead of being refused."
+    ]
+  },
+  {
+    "version": "1.2.58",
+    "date": "2026-12-11",
+    "items": [
+      "Chats run directly through the coding tools you have installed, with nothing extra bundled into the app.",
+      "Moving from an earlier private build keeps all your chats, settings and saved keys, after making a full backup first.",
+      "New worktree chats are kept in their own folder that uninstalling never removes.",
+      "Tables in replies keep words whole, and a middle click scrolls again: click to start, click to stop.",
+      "Error messages stay until you close them, quick loads no longer flash a spinner, and live numbers hold still as they change.",
+      "Everything stays usable in a narrow window and at 200% zoom.",
+      "On the phone app, an optional fingerprint or PIN check before approving anything from outside your home network."
+    ]
+  },
+  {
+    "version": "1.2.57",
+    "date": "2026-12-10",
+    "items": [
+      "The public edition works with the coding tools you already have installed and signed in to, with no API key needed.",
+      "A What's new card on Home after an update, and a What's new row in Settings, About and updates.",
+      "Copies built from source never contact our servers: no update checks and no hosted sign-in documents.",
+      "On the phone app, PC chats show pictures, Before and After side by side, text previews of files, and a Files list for each chat.",
+      "Broadcast from the phone sends one message to several PC chats, and the phone follows the PC's Recording mode.",
+      "A phone can approve from outside your home network only when you allow it for that phone in Settings, Phone.",
+      "The Files panel and the phone never list or open .env files or files in your key folders, even through a link or shortcut."
+    ]
+  },
+  {
+    "version": "1.2.56",
+    "date": "2026-12-10",
+    "items": [
+      "Remote tool servers signed in through a browser now refresh expiring tokens in the background so long sessions stay connected.",
+      "When a tool server session expires, Settings shows a clear Sign in again button instead of failing silently.",
+      "Chats can ask the built-in assistant to stage a tool server setup card after you approve an Allow or Deny prompt."
+    ]
+  },
+  {
+    "version": "1.2.55",
+    "date": "2026-12-10",
+    "items": [
+      "Recording mode masks project names, folder names, chat titles, file paths, and account names in the app chrome for screenshots and videos.",
+      "Every sidebar folder now has a shared files area, and each chat's Files panel lists files made by other chats in the same folder.",
+      "Broadcast mode sends one message to several chats at once with per-chat status, Stop All, and Retry.",
+      "Chat hotlinks let you mention another chat with @ and Shift+click to peek at it without leaving your place.",
+      "Project profiles tailor which tool servers stay ready for each kind of workspace, with Catalog mode keeping large tool lists fast."
+    ]
+  },
+  {
+    "version": "1.2.54",
+    "date": "2026-12-10",
+    "items": [
+      "Nightport backs up your local database before applying any schema update, and skips the change if the backup fails.",
+      "Startup restores your window on a connected monitor without flashing or growing larger between launches.",
+      "Every question to Ask Nightport finishes with a clear outcome card, a Retry button, and collapsible details.",
+      "Huddle members that run out of plan usage move into an Offline section while the rest of the room continues.",
+      "Fixed live reply streaming on Desktop link so incoming text no longer overwrites earlier words on your phone."
+    ]
+  },
+  {
+    "version": "1.2.53",
+    "date": "2026-12-10",
+    "items": [
+      "Added a verified Plugins directory with browser sign-in for remote tool servers.",
+      "Added a unified Reminders page for scheduled and one-time follow-ups, plus instant search as you type with Ctrl+F.",
+      "Centered Ask Nightport in the top bar with approval cards for settings changes and setup commands.",
+      "Added read-only protection for project rules files so automated edits cannot overwrite them."
+    ]
+  }
+]

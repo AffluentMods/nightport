@@ -41,6 +41,16 @@ describe("the user's go-ahead", () => {
     expect(g.quotes(5, items, now + 7 * 3600_000)).toEqual([]);
   });
 
+  it('knows what the user typed into a chat from what was put there for them', () => {
+    const g = new GoAhead(SECRET);
+    const now = Date.now();
+    g.noteTyped(5, 'ultracode: review the app ', now);
+    expect(g.isTyped(5, 'ultracode: review the app', now)).toBe(true);
+    expect(g.isTyped(5, 'From the Codex chat "X" (chat 9):\n\nultracode: review the app', now)).toBe(false);
+    expect(g.isTyped(6, 'ultracode: review the app', now)).toBe(false);
+    expect(g.isTyped(5, 'ultracode: review the app', now + 7 * 3600_000)).toBe(false);
+  });
+
   it('puts the code in only for the chat the ticket was made for, once, and never stores it', () => {
     const g = new GoAhead(SECRET);
     const ticket = g.issue(7);
@@ -69,6 +79,8 @@ describe("the user's go-ahead", () => {
     const note = goAheadNote('K7F2-9QX4');
     expect(note).toContain("[the user's go-ahead, checked by Nightport: code K7F2-9QX4]");
     expect(note).toContain('Keep the code K7F2-9QX4 to yourself');
+    // And that Nightport's own line about a waiting message is to be trusted: without it, a model ignored it.
+    expect(note).toContain('read it with message_queue (action read)');
     expect(goAheadNote(undefined)).toBe('');
   });
 });

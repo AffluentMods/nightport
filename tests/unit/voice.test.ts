@@ -7,7 +7,7 @@ import {
   wordsFromText,
   type TranscribeRequest,
 } from '../../electron/voice/transcribe';
-import { getVoice, setVoice, voiceConnection } from '../../electron/voice/settings';
+import { getVoice, setVoice, voiceConnection, voiceProblem } from '../../electron/voice/settings';
 import { isOwnMicrophoneRequest } from '../../electron/security-policy';
 import { insertDictation } from '../../src/components/dictationText';
 import type { Connection } from '../../electron/shared/profiles';
@@ -87,6 +87,10 @@ describe('speech to text', () => {
     await expect(transcribe(request(answer(400, '{"error":{"message":"Invalid file format."}}')))).rejects.toThrow(
       "My OpenAI couldn't transcribe it (400): Invalid file format.",
     );
+    // A proxy that echoes the request in its error: the reason stays, the key doesn't.
+    await expect(
+      transcribe(request(answer(502, '{"error":{"message":"proxy got header: Bearer sk-test"}}'))),
+    ).rejects.toThrow("My OpenAI couldn't transcribe it (502): proxy got header: Bearer [REDACTED]");
     await expect(transcribe(request(answer(200, 'nope')))).rejects.toThrow("isn't a transcription");
     await expect(transcribe(request(answer(200, '{}'), { audio: new Uint8Array() }))).rejects.toThrow(
       'Nothing was recorded.',
@@ -116,6 +120,17 @@ describe('speech to text', () => {
     expect(voiceConnection('local', list)?.id).toBe('local');
     expect(voiceConnection('a', list)?.id).toBe('oa');
     expect(voiceConnection(null, [conn('a', 'anthropic', true)])).toBeNull();
+  });
+
+  it('says what stands in the way before anything is recorded', () => {
+    expect(voiceProblem(null, [])?.at).toBe('settings-connections');
+    expect(voiceProblem(null, [conn('a', 'anthropic', true)])?.message).toContain('OpenAI API key');
+    expect(voiceProblem('oa', [conn('oa', 'openai', false)])).toMatchObject({ at: 'settings-connections' });
+    const local = conn('local', 'openai-compatible', false, 'http://127.0.0.1:8000/v1');
+    // A server with no key is used once it's picked, never by itself.
+    expect(voiceProblem(null, [local])?.at).toBe('voice-settings');
+    expect(voiceProblem('local', [local])).toBeNull();
+    expect(voiceProblem(null, [conn('oa', 'openai', true)])).toBeNull();
   });
 
   it('keeps its settings, with gpt-transcribe as the model when none is given', () => {

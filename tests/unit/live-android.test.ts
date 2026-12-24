@@ -44,7 +44,9 @@ describe.skipIf(!live)('live Android emulator and scrcpy-server verification (op
       expect(initial.emulatorFound).toBe(true);
       expect(initial.avds.length).toBeGreaterThan(0);
 
-      const avd = process.env.NIGHTPORT_LIVE_AVD || (initial.avds.includes('nightport_phone') ? 'nightport_phone' : initial.avds[0]!);
+      const avd =
+        process.env.NIGHTPORT_LIVE_AVD ||
+        (initial.avds.includes('nightport_phone') ? 'nightport_phone' : initial.avds[0]!);
       const already = initial.devices.find((d) => d.state === 'device');
       let serial = already?.serial ?? null;
       const startedByUs = !serial;

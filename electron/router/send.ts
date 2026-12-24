@@ -74,6 +74,7 @@ export async function routeAndSend(
   }
   const item = d.chats.send(target.id, decision.text, attachmentIds);
   if (decision.rule === 'none') {
+    if (!d.router.suggesting) return { chatId: target.id, projectId: target.projectId };
     // D2: it stays here; the classifier's tier arrives as a suggestion chip within 3 seconds.
     const suggestion = d.router
       .suggest(target, item.id, decision.text)

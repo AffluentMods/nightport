@@ -83,6 +83,11 @@
   align-items: center;
 }
 
+.mcp-oauth-expired {
+  color: var(--color-warn);
+  font-weight: 500;
+}
+
 /* ---- Ready to add ---- */
 
 .ts-ready {
@@ -224,9 +229,11 @@
 }
 
 .ts-link {
-  display: inline;
-  min-height: 0;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 2px;
   border: 0;
   background: none;
   color: var(--color-brand-text);
@@ -507,6 +514,7 @@
 
 .ts-limit-item {
   color: var(--color-text-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .ts-registry-wrap {

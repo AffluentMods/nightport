@@ -3,22 +3,36 @@ import type { ModelProfile } from '../../electron/shared/profiles';
 import { authLabel } from '../../electron/shared/mcp-catalog';
 import type {
   AssistantDid,
+  AssistantOutcome,
   AssistantPluginProposal,
   AssistantProposal,
   AssistantState,
   ProviderId,
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { useChat } from '../chat/useChat';
-import { Icon } from './Icon';
-import { Markdown } from './Markdown';
+import { Icon, type IconName } from './Icon';
+import { GrowingMarkdown, Markdown } from './Markdown';
+import { LinkChatContext } from './snippetContext';
 import { offerToolServer } from '../toolServerHandoff';
+import {
+  canRetryOutcome,
+  collectUnmatchedOutcomes,
+  detectGuardrailNotice,
+  formatOutcomeErrorCopy,
+  outcomeHeading,
+  outcomeTone,
+  shouldShowOutcomeCard,
+  unresolvedOutcomeAttention,
+} from './assistantOutcomeView';
+import './assistant-bar.css';
 
 // The assistant at the top of the window: a labeled box in the top bar that opens a wide panel
-// under it. I ask for something to be set up (a folder, chats, a huddle, a reminder, a word to a
-// chat) and it does it, on the model I pick. A setting or a setup command waits for my Accept on a
-// card first. It is not a chat: it keeps a short conversation that "Start over" clears. What it can
-// and can't do is always on screen.
+// under it. You ask for something to be set up (a folder, chats, a huddle, a reminder, a word to a
+// chat) and it does it, on the model you pick. A setting or a setup command waits for your Accept
+// on a card first. Every turn ends in a visible outcome bubble; guardrails appear inline only when
+// triggered.
 
 const BUILT_IN: { provider: ProviderId; label: string }[] = [
   { provider: 'claude', label: 'Claude' },
@@ -27,7 +41,12 @@ const BUILT_IN: { provider: ProviderId; label: string }[] = [
   { provider: 'ollama', label: 'Ollama (local)' },
 ];
 
+/** The panel's width for a window this wide: the same steps as assistant-bar.css. */
+// 620 at a normal size, so the panel sits over the chat under its box instead of spreading over the sidebar.
+const panelWidth = (w: number): number => Math.min(w >= 2200 ? 1000 : w >= 1600 ? 860 : 620, w - 32);
+
 const EXAMPLES = [
+  'Get the shop tested and its menu designed, by whoever fits',
   'Make a folder called Harbor with a Claude and a Codex chat in it',
   'Which chats are waiting for me?',
   'Set up Cloudflare or Tripo3D MCP for me and tell me what it can do',
@@ -48,6 +67,7 @@ function DidRow({
   onUndo(id: number): void;
 }) {
   const [showing, setShowing] = useState(false);
+  const rec = useRedactor();
   const open = d.open;
   return (
     <li className={`asst-row${d.tone ? ` ${d.tone}` : ''}`} data-testid="assistant-did-row">
@@ -55,8 +75,8 @@ function DidRow({
         <Icon name={d.tone === 'no' ? 'alert' : d.tone === 'key' ? 'shield' : 'check'} size={13} />
       </span>
       <span className="asst-row-text">
-        <strong>{d.text}</strong>
-        {d.detail && <span>{d.detail}</span>}
+        <strong>{rec.text(d.text)}</strong>
+        {d.detail && <span>{rec.text(d.detail)}</span>}
         {open?.kind === 'output' && showing && (
           <pre className="asst-output" data-testid="assistant-output">
             {open.output}
@@ -113,6 +133,7 @@ function ProposalCard({
   p: AssistantProposal;
   onAnswer(id: number, accept: boolean, only?: string[]): Promise<void>;
 }) {
+  const rec = useRedactor();
   const [busy, setBusy] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [picked, setPicked] = useState<string[]>(p.kind === 'settings' ? p.changes.map((c) => c.setting) : []);
@@ -187,16 +208,16 @@ function ProposalCard({
           )}
           <span className="asst-card-text">
             <strong>{c.label}</strong>
-            <span>{c.where}</span>
+            <span>{rec.text(c.where)}</span>
           </span>
           <span className="asst-from">
             <span className="visually-hidden">from </span>
-            {c.from}
+            {rec.text(c.from)}
           </span>
           <Icon name="chevronRight" size={13} />
           <span className="asst-to">
             <span className="visually-hidden">to </span>
-            {c.to}
+            {rec.text(c.to)}
           </span>
         </label>
       ))}
@@ -247,6 +268,9 @@ function ProposalCard({
   );
 }
 
+/** Keys pasted into a plugin's card and not sent yet, by card: closing the panel doesn't lose them. In memory only. */
+const pastedKeys = new Map<string, Record<string, string>>();
+
 /** A plugin from the built-in directory, staged for me: what it is, what it can and can't do, its key box. Nothing is installed before Approve. */
 function PluginCard({
   proposal,
@@ -259,8 +283,8 @@ function PluginCard({
   onDismissed(next: AssistantState): void;
   onOpenSettings(): void;
 }) {
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(proposal.secretNames.map((n) => [n, ''])),
+  const [values, setValues] = useState<Record<string, string>>(
+    () => pastedKeys.get(proposal.id) ?? Object.fromEntries(proposal.secretNames.map((n) => [n, ''])),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -281,6 +305,7 @@ function PluginCard({
       const summary = res.probe.ok
         ? `${proposal.title} connected (${res.probe.tools.length} ${res.probe.tools.length === 1 ? 'tool' : 'tools'}).`
         : `${proposal.title} saved, but the connection check failed: ${res.probe.error ?? 'check Settings'}`;
+      pastedKeys.delete(proposal.id);
       onApproved(res.state, summary);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -295,6 +320,7 @@ function PluginCard({
     setError(null);
     try {
       const next = await unwrap(api.assistant.dismissProposal({ id: proposal.id }));
+      pastedKeys.delete(proposal.id);
       onDismissed(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -303,26 +329,41 @@ function PluginCard({
     }
   };
 
+  const rec = useRedactor();
   const target =
     proposal.transport === 'stdio'
       ? [proposal.command ?? '', ...proposal.args].filter(Boolean).join(' ')
       : (proposal.url ?? '');
+  const shownTitle = proposal.maintainer === 'custom' ? rec.text(proposal.title) : proposal.title;
+  const shownBlurb = proposal.maintainer === 'custom' ? rec.text(proposal.blurb) : proposal.blurb;
+  const shownTarget = target && proposal.maintainer === 'custom' ? rec.text(target) : target;
 
   return (
     <div
       className="asst-card asst-proposal"
       role="group"
-      aria-label={`Set up ${proposal.title}`}
+      aria-label={`Set up ${shownTitle}`}
       data-testid={`assistant-proposal-${proposal.name}`}
     >
       <div className="asst-proposal-head">
-        <strong>{proposal.title}</strong>
-        <span className="asst-pill">{proposal.maintainer === 'official' ? 'Official' : 'Community'}</span>
+        <strong>{shownTitle}</strong>
+        <span className="asst-pill">
+          {proposal.maintainer === 'official'
+            ? 'Official'
+            : proposal.maintainer === 'custom'
+              ? 'Custom server'
+              : 'Community'}
+        </span>
         <span className="asst-pill">{authLabel(proposal.auth)}</span>
         {proposal.alreadyInstalled && <span className="asst-pill">Installed</span>}
       </div>
-      <p className="asst-proposal-blurb">{proposal.blurb}</p>
-      {target && <code className="asst-proposal-target">{target}</code>}
+      {proposal.reason && (
+        <p className="asst-outcome-question" data-testid={`assistant-proposal-reason-${proposal.name}`}>
+          {rec.text(proposal.reason)}
+        </p>
+      )}
+      <p className="asst-proposal-blurb">{shownBlurb}</p>
+      {shownTarget && <code className="asst-proposal-target">{shownTarget}</code>}
       <details className="asst-proposal-details">
         <summary>What it can and cannot do</summary>
         <div className="asst-proposal-lists">
@@ -330,7 +371,7 @@ function PluginCard({
             <span className="asst-proposal-label">Can do</span>
             <ul>
               {proposal.canDo.map((line) => (
-                <li key={line}>{line}</li>
+                <li key={line}>{proposal.maintainer === 'custom' ? rec.text(line) : line}</li>
               ))}
             </ul>
           </div>
@@ -357,7 +398,9 @@ function PluginCard({
                 placeholder={`Paste ${name}: kept encrypted, never given to a model`}
                 value={values[name] ?? ''}
                 onChange={(e) => {
-                  setValues((cur) => ({ ...cur, [name]: e.target.value }));
+                  const next = { ...values, [name]: e.target.value };
+                  pastedKeys.set(proposal.id, next);
+                  setValues(next);
                   if (error) setError(null);
                 }}
                 data-testid={`assistant-proposal-secret-${name}`}
@@ -423,17 +466,166 @@ function PluginCard({
   );
 }
 
+/** One visible ending for a turn: confirmation + next action, or plain-English failure + Retry / Copy error. */
+function OutcomeCard({
+  outcome,
+  busy,
+  showQuestion,
+  onRetry,
+  onOpenChat,
+  onToolServer,
+  onOpenPage,
+  onError,
+}: {
+  outcome: AssistantOutcome;
+  busy: boolean;
+  showQuestion?: boolean;
+  onRetry(turn: number): void;
+  onOpenChat(projectId: number, chatId: number): void;
+  onToolServer(setup: string, projectIds: number[]): void;
+  onOpenPage(page: string): void;
+  onError(message: string): void;
+}) {
+  const rec = useRedactor();
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const tone = outcomeTone(outcome.status);
+  const iconName: IconName =
+    outcome.status === 'succeeded'
+      ? 'check'
+      : outcome.status === 'denied'
+        ? 'shield'
+        : outcome.status === 'cancelled'
+          ? 'stop'
+          : 'alert';
+
+  const copyError = async () => {
+    const payload = formatOutcomeErrorCopy(outcome);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard is unavailable.');
+      await navigator.clipboard.writeText(payload);
+      setCopyState('copied');
+      window.setTimeout(() => setCopyState('idle'), 1800);
+    } catch (e) {
+      setCopyState('failed');
+      onError(e instanceof Error ? e.message : 'Could not copy error details.');
+      window.setTimeout(() => setCopyState('idle'), 2400);
+    }
+  };
+
+  const showRetry = canRetryOutcome(outcome);
+  const canCopyError = Boolean(outcome.detail) || outcome.status === 'failed' || outcome.status === 'interrupted';
+  const next = outcome.next;
+  const hasActions = showRetry || Boolean(next && next.kind !== 'retry') || canCopyError;
+
+  return (
+    <div
+      className={`asst-outcome ${tone}`}
+      role={outcome.status === 'failed' || outcome.status === 'interrupted' ? 'status' : undefined}
+      data-testid="assistant-outcome"
+      data-status={outcome.status}
+      data-turn={outcome.turn}
+    >
+      <div className="asst-outcome-head">
+        <span className="asst-outcome-tile" aria-hidden="true">
+          <Icon name={iconName} size={13} />
+        </span>
+        <span className="asst-outcome-title">{outcomeHeading(outcome)}</span>
+        {outcome.attempt > 1 && (
+          <span className="asst-outcome-meta">
+            <span className="asst-outcome-pill">Try {outcome.attempt}</span>
+          </span>
+        )}
+      </div>
+      {showQuestion && outcome.question && (
+        <p className="asst-outcome-question" data-testid="assistant-outcome-question">
+          Asked: {outcome.question}
+        </p>
+      )}
+      <p className="asst-outcome-summary" data-testid="assistant-outcome-summary">
+        {rec.text(outcome.summary)}
+      </p>
+      {(outcome.detail || outcome.code) && (
+        <details className="asst-outcome-details" data-testid="assistant-outcome-detail">
+          <summary>Show details</summary>
+          {outcome.code && <div className="asst-outcome-code mono">Code: {outcome.code}</div>}
+          {outcome.detail && <pre className="asst-output">{outcome.detail}</pre>}
+        </details>
+      )}
+      {hasActions && (
+        <div className="asst-outcome-acts">
+          {showRetry && (
+            <button
+              type="button"
+              className="small"
+              disabled={busy}
+              onClick={() => onRetry(outcome.turn)}
+              data-testid="assistant-retry"
+            >
+              <Icon name="refresh" size={13} />
+              Retry
+            </button>
+          )}
+          {next?.kind === 'chat' && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => onOpenChat(next.projectId, next.chatId)}
+              data-testid="assistant-next-action"
+            >
+              Open chat
+            </button>
+          )}
+          {next?.kind === 'page' && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => onOpenPage(next.page)}
+              data-testid="assistant-next-action"
+            >
+              {next.label}
+            </button>
+          )}
+          {next?.kind === 'tool-server' && (
+            <button
+              type="button"
+              className="small"
+              onClick={() => onToolServer(next.setup, next.projectIds)}
+              data-testid="assistant-next-action"
+            >
+              Check it and add your key
+            </button>
+          )}
+          {canCopyError && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => void copyError()}
+              data-testid="assistant-copy-error"
+            >
+              <Icon name={copyState === 'copied' ? 'check' : copyState === 'failed' ? 'alert' : 'copy'} size={13} />
+              {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy error'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * The conversation, read from its scratch chat. Under each of its answers: what it did for that
- * question, once, and any card waiting for me. Mounted only while there is a chat.
+ * question, any card waiting for you, its terminal outcome bubble, and a contextual 1-line
+ * guardrail if triggered. Mounted only while there is a chat.
  */
 function AssistantThread({
   chatId,
   state,
+  busy,
   onOpenChat,
   onToolServer,
   onAnswer,
   onUndo,
+  onRetry,
   onState,
   onOpenTools,
   onOpenPage,
@@ -442,6 +634,7 @@ function AssistantThread({
   onOpenPage(page: string): void;
   chatId: number;
   state: AssistantState;
+  busy: boolean;
   /** A plugin card was approved or put away: the assistant's state after it. */
   onState(next: AssistantState): void;
   onOpenTools(): void;
@@ -449,25 +642,61 @@ function AssistantThread({
   onToolServer(setup: string, projectIds: number[]): void;
   onAnswer(id: number, accept: boolean, only?: string[]): Promise<void>;
   onUndo(id: number): void;
+  onRetry(turn: number): void;
   onError(message: string): void;
 }) {
   const { snap } = useChat(chatId, onError);
-  const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  /** At the bottom, so new lines are followed. Scrolled up to read, it stays where I am. */
+  const following = useRef(true);
+  const wasBusy = useRef(busy);
   const messages = snap?.items.flatMap((i) => (i.type === 'message' ? [i] : [])) ?? [];
   const shown = state.did.filter((d) => !d.quiet);
+  const outcomes = state.outcomes ?? [];
   const count =
-    messages.length + (snap?.draft.length ?? 0) + shown.length + state.proposals.length + state.plugins.length;
+    messages.length +
+    (snap?.draft.length ?? 0) +
+    shown.length +
+    state.proposals.length +
+    state.plugins.length +
+    outcomes.length;
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' });
-  }, [count]);
-  if (!snap) return null;
+    // Something I just asked for is always shown.
+    if (busy && !wasBusy.current) following.current = true;
+    wasBusy.current = busy;
+    const el = box.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  }, [count, busy]);
+  if (!snap && outcomes.length === 0) return null;
 
-  // My questions in order are turns 1, 2, 3: each one's rows and cards go after its answer.
+  // Track rendered outcome IDs so unmatched outcomes (e.g. failed send before a user message was
+  // stored) still render visibly instead of leaving the thread blank.
   const parts: ReactNode[] = [];
+  const renderedOutcomeIds = new Set<string>();
+  for (const o of outcomes.filter((x) => x.turn === 0)) {
+    renderedOutcomeIds.add(o.id);
+    parts.push(
+      <OutcomeCard
+        key={`outcome-${o.id}`}
+        outcome={o}
+        busy={busy}
+        showQuestion
+        onRetry={onRetry}
+        onOpenChat={onOpenChat}
+        onToolServer={onToolServer}
+        onOpenPage={onOpenPage}
+        onError={onError}
+      />,
+    );
+  }
+
+  // Your questions in order are turns 1, 2, 3: each one's rows, cards, outcome and guardrail go after its answer.
   let turn = 0;
-  const after = (t: number) => {
+  let turnReply = '';
+  const after = (t: number, replyText: string) => {
     const rows = shown.filter((d) => d.turn === t);
     const cards = state.proposals.filter((p) => p.turn === t);
+    const outcome = outcomes.find((o) => o.turn === t);
     if (rows.length)
       parts.push(
         <ul key={`did-${t}`} className="asst-did" aria-label="What it did" data-testid="assistant-did">
@@ -494,11 +723,41 @@ function AssistantThread({
           onOpenSettings={onOpenTools}
         />,
       );
+    if (outcome) {
+      renderedOutcomeIds.add(outcome.id);
+      if (shouldShowOutcomeCard(outcome, rows)) {
+        parts.push(
+          <OutcomeCard
+            key={`outcome-${outcome.id}`}
+            outcome={outcome}
+            busy={busy}
+            onRetry={onRetry}
+            onOpenChat={onOpenChat}
+            onToolServer={onToolServer}
+            onOpenPage={onOpenPage}
+            onError={onError}
+          />,
+        );
+      }
+    }
+    const guardrail = detectGuardrailNotice(outcome, rows, replyText);
+    if (guardrail) {
+      parts.push(
+        <div key={`guard-${t}`} className="asst-guardrail" data-testid="assistant-guardrail">
+          <Icon name="shield" size={13} />
+          <span>{guardrail}</span>
+        </div>,
+      );
+    }
   };
   for (const m of messages) {
     if (m.author === 'affluent') {
-      if (turn > 0) after(turn);
+      if (turn > 0) after(turn, turnReply);
       turn++;
+      turnReply = '';
+    } else {
+      turnReply = turnReply ? `${turnReply}\n${m.text}` : m.text;
+      if (m.kind === 'error' && outcomes.some((o) => o.turn === turn)) continue;
     }
     parts.push(
       <div key={m.id} className={`asst-msg ${m.author === 'affluent' ? 'mine' : 'theirs'}`}>
@@ -506,23 +765,70 @@ function AssistantThread({
       </div>,
     );
   }
-  if (snap.draft)
+  if (snap?.draft)
     parts.push(
       <div key="draft" className="asst-msg theirs">
-        <Markdown text={snap.draft} />
+        <GrowingMarkdown text={snap.draft} />
       </div>,
     );
-  if (turn > 0) after(turn);
+  if (turn > 0) after(turn, turnReply);
+  // Handoff setup cards staged by project chats (turn === 0) stay visible at the bottom of the thread.
+  for (const p of state.plugins.filter((x) => x.turn === 0)) {
+    parts.push(
+      <PluginCard
+        key={`plugin-${p.id}`}
+        proposal={p}
+        onApproved={(next) => onState(next)}
+        onDismissed={onState}
+        onOpenSettings={onOpenTools}
+      />,
+    );
+  }
+  for (const o of collectUnmatchedOutcomes(outcomes, renderedOutcomeIds)) {
+    parts.push(
+      <OutcomeCard
+        key={`outcome-${o.id}`}
+        outcome={o}
+        busy={busy}
+        showQuestion
+        onRetry={onRetry}
+        onOpenChat={onOpenChat}
+        onToolServer={onToolServer}
+        onOpenPage={onOpenPage}
+        onError={onError}
+      />,
+    );
+  }
+  if (busy && !snap?.draft) {
+    parts.push(
+      <div key="working" className="asst-working" data-testid="assistant-working">
+        <span className="asst-working-dot" aria-hidden="true" />
+        <span>Working...</span>
+      </div>,
+    );
+  }
   return (
-    <div className="asst-thread" data-testid="assistant-thread">
-      {parts}
-      <div ref={end} />
+    <div
+      ref={box}
+      className="asst-thread"
+      data-testid="assistant-thread"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      }}
+    >
+      <LinkChatContext.Provider value={chatId}>{parts}</LinkChatContext.Provider>
     </div>
   );
 }
 
+/** Whether I'm typing somewhere: a text box or an editable text has the caret. */
+const isWriting = (el: Element | null) =>
+  el instanceof HTMLTextAreaElement ||
+  (el instanceof HTMLElement && el.isContentEditable) ||
+  (el instanceof HTMLInputElement && /^(text|search|url|email|password|number|tel)$/.test(el.type));
+
 export function AssistantBar({
-  edition,
   profiles,
   onOpenChat,
   onOpenPage,
@@ -544,6 +850,7 @@ export function AssistantBar({
   const box = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const quiet = useRef(false);
 
   const report = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
   const load = useCallback(() => {
@@ -551,13 +858,22 @@ export function AssistantBar({
   }, [report]);
   useEffect(load, [load]);
 
-  // Its scratch chat tells us when it did something, changed the sidebar, or wants a page shown.
+  // Its scratch chat tells us when it did something, finished, failed, changed the sidebar, or wants a page shown.
+  // Also listen globally for chat-to-assistant handoffs (page === 'assistant') even before the assistant has a chatId.
   const chatId = state?.chatId ?? null;
   useEffect(() => {
-    if (chatId === null) return;
     return api.chats.onEvent(({ chatId: id, event }) => {
-      if (id !== chatId) return;
-      if (event.kind === 'assistant-did' || event.kind === 'busy') load();
+      if (event.kind === 'assistant-open' && event.page === 'assistant') {
+        load();
+        // A chat asked it something: it shows, but never takes the caret out of what I'm writing.
+        quiet.current = isWriting(document.activeElement);
+        setOpen(true);
+        return;
+      }
+      if (chatId === null || id !== chatId) return;
+      if (event.kind === 'assistant-did' || event.kind === 'busy' || event.kind === 'item') {
+        load();
+      }
       if (event.kind === 'assistant-changed') onChanged();
       if (event.kind === 'assistant-open') {
         if (event.chatId !== null && event.projectId !== null) onOpenChat(event.projectId, event.chatId);
@@ -565,6 +881,12 @@ export function AssistantBar({
       }
     });
   }, [chatId, load, onChanged, onOpenChat, onOpenPage]);
+  // A first question makes a new scratch chat, and its turn can be over before the lines above listen
+  // to it (a program that isn't installed fails at once). So it is asked once more from here on, or
+  // "Working..." would stay until I pressed Stop.
+  useEffect(() => {
+    if (chatId !== null) load();
+  }, [chatId, load]);
 
   // The panel opens under the box, kept inside the window.
   const [panelLeft, setPanelLeft] = useState<number | null>(null);
@@ -573,7 +895,7 @@ export function AssistantBar({
     const place = () => {
       const b = button.current?.getBoundingClientRect();
       if (!b) return;
-      const width = Math.min(700, window.innerWidth - 32);
+      const width = panelWidth(window.innerWidth);
       const left = b.left + b.width / 2 - width / 2;
       setPanelLeft(Math.round(Math.max(16, Math.min(left, window.innerWidth - width - 16))));
     };
@@ -584,7 +906,8 @@ export function AssistantBar({
 
   useEffect(() => {
     if (!open) return;
-    box.current?.focus();
+    if (!quiet.current) box.current?.focus();
+    quiet.current = false;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpen(false);
@@ -613,7 +936,8 @@ export function AssistantBar({
     setSending(true);
     try {
       setState(await unwrap(api.assistant.ask({ text: t })));
-      setText('');
+      // What I typed while it was sending stays.
+      setText((cur) => (cur.trim() === t ? '' : cur));
     } catch (e) {
       report(e);
     } finally {
@@ -622,7 +946,7 @@ export function AssistantBar({
   };
 
   const options = [
-    ...(edition === 'private' ? BUILT_IN : BUILT_IN.filter((b) => b.provider === 'ollama')).map((b) => ({
+    ...BUILT_IN.map((b) => ({
       value: b.provider as string,
       label: b.label,
     })),
@@ -633,6 +957,23 @@ export function AssistantBar({
       ? `profile:${state.model.profileId}`
       : state.model.provider
     : '';
+  // On Ollama, which of the models installed on this PC it answers with.
+  const onOllama = state?.model.provider === 'ollama';
+  const [ollamaModels, setOllamaModels] = useState<{ value: string; label: string }[] | null>(null);
+  useEffect(() => {
+    if (!onOllama) return;
+    let live = true;
+    void unwrap(api.providers.models({ provider: 'ollama' }))
+      .then((list) => live && setOllamaModels(list.map((m) => ({ value: m.value, label: m.displayName || m.value }))))
+      .catch(() => live && setOllamaModels([]));
+    return () => {
+      live = false;
+    };
+  }, [onOllama]);
+  const pickOllamaModel = (model: string) =>
+    unwrap(api.assistant.setModel({ provider: 'ollama', model: model || null }))
+      .then(setState)
+      .catch(report);
   const pickModel = (value: string) => {
     const input = value.startsWith('profile:')
       ? { provider: 'api' as ProviderId, profileId: value.slice(8) }
@@ -649,7 +990,15 @@ export function AssistantBar({
     }
   };
   const undo = (id: number) => unwrap(api.assistant.undo({ id })).then(setState).catch(report);
-  // The tool server it filled in: Settings opens with the Add dialog ready for me to check and finish.
+  const retry = (turn: number) => {
+    if (sending) return;
+    setSending(true);
+    void unwrap(api.assistant.retry({ turn }))
+      .then(setState)
+      .catch(report)
+      .finally(() => setSending(false));
+  };
+  // The tool server it filled in: Settings opens with the Add dialog ready for you to check and finish.
   const toolServer = (setup: string, projectIds: number[]) => {
     offerToolServer({ setup, projectIds });
     setOpen(false);
@@ -662,6 +1011,10 @@ export function AssistantBar({
 
   const busy = Boolean(state?.busy) || sending;
   const waiting = (state?.proposals.length ?? 0) + (state?.plugins.length ?? 0);
+  const outcomes = state?.outcomes ?? [];
+  const attention = unresolvedOutcomeAttention(outcomes);
+  const carryoverOutcomes = chatId === null ? outcomes : [];
+  const hasResettable = chatId !== null || outcomes.length > 0;
   return (
     <div className="asst">
       <button
@@ -671,12 +1024,12 @@ export function AssistantBar({
         aria-expanded={open}
         aria-controls="assistant-panel"
         onClick={() => setOpen((o) => !o)}
-        title="Ask Nightport to set something up (Ctrl+J)"
+        title="Ask Nightport to get something done (Ctrl+J)"
         aria-label="Ask Nightport"
         data-testid="assistant-button"
       >
         <Icon name="sparkle" size={15} />
-        <span className="asst-field-long">Ask Nightport to set something up</span>
+        <span className="asst-field-long">Ask Nightport to get something done</span>
         <span className="asst-field-short">Ask Nightport</span>
         {waiting > 0 ? (
           <span className="asst-field-wait" data-testid="assistant-waiting">
@@ -684,6 +1037,13 @@ export function AssistantBar({
           </span>
         ) : busy ? (
           <span className="asst-dot" aria-label="working" />
+        ) : attention ? (
+          <span
+            className={`asst-field-alert${attention === 'interrupted' ? ' warn' : ''}`}
+            data-testid="assistant-attention"
+          >
+            {attention === 'interrupted' ? 'Interrupted' : 'Needs retry'}
+          </span>
         ) : (
           <span className="asst-field-key">Ctrl+J</span>
         )}
@@ -700,7 +1060,7 @@ export function AssistantBar({
           data-testid="assistant-panel"
         >
           <div className="asst-head">
-            <strong>
+            <strong className="asst-head-title">
               <Icon name="sparkle" size={15} />
               Ask Nightport
             </strong>
@@ -720,12 +1080,42 @@ export function AssistantBar({
                 ))}
               </select>
             </label>
+            {onOllama && (
+              <label className="asst-model">
+                <span className="visually-hidden">Ollama model</span>
+                <select
+                  className="text-input"
+                  value={state?.model.model ?? ''}
+                  onChange={(e) => pickOllamaModel(e.target.value)}
+                  disabled={busy || ollamaModels === null}
+                  data-testid="assistant-ollama-model"
+                >
+                  <option value="">
+                    {ollamaModels === null
+                      ? 'Reading models...'
+                      : ollamaModels.length === 0
+                        ? 'No models found'
+                        : 'Ollama default model'}
+                  </option>
+                  {(ollamaModels ?? []).map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button
               type="button"
               className="ghost small"
-              disabled={busy || chatId === null}
+              disabled={busy || !hasResettable}
               onClick={() => {
-                void unwrap(api.assistant.reset()).then(setState).catch(report);
+                void unwrap(api.assistant.reset())
+                  .then((next) => {
+                    pastedKeys.clear();
+                    setState(next);
+                  })
+                  .catch(report);
               }}
               data-testid="assistant-reset"
             >
@@ -736,38 +1126,64 @@ export function AssistantBar({
             </button>
           </div>
 
-          <div className="asst-limits" data-testid="assistant-limits">
-            <div className="yes">
-              <Icon name="check" size={14} />
-              <span>
-                <strong>It can</strong>
-                make folders and chats, start a huddle, set a reminder, send a message to any chat and open a page. Once
-                you accept, it can also change a setting, run a setup command, or add a tool server from the plugin
-                list.
-              </span>
-            </div>
-            <div className="no">
-              <Icon name="shield" size={14} />
-              <span>
-                <strong>It can't</strong>
-                delete or archive anything, see or type your keys, change your safety rules, or run anything you haven't
-                accepted. Those stay yours.
-              </span>
-            </div>
-          </div>
-
           {chatId === null || !state ? (
-            <div className="asst-examples" data-testid="assistant-empty">
-              {EXAMPLES.map((q) => (
-                <button key={q} type="button" className="ghost small" onClick={() => setText(q)}>
-                  {q}
-                </button>
-              ))}
-            </div>
+            <>
+              {(state?.plugins.length ?? 0) > 0 && (
+                <div className="asst-carryover" data-testid="assistant-handoff-plugins">
+                  {state!.plugins.map((p) => (
+                    <PluginCard
+                      key={`plugin-${p.id}`}
+                      proposal={p}
+                      onApproved={(next) => setState(next)}
+                      onDismissed={setState}
+                      onOpenSettings={() => {
+                        setOpen(false);
+                        onOpenPage('tools');
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+              {carryoverOutcomes.length > 0 && (
+                <div className="asst-carryover" data-testid="assistant-carryover">
+                  {carryoverOutcomes.map((o) => (
+                    <OutcomeCard
+                      key={`outcome-${o.id}`}
+                      outcome={o}
+                      busy={busy}
+                      showQuestion
+                      onRetry={retry}
+                      onOpenChat={openChat}
+                      onToolServer={toolServer}
+                      onOpenPage={(page) => {
+                        setOpen(false);
+                        onOpenPage(page);
+                      }}
+                      onError={onError}
+                    />
+                  ))}
+                </div>
+              )}
+              <div className="asst-empty-wrap" data-testid="assistant-empty">
+                <p className="asst-empty-lead">
+                  Tell it what you want done. It hands each part to the agent whose role fits (or starts one), sets up
+                  folders, chats and tool servers, and checks back on them.
+                </p>
+                <div className="asst-examples">
+                  {EXAMPLES.map((q) => (
+                    <button key={q} type="button" className="asst-example-chip" onClick={() => setText(q)}>
+                      <Icon name="chevronRight" size={13} />
+                      <span>{q}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
           ) : (
             <AssistantThread
               chatId={chatId}
               state={state}
+              busy={busy}
               onOpenChat={openChat}
               onToolServer={toolServer}
               onOpenPage={(page) => {
@@ -776,6 +1192,7 @@ export function AssistantBar({
               }}
               onAnswer={answer}
               onUndo={(id) => void undo(id)}
+              onRetry={retry}
               onState={(next) => {
                 setState(next);
                 onChanged();
@@ -790,7 +1207,7 @@ export function AssistantBar({
 
           <div className="asst-ask">
             <label className="visually-hidden" htmlFor="assistant-input">
-              What should it set up?
+              What should get done?
             </label>
             <textarea
               id="assistant-input"
@@ -798,7 +1215,7 @@ export function AssistantBar({
               className="text-input"
               rows={2}
               value={text}
-              placeholder="What should it set up?"
+              placeholder="What should get done?"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {

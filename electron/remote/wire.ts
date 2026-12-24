@@ -18,6 +18,14 @@ export const TOKEN_STORAGE_KEY = 'nightport.remote.token';
  * project access (my consent), file dialogs, and the updater (it runs an installer on the PC).
  */
 export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
+  'chats:watchDrafts',
+  'graph:open',
+  'graph:attach',
+  // Moving files in the vault around is for the desktop.
+  'vault:cleanupInfo',
+  'vault:setCleanup',
+  'vault:cleanupNow',
+  'vault:undoCleanup',
   'remote:status',
   'remote:setEnabled',
   'remote:setListen',
@@ -29,6 +37,20 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'link:setListen',
   'link:pair',
   'link:revoke',
+  'link:setApproveRemote',
+  'link:relay',
+  'link:setRelay',
+  'account:status',
+  'account:signIn',
+  'account:cancelSignIn',
+  'account:signOut',
+  'account:refresh',
+  'account:upgrade',
+  'chatFiles:bytes',
+  'chatFiles:workspaceList',
+  'chatFiles:workspacePreview',
+  'chatFiles:workspaceBytes',
+  'chats:queueList',
   'attachments:addPaths',
   'connections:add',
   'connections:update',
@@ -36,6 +58,7 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'settings:setApiKey',
   'settings:setDenyRules',
   'settings:setAlwaysAllowedFiles',
+  'settings:setProjectProfile',
   'chatFiles:saveAs',
   // My browser: its pairing key and the sites it may act on are the PC's to set.
   'browser:status',
@@ -44,6 +67,7 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'browser:resetPairing',
   'browser:setSites',
   'browser:showExtension',
+  'browser:extensionFolder',
   // A page with its scripts on is shown from the PC's own nppreview: scheme, which a phone can't load.
   'preview:page',
   // The phone has no microphone path, and the words and connection are the desktop's to set.
@@ -52,7 +76,16 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'voice:transcribe',
   'settings:setToolEventLog',
   'settings:setVaultExcluded',
+  'recording:set',
   'claudeAccounts:add',
+  // My accounts on every model: their sign-in folders are this computer's.
+  'accounts:list',
+  'accounts:add',
+  'accounts:rename',
+  'accounts:remove',
+  'accounts:signIn',
+  'accounts:setForNewChats',
+  'accounts:openFolder',
   'claudeAccounts:remove',
   'claudeAccounts:signIn',
   'claudeAccounts:setHelper',
@@ -75,6 +108,9 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'update:status',
   'update:check',
   'update:install',
+  'app:markVersionSeen',
+  'app:setTitleBarColors',
+  'app:moveNoticeSeen',
   'quickAsk:getSettings',
   'quickAsk:setSettings',
   'quickAsk:open',
@@ -143,6 +179,10 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'artworkVault:modelData',
   'artworkVault:stageToGame',
   'artworkVault:listProjectAssets',
+  'artworkVault:projectMedia',
+  'catalog:status',
+  'catalog:search',
+  'catalog:add',
   'createStudio:providers',
   'createStudio:setProviderKey',
   'createStudio:getSpendCap',
@@ -158,7 +198,14 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'assistant:ask',
   'assistant:setModel',
   'assistant:reset',
+  // Broadcast dispatch and delivery strip: desktop-only.
+  'broadcast:start',
+  'broadcast:get',
+  'broadcast:list',
+  'broadcast:stop',
+  'broadcast:retry',
   'assistant:stop',
+  'assistant:retry',
   'assistant:answer',
   'assistant:undo',
   'assistant:approveProposal',
@@ -175,11 +222,44 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
   'cards:distill',
   // Hivemind creation and AI/MCP setup: desktop-only.
   'projectFolders:createHivemind',
+  // Teams: made and run from the PC. A phone writes to the lead's chat, which moves the team too.
+  'teams:list',
+  'teams:create',
+  'teams:setPaused',
+  'teams:setIdeas',
+  'teams:setLead',
+  'teams:addBuilder',
+  'teams:removeBuilder',
+  'teams:end',
   'setup:state',
   'setup:markDone',
   'setup:detectClients',
   'setup:pasteText',
   'setup:connectClient',
+  'setup:proposals',
+  'setup:decideProposal',
+  // Windows and dialogs that open on the PC (Explorer, the browser, a file's app, a folder picker):
+  // a phone must never pop them up on a desk it isn't at.
+  'app:openDataFolder',
+  'app:openFolder',
+  'app:openClaudeUsage',
+  'projects:pickFolder',
+  'chats:openIn',
+  // Moving a chat to another AI spends another plan: decided on the PC.
+  'chats:switchCost',
+  'chats:switchTo',
+  'chats:openPath',
+  'chats:openLink',
+  'links:open',
+  'huddle:fileOpen',
+  // Which model the chats that join a huddle use: picked on the PC, used by every huddle.
+  'huddle:guestModels',
+  'huddle:setGuestModel',
+  'huddle:fileReveal',
+  'graph:reveal',
+  // The main process's questions answer in the PC's own window: never from a phone.
+  'asks:seen',
+  'asks:answer',
 ]);
 
 /**
@@ -188,12 +268,8 @@ export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
  */
 export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'app:info',
-  'app:openDataFolder',
-  'app:openClaudeUsage',
   'app:edit',
-  'app:openFolder',
   'projects:list',
-  'projects:pickFolder',
   'projects:add',
   'projects:remove',
   'projects:move',
@@ -208,10 +284,7 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'projectFolders:move',
   'chats:list',
   'chats:setStarred',
-  'chats:openIn',
   'chats:commands',
-  'chats:openLink',
-  'chats:openPath',
   'chats:markOpened',
   'chats:setListFolder',
   'chats:place',
@@ -229,6 +302,7 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'chats:restore',
   'chats:deleteForever',
   'chats:discardIfEmpty',
+  'chats:setDraft',
   'chats:snapshot',
   'chats:workspaceAccess',
   'chats:messagePage',
@@ -240,6 +314,8 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'chats:queueRemove',
   'chats:queueSendNow',
   'chats:queueSendNext',
+  'chats:queueHold',
+  'chats:queueMove',
   'chats:interrupt',
   'chats:answerPermission',
   'chats:setOptions',
@@ -259,6 +335,7 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'huddle:startChat',
   'huddle:say',
   'huddle:continue',
+  'huddle:finish',
   'huddle:stop',
   'huddle:delete',
   'huddle:pause',
@@ -270,8 +347,6 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'huddle:members',
   'huddle:files',
   'huddle:filePreview',
-  'huddle:fileOpen',
-  'huddle:fileReveal',
   'city:approvals',
   'city:work',
   'graph:snapshot',
@@ -289,10 +364,12 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'brain:ask',
   'graph:node',
   'graph:brief',
-  'graph:reveal',
   'skills:list',
   'skills:refreshClaude',
   'skills:create',
+  'skills:draft',
+  'skills:draftStatus',
+  'skills:draftEnd',
   'usage:report',
   'usage:plan',
   'usage:summary',
@@ -341,6 +418,7 @@ export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
   'notes:add',
   'data:exportChat',
   'settings:get',
+  'recording:get',
   'profile:get',
   'profile:setName',
   'profile:choosePicture',
@@ -424,7 +502,7 @@ export function decodeWire(value: unknown): unknown {
   return value;
 }
 
-/** True for an IPv4 address in 100.64.0.0/10, the range Tailscale (and Headscale) hand out. */
+/** True for an IPv4 address in 100.64.0.0/10, the range Tailscale hands out. */
 export function isTailscaleV4(address: string): boolean {
   const m = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(address);
   if (!m) return false;
@@ -455,8 +533,8 @@ export interface PcAddress {
 }
 
 /**
- * The PC's own IPv4 addresses: its LAN ones (a phone on a VPN that routes into the LAN, such as a
- * self-hosted Tailscale with a subnet router, reaches it on one of these) and a Tailscale one.
+ * The PC's own IPv4 addresses: its LAN ones (a phone on a VPN that routes into the LAN reaches it on
+ * one of these) and a Tailscale one.
  * Not loopback, not link-local (169.254: no network gave it).
  */
 export function pcAddresses(interfaces: Interfaces): PcAddress[] {
@@ -494,7 +572,7 @@ export function listenAddress(
 
 /**
  * The Host header must name the address the server listens on, or the name my reverse proxy
- * serves it under (Traefik's https://nightport.example.com passes its own Host on). A page on some
+ * serves it under (https://nightport.example.com passes its own Host on). A page on some
  * other site can't then reach this server by pointing its own name at the address (DNS rebinding).
  */
 export function hostAllowed(
@@ -508,8 +586,8 @@ export function hostAllowed(
 }
 
 /**
- * The address the phone opens when a reverse proxy in front of Nightport gives it HTTPS (my
- * Traefik, with the lab's certificate): an https origin and nothing else, or why not. Returns the
+ * The address the phone opens when a reverse proxy in front of Nightport gives it HTTPS
+ * with a certificate of its own: an https origin and nothing else, or why not. Returns the
  * origin ("https://nightport.example.com") and the Host header the proxy will send.
  */
 export function parseProxyUrl(text: string): { origin: string; host: string } | { error: string } {

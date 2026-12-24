@@ -1,0 +1,36 @@
+/* A note's front matter as labels above it (Markdown.tsx): its type, domain and status, then tags. */
+.md-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.md-meta-pill,
+.md-meta-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-weight: 550;
+}
+.md-meta-key {
+  color: var(--color-text-3);
+  font-weight: 400;
+}
+.md-meta-status {
+  border-color: color-mix(in oklch, var(--color-ok) 40%, transparent);
+}
+.md-meta-tag {
+  color: var(--color-text-2);
+  font-weight: 400;
+}
+.md-meta-pill.muted {
+  color: var(--color-text-2);
+  font-weight: 400;
+}

@@ -1,9 +1,11 @@
-// Create Studio service: connects your own Meshy, Tripo3D, ElevenLabs, and local ComfyUI keys/endpoints.
+// Create: makes 3D models (Tripo3D, Meshy) and sound effects (ElevenLabs) with my own API keys.
 // Security and cost invariants:
-// 1. Every generation job starts in pending_approval with a main-process single-use approval token (never sent to renderer).
+// 1. Every job starts in pending_approval with a main-process single-use approval token (never sent to renderer).
 // 2. Hard daily and per-project USD spend caps block both requests and approvals before any network call.
 // 3. API keys stay strictly inside OS-encrypted Secrets (never SQLite, logs, or renderer IPC).
 // 4. Generated files log provenance automatically to <projectPath>/assets/provenance.md.
+// 5. A job that was started is never started twice: its id at the provider is saved the moment it is
+//    known, and after a restart the app only goes on waiting for it.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -11,15 +13,24 @@ import type { DatabaseSync } from 'node:sqlite';
 import { appendProvenanceRow } from '../assets/vault';
 import type { Secrets } from '../secrets';
 import { UserError } from '../store/repo';
-import type {
-  CreateAssetKind,
-  CreateJobRecord,
-  CreateJobStatus,
-  CreateProvider,
-  CreateProviderStatus,
-  CreateSpendCap,
-  ProviderGenerationResult,
-  RequestCreateJobInput,
+import {
+  ESTIMATE_USD,
+  GenerationError,
+  PROMPT_MAX,
+  PROVIDER_NAMES,
+  liveAdapter,
+  type CreateAdapterFn,
+} from './providers';
+import {
+  CREATE_PROVIDERS,
+  type CreateAssetKind,
+  type CreateJobRecord,
+  type CreateJobStatus,
+  type CreateProvider,
+  type CreateProviderStatus,
+  type CreateSpendCap,
+  type ProviderGenerationResult,
+  type RequestCreateJobInput,
 } from './types';
 
 interface JobRow {
@@ -36,35 +47,23 @@ interface JobRow {
   output_path: string | null;
   provenance_logged: number;
   error: string | null;
+  remote_task_id: string | null;
   created_at: number;
   updated_at: number;
 }
 
-export type CreateAdapterFn = (input: {
-  provider: CreateProvider;
-  assetKind: CreateAssetKind;
-  prompt: string;
-  polyTier: string;
-  apiKey: string | null;
-  comfyUrl: string;
-}) => Promise<ProviderGenerationResult>;
-
 const DEFAULT_DAILY_CAP_USD = 5.0;
 
-/** Conservative per-job USD estimates used for approval cards and spend-cap reservations. */
-export function estimateJobUsd(provider: CreateProvider, kind: CreateAssetKind): number {
-  if (provider === 'comfyui') return 0;
-  if (provider === 'elevenlabs') return 0.03;
-  if (provider === 'tripo3d') return kind === '3d_kit' ? 0.12 : 0.08;
-  return kind === '3d_kit' ? 0.16 : 0.12; // meshy
-}
+/** What counts as spent: jobs that ran or may have been charged. A job that was turned down has cost 0 (see fail). */
+const SPENT = `CASE WHEN status IN ('completed','running','approved','failed') AND approval_token IS NULL
+  THEN CASE WHEN actual_usd > 0 THEN actual_usd ELSE estimated_usd END ELSE 0 END`;
+const PENDING = `CASE WHEN status = 'pending_approval' THEN estimated_usd ELSE 0 END`;
 
 const LICENSE_NOTES: Record<CreateProvider, string> = {
   meshy: 'Paid Meshy plan outputs belong to you and may be used commercially (original prompts only).',
   tripo3d: 'Paid Tripo3D plan outputs belong to you commercially (do not redistribute Community Gallery models).',
   elevenlabs:
     'BYO project audio only. ElevenLabs Exhibit 4 prohibits bundling generated audio inside standalone sound packs.',
-  comfyui: 'Local generation ($0 API cost). Verify your local checkpoint license before commercial distribution.',
 };
 
 function toJobRecord(row: JobRow): CreateJobRecord {
@@ -94,145 +93,33 @@ function tokensMatch(a: string | null, b: string): boolean {
   return ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
-/** Default live HTTP adapter for BYO provider APIs. */
-async function defaultProviderAdapter(input: {
-  provider: CreateProvider;
-  assetKind: CreateAssetKind;
-  prompt: string;
-  polyTier: string;
-  apiKey: string | null;
-  comfyUrl: string;
-}): Promise<ProviderGenerationResult> {
-  if (input.provider === 'elevenlabs') {
-    if (!input.apiKey) throw new UserError('ElevenLabs API key is not configured.');
-    const res = await fetch('https://api.elevenlabs.io/v1/sound-generation', {
-      method: 'POST',
-      headers: {
-        'xi-api-key': input.apiKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ text: input.prompt, duration_seconds: 3.0 }),
-    });
-    if (!res.ok) throw new Error(`ElevenLabs returned HTTP ${res.status}`);
-    const bytes = Buffer.from(await res.arrayBuffer());
-    return {
-      bytes,
-      extension: '.mp3',
-      actualUsd: estimateJobUsd('elevenlabs', input.assetKind),
-      license: 'ElevenLabs BYO (project-only, not for sound pack resale)',
-    };
-  }
-
-  if (input.provider === 'tripo3d') {
-    if (!input.apiKey) throw new UserError('Tripo3D API key is not configured.');
-    const res = await fetch('https://api.tripo3d.ai/v2/openapi/task', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${input.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        type: 'text_to_model',
-        prompt: input.prompt,
-      }),
-    });
-    if (!res.ok) throw new Error(`Tripo3D returned HTTP ${res.status}`);
-    const data = (await res.json()) as { data?: { task_id?: string } };
-    const receipt = JSON.stringify({ provider: 'tripo3d', taskId: data.data?.task_id ?? null, prompt: input.prompt }, null, 2);
-    return {
-      bytes: Buffer.from(receipt, 'utf8'),
-      extension: '.tripo-task.json',
-      actualUsd: estimateJobUsd('tripo3d', input.assetKind),
-      license: 'Tripo3D Paid Commercial',
-    };
-  }
-
-  if (input.provider === 'meshy') {
-    if (!input.apiKey) throw new UserError('Meshy API key is not configured.');
-    const res = await fetch('https://api.meshy.ai/openapi/v2/text-to-3d', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${input.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        mode: 'preview',
-        prompt: input.prompt,
-        art_style: input.polyTier === 'low_poly' ? 'sculpture' : 'realistic',
-      }),
-    });
-    if (!res.ok) throw new Error(`Meshy returned HTTP ${res.status}`);
-    const data = (await res.json()) as { result?: string };
-    const receipt = JSON.stringify({ provider: 'meshy', taskId: data.result ?? null, prompt: input.prompt }, null, 2);
-    return {
-      bytes: Buffer.from(receipt, 'utf8'),
-      extension: '.meshy-task.json',
-      actualUsd: estimateJobUsd('meshy', input.assetKind),
-      license: 'Meshy Paid Commercial',
-    };
-  }
-
-  // ComfyUI local endpoint check
-  const health = await fetch(`${input.comfyUrl.replace(/\/$/, '')}/system_stats`);
-  if (!health.ok) throw new Error(`Local ComfyUI at ${input.comfyUrl} returned HTTP ${health.status}`);
-  const receipt = JSON.stringify({ provider: 'comfyui', endpoint: input.comfyUrl, prompt: input.prompt }, null, 2);
-  return {
-    bytes: Buffer.from(receipt, 'utf8'),
-    extension: '.comfy-job.json',
-    actualUsd: 0,
-    license: 'Local ComfyUI Checkpoint',
-  };
-}
-
 export class CreateStudioService {
-  private readonly adapter: CreateAdapterFn;
+  /** Jobs being worked on now, by id: each ends when its row says how it went. */
+  private readonly working = new Map<string, Promise<void>>();
 
   constructor(
     private readonly db: DatabaseSync,
     private readonly secrets: Secrets,
     private readonly defaultOutDir: string,
-    private readonly getComfyUrl: () => string,
-    adapter?: CreateAdapterFn,
-  ) {
-    this.adapter = adapter ?? defaultProviderAdapter;
-  }
+    private readonly adapter: CreateAdapterFn = liveAdapter(),
+  ) {}
 
   providerStatuses(): CreateProviderStatus[] {
-    const comfyUrl = this.getComfyUrl().trim();
-    return [
-      {
-        provider: 'tripo3d',
-        label: 'Tripo3D (your API key)',
-        configured: this.secrets.has('tripo3d'),
-        localFree: false,
-        licenseNote: LICENSE_NOTES.tripo3d,
-      },
-      {
-        provider: 'meshy',
-        label: 'Meshy (your API key)',
-        configured: this.secrets.has('meshy'),
-        localFree: false,
-        licenseNote: LICENSE_NOTES.meshy,
-      },
-      {
-        provider: 'elevenlabs',
-        label: 'ElevenLabs sound effects (your API key)',
-        configured: this.secrets.has('elevenlabs'),
-        localFree: false,
-        licenseNote: LICENSE_NOTES.elevenlabs,
-      },
-      {
-        provider: 'comfyui',
-        label: 'Local ComfyUI',
-        configured: Boolean(comfyUrl),
-        localFree: true,
-        endpointUrl: comfyUrl || 'http://127.0.0.1:8188',
-        licenseNote: LICENSE_NOTES.comfyui,
-      },
-    ];
+    const labels: Record<CreateProvider, string> = {
+      tripo3d: 'Tripo3D (your API key)',
+      meshy: 'Meshy (your API key)',
+      elevenlabs: 'ElevenLabs sound effects (your API key)',
+    };
+    return CREATE_PROVIDERS.map((provider) => ({
+      provider,
+      label: labels[provider],
+      configured: this.secrets.has(provider),
+      licenseNote: LICENSE_NOTES[provider],
+      estimateUsd: ESTIMATE_USD[provider],
+    }));
   }
 
-  setProviderKey(provider: 'meshy' | 'tripo3d' | 'elevenlabs', apiKey: string | null): void {
+  setProviderKey(provider: CreateProvider, apiKey: string | null): void {
     this.secrets.set(provider, apiKey && apiKey.trim() ? apiKey.trim() : null);
   }
 
@@ -258,29 +145,23 @@ export class CreateStudioService {
       | undefined;
     const maxUsd = capRow ? capRow.max_usd : cleanScope === 'global_daily' ? DEFAULT_DAILY_CAP_USD : 25.0;
 
-    let spentRow: { spent: number; pending: number };
-    if (cleanScope === 'global_daily') {
-      const startOfDay = new Date(now);
-      startOfDay.setHours(0, 0, 0, 0);
-      spentRow = this.db
-        .prepare(
-          `SELECT
-            COALESCE(SUM(CASE WHEN status IN ('completed','running','approved') OR (status = 'failed' AND approval_token IS NULL) THEN CASE WHEN actual_usd > 0 THEN actual_usd ELSE estimated_usd END ELSE 0 END), 0) AS spent,
-            COALESCE(SUM(CASE WHEN status = 'pending_approval' THEN estimated_usd ELSE 0 END), 0) AS pending
-           FROM create_jobs WHERE created_at >= ?`,
-        )
-        .get(startOfDay.getTime()) as unknown as { spent: number; pending: number };
-    } else {
-      const gameId = cleanScope.slice('game:'.length);
-      spentRow = this.db
-        .prepare(
-          `SELECT
-            COALESCE(SUM(CASE WHEN status IN ('completed','running','approved') OR (status = 'failed' AND approval_token IS NULL) THEN CASE WHEN actual_usd > 0 THEN actual_usd ELSE estimated_usd END ELSE 0 END), 0) AS spent,
-            COALESCE(SUM(CASE WHEN status = 'pending_approval' THEN estimated_usd ELSE 0 END), 0) AS pending
-           FROM create_jobs WHERE game_id = ?`,
-        )
-        .get(gameId) as unknown as { spent: number; pending: number };
-    }
+    // The day's spend goes by when a job last moved, not when it was asked for: one queued yesterday
+    // and approved today is today's money. What waits for a yes counts whatever day it is from.
+    const day = new Date(now);
+    day.setHours(0, 0, 0, 0);
+    const spentRow = (cleanScope === 'global_daily'
+      ? this.db
+          .prepare(
+            `SELECT COALESCE(SUM(CASE WHEN updated_at >= ? THEN ${SPENT} ELSE 0 END), 0) AS spent,
+                      COALESCE(SUM(${PENDING}), 0) AS pending FROM create_jobs`,
+          )
+          .get(day.getTime())
+      : this.db
+          .prepare(
+            `SELECT COALESCE(SUM(${SPENT}), 0) AS spent, COALESCE(SUM(${PENDING}), 0) AS pending
+               FROM create_jobs WHERE game_id = ?`,
+          )
+          .get(cleanScope.slice('game:'.length))) as unknown as { spent: number; pending: number };
 
     const spentUsd = Number(spentRow.spent.toFixed(4));
     const pendingUsd = Number(spentRow.pending.toFixed(4));
@@ -293,14 +174,14 @@ export class CreateStudioService {
     const daily = this.getSpendCap('global_daily', now);
     if (daily.spentUsd + daily.pendingUsd + additionalUsd > daily.maxUsd + 1e-6) {
       throw new UserError(
-        `Daily Create Studio spend cap ($${daily.maxUsd.toFixed(2)}) would be exceeded (used $${(daily.spentUsd + daily.pendingUsd).toFixed(2)}, requested $${additionalUsd.toFixed(2)}).`,
+        `The daily cap ($${daily.maxUsd.toFixed(2)}) would be passed: $${daily.spentUsd.toFixed(2)} spent, $${daily.pendingUsd.toFixed(2)} waiting for your yes, and this is about $${additionalUsd.toFixed(2)}.`,
       );
     }
     if (gameId) {
       const gameCap = this.getSpendCap(`game:${gameId}`, now);
       if (gameCap.spentUsd + gameCap.pendingUsd + additionalUsd > gameCap.maxUsd + 1e-6) {
         throw new UserError(
-          `Project spend cap ($${gameCap.maxUsd.toFixed(2)}) for ${gameId} would be exceeded.`,
+          `This project's cap ($${gameCap.maxUsd.toFixed(2)}) would be passed: $${gameCap.spentUsd.toFixed(2)} spent and $${gameCap.pendingUsd.toFixed(2)} waiting for your yes.`,
         );
       }
     }
@@ -308,16 +189,29 @@ export class CreateStudioService {
 
   /**
    * Queues a generation request as pending_approval with a fresh one-time approval token.
-   * Never calls the external API until approveAndRun is explicitly invoked with that token.
+   * Never calls the external API until approve is explicitly invoked with that token.
    */
   requestJob(input: RequestCreateJobInput): CreateJobRecord {
     const prompt = input.prompt.trim();
     if (!prompt) throw new UserError('Prompt cannot be empty.');
-    if (input.provider === 'elevenlabs' && input.assetKind !== 'sfx') {
-      throw new UserError('ElevenLabs only supports sound effects (sfx) generation.');
+    if ((input.provider === 'elevenlabs') !== (input.assetKind === 'sfx')) {
+      throw new UserError(
+        input.provider === 'elevenlabs'
+          ? 'ElevenLabs only makes sound effects here.'
+          : `${PROVIDER_NAMES[input.provider]} only makes 3D models.`,
+      );
     }
+    const max = PROMPT_MAX[input.provider];
+    if (prompt.length > max)
+      throw new UserError(
+        `${PROVIDER_NAMES[input.provider]} takes up to ${max} characters; this description has ${prompt.length}.`,
+      );
+    if (!this.secrets.has(input.provider))
+      throw new UserError(
+        `Add your ${PROVIDER_NAMES[input.provider]} API key first, with its button at the top of Create.`,
+      );
 
-    const estimatedUsd = estimateJobUsd(input.provider, input.assetKind);
+    const estimatedUsd = ESTIMATE_USD[input.provider];
     this.assertWithinCaps(input.gameId ?? null, estimatedUsd);
 
     const id = randomUUID();
@@ -337,9 +231,12 @@ export class CreateStudioService {
     return this.getJob(id)!;
   }
 
+  /** The newest jobs; the ones waiting or running always come along, however old. */
   listJobs(limit = 50): CreateJobRecord[] {
     const rows = this.db
-      .prepare('SELECT * FROM create_jobs ORDER BY created_at DESC LIMIT ?')
+      .prepare(
+        `SELECT * FROM create_jobs ORDER BY (status IN ('pending_approval', 'running')) DESC, created_at DESC LIMIT ?`,
+      )
       .all(Math.min(Math.max(limit, 1), 200)) as unknown as JobRow[];
     return rows.map(toJobRecord);
   }
@@ -366,8 +263,11 @@ export class CreateStudioService {
     return { ...job, approvalToken: null };
   }
 
-  /** Approves a pending job using its single-use token, runs the provider adapter, saves output, and logs provenance. */
-  async approveAndRun(jobId: string, approvalToken: string, gameRepoPath?: string | null): Promise<CreateJobRecord> {
+  /**
+   * Approves a pending job with its single-use token and starts it. Answers as soon as the provider has
+   * taken it (a model takes minutes; the row says when it is done), or with the error if it never did.
+   */
+  async approve(jobId: string, approvalToken: string, gameRepoPath?: string | null): Promise<CreateJobRecord> {
     const job = this.getJob(jobId);
     if (!job) throw new UserError(`Create job not found: ${jobId}`);
     if (job.status !== 'pending_approval') {
@@ -398,68 +298,121 @@ export class CreateStudioService {
       .prepare(`UPDATE create_jobs SET status = 'running', approval_token = NULL, updated_at = ? WHERE id = ?`)
       .run(Date.now(), jobId);
 
-    const apiKey =
-      job.provider === 'comfyui' ? null : this.secrets.get(job.provider as 'meshy' | 'tripo3d' | 'elevenlabs');
+    let taken: () => void = () => undefined;
+    const accepted = new Promise<void>((resolve) => {
+      taken = resolve;
+    });
+    await Promise.race([accepted, this.work(job, null, gameRepoPath ?? null, taken)]);
 
+    const now = this.getJob(jobId)!;
+    if (now.status === 'failed') throw new UserError(now.error ?? 'The job failed.');
+    return now;
+  }
+
+  /**
+   * After a start: goes on waiting for the jobs that were running when the app closed. One the provider
+   * never confirmed isn't sent again: it may have been charged, so it ends and says so.
+   */
+  resumeRunning(repoPathOf: (gameId: string | null) => string | null): void {
+    const rows = this.db.prepare("SELECT * FROM create_jobs WHERE status = 'running'").all() as unknown as JobRow[];
+    for (const row of rows) {
+      if (this.working.has(row.id)) continue;
+      const job = toJobRecord(row);
+      const name = PROVIDER_NAMES[job.provider] ?? job.provider;
+      if (row.remote_task_id) void this.work(job, row.remote_task_id, repoPathOf(job.gameId), () => undefined);
+      else
+        this.fail(
+          job.id,
+          new Error(
+            `Nightport closed before ${name} confirmed this. Check your ${name} account before you run it again.`,
+          ),
+        );
+    }
+  }
+
+  /** Waits for every job being worked on now. */
+  async settled(): Promise<void> {
+    await Promise.all(this.working.values());
+  }
+
+  /** Runs one job to its end, once: how it went is in its row, so this never throws. */
+  private work(job: CreateJobRecord, taskId: string | null, repo: string | null, taken: () => void): Promise<void> {
+    const run = (async () => {
+      try {
+        const result = await this.adapter({
+          provider: job.provider,
+          assetKind: job.assetKind,
+          prompt: job.prompt,
+          polyTier: job.polyTier,
+          apiKey: this.secrets.get(job.provider),
+          taskId,
+          onTask: (id) => {
+            this.db.prepare('UPDATE create_jobs SET remote_task_id = ? WHERE id = ?').run(id, job.id);
+            taken();
+          },
+        });
+        this.save(job, result, repo);
+      } catch (err) {
+        this.fail(job.id, err);
+      }
+    })().finally(() => this.working.delete(job.id));
+    this.working.set(job.id, run);
+    return run;
+  }
+
+  /** What the provider said it cost, else the estimate: a job that may have been charged counts. */
+  private fail(jobId: string, err: unknown): void {
+    const charged = err instanceof UserError ? 0 : err instanceof GenerationError ? err.chargedUsd : null;
+    this.db
+      .prepare(
+        `UPDATE create_jobs SET status = 'failed', error = ?, updated_at = ?,
+           actual_usd = COALESCE(?, estimated_usd), estimated_usd = COALESCE(?, estimated_usd) WHERE id = ?`,
+      )
+      .run(err instanceof Error ? err.message : String(err), Date.now(), charged, charged, jobId);
+  }
+
+  private save(job: CreateJobRecord, result: ProviderGenerationResult, gameRepoPath: string | null): void {
+    const repo = gameRepoPath && existsSync(path.resolve(gameRepoPath)) ? path.resolve(gameRepoPath) : null;
+    const targetBase = repo
+      ? path.join(repo, 'assets', 'generated')
+      : path.join(path.resolve(this.defaultOutDir), 'generated');
+    let outputPath: string;
+    let provenanceLogged = 0;
     try {
-      const result = await this.adapter({
-        provider: job.provider,
-        assetKind: job.assetKind,
-        prompt: job.prompt,
-        polyTier: job.polyTier,
-        apiKey,
-        comfyUrl: this.getComfyUrl() || 'http://127.0.0.1:8188',
-      });
-
-      const targetBase =
-        gameRepoPath && existsSync(path.resolve(gameRepoPath))
-          ? path.join(path.resolve(gameRepoPath), 'assets', 'generated')
-          : path.join(path.resolve(this.defaultOutDir), 'generated');
       mkdirSync(targetBase, { recursive: true });
-
-      const slug = job.prompt
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 40) || 'asset';
-      const fileName = `${job.provider}_${slug}_${job.id.slice(0, 8)}${result.extension}`;
-      const outputPath = path.join(targetBase, fileName);
+      const slug =
+        job.prompt
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .slice(0, 40)
+          .replace(/^-|-$/g, '') || 'asset';
+      outputPath = path.join(targetBase, `${job.provider}_${slug}_${job.id.slice(0, 8)}${result.extension}`);
       writeFileSync(outputPath, result.bytes);
-
-      let provenanceLogged = 0;
-      if (gameRepoPath && existsSync(path.resolve(gameRepoPath))) {
-        const sha = createHash('sha256').update(result.bytes).digest('hex');
-        const relDest = path.relative(path.resolve(gameRepoPath), outputPath).replace(/\\/g, '/');
+      if (repo) {
         appendProvenanceRow({
-          gameRepoPath,
+          gameRepoPath: repo,
           assetName: job.prompt.slice(0, 64),
           sourceLabel: `BYO ${job.provider} (${job.assetKind})`,
           license: result.license,
           attribution: 'Generated by owner account',
           triangles: result.triangles ?? 0,
-          sha256: sha,
-          destRelPath: relDest,
+          sha256: createHash('sha256').update(result.bytes).digest('hex'),
+          destRelPath: path.relative(repo, outputPath).replace(/\\/g, '/'),
         });
         provenanceLogged = 1;
       }
-
-      this.db
-        .prepare(
-          `UPDATE create_jobs
-           SET status = 'completed', actual_usd = ?, output_path = ?, provenance_logged = ?, error = NULL, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(result.actualUsd, outputPath, provenanceLogged, Date.now(), jobId);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.db
-        .prepare(
-          `UPDATE create_jobs SET status = 'failed', actual_usd = CASE WHEN actual_usd > 0 THEN actual_usd ELSE estimated_usd END, error = ?, updated_at = ? WHERE id = ?`,
-        )
-        .run(msg, Date.now(), jobId);
-      throw err;
+    } catch (e) {
+      throw new GenerationError(
+        `It was made, but couldn't be saved to ${targetBase}: ${e instanceof Error ? e.message : String(e)}`,
+        result.actualUsd,
+      );
     }
-
-    return this.getJob(jobId)!;
+    this.db
+      .prepare(
+        `UPDATE create_jobs
+         SET status = 'completed', actual_usd = ?, output_path = ?, provenance_logged = ?, error = NULL, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(result.actualUsd, outputPath, provenanceLogged, Date.now(), job.id);
   }
 }

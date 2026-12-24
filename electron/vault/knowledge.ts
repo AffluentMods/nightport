@@ -3,7 +3,7 @@
 // summary is. Every chat is told, in one short paragraph, that it exists and how to read it: the
 // entry note first, then one section summary, then a deeper note only when the summary isn't enough.
 // That keeps a chat from searching or reading the whole thing. No Electron imports.
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseFrontMatter, prop } from './markdown';
 
@@ -27,7 +27,6 @@ export interface KnowledgeEntry {
 export function knowledgeEntry(vaultRoot: string): KnowledgeEntry | null {
   const abs = path.join(vaultRoot, ...KNOWLEDGE_START.split('/'));
   try {
-    if (!existsSync(abs)) return null;
     const st = lstatSync(abs);
     if (!st.isFile() || st.isSymbolicLink()) return null;
     const text = readFileSync(abs, 'utf8');

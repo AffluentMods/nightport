@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Nightport's public edition for macOS, on the Mac mini:
+# Builds Nightport's public edition for macOS, on a Mac:
 #   out/release/Nightport-<version>-mac-<arch>.dmg   (and .sha256)
 #
 #   1. packages the public edition with Electron Forge (universal by default: Apple silicon and
@@ -88,16 +88,17 @@ npm ci --no-audit --no-fund
 
 say "Packaging"
 rm -rf "out/Nightport-darwin-$ARCH"
-NIGHTPORT_EDITION=public npx electron-forge package --platform darwin --arch "$ARCH"
+NIGHTPORT_EDITION=public NIGHTPORT_OFFICIAL=1 npx electron-forge package --platform darwin --arch "$ARCH"
 APP="$REPO/out/Nightport-darwin-$ARCH/Nightport.app"
 [ -d "$APP" ] || fail "no packaged app at $APP"
 
 PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 [ "$PLIST_VERSION" = "$VERSION" ] || fail "the app says $PLIST_VERSION, package.json says $VERSION"
 
-# The private edition ships the subscription SDKs beside its bundle; the public one never does.
-if node -e "for (const f of require('@electron/asar').listPackage(process.argv[1])) console.log(f)" \
-  "$APP/Contents/Resources/app.asar" | grep -E 'claude-agent-sdk|codex-sdk|/private/'; then
+# Only the private edition ships the Claude Agent SDK and private code, or names the SDK in its
+# package.json; the public one never does.
+if node -e "const a = require('@electron/asar'); for (const f of a.listPackage(process.argv[1])) console.log(f); console.log(a.extractFile(process.argv[1], 'package.json').toString())" \
+  "$APP/Contents/Resources/app.asar" | grep -E 'claude-agent-sdk|/private/'; then
   fail "this is not the public edition"
 fi
 

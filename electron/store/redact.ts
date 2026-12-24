@@ -37,6 +37,16 @@ export function redactText(text: string): Redacted<string> {
   return { value: out, redacted };
 }
 
+/**
+ * What a provider says in an error, fit to show: one line, without the key the request carried (a
+ * misconfigured proxy can echo it) and without anything else that looks like one. Cut only after that,
+ * so half a key can't stay behind.
+ */
+export function providerDetail(said: string, key: string | null | undefined, max = 200): string {
+  const own = key && key.length >= 4 ? said.split(key).join(REDACTION_MARK) : said;
+  return redactText(own).value.replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
 /** Redacts every string inside a JSON-like value (object keys are left alone). */
 export function redactValue(value: unknown): Redacted<unknown> {
   let redacted = false;

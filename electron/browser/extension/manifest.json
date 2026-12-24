@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Nightport",
+  "version": "1.6.0",
+  "description": "Lets your Nightport chats use this browser, only in its own Nightport tab group.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsixiu0n/VDuQBlM/zl3JqHIxPqrfytLQ9MnWQyH5xCRBvJ+i9aAF+vWnL707ssyviHSnpG/12uvP0iWSumYuTmYsiKYzBEjb3a+BdBa3aYVO+QwnmTgsxl5/9bFYrPFjepoRjHmB1Boz8OcQpYQmTLCBtTSgdferY0w1YqR1YpwYRx+Kpqh6ennQ6ITMD5MN59lg6tMcvSGiMIJHCvJrjFIOrZXGJrqT5wrh+DrO/tDrZfDbjewpdLEInMz7Q1gHrrhq0BEBniOB141+6uu6M/dKuJC5HEBOy4QWh3hM2nxrxPv1hvRjw5WWykSjh2NBH5HqyBltvGqPggZEpzsfgwIDAQAB",
+  "minimum_chrome_version": "120",
+  "background": { "service_worker": "background.js" },
+  "icons": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png", "128": "icon-128.png" },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Nightport",
+    "default_icon": { "16": "icon-16.png", "24": "icon-24.png", "32": "icon-32.png" }
+  },
+  "permissions": ["tabs", "tabGroups", "scripting", "storage", "alarms"],
+  "host_permissions": ["<all_urls>"]
+}

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 const DETACH_GAP = 80;
 /** Distance from the bottom (px) at which scrolling back down re-attaches auto-follow. */
 const REATTACH_GAP = 24;
+/** How long a smooth scroll to the latest may take (ms); what arrives meanwhile waits for its end. */
+const SMOOTH_MS = 700;
 
 export interface SmartScroll {
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -37,6 +39,7 @@ export function useSmartScroll(): SmartScroll {
   const pointerDown = useRef(false);
   const lastTop = useRef(0);
   const smoothUntil = useRef(0);
+  const settle = useRef(0);
 
   const follow = useCallback((on: boolean) => {
     followingRef.current = on;
@@ -58,25 +61,13 @@ export function useSmartScroll(): SmartScroll {
       pointerDown.current = false;
     };
     window.addEventListener('pointerup', up);
-    return () => window.removeEventListener('pointerup', up);
+    // A finger that starts to scroll ends its pointer this way, with no pointerup.
+    window.addEventListener('pointercancel', up);
+    return () => {
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
   }, []);
-
-  const toLatest = useCallback(
-    (smooth = false) => {
-      follow(true);
-      const el = containerRef.current;
-      if (!el) return;
-      if (smooth) {
-        smoothUntil.current = performance.now() + 700;
-        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-      } else {
-        smoothUntil.current = 0;
-        el.scrollTop = el.scrollHeight;
-        lastTop.current = el.scrollTop;
-      }
-    },
-    [follow],
-  );
 
   const syncScroll = useCallback(() => {
     if (!followingRef.current || pointerDown.current || selectingHere()) return;
@@ -86,6 +77,55 @@ export function useSmartScroll(): SmartScroll {
     el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
   }, []);
+
+  const toLatest = useCallback(
+    (smooth = false) => {
+      follow(true);
+      const el = containerRef.current;
+      if (!el) return;
+      if (smooth) {
+        smoothUntil.current = performance.now() + SMOOTH_MS;
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+        // What arrived on the way down made the chat longer than where that scroll ends: the rest of
+        // the way, also when nothing more comes in to pin it.
+        clearTimeout(settle.current);
+        settle.current = window.setTimeout(syncScroll, SMOOTH_MS + 50);
+      } else {
+        smoothUntil.current = 0;
+        el.scrollTop = el.scrollHeight;
+        lastTop.current = el.scrollTop;
+      }
+    },
+    [follow, syncScroll],
+  );
+
+  // What arrives after the jump to the bottom (code highlighting, a picture, the reply bar under the
+  // last answer, the message box growing) makes the chat taller or its view shorter, which left it a
+  // little above the bottom. While following, any change in size keeps it pinned to the bottom.
+  const el = containerRef.current;
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const pin = () => {
+      if (!followingRef.current || pointerDown.current || selectingHere()) return;
+      if (performance.now() < smoothUntil.current) return;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 1) return;
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
+    };
+    const ro = new ResizeObserver(pin);
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    // Steps added later are watched too.
+    const mo = new MutationObserver((changes) => {
+      for (const c of changes) for (const n of Array.from(c.addedNodes)) if (n instanceof Element) ro.observe(n);
+      pin();
+    });
+    mo.observe(el, { childList: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [el]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {

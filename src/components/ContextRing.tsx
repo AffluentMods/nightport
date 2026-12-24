@@ -85,12 +85,15 @@ export function ContextRing({ provider, usage, credential, limits, onOpenUsage }
 
   const r = 7;
   const c = 2 * Math.PI * r;
-  // The session and weekly windows beside the ring; per-model windows stay in the details.
+  // The session and weekly windows; per-model windows stay in the details.
   const windows = limits?.available ? limits.windows : [];
-  const beside = windows.filter((w) => w.id === 'five_hour' || w.id === 'seven_day').slice(0, 2);
+  const main = windows.filter((w) => w.id === 'five_hour' || w.id === 'seven_day').slice(0, 2);
+  // Beside the ring only when the status bar doesn't already show them: it shows Claude's plan, so a
+  // Claude chat shows only its context here; a Codex or Gemini chat shows its own plan's windows.
+  const beside = provider === 'claude' ? [] : main;
   const label = [
     known ? `Context ${shown}% full: ${num(usage.contextUsed!)} of ${num(usage.contextMax!)} tokens` : 'This chat',
-    ...beside.map((w) => `${windowName(w)} ${Math.round(w.usedPercent)}% used`),
+    ...main.map((w) => `${windowName(w)} ${Math.round(w.usedPercent)}% used`),
   ].join('. ');
 
   return (

@@ -1,13 +1,33 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/api', () => ({ api: {}, unwrap: async (p: Promise<unknown>) => p }));
+const calls = vi.hoisted(() => ({
+  tiers: vi.fn(),
+  state: vi.fn(),
+  settings: vi.fn(),
+  connections: vi.fn(),
+  status: vi.fn(),
+  onEvent: vi.fn(),
+}));
+vi.mock('../../src/api', () => ({
+  api: {
+    budgets: { tiers: calls.tiers },
+    orchestrator: { state: calls.state },
+    settings: { get: calls.settings },
+    connections: { list: calls.connections },
+    providers: { status: calls.status },
+    chats: { onEvent: calls.onEvent },
+  },
+  unwrap: async (p: Promise<{ data: unknown }>) => (await p).data,
+}));
 
 import type { ProviderStatus, ProviderTierView, SubOrchestrator } from '../../electron/shared/types';
 import {
   describeProjectLimit,
+  onTurnsEnded,
   projectHasLimit,
+  readLimits,
   validateLimitDraft,
   visiblePlans,
 } from '../../src/components/OrchestratorPane';
@@ -15,7 +35,8 @@ import {
 function makePlan(provider: ProviderTierView['provider'], overrides?: Partial<ProviderTierView>): ProviderTierView {
   return {
     provider,
-    tierId: provider === 'ollama' ? 'ollama_local' : provider === 'api' || provider === 'claude-api' ? 'api_usd' : 'tier_20',
+    tierId:
+      provider === 'ollama' ? 'ollama_local' : provider === 'api' || provider === 'claude-api' ? 'api_usd' : 'tier_20',
     monthlyUsdCap: null,
     probeDeltaTokens: 5_000_000,
     estimatedWindowTokens: 50_000_000,
@@ -43,6 +64,57 @@ function makeProject(overrides?: Partial<SubOrchestrator['budget']>): Pick<SubOr
     },
   };
 }
+
+describe('what a finished turn costs the page', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('asks the AI programs who is signed in only when told to; the rest is read each time', async () => {
+    const statuses: ProviderStatus[] = [{ id: 'codex', ok: false, detail: 'Signed out', signIn: 'chatgpt' }];
+    calls.tiers.mockResolvedValue({ ok: true, data: [makePlan('codex')] });
+    calls.state.mockResolvedValue({ ok: true, data: { connected: ['codex'], games: [] } });
+    calls.settings.mockResolvedValue({ ok: true, data: { apiKeys: { tier2: true } } });
+    calls.connections.mockResolvedValue({ ok: true, data: [{ hasKey: true, kind: 'openai' }] });
+    calls.status.mockResolvedValue({ ok: true, data: statuses });
+
+    const turn = await readLimits(false);
+    expect(calls.status).not.toHaveBeenCalled();
+    expect(turn).toMatchObject({ hasClaudeApiKey: true, hasApiKeyConnection: true, statuses: null });
+    expect(turn.plans).toHaveLength(1);
+
+    expect((await readLimits(true)).statuses).toEqual(statuses);
+    expect(calls.status).toHaveBeenCalledTimes(1);
+
+    // What didn't answer says nothing, so the page keeps what it had.
+    calls.settings.mockRejectedValue(new Error('no'));
+    calls.connections.mockResolvedValue({ ok: false, error: 'no' });
+    calls.status.mockRejectedValue(new Error('no'));
+    expect(await readLimits(true)).toMatchObject({ hasClaudeApiKey: null, hasApiKeyConnection: null, statuses: null });
+  });
+
+  it('reloads once for turns that end together, and not at all for turns that start or after it is stopped', () => {
+    vi.useFakeTimers();
+    let tell: (e: { event: { kind: string; busy?: boolean } }) => void = () => undefined;
+    const off = vi.fn();
+    calls.onEvent.mockImplementation((listener: typeof tell) => {
+      tell = listener;
+      return off;
+    });
+    const reload = vi.fn();
+    const stop = onTurnsEnded(reload);
+    tell({ event: { kind: 'busy', busy: true } });
+    tell({ event: { kind: 'draft' } });
+    vi.advanceTimersByTime(5000);
+    expect(reload).not.toHaveBeenCalled();
+    for (let i = 0; i < 10; i++) tell({ event: { kind: 'busy', busy: false } });
+    vi.advanceTimersByTime(5000);
+    expect(reload).toHaveBeenCalledTimes(1);
+    tell({ event: { kind: 'busy', busy: false } });
+    stop();
+    vi.advanceTimersByTime(5000);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(off).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('UsageLimitsPane pure helpers', () => {
   it('shows only connected plans and hides API key rows unless a key is set', () => {
@@ -92,9 +164,7 @@ describe('UsageLimitsPane pure helpers', () => {
       windowKind: 'five_hour',
       onLimitReached: 'downgrade_effort',
     });
-    expect(describeProjectLimit(lower)).toBe(
-      'Lowers effort at 65% of all plans, 30% of Claude, counted over 5 hours',
-    );
+    expect(describeProjectLimit(lower)).toBe('Lowers effort at 65% of all plans, 30% of Claude, counted over 5 hours');
 
     const perOnly = makeProject({
       globalMaxPercent: null,

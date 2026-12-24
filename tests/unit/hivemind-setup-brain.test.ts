@@ -16,10 +16,17 @@ describe('SetupService (Connect AIs & local tools)', () => {
     const settings = new Map<string, unknown>();
     let confirmed = false;
     const ran: { executable: string; args: string[] }[] = [];
-    const serverArgs = ['C:\\Nightport\\stdio-server.cjs', '--desktop', '--db', 'C:\\np\\db.sqlite', '--vault', 'C:\\np\\vault'];
+    const serverArgs = [
+      'C:\\Nightport\\stdio-server.cjs',
+      '--desktop',
+      '--db',
+      'C:\\np\\db.sqlite',
+      '--vault',
+      'C:\\np\\vault',
+    ];
     const svc = new SetupService({
       getServerCommand: () => ({ command: 'node', args: serverArgs }),
-      getSetting: <T,>(k: string, fb: T) => (settings.has(k) ? (settings.get(k) as T) : fb),
+      getSetting: <T>(k: string, fb: T) => (settings.has(k) ? (settings.get(k) as T) : fb),
       setSetting: (k, v) => settings.set(k, v),
       confirmConnect: async () => confirmed,
       findExecutable: (id) => (id === 'claude' ? 'C:\\bin\\claude.exe' : null),
@@ -57,6 +64,49 @@ describe('SetupService (Connect AIs & local tools)', () => {
     expect(ok.connected).toBe(true);
     expect(ran).toHaveLength(1);
     expect(ran[0]!.args).toEqual(['mcp', 'add', 'nightport', '--', 'node', ...serverArgs]);
+  });
+
+  it('looks for them once for everyone who asks together, and anew when I say so or linked one', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'np-setup-'));
+    try {
+      let looks = 0;
+      const claude = path.join(dir, process.platform === 'win32' ? 'claude.exe' : 'claude');
+      const svc = new SetupService({
+        getServerCommand: () => ({ command: 'node', args: [] }),
+        getSetting: <T>(_k: string, fb: T) => fb,
+        setSetting: () => undefined,
+        confirmConnect: async () => true,
+        homeDir: dir,
+        env: {
+          PATH: `${path.join(dir, 'none')}${path.delimiter}${dir}`,
+          LOCALAPPDATA: dir,
+          APPDATA: dir,
+          ProgramFiles: dir,
+        },
+        probeOllama: async () => {
+          looks++;
+          return [];
+        },
+        runCommand: async () => {
+          writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ mcpServers: { nightport: {} } }));
+          return { ok: true };
+        },
+      });
+      const state = async (again?: boolean) => {
+        const c = (await svc.detectClients(again)).find((x) => x.id === 'claude')!;
+        return [c.found, c.connected];
+      };
+      expect(await Promise.all([state(), state(), state()])).toEqual(Array(3).fill([false, false]));
+      expect(looks).toBe(1);
+      writeFileSync(claude, '');
+      expect(await state()).toEqual([false, false]);
+      expect(await state(true)).toEqual([true, false]);
+      expect((await svc.connectClient('claude')).connected).toBe(true);
+      expect(await state()).toEqual([true, true]);
+      expect(looks).toBe(3);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -146,7 +196,14 @@ describe('Brain containment & file preview security', () => {
       const history = new History(db);
       const p = store.addProject(projDir, 'Demo');
       const c = store.createChat(p.id, 'Main', 'claude');
-      for (const [idx, fname] of ['shot.png', '.env', 'credentials.json', 'release.keystore', 'private.txt', 'big.log'].entries()) {
+      for (const [idx, fname] of [
+        'shot.png',
+        '.env',
+        'credentials.json',
+        'release.keystore',
+        'private.txt',
+        'big.log',
+      ].entries()) {
         history.addToolEvent({
           chatId: c.id,
           provider: 'claude',
@@ -176,9 +233,9 @@ describe('Brain containment & file preview security', () => {
       expect(credPrev?.kind).toBe('none');
       if (credPrev?.kind === 'none') expect(credPrev.reason).toContain('safety rules');
       expect(nodeDetail(db, `f:${p.id}:release.keystore`)?.preview?.kind).toBe('none');
-      expect(
-        nodeDetail(db, `f:${p.id}:private.txt`, { denyRules: ['Read(**/private.txt)'] })?.preview?.kind,
-      ).toBe('none');
+      expect(nodeDetail(db, `f:${p.id}:private.txt`, { denyRules: ['Read(**/private.txt)'] })?.preview?.kind).toBe(
+        'none',
+      );
 
       // Shared file inside another known root (vault or second registered project) is allowed when readGuard permits it;
       // a junction pointing to an unknown folder outside all known places is refused with a plain sentence.

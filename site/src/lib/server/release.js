@@ -2,7 +2,7 @@
  * The current release, read from latest.json in the DOWNLOADS R2 bucket at
  * request time, so publishing a release is an upload and nothing else.
  *
- * latest.json uses Skylark's update manifest format:
+ * latest.json, as scripts/release/sign-manifest.mjs makes it:
  *
  *   { "version": "1.3.0", "notes": "...", "platforms": {
  *       "windows":   { "url": ".../downloads/Nightport-1.3.0-Setup.exe", "sha256": "...", "size": 123 },
@@ -79,8 +79,23 @@ export function parseManifest(text) {
 		};
 	}
 	if (Object.keys(files).length === 0) return null;
-	const notes = typeof raw.notes === 'string' ? raw.notes.slice(0, 400) : null;
-	return { version: raw.version, notes, files };
+	return { version: raw.version, notes: notesOf(raw.notes), files };
+}
+
+/**
+ * The manifest's notes as a list of whole lines: each "- " line is one item, never cut mid-word.
+ * Capped by count and by line length (a line too long is dropped, not truncated).
+ * @param {unknown} text
+ * @returns {string[] | null}
+ */
+export function notesOf(text) {
+	if (typeof text !== 'string') return null;
+	const items = text
+		.split(/\r?\n/)
+		.map((l) => l.replace(/^\s*[-*]\s+/, '').trim())
+		.filter((l) => l && l.length <= 800)
+		.slice(0, 12);
+	return items.length ? items : null;
 }
 
 /**

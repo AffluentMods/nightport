@@ -7,6 +7,7 @@ import {
   devCsp,
   isAppUrl,
   isExternalWebUrl,
+  mailLink,
   isOwnBlobUrl,
   isPreviewSafeUrl,
   previewToken,
@@ -37,6 +38,19 @@ describe('app URLs', () => {
     ]) {
       expect(isExternalWebUrl(u)).toBe(false);
     }
+  });
+
+  it('an email link leaves as its address alone', () => {
+    expect(mailLink('mailto:support@example.com')).toBe('mailto:support@example.com');
+    expect(mailLink('mailto:a.b%2Bc@example.com?subject=hi&attach=C:/secret.txt')).toBe('mailto:a.b+c@example.com');
+    for (const u of [
+      'mailto:',
+      'mailto:nobody',
+      'mailto:a@example.com,b@example.com',
+      'https://example.com',
+      'ms-settings:',
+    ])
+      expect(mailLink(u)).toBeNull();
   });
 });
 

@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 describe("a huddle's files", () => {
-  it('lists its Downloads folder, what a guest left in its own folder and what each member wrote, newest first', () => {
+  it('lists its Downloads folder, what a guest left in its own folder and what each member wrote, newest first', async () => {
     const root = temp();
     const output = path.join(root, 'Downloads', 'Nightport huddles', 'run huddle 1');
     const guest = path.join(root, '.huddles', 'huddle-1-7-0');
@@ -31,13 +31,13 @@ describe("a huddle's files", () => {
     const left = put(path.join(guest, 'artifacts', 'mockup.html'), '<p>hi</p>', 20);
     const attached = put(path.join(guest, 'files', 'mine.png'), 'png', 10);
     const elsewhere = put(path.join(root, 'project', 'report.md'), 'report', 0);
-    const files = huddleFiles({
+    const files = await huddleFiles({
       members: [5, 7],
       output,
       // 5 takes part as itself; 7 works in its guest folder.
       runFolder: (m) => (m === 7 ? guest : undefined),
       written: (m) => (m === 5 ? [elsewhere, shared] : [shared, attached, path.join(root, 'gone.md')]),
-      refused: () => false,
+      refused: async () => false,
     });
     expect(files.map((f) => f.name)).toEqual(['report.md', 'mockup.html', 'plan.md']);
     expect(files.find((f) => f.name === 'plan.md')!.by).toEqual([5, 7]);
@@ -49,22 +49,21 @@ describe("a huddle's files", () => {
     expect(files.every((f) => path.isAbsolute(f.path))).toBe(true);
   });
 
-  it('never lists a key or sign-in, and is empty with nothing made', () => {
+  it('never lists a key or sign-in, and is empty with nothing made', async () => {
     const root = temp();
     const output = path.join(root, 'out');
     put(path.join(output, '.env'), 'SECRET=1');
     put(path.join(output, 'ok.txt'), 'fine');
-    const files = huddleFiles({
+    const files = await huddleFiles({
       members: [1],
       output,
       runFolder: () => undefined,
       written: () => [],
-      refused: (abs) => path.basename(abs) === '.env',
+      refused: async (abs) => path.basename(abs) === '.env',
     });
     expect(files.map((f) => f.name)).toEqual(['ok.txt']);
     expect(files[0]!.by).toEqual([]);
-    expect(
-      huddleFiles({ members: [1], output: null, runFolder: () => undefined, written: () => [], refused: () => false }),
-    ).toEqual([]);
+    const none = { members: [1], output: null, runFolder: () => undefined, written: () => [] };
+    expect(await huddleFiles({ ...none, refused: async () => false })).toEqual([]);
   });
 });

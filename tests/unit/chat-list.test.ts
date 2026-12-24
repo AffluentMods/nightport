@@ -69,7 +69,7 @@ describe('new chats', () => {
     const a = store.addProject('C:\\code\\a', 'a');
     const b = store.addProject('D:\\notes', 'notes');
     const chat = store.createChat(a.id, 'New chat', 'claude');
-    store.setChatOptions(chat.id, { model: 'opus', effort: 'high' });
+    expect(store.setChatOptions(chat.id, { model: 'opus', effort: 'high', ultra: true }).ultra).toBe(true);
     const moved = store.retargetChat(chat.id, { projectId: b.id, provider: 'codex', claudeAccount: 'work' });
     expect(moved).toMatchObject({
       projectId: b.id,
@@ -77,6 +77,7 @@ describe('new chats', () => {
       claudeAccount: null,
       model: null,
       effort: null,
+      ultra: false,
       permissionMode: 'auto',
     });
     expect(store.retargetChat(chat.id, { projectId: b.id, provider: 'claude', claudeAccount: 'work' })).toMatchObject({

@@ -103,6 +103,25 @@ export function shortPath(p: string, max = 60): string {
   return p;
 }
 
+/** What a team's lead did with the work list, in one line. */
+function teamWorkSummary(i: Input): string {
+  const task = typeof i.task === 'number' ? ` task ${i.task}` : '';
+  switch (i.action) {
+    case 'list':
+      return 'read it';
+    case 'hand_out': {
+      const tasks = Array.isArray(i.tasks) ? (i.tasks as Input[]) : [i];
+      return `hand out ${tasks.map((t) => s(asInput(t).title)).join(', ')}`;
+    }
+    case 'send_back':
+      return `send back${task}: ${s(i.note).split('\n')[0]}`;
+    case 'job':
+      return `${s(i.name)}${typeof i.to === 'number' ? ` for chat ${i.to}` : ''}`;
+    default:
+      return `${s(i.action)}${task}`;
+  }
+}
+
 export function toolSummary(tool: string, raw: unknown): string {
   const i = asInput(raw);
   switch (tool) {
@@ -126,12 +145,17 @@ export function toolSummary(tool: string, raw: unknown): string {
     case 'Task':
     case 'Agent':
       return s(i.description);
+    case 'Workflow':
+      // Its script starts with what it is for; the script itself says little in one line.
+      return s(i.name) || (/\bdescription:\s*(['"`])(.+?)\1/.exec(s(i.script))?.[2] ?? 'several agents');
     case 'TodoWrite':
       return Array.isArray(i.todos) ? `${i.todos.length} items` : '';
     case 'mcp__switchboard__message_chat':
       return /^\d+$/.test(s(i.to)) ? `chat ${s(i.to)}` : s(i.to);
     case 'mcp__switchboard__start_helper':
       return s(i.task).split('\n')[0] ?? '';
+    case 'mcp__switchboard__team_work':
+      return teamWorkSummary(i);
     default: {
       const first = Object.values(i).find((v) => typeof v === 'string');
       return typeof first === 'string' ? first : '';
@@ -197,23 +221,54 @@ export function ToolCard({ item }: { item: ToolItem }) {
     item.ok === null ? (item.decision.endsWith('denied') ? 'Stopped' : 'Running') : item.ok ? 'Done' : 'Failed';
   const lines = (item.result ?? '').split('\n');
   const shown = all ? lines : lines.slice(0, COLLAPSED_LINES);
+  // A file the step wrote or edited: Diff and Open right on the card, without unfolding it first.
+  const files = useContext(StepFilesContext);
+  const wrote = item.tool === 'Write' || item.tool === 'Edit' || item.tool === 'MultiEdit';
+  const file = wrote ? fileOf(item.tool, item.input) : null;
 
   return (
     <div className={`tool-card ${item.ok === false ? 'failed' : ''}`} data-testid={`tool-${item.toolUseId ?? item.id}`}>
-      <button type="button" className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="chevron" aria-hidden="true">
-          <Icon name="chevronRight" size={14} />
-        </span>
-        <span className="tool-name">{item.tool}</span>
-        <span className="tool-summary">{summary}</span>
-        {decision && <span className={`badge decision-${item.decision}`}>{decision}</span>}
-        <span className={`tool-status s-${status.toLowerCase()}`}>
-          {status === 'Running' && <span className="dot busy" aria-hidden="true" />}
-          {status === 'Done' && <Icon name="check" size={13} />}
-          {status === 'Failed' && <Icon name="x" size={13} />}
-          {status}
-        </span>
-      </button>
+      <div className="tool-head-row">
+        <button type="button" className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <span className="chevron" aria-hidden="true">
+            <Icon name="chevronRight" size={14} />
+          </span>
+          <span className="tool-name">{item.tool}</span>
+          <span className="tool-summary">{summary}</span>
+          {decision && <span className={`badge decision-${item.decision}`}>{decision}</span>}
+          <span className={`tool-status s-${status.toLowerCase()}`}>
+            {status === 'Running' && <span className="dot busy" aria-hidden="true" />}
+            {status === 'Done' && <Icon name="check" size={13} />}
+            {status === 'Failed' && <Icon name="x" size={13} />}
+            {status}
+          </span>
+        </button>
+        {file && (
+          <span className="tool-quick">
+            <button
+              type="button"
+              className="ghost small"
+              aria-pressed={open}
+              onClick={() => setOpen(true)}
+              title="Show what changed"
+              data-testid="tool-quick-diff"
+            >
+              Diff
+            </button>
+            {files && (
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => files.open(file)}
+                title={`Open ${file}`}
+                data-testid="tool-quick-open"
+              >
+                Open
+              </button>
+            )}
+          </span>
+        )}
+      </div>
       {open && (
         <div className="tool-body">
           <StepActions item={item} />

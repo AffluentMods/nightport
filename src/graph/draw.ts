@@ -52,12 +52,27 @@ export const EDGE_COLORS: Partial<Record<GraphEdgeKind, string>> = {
   tagged: '#ff7ac2',
 };
 
-/** Where a node lives: its folder's color, else one for its project, else its kind's. */
+/** Parse the numeric id from a project node (`p:2` -> 2), or return null. */
+function projectIndexOf(n: GraphNode): number | null {
+  if (typeof n.project === 'number' && Number.isFinite(n.project)) return n.project;
+  if (n.type === 'project') {
+    const m = /^p:(\d+)$/.exec(n.id);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+/** Where a node lives: its folder's color, else a distinct color for its project, else its kind's. */
 export function lobeColorOf(n: GraphNode): string {
   if (n.color) return n.color;
   if (n.type === 'memory' || n.type === 'tag') return TYPE_COLORS[n.type];
   if (n.type === 'note' && (n.kind === 'research' || n.kind === 'claude-ai')) return RESEARCH;
-  const p = n.type === 'project' ? n.id : n.project !== undefined ? `p:${n.project}` : null;
+  const pid = projectIndexOf(n);
+  if (pid !== null) {
+    const slot = (((pid - 1) % FOLDER_COLORS.length) + FOLDER_COLORS.length) % FOLDER_COLORS.length;
+    return FOLDER_COLORS[slot]!;
+  }
+  const p = n.type === 'project' ? n.id : null;
   return p ? FOLDER_COLORS[Math.floor(hash(p) * FOLDER_COLORS.length)]! : TYPE_COLORS[n.type];
 }
 

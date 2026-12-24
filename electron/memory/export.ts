@@ -16,7 +16,12 @@ export interface RenderOptions {
   attachments(files: AttachmentInfo[]): string[];
   /** A message's text as written (the vault transcript neutralizes stray tags and links). */
   text?(text: string): string;
+  /** A step's input as JSON text (made from its input when not given). */
+  input?(input: unknown): string;
 }
+
+/** How much of a step's input is written out. */
+export const STEP_INPUT_CHARS = 300;
 
 /** A chat's messages and tool calls as Markdown lines. Text is already redacted in the database. */
 export function renderItems(items: HistoryItem[], o: RenderOptions): string[] {
@@ -32,7 +37,7 @@ export function renderItems(items: HistoryItem[], o: RenderOptions): string[] {
               ? 'failed'
               : 'ran';
       lines.push(
-        `> Tool **${i.tool}** (${status}): \`${JSON.stringify(i.input).slice(0, 300).replace(/`/g, "'")}\``,
+        `> Tool **${i.tool}** (${status}): \`${(o.input?.(i.input) ?? JSON.stringify(i.input)).slice(0, STEP_INPUT_CHARS).replace(/`/g, "'")}\``,
         '',
       );
       continue;

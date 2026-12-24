@@ -7,6 +7,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { apiCost } from '../providers/claude-api';
+import { orderOf } from '../store/chat-order';
 import { redactText } from '../store/redact';
 import {
   ASSISTANT_MODELS,
@@ -126,7 +127,7 @@ export function readChatSource(db: DatabaseSync, chatId: number): string {
     .prepare(
       `SELECT author, text FROM messages
        WHERE chat_id = ? AND kind IN ('text', 'review') AND text IS NOT NULL AND trim(text) <> ''
-       ORDER BY COALESCE(ord, id) DESC, id DESC LIMIT 40`,
+       ORDER BY ${orderOf(db, chatId)} DESC, id DESC LIMIT 40`,
     )
     .all(chatId) as { author: string; text: string }[];
   if (rows.length === 0) throw new AssistantError('That chat has no messages to distill yet.');

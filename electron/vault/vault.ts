@@ -3,17 +3,19 @@
 import { knowledgeNote } from './knowledge';
 import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import type { ChatFolders } from '../chat/folders';
 import { insideFolder } from '../chat/inside';
 import type { Logger } from '../log';
+import { type SmallFiles, writtenHere } from '../small-files';
 import { approvedNotes } from '../memory/tools';
 import type { Store } from '../store/repo';
 import { UserError } from '../store/repo';
 import { PROVIDER_NAMES, type Chat, type Handoff, type SkillInfo, type VaultNote } from '../shared/types';
 import { homeMarkdown, projectIndexMarkdown, projectIndexRel } from './indexes';
-import { MEMORY_FILES, VAULT, absOf, classify, cleanRel, isHiddenRel, isMarkdownRel } from './layout';
+import { MEMORY_FILES, VAULT, absOf, classify, cleanRel, isHiddenRel, isMarkdownRel, transcriptRelOf } from './layout';
 import { ensureMemoryFiles, memoryPreamble, readMemory, skillsNote, writeMemoryNotes } from './memory';
 import {
   MY_AUTHOR,
@@ -29,13 +31,12 @@ import {
   tagSlug,
   vaultName,
   writeAtomic,
-  writeIfChanged,
   writeNote,
   encodeLinkPath,
 } from './markdown';
 import type { ChatRef } from './research';
 import { claudeOwnSkills, listSkills } from './skills';
-import { inertLine, inertMarkdown } from './inert';
+import { inertFile, inertLine, inertMarkdown } from './inert';
 
 const READ_MAX = 2 * 1024 * 1024;
 
@@ -48,10 +49,63 @@ function freeName(dir: string, name: string): string {
   return candidate;
 }
 
+/**
+ * Sent handoffs link to both chats' transcripts by path: after a chat's folder is renamed, those
+ * links take the new name (as wikilinks, and as the encoded Markdown links used for odd names).
+ * from and to are relative to chats\ and may hold a sidebar folder's directory; the transcript
+ * inside is named after the last part only.
+ */
+function handoffLinks(from: string, to: string): (text: string) => string {
+  const fromLeaf = from.split('/').pop()!;
+  const toLeaf = to.split('/').pop()!;
+  const pairs: [string, string][] = [
+    [`${VAULT.chats}/${from}/`, `${VAULT.chats}/${to}/`],
+    [encodeLinkPath(`${VAULT.chats}/${from}/`), encodeLinkPath(`${VAULT.chats}/${to}/`)],
+    ...((fromLeaf === toLeaf
+      ? []
+      : [
+          [`/${fromLeaf}.md`, `/${toLeaf}.md`],
+          [`/${fromLeaf}|`, `/${toLeaf}|`],
+          [`/${fromLeaf}]]`, `/${toLeaf}]]`],
+          [`/${encodeLinkPath(fromLeaf)}.md`, `/${encodeLinkPath(toLeaf)}.md`],
+        ]) as [string, string][]),
+  ];
+  return (text) =>
+    text.includes(from) || text.includes(encodeLinkPath(from))
+      ? pairs.reduce((t, [a, b]) => t.split(a).join(b), text)
+      : text;
+}
+
+/** A note that names another one by its path, and how its text changes. */
+interface Relink {
+  file: string;
+  change: (text: string) => string;
+}
+/** What changes in which notes for one renamed chat folder: in every handoff, and in its own. */
+interface Renamed {
+  handoffs: Relink['change'] | null;
+  linked: Relink[];
+}
+
 export class Vault {
+  private readonly files: SmallFiles;
+  /** Renamed chat folders the notes don't all follow yet; the first one is being seen to. */
+  private readonly renamed: Renamed[] = [];
+  private relinking: Promise<void> | null = null;
+
   constructor(
-    private readonly deps: { root: string; store: Store; db: DatabaseSync; log: Logger; folders: ChatFolders },
-  ) {}
+    private readonly deps: {
+      root: string;
+      store: Store;
+      db: DatabaseSync;
+      log: Logger;
+      folders: ChatFolders;
+      /** Who writes the index notes: a thread of its own in the app. */
+      files?: SmallFiles;
+    },
+  ) {
+    this.files = deps.files ?? writtenHere;
+  }
 
   get root(): string {
     return this.deps.root;
@@ -87,15 +141,22 @@ export class Vault {
     }
   }
 
+  /** A note I generate, written when it says something else than the one there. */
+  private generated(what: string, file: string, raw: string): void {
+    const failed = (error: string) => this.deps.log.warn('vault_write_failed', { what, error });
+    this.files.replace(file, inertFile(raw), failed, true);
+  }
+
   writeHome(): void {
-    this.quietly('home', () => writeIfChanged(absOf(this.root, VAULT.home), homeMarkdown(this.deps.db, this.skills())));
+    this.quietly('home', () =>
+      this.generated('home', absOf(this.root, VAULT.home), homeMarkdown(this.deps.db, this.skills())),
+    );
   }
 
   writeProjectIndex(projectId: number): void {
     this.quietly('project index', () => {
-      mkdirSync(absOf(this.root, VAULT.projects), { recursive: true });
       const md = projectIndexMarkdown(this.deps.db, projectId);
-      if (md) writeIfChanged(absOf(this.root, this.projectIndex(projectId)), md);
+      if (md) this.generated('project index', absOf(this.root, this.projectIndex(projectId)), md);
     });
   }
 
@@ -116,7 +177,7 @@ export class Vault {
   /** The skills list for Codex and Gemini, which read a SKILL.md when a task matches. */
   /** The skills list for Codex and Gemini: mine, and Claude Code's own (from these config folders). */
   skillsNote(claudeConfigDirs: readonly string[] = []): string {
-    return skillsNote(this.root, this.skills(), claudeOwnSkills(claudeConfigDirs));
+    return skillsNote(this.root, this.skills(), claudeOwnSkills(claudeConfigDirs, this.root));
   }
 
   memoryFile(file: 'about-me' | 'rules'): string {
@@ -142,31 +203,91 @@ export class Vault {
 
   /**
    * After a chat's folder took a new name: the project's index, and the chat link in library,
-   * research and imported notes that point back to it. Only that one property line changes.
+   * research and imported notes that point back to it. Only that one property line changes. In the
+   * background: every handoff note ever sent is read for it.
    */
   chatRenamed(chatId: number, from?: string, to?: string): void {
-    let chat;
     try {
-      chat = this.deps.store.getChat(chatId);
+      const chat = this.deps.store.getChat(chatId);
+      this.writeProjectIndex(chat.projectId);
+      // Worked out now: by the time its turn comes the chat may be archived.
+      this.renamed.push(this.relinksOf(chat, from, to));
     } catch {
       return;
     }
-    if (from && to) this.relinkHandoffs(from, to);
-    this.writeProjectIndex(chat.projectId);
-    const link = noteLink(this.transcriptRel(chatId), chat.title);
+    this.follow();
+  }
+
+  private follow(): void {
+    this.relinking ??= this.relinkAll().finally(() => {
+      this.relinking = null;
+      if (this.renamed.length) this.follow();
+    });
+  }
+
+  /** Resolves when the notes follow every folder renamed so far. */
+  async settled(): Promise<void> {
+    while (this.relinking) await this.relinking;
+  }
+
+  /** On the way out, before the database closes: what the background had not got to is done now. */
+  finish(): void {
+    for (const r of this.renamed.splice(0))
+      this.quietly('relink', () => {
+        const { handoffs, linked } = r;
+        const dir = absOf(this.root, VAULT.handoffs);
+        if (handoffs && existsSync(dir))
+          for (const name of readdirSync(dir))
+            if (/\.md$/i.test(name)) this.relink({ file: path.join(dir, name), change: handoffs });
+        for (const l of linked) this.relink(l);
+      });
+  }
+
+  /** One rename after the other, in the order they came. */
+  private async relinkAll(): Promise<void> {
+    for (let r; (r = this.renamed[0]); this.renamed.shift())
+      try {
+        const { handoffs, linked } = r;
+        const dir = absOf(this.root, VAULT.handoffs);
+        const names = handoffs ? await readdir(dir).catch(() => []) : [];
+        const all = [
+          ...names.filter((n) => /\.md$/i.test(n)).map((n) => ({ file: path.join(dir, n), change: handoffs! })),
+          ...linked,
+        ];
+        for (const l of all) {
+          const text = await readFile(l.file, 'utf8').catch(() => null);
+          // finish() has done them all.
+          if (this.renamed[0] !== r) return;
+          // Read again and written in one step, so nothing that was written in between is lost.
+          if (text !== null && l.change(text) !== text) this.relink(l);
+        }
+      } catch (e) {
+        this.deps.log.warn('vault_write_failed', { what: 'relink', error: e instanceof Error ? e.message : String(e) });
+      }
+  }
+
+  private relink({ file, change }: Relink): void {
+    this.quietly('relink', () => {
+      const text = readFileSync(file, 'utf8');
+      const next = change(text);
+      if (next !== text) writeAtomic(file, next);
+    });
+  }
+
+  private relinksOf(chat: Chat, from?: string, to?: string): Renamed {
+    const link = noteLink(chat.folder ? transcriptRelOf(chat.folder) : this.transcriptRel(chat.id), chat.title);
     const rows = this.deps.db
       .prepare("SELECT path FROM vault_files WHERE chat_id = ? AND kind IN ('library', 'research', 'claude-ai')")
-      .all(chatId) as { path: string }[];
-    for (const { path: rel } of rows) {
-      this.quietly('relink', () => {
-        const file = absOf(this.root, rel);
-        const text = readFileSync(file, 'utf8');
-        const parsed = parseFrontMatter(text);
-        if (!parsed.hasProps || !('chat' in parsed.props)) return;
-        const next = text.replace(/^chat:.*$/m, `chat: ${JSON.stringify(link)}`);
-        if (next !== text) writeAtomic(file, next);
-      });
-    }
+      .all(chat.id) as { path: string }[];
+    const change = (text: string) => {
+      const parsed = parseFrontMatter(text);
+      if (!parsed.hasProps || !('chat' in parsed.props)) return text;
+      return text.replace(/^chat:.*$/m, () => `chat: ${JSON.stringify(link)}`);
+    };
+    return {
+      handoffs: from && to ? handoffLinks(from, to) : null,
+      linked: rows.map(({ path: rel }) => ({ file: absOf(this.root, rel), change })),
+    };
   }
 
   /**
@@ -231,45 +352,6 @@ export class Vault {
       `${frontMatter({ ...props, title: name, file: noteLink(fileRel, name), ...prov })}# ${name}\n\n${embed}\n`,
     );
     return `${fileRel}.md`;
-  }
-
-  /**
-   * Sent handoffs link to both chats' transcripts by path: after a chat's folder is renamed, those
-   * links take the new name (as wikilinks, and as the encoded Markdown links used for odd names).
-   */
-  private relinkHandoffs(from: string, to: string): void {
-    const dir = absOf(this.root, VAULT.handoffs);
-    let names: string[];
-    try {
-      names = readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.md'));
-    } catch {
-      return;
-    }
-    // from and to are relative to chats\ and may hold a sidebar folder's directory; the transcript
-    // inside is named after the last part only.
-    const fromLeaf = from.split('/').pop()!;
-    const toLeaf = to.split('/').pop()!;
-    const pairs: [string, string][] = [
-      [`${VAULT.chats}/${from}/`, `${VAULT.chats}/${to}/`],
-      [encodeLinkPath(`${VAULT.chats}/${from}/`), encodeLinkPath(`${VAULT.chats}/${to}/`)],
-      ...((fromLeaf === toLeaf
-        ? []
-        : [
-            [`/${fromLeaf}.md`, `/${toLeaf}.md`],
-            [`/${fromLeaf}|`, `/${toLeaf}|`],
-            [`/${fromLeaf}]]`, `/${toLeaf}]]`],
-            [`/${encodeLinkPath(fromLeaf)}.md`, `/${encodeLinkPath(toLeaf)}.md`],
-          ]) as [string, string][]),
-    ];
-    for (const name of names)
-      this.quietly('relink', () => {
-        const file = path.join(dir, name);
-        const text = readFileSync(file, 'utf8');
-        if (!text.includes(from) && !text.includes(encodeLinkPath(from))) return;
-        let next = text;
-        for (const [a, b] of pairs) next = next.split(a).join(b);
-        if (next !== text) writeAtomic(file, next);
-      });
   }
 
   /**

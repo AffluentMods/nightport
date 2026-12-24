@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
@@ -20,6 +29,7 @@ import { ZWSP, inertFile, inertMarkdown } from '../../electron/vault/inert';
 import { Vault } from '../../electron/vault/vault';
 import { readMemory } from '../../electron/vault/memory';
 import { VaultIndexer } from '../../electron/vault/indexer';
+import { FolderWatch } from '../../electron/watch-folder';
 import { linkedNotes, plainSnippet, searchVault } from '../../electron/vault/search';
 import { listSkills, syncSkillsPlugin } from '../../electron/vault/skills';
 import { rulePath, vaultDenyRules } from '../../electron/vault/rules';
@@ -93,7 +103,7 @@ describe('chat folders by the local date', () => {
     );
   });
 
-  it('rename an older folder once at start, with its transcript, and sent handoffs follow the links', () => {
+  it('rename an older folder once at start, with its transcript, and sent handoffs follow the links', async () => {
     const want = folderName(store.getChat(chatId));
     // A folder named before local dates (any out-of-date name is renamed the same way).
     const old = `1999-01-01 Fix login test (${chatId})`;
@@ -118,6 +128,7 @@ describe('chat folders by the local date', () => {
     expect(existsSync(path.join(root, 'chats', want, `${want}.md`))).toBe(true);
     expect(read(`chats/${want}/notes.md`)).toBe('mine\n');
     expect(existsSync(path.join(root, 'chats', old))).toBe(false);
+    await vault.settled();
     const h = read('handoffs/2026-11-18 Ship it (1).md');
     expect(h).not.toContain(old);
     expect(h).not.toContain(encoded(old));
@@ -254,7 +265,7 @@ describe('model text renders inert in Obsidian', () => {
     );
   });
 
-  it('leaves nothing live in a transcript, a research note, an import, a library copy or memory notes', () => {
+  it('leaves nothing live in a transcript, a research note, an import, a library copy or memory notes', async () => {
     const dir = folders.ensure(chatId);
     history.addMessage({ chatId, author: 'claude', kind: 'text', text: HOSTILE });
     history.addToolEvent({
@@ -280,7 +291,7 @@ describe('model text renders inert in Obsidian', () => {
     assertInert(read(saved.path));
     assertInert(read(saved.files[0]!));
 
-    importConversations(
+    await importConversations(
       root,
       [
         {
@@ -500,6 +511,25 @@ describe('vault search and the read-only tools', () => {
     expect(readNoteTool(db, { path: 'library/missing.md' })).toMatch(/no note at/);
   });
 
+  it("keeps chats' working files out of what models are offered, still readable by path (11 Dec)", () => {
+    seed();
+    const folder = store.getChat(chatId).folder!;
+    write(`chats/${folder}/files/old-handoff.md`, '# Handoff\n\nquokka plan from last week');
+    write(`chats/${folder}/artifacts/brief.md`, '# Brief\n\nquokka brief for another chat');
+    indexer.scan();
+    // My own search in the app still finds them.
+    const mine = searchVault(db, { query: 'quokka' }).map((h) => h.path);
+    expect(mine).toContain(`chats/${folder}/files/old-handoff.md`);
+    expect(mine).toContain(`chats/${folder}/artifacts/brief.md`);
+    // A model's search_vault doesn't, but the library note still comes back.
+    const found = searchVaultTool(db, { query: 'quokka' });
+    expect(found).toContain('path="library/howto.md"');
+    expect(found).not.toContain('old-handoff.md');
+    expect(found).not.toContain('brief.md');
+    // A chat given the path can still open it.
+    expect(readNoteTool(db, { path: `chats/${folder}/artifacts/brief.md` })).toContain('quokka brief');
+  });
+
   it('shows note snippets as plain text, with only real matches marked', () => {
     write(
       'library/table.md',
@@ -535,6 +565,414 @@ describe('vault search and the read-only tools', () => {
     await vi.waitFor(() => expect(searchVault(db, { query: 'numbat' })).toHaveLength(1), { timeout: 5000 });
     rmSync(path.join(root, 'library'), { recursive: true });
     await vi.waitFor(() => expect(searchVault(db, { query: 'numbat' })).toHaveLength(0), { timeout: 5000 });
+  });
+
+  it('drops deleted folders and files in one go, whatever their number, and nothing beside them', async () => {
+    write('library/pack/a.md', 'wombat one');
+    write('library/pack/deep/b.md', 'wombat two');
+    write('library/pack_2/c.md', 'wombat three');
+    write('library/Solo.md', 'wombat four');
+    indexer.scan();
+    expect(searchVault(db, { query: 'wombat' })).toHaveLength(4);
+    rmSync(path.join(root, 'library', 'pack'), { recursive: true });
+    rmSync(path.join(root, 'library', 'Solo.md'));
+    const pending = (indexer as unknown as { pending: Map<string, boolean> }).pending;
+    const asked = vi.spyOn(db, 'prepare');
+    pending.set('library/pack', true).set('library/solo.md', true);
+    for (let i = 0; i < 500; i++) pending.set(`library/pack/shot${i}.png`, true);
+    await indexer.flush();
+    expect(asked.mock.calls.length).toBeLessThan(10);
+    asked.mockRestore();
+    expect(searchVault(db, { query: 'wombat' }).map((h) => h.path)).toEqual(['library/pack_2/c.md']);
+  });
+
+  it('finds out what is there from the folders when many paths are named at once', async () => {
+    const pending = (indexer as unknown as { pending: Map<string, boolean> }).pending;
+    for (let i = 0; i < 40; i++) write(`library/old/deep/n${i}.md`, 'bilby');
+    write('library/keep/stays.md', 'bilby');
+    write('library/keep/Case.md', 'bilby');
+    indexer.scan();
+    expect(searchVault(db, { query: 'bilby', limit: 50 })).toHaveLength(42);
+    // A whole tree goes, a file changes only its capitals, some are made, and a folder comes in.
+    rmSync(path.join(root, 'library', 'old'), { recursive: true });
+    renameSync(path.join(root, 'library/keep/Case.md'), path.join(root, 'library/keep/case.md'));
+    write('library/keep/new.md', 'bilby');
+    write('library/came/in/one.md', 'bilby');
+    for (let i = 0; i < 40; i++) pending.set(`library/old/deep/n${i}.md`, true);
+    for (const rel of ['library/old', 'library/old/deep', 'library/keep/Case.md', 'library/keep/case.md'])
+      pending.set(rel, true);
+    pending.set('library/keep', false).set('library/keep/stays.md', false).set('library/keep/new.md', true);
+    pending.set('library/came', true);
+    // Capitals don't count: Windows keeps the name it had, Linux takes the new one.
+    const paths = (list: { path: string }[]) => list.map((x) => x.path.toLowerCase()).sort();
+    expect(paths(await indexer.flush())).toEqual(
+      expect.arrayContaining(['library/came/in/one.md', 'library/keep/new.md']),
+    );
+    expect(paths(searchVault(db, { query: 'bilby', limit: 50 }))).toEqual([
+      'library/came/in/one.md',
+      'library/keep/case.md',
+      'library/keep/new.md',
+      'library/keep/stays.md',
+    ]);
+  });
+
+  it('drops one deleted folder without going through every path, some notes at a time', async () => {
+    for (let i = 0; i < 60; i++) write(`library/pack/n${i}.md`, 'quokka');
+    write('library/pack_2/c.md', 'quokka');
+    indexer.scan();
+    rmSync(path.join(root, 'library', 'pack'), { recursive: true });
+    const prepared = vi.spyOn(db, 'prepare');
+    (indexer as unknown as { pending: Map<string, boolean> }).pending.set('Library/Pack', true);
+    await indexer.flush();
+    const asked = prepared.mock.calls.map(([sql]) => sql);
+    prepared.mockRestore();
+    expect(asked.map((sql) => sql.slice(0, 6))).toEqual(['SELECT', 'DELETE', 'DELETE']);
+    // From the paths' own index: going through the table would read every note's text.
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${asked[0]!}`).all('a', 'a/', 'a0') as { detail: string }[];
+    expect(plan.map((s) => s.detail).join('\n')).not.toMatch(/SCAN/);
+    expect(searchVault(db, { query: 'quokka' }).map((h) => h.path)).toEqual(['library/pack_2/c.md']);
+  });
+
+  it('reads thousands of new folders without holding up the window, each once', async () => {
+    const inner = indexer as unknown as {
+      pending: Map<string, boolean>;
+      indexFile(rel: string): unknown;
+      walk(...a: unknown[]): void;
+    };
+    const made = Array.from({ length: 120 }, (_, i) => [`library/made/d${i % 2}`, `library/made/d${i % 2}/n${i}.md`]);
+    for (const [, note] of made) write(note!, 'potoroo');
+    write('library/made/node_modules/pkg/README.md', 'potoroo');
+    for (const rel of made.flat()) inner.pending.set(rel, true);
+    inner.pending.set('library/made', true);
+    // Reading one takes a while, and the window wants something all the time.
+    const read: string[] = [];
+    const indexFile = inner.indexFile.bind(indexer);
+    inner.indexFile = (rel) => {
+      read.push(rel);
+      for (const end = performance.now() + 2; performance.now() < end; );
+      return indexFile(rel);
+    };
+    const walked = vi.spyOn(inner, 'walk');
+    let [longest, last] = [0, performance.now()];
+    let going = true;
+    const window = () => {
+      longest = Math.max(longest, performance.now() - last);
+      last = performance.now();
+      if (going) setImmediate(window);
+    };
+    setImmediate(window);
+    expect(await indexer.flush()).toHaveLength(120);
+    await new Promise((r) => setImmediate(r));
+    going = false;
+    expect(read).toHaveLength(120);
+    expect(walked).not.toHaveBeenCalled();
+    // All of them take 240 ms or more.
+    expect(longest).toBeLessThan(120);
+    expect(searchVault(db, { query: 'potoroo', limit: 100 }).some((h) => h.path.includes('node_modules'))).toBe(false);
+  });
+
+  it('keeps a note that came while its new folder was read, and stops when Nightport closes', async () => {
+    const inner = indexer as unknown as {
+      pending: Map<string, boolean>;
+      walkSlowly(dir: string, rel: string, out: string[]): Promise<void>;
+    };
+    write('library/made/a.md', 'bettong');
+    const walk = inner.walkSlowly.bind(indexer);
+    inner.walkSlowly = async (dir, rel, out) => {
+      await walk(dir, rel, out);
+      write('library/made/b.md', 'bettong');
+      indexer.indexFile('library/made/b.md');
+    };
+    inner.pending.set('library/made', true);
+    await indexer.flush();
+    expect(searchVault(db, { query: 'bettong' })).toHaveLength(2);
+    // Closed in the middle: nothing more is written.
+    write('library/later/c.md', 'bettong');
+    inner.pending.set('library/later', true);
+    let asked = 0;
+    inner.walkSlowly = async (dir, rel, out) => {
+      await walk(dir, rel, out);
+      out.length = 0;
+      indexer.close();
+      vi.spyOn(db, 'prepare').mockImplementation(() => {
+        asked += 1;
+        throw new Error('database is not open');
+      });
+    };
+    expect(await indexer.flush()).toEqual([]);
+    vi.restoreAllMocks();
+    expect(asked).toBe(0);
+    expect(searchVault(db, { query: 'bettong' })).toHaveLength(2);
+  });
+
+  it('never leaves a transaction open when a commit fails', async () => {
+    write('library/a.md', 'kultarr');
+    const exec = db.exec.bind(db);
+    let full = true;
+    vi.spyOn(db, 'exec').mockImplementation((sql) => {
+      if (sql === 'COMMIT' && full) throw new Error('database or disk is full');
+      exec(sql);
+    });
+    (indexer as unknown as { pending: Map<string, boolean> }).pending.set('library/a.md', true);
+    await expect(indexer.flush()).rejects.toThrow(/full/);
+    full = false;
+    indexer.scan();
+    db.exec('BEGIN');
+    db.exec('COMMIT');
+    vi.restoreAllMocks();
+    expect(searchVault(db, { query: 'kultarr' })).toHaveLength(1);
+  });
+
+  it('goes through the whole vault when Windows says only that something changed, and not over and over', async () => {
+    write('library/a.md', 'numbat one');
+    write('library/b.md', 'numbat two');
+    indexer.scan();
+    let say: (event: string, rel: string) => void = () => undefined;
+    vi.spyOn(FolderWatch.prototype, 'look').mockImplementation(function (this: unknown) {
+      say = (this as { o: { seen: typeof say } }).o.seen;
+    });
+    indexer.watch();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const inner = indexer as unknown as { reading: Promise<unknown>; scanSlowly(sub: string): Promise<unknown> };
+      const whole = vi.spyOn(inner, 'scanSlowly');
+      const pass = async (ms: number) => {
+        vi.advanceTimersByTime(ms);
+        await inner.reading;
+      };
+      const found = () =>
+        searchVault(db, { query: 'numbat' })
+          .map((h) => h.path)
+          .sort();
+      rmSync(path.join(root, 'library', 'a.md'));
+      write('library/c.md', 'numbat three');
+      say('change', '');
+      await pass(400);
+      expect(found()).toEqual(['library/b.md', 'library/c.md']);
+      // More of it, at once: later, and once for all of them. What is named is read right away.
+      write('library/d.md', 'numbat four');
+      write('library/e.md', 'numbat five');
+      for (let i = 0; i < 5; i++) {
+        say('change', '');
+        if (i === 2) say('rename', 'library/e.md');
+        await pass(400);
+      }
+      expect(whole).toHaveBeenCalledTimes(1);
+      expect(found()).toEqual(['library/b.md', 'library/c.md', 'library/e.md']);
+      await pass(60_000);
+      expect(whole).toHaveBeenCalledTimes(2);
+      expect(found()).toEqual(['library/b.md', 'library/c.md', 'library/d.md', 'library/e.md']);
+      await pass(600_000);
+      expect(whole).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('keeps every note while the vault is out of reach, and tells of each once', async () => {
+    const told: string[] = [];
+    indexer.close();
+    rmSync(path.join(root, 'memory'), { recursive: true, force: true });
+    indexer = new VaultIndexer({ root, db, log, onChange: (c) => told.push(...c.map((x) => `${x.path} ${x.added}`)) });
+    const inner = indexer as unknown as {
+      pending: Map<string, boolean>;
+      missed: boolean;
+      wholeAt: number;
+      walkSlowly(dir: string, rel: string, out: string[]): Promise<void>;
+    };
+    write('library/a.md', 'mulgara one');
+    write('library/b.md', 'mulgara two');
+    indexer.scan();
+    const found = () => searchVault(db, { query: 'mulgara' }).length;
+    expect(found()).toBe(2);
+    const away = `${root}-away`;
+    // Gone when a note was named, before the pass, and in the middle of it.
+    for (const when of ['named', 'before', 'during'] as const) {
+      Object.assign(inner, { missed: when !== 'named', wholeAt: -Infinity });
+      inner.pending.set('library/a.md', true);
+      if (when !== 'during') renameSync(root, away);
+      const walk = vi.spyOn(inner, 'walkSlowly').mockImplementationOnce(async () => {
+        if (when === 'during') renameSync(root, away);
+      });
+      expect(await indexer.flush()).toEqual([]);
+      walk.mockRestore();
+      expect([found(), inner.missed]).toEqual([2, true]);
+      expect(performance.now() - inner.wholeAt).toBeLessThan(5000);
+      renameSync(away, root);
+    }
+    write('library/c.md', 'mulgara three');
+    inner.wholeAt = -Infinity;
+    await indexer.flush();
+    expect([found(), inner.missed]).toEqual([3, false]);
+    expect(told).toEqual(['library/a.md true', 'library/b.md true', 'library/c.md true']);
+  });
+
+  it('keeps every note when it starts while the vault is away, and tells of none again once it is back', async () => {
+    const looks = vi.spyOn(FolderWatch.prototype as unknown as { every: number }, 'every', 'get').mockReturnValue(60);
+    const told: string[] = [];
+    write('library/a.md', 'bettong one');
+    write('library/b.md', 'bettong two');
+    indexer.scan();
+    indexer.close();
+    const found = () => searchVault(db, { query: 'bettong' }).length;
+    const away = `${root}-away`;
+    renameSync(root, away);
+    indexer = new VaultIndexer({ root, db, log, onChange: (c) => told.push(...c.map((x) => x.path)) });
+    expect(indexer.scan()).toEqual([]);
+    indexer.watch();
+    expect(found()).toBe(2);
+    writeFileSync(path.join(away, 'library', 'c.md'), 'bettong three');
+    renameSync(away, root);
+    await vi.waitFor(() => expect(found()).toBe(3), { timeout: 5000 });
+    expect(told).toEqual(['library/c.md']);
+    looks.mockRestore();
+  });
+
+  it('keeps every note when the vault goes away in the middle of the scan at the start', () => {
+    indexer.close();
+    rmSync(path.join(root, 'memory'), { recursive: true, force: true });
+    indexer = new VaultIndexer({ root, db, log });
+    const inner = indexer as unknown as { walk(...a: unknown[]): void; missed: boolean };
+    const names = Array.from({ length: 6 }, (_, i) => `library/n${i}.md`);
+    for (const rel of names) write(rel, 'quokka');
+    indexer.scan();
+    const found = () => searchVault(db, { query: 'quokka' }).length;
+    expect(found()).toBe(6);
+    const away = `${root}-away`;
+    for (const when of ['before', 'walking', 'walked', 'reading'] as const) {
+      inner.missed = false;
+      let read = 0;
+      if (when === 'before') renameSync(root, away);
+      const step = vi.spyOn(indexer, 'indexFile').mockImplementation(function (this: VaultIndexer, rel, force) {
+        if (++read === 3 && when === 'reading') renameSync(root, away);
+        return VaultIndexer.prototype.indexFile.call(indexer, rel, force);
+      });
+      const real = inner.walk.bind(indexer);
+      const walk = vi.spyOn(inner, 'walk').mockImplementationOnce((...a) => {
+        if (when === 'walking') renameSync(root, away);
+        real(...a);
+        if (when === 'walked') renameSync(root, away);
+        // Back when the walk that saw nothing is through.
+        if (when === 'before') renameSync(away, root);
+      });
+      indexer.scan();
+      walk.mockRestore();
+      step.mockRestore();
+      expect([when, found(), inner.missed]).toEqual([when, 6, true]);
+      if (existsSync(away)) renameSync(away, root);
+    }
+    rmSync(path.join(root, 'library', 'n0.md'));
+    indexer.scan();
+    expect(found()).toBe(5);
+  });
+
+  it('keeps the notes it had not read yet when the vault goes away while it reads them', async () => {
+    const told: string[] = [];
+    indexer.close();
+    rmSync(path.join(root, 'memory'), { recursive: true, force: true });
+    indexer = new VaultIndexer({ root, db, log, onChange: (c) => told.push(...c.map((x) => x.path)) });
+    const inner = indexer as unknown as { pending: Map<string, boolean>; missed: boolean; wholeAt: number };
+    const names = Array.from({ length: 12 }, (_, i) => `library/n${String(i).padStart(2, '0')}.md`);
+    for (const rel of names) write(rel, 'potoroo');
+    indexer.scan();
+    told.length = 0;
+    const found = () => searchVault(db, { query: 'potoroo', limit: 50 }).length;
+    expect(found()).toBe(12);
+    const away = `${root}-away`;
+    for (const whole of [true, false]) {
+      let read = 0;
+      const slow = vi.spyOn(indexer, 'indexFile').mockImplementation(function (this: VaultIndexer, rel, force) {
+        if (++read === 4) renameSync(root, away);
+        for (const end = performance.now() + 15; performance.now() < end; );
+        return VaultIndexer.prototype.indexFile.call(indexer, rel, force);
+      });
+      if (whole) Object.assign(inner, { missed: true, wholeAt: -Infinity });
+      else for (const rel of names) inner.pending.set(rel, true);
+      await expect(indexer.flush()).rejects.toThrow(/went away/);
+      slow.mockRestore();
+      expect([found(), inner.missed]).toEqual([12, true]);
+      renameSync(away, root);
+    }
+    // It goes while what was named is looked up: all of it seems deleted.
+    const look = vi.spyOn(indexer as unknown as { looker(n: number): unknown }, 'looker').mockImplementation(() => {
+      renameSync(root, away);
+      return () => null;
+    });
+    for (const rel of names) inner.pending.set(rel, true);
+    await expect(indexer.flush()).rejects.toThrow(/went away/);
+    look.mockRestore();
+    renameSync(away, root);
+    expect(found()).toBe(12);
+    // One that is gone for real goes.
+    rmSync(path.join(root, 'library', 'n00.md'));
+    inner.wholeAt = -Infinity;
+    await indexer.flush();
+    expect([found(), inner.missed, told]).toEqual([11, false, []]);
+  });
+
+  it('goes through the vault again after a rest when the index could not be written, and tells of each note once', async () => {
+    const told: string[] = [];
+    indexer.close();
+    rmSync(path.join(root, 'memory'), { recursive: true, force: true });
+    indexer = new VaultIndexer({ root, db, log, onChange: (c) => told.push(...c.map((x) => x.path)) });
+    const inner = indexer as unknown as { pending: Map<string, boolean>; missed: boolean; wholeAt: number };
+    const exec = db.exec.bind(db);
+    const names = Array.from({ length: 12 }, (_, i) => `library/n${String(i).padStart(2, '0')}.md`);
+    for (const whole of [false, true]) {
+      told.length = 0;
+      for (const rel of names) write(rel, `kowari ${whole}`);
+      // A commit each, and the fifth fails: what is in is told of, the rest is not.
+      let commits = 0;
+      const slow = vi.spyOn(indexer, 'indexFile').mockImplementation(function (this: VaultIndexer, rel, force) {
+        for (const end = performance.now() + 15; performance.now() < end; );
+        return VaultIndexer.prototype.indexFile.call(indexer, rel, force);
+      });
+      const full = vi.spyOn(db, 'exec').mockImplementation((sql) => {
+        if (sql === 'COMMIT' && ++commits === 5) throw new Error('database or disk is full');
+        exec(sql);
+      });
+      if (whole) Object.assign(inner, { missed: true, wholeAt: -Infinity });
+      else for (const rel of names) inner.pending.set(rel, true);
+      await expect(indexer.flush()).rejects.toThrow(/full/);
+      full.mockRestore();
+      slow.mockRestore();
+      const inIndex = db.prepare("SELECT path FROM vault_files WHERE path LIKE 'library/n%' ORDER BY path").all();
+      expect(told.length).toBeGreaterThan(1);
+      expect(told.length).toBeLessThan(5);
+      expect(inIndex.map((r) => r.path)).toEqual(told);
+      expect(inner.missed).toBe(true);
+      expect(performance.now() - inner.wholeAt).toBeLessThan(5000);
+      inner.wholeAt = -Infinity;
+      await indexer.flush();
+      expect(told.slice().sort()).toEqual(names);
+      expect(inner.missed).toBe(false);
+      db.exec('DELETE FROM vault_files');
+    }
+  });
+
+  it('goes on watching when the whole folder was deleted and made again', async () => {
+    write('library/a.md', 'dunnart one');
+    indexer.scan();
+    const seen = vi.spyOn(FolderWatch.prototype as unknown as { lost(...a: unknown[]): void }, 'lost');
+    const later = vi.spyOn(FolderWatch.prototype as unknown as { lookLater(): void }, 'lookLater');
+    indexer.watch();
+    await new Promise((r) => setTimeout(r, 100));
+    rmSync(root, { recursive: true, force: true });
+    if (process.platform === 'win32') await vi.waitFor(() => expect(seen).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    // Closed on the first word of it, not one of a hundred thousand.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seen.mock.calls.length).toBeLessThan(2);
+    // Once when it opened, and once when it was lost.
+    expect(later.mock.calls.length).toBeLessThan(3);
+    write('library/b.md', 'dunnart two');
+    indexer.watch();
+    await vi.waitFor(() => expect(searchVault(db, { query: 'dunnart' }).map((h) => h.path)).toEqual(['library/b.md']), {
+      timeout: 5000,
+    });
+    write('library/c.md', 'dunnart three');
+    await vi.waitFor(() => expect(searchVault(db, { query: 'dunnart' })).toHaveLength(2), { timeout: 5000 });
+    vi.restoreAllMocks();
   });
 
   it('serves the vault tools from the stdio server, and save_research only in desktop mode', () => {
@@ -725,9 +1163,9 @@ describe('claude.ai export', () => {
     expect(() => readExport(path.join(tmp, 'bad.zip'))).toThrow(/isn't a zip/);
   });
 
-  it('imports each conversation as a read-only note, links tagged ones to their chat, and is searchable', () => {
+  it('imports each conversation as a read-only note, links tagged ones to their chat, and is searchable', async () => {
     folders.ensure(chatId);
-    const r = importConversations(root, conversations(), (id) => vault.chatRef(id));
+    const r = await importConversations(root, conversations(), (id) => vault.chatRef(id));
     expect(r).toEqual({ conversations: 2, linked: 1, skipped: 1 });
     const files = readdirSync(path.join(root, 'claude.ai')).sort();
     expect(files).toEqual(['2026-10-01 Dinner ideas (9b8a7c6d).md', '2026-11-17 OAuth libraries (3f2a9c1e).md']);
@@ -751,7 +1189,7 @@ describe('claude.ai export', () => {
     // A conversation renamed on claude.ai replaces its old note on the next import.
     const renamed = conversations();
     (renamed[0] as { name: string }).name = 'OAuth, decided';
-    importConversations(root, renamed, (id) => vault.chatRef(id));
+    await importConversations(root, renamed, (id) => vault.chatRef(id));
     expect(readdirSync(path.join(root, 'claude.ai')).sort()).toEqual([
       '2026-10-01 Dinner ideas (9b8a7c6d).md',
       '2026-11-17 OAuth decided (3f2a9c1e).md',
@@ -788,17 +1226,59 @@ describe('library', () => {
     expect(() => vault.moveToLibrary(chatId, 'artifacts/../../../../x.md')).toThrow();
   });
 
-  it("follows a chat's rename in the library notes that link to it", () => {
+  it.each([
+    ['in the background', () => vault.settled()],
+    ['at the latest on the way out', () => vault.finish()],
+  ])("follows a chat's rename in the notes that link to it, %s", async (_, done) => {
     const dir = folders.ensure(chatId);
     writeFileSync(path.join(dir, 'artifacts', 'plan.md'), '# Plan\n');
     vault.moveToLibrary(chatId, 'artifacts/plan.md');
     indexer.scan();
+    const was = path.basename(dir);
+    const sent = `[[chats/${was}/${was}|Fix login test]]`;
+    write('handoffs/one.md', sent);
+    write('handoffs/other.md', 'nothing of it');
+    // Two names in a row: the notes end up with the last one.
+    store.renameChat(chatId, 'Login');
+    folders.rename(chatId);
     store.renameChat(chatId, 'Login fixed');
     folders.rename(chatId);
+    // Not while whoever renamed it waits.
+    expect(read('handoffs/one.md')).toBe(sent);
+    await done();
     const folder = store.getChat(chatId).folder!;
     expect(folder).toMatch(/ Login fixed \(\d+\)$/);
     expect(parseFrontMatter(read('library/plan.md')).props.chat).toBe(`[[chats/${folder}/${folder}|Login fixed]]`);
     expect(read('projects/repo.md')).toContain(`[[chats/${folder}/${folder}|Login fixed]]`);
+    expect(read('handoffs/one.md')).toBe(`[[chats/${folder}/${folder}|Fix login test]]`);
+    expect(read('handoffs/other.md')).toBe('nothing of it');
+    // What the background still had in hand changes nothing more.
+    await vault.settled();
+    expect(read('handoffs/one.md')).toBe(`[[chats/${folder}/${folder}|Fix login test]]`);
+  });
+
+  it('follows a rename also when the chat is archived before its turn', async () => {
+    writeFileSync(path.join(folders.ensure(chatId), 'artifacts', 'plan.md'), '# Plan\n');
+    vault.moveToLibrary(chatId, 'artifacts/plan.md');
+    indexer.scan();
+    const other = store.createChat(projectId, 'Another', 'claude').id;
+    folders.ensure(other);
+    for (const id of [other, chatId]) {
+      store.renameChat(id, `New name ${id}`);
+      folders.rename(id);
+    }
+    const folder = store.getChat(chatId).folder!;
+    store.archiveChat(chatId);
+    await vault.settled();
+    expect(parseFrontMatter(read('library/plan.md')).props.chat).toBe(
+      `[[chats/${folder}/${folder}|New name ${chatId}]]`,
+    );
+  });
+
+  it('writes a project note again when its folder was deleted', () => {
+    rmSync(path.join(root, 'projects'), { recursive: true });
+    vault.writeProjectIndex(projectId);
+    expect(read('projects/repo.md')).toContain('Fix login test');
   });
 });
 
@@ -833,7 +1313,7 @@ describe('deny rules for the vault', () => {
     expect(rulePath('C:\\Users\\odd (name)\\Nightport')).toBeNull();
   });
 
-  it('keeps Claude out of .obsidian and from writing anything but artifacts and my about-me and rules', () => {
+  it('keeps Claude out of .obsidian and from writing notes', () => {
     const rules = vaultDenyRules('C:\\Users\\me\\Nightport');
     expect(rules).toContain('Read(**/.obsidian/**)');
     expect(rules).toContain('Read(//c/Users/me/Nightport/.obsidian/**)');
@@ -842,8 +1322,8 @@ describe('deny rules for the vault', () => {
     // My about-me and rules are a chat's to change; notes.md is rebuilt by Nightport.
     expect(rules).not.toContain('Edit(//c/Users/me/Nightport/memory/**)');
     expect(rules).toContain('Edit(//c/Users/me/Nightport/memory/notes.md)');
-    expect(rules).toContain('Edit(//c/Users/me/Nightport/chats/*/*.md)');
-    expect(rules).toContain('Edit(//c/Users/me/Nightport/chats/*/files/**)');
+    // A chat folder's records ask instead (chat-folder-guard.ts): an Edit rule also refused copying one out.
+    expect(rules.some((r) => r.includes('/chats/'))).toBe(false);
     expect(rules.some((r) => r.includes('artifacts'))).toBe(false);
     for (const r of rules) expect(r, r).toMatch(RULE_PATTERN);
     // A vault path no rule can hold still keeps the general .obsidian rule.

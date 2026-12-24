@@ -1,14 +1,14 @@
 # Releasing the desktop app (public edition)
 
-How a public Nightport release is built for Windows, Linux and macOS, which steps are the user's,
-and where the files land. Every build here is the **public edition** (`NIGHTPORT_EDITION=public`,
+How a public Nightport release is built for Windows, Linux and macOS, which steps the
+maintainer does by hand, and where the files land. Every build here is the **public edition** (`NIGHTPORT_EDITION=public`,
 see `edition.config.ts`); the scripts refuse a package that holds private code.
 
 | Platform | Built on | Script | What it makes (in `out/release/`) | Signed by |
 |---|---|---|---|---|
-| Windows x64 | this PC | `scripts/release/build-windows.ps1` | `Nightport-<version>-Setup-x64.exe` (Inno Setup) | the user: Azure Trusted Signing, through the script's hook |
-| Linux x64 | WSL Ubuntu | `scripts/release/build-linux.sh` | `nightport_<version>_amd64.deb`, `Nightport-<version>-x86_64.AppImage` | not signed (see below) |
-| macOS (universal) | the Mac mini | `scripts/release/build-mac.sh`, then `notarize-mac.sh` | `Nightport-<version>-mac-universal.dmg` | the user: Developer ID, notarized by Apple |
+| Windows x64 | a Windows PC | `scripts/release/build-windows.ps1` | `Nightport-<version>-Setup-x64.exe` (Inno Setup) | the maintainer: Azure Trusted Signing, through the script's hook |
+| Linux x64 | Ubuntu (WSL works) | `scripts/release/build-linux.sh` | `nightport_<version>_amd64.deb`, `Nightport-<version>-x86_64.AppImage` | not signed (see below) |
+| macOS (universal) | a Mac | `scripts/release/build-mac.sh`, then `notarize-mac.sh` | `Nightport-<version>-mac-universal.dmg` | the maintainer: Developer ID, notarized by Apple |
 
 Each file gets a `.sha256` beside it. `out/` is in `.gitignore`: no build output is ever
 committed.
@@ -17,12 +17,10 @@ committed.
 
 1. **Version:** set `version` in `package.json` (plain `x.y.z`). All three scripts read it from
    there; the Windows and Mac scripts also check that the packaged app reports the same version.
-2. **License:** `LICENSE` at the repo root is the page the Windows installer shows. While it still
-   says `PLACEHOLDER`, `build-windows.ps1` stops (unless given `-AllowPlaceholderLicense`, for test
-   builds only) and the Linux and Mac scripts warn. Put the full GPL-3.0 text in it first
-   (<https://www.gnu.org/licenses/gpl-3.0.txt>).
+2. **License:** `LICENSE` at the repo root (GPL-3.0) is the page the Windows installer shows. What
+   others made is in `THIRD_PARTY_NOTICES.md`: add to it when something new comes in.
 3. **Tests:** the usual suites pass on the commit being released, including the public edition's
-   end-to-end tests (`docs/DECISIONS.md`, "The edition split").
+   end-to-end tests (`tests/e2e/public-edition.spec.ts`).
 4. Build every platform from **the same commit**.
 
 ## Windows
@@ -43,11 +41,12 @@ The script packages the public edition into `out\Nightport-win32-x64`, draws the
 The installer installs for the current user by default (no administrator prompt) into
 `%LOCALAPPDATA%\Programs\Nightport`, with a Start menu shortcut, an optional desktop shortcut and
 an uninstaller. Users can choose an install for everyone in Setup's first dialog, or with
-`/ALLUSERS`. Uninstalling leaves the user's chats, settings and keys in place. The public
+`/ALLUSERS`. Uninstalling asks once whether to delete the settings, chats, keys and
+sign-ins on this PC too; No is the default, and a silent uninstall keeps them. The public
 edition's Inno `AppId` is `{6E2C1B9A-4F7D-4C3E-9A51-2D8B7E0F3C64}`: never change it, or Windows
 treats the next version as a different app.
 
-### Signing (the user)
+### Signing
 
 Signing is off unless `NIGHTPORT_SIGNTOOL` is set to a sign command with `$f` where the file
 goes. Then the script signs `Nightport.exe` before packing it, and ISCC signs Setup and its
@@ -84,7 +83,7 @@ cd ~/nightport-build
 scripts/release/build-linux.sh --check
 ```
 
-On this PC the repo is reached from WSL under `/mnt/c/...`; clone its `.git` folder (a worktree's
+In WSL, a repo on the Windows side is reached under `/mnt/c/...`; clone its `.git` folder (a worktree's
 own folder can't be cloned from WSL, its `.git` file holds a Windows path). Copy the results back
 with `cp out/release/* /mnt/c/<somewhere>/`.
 
@@ -101,7 +100,7 @@ with `cp out/release/* /mnt/c/<somewhere>/`.
   with the version, lets it run 10 seconds more, and fails on any error the app logged.
 - Neither file is signed. Signed packages come with an apt repository, later.
 
-## macOS (the Mac mini)
+## macOS
 
 Needs Xcode's command line tools, Node 24 or later with its npm (the script checks, for the same
 `node:sqlite` reason as on Linux), and, once:
@@ -125,7 +124,7 @@ NIGHTPORT_NOTARY_PROFILE=nightport-notary scripts/release/notarize-mac.sh out/re
 - `build-mac.sh` makes `assets/icon.icns` from `assets/logo.png` when the repo has none, packages
   the public edition (universal; `--arch arm64` or `--arch x64` for one), signs the app and every
   helper with the hardened runtime, a secure timestamp and `installer/mac/entitlements.plist`
-  (JIT only), makes the dmg with an Applications link, and signs the dmg. `--unsigned` makes an
+  (JIT, and the microphone for voice), makes the dmg with an Applications link, and signs the dmg. `--unsigned` makes an
   ad hoc signed dmg for a local look, which can't be notarized.
 - `notarize-mac.sh` submits the dmg and waits, prints Apple's log when it isn't accepted, staples
   the ticket, checks it with `stapler validate` and `spctl`, and writes the `.sha256` again.
@@ -133,26 +132,27 @@ NIGHTPORT_NOTARY_PROFILE=nightport-notary scripts/release/notarize-mac.sh out/re
 Check on another Mac: open the dmg, drag Nightport to Applications, start it. Gatekeeper should
 open it without a warning.
 
-## Publishing (the user)
+## Publishing
 
-These steps are the user's alone, never a script's or a helper's:
+The maintainer does these by hand:
 
 1. **Signing**: Windows (Azure Trusted Signing) and macOS (Developer ID), above.
 2. **Notarization**: macOS, above.
-3. **Uploads to R2**: the files in each machine's `out/release/` and their `.sha256` files, into
-   the downloads bucket under the version, for example with
-   `npx wrangler r2 object put <bucket>/desktop/<version>/<file> --file out/release/<file>`.
-4. **The in-app updater's `latest.json`** (Skylark's format, signed with the release key) once the
-   updater lands (`electron/update/`). Not built yet.
-5. **Publishing**: the downloads page and changelog on the website, and the GitHub release.
+3. **Uploads to R2**: the files in each machine's `out/release/`, copied to `site/downloads/` and sent
+   to the downloads bucket with `npm run upload -- <file> [file...]` in `site/`.
+4. **The in-app updater's `latest.json`** (`electron/update/`), made and signed with the release key by
+   `scripts/release/sign-manifest.mjs`, checked with its `--check`, and uploaded last: it is what makes
+   a version the current one.
+5. **Publishing**: the downloads page and changelog on the website, then the source on GitHub. There
+   are no GitHub releases: the installers are only on the website.
 
 ## Where the files land
 
 | Machine | Folder | Files |
 |---|---|---|
-| this PC | `out\release\` in the checkout | `Nightport-<version>-Setup-x64.exe`, `.sha256` |
-| WSL | `~/nightport-build/out/release/` | `nightport_<version>_amd64.deb`, `Nightport-<version>-x86_64.AppImage`, `.sha256` each |
-| Mac mini | `out/release/` in the clone | `Nightport-<version>-mac-universal.dmg`, `.sha256` |
+| the Windows PC | `out\release\` in the checkout | `Nightport-<version>-Setup-x64.exe`, `.sha256` |
+| Linux | `~/nightport-build/out/release/` | `nightport_<version>_amd64.deb`, `Nightport-<version>-x86_64.AppImage`, `.sha256` each |
+| the Mac | `out/release/` in the clone | `Nightport-<version>-mac-universal.dmg`, `.sha256` |
 
 The unpacked apps stay beside them in `out/` (`Nightport-win32-x64`, `Nightport-linux-x64`,
 `Nightport-darwin-universal`).

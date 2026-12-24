@@ -17,7 +17,7 @@ describe('project access', () => {
   const profileConn: Record<string, string> = { p1: 'a', p2: 'b' };
   const profiles = {
     getProfile: (id: string) => ({ connectionId: profileConn[id]! }),
-    getConnection: (id: string) => conns[id]!,
+    bareConnection: (id: string) => conns[id]!,
   } as never;
   const chat = (profileId: string | null, provider = 'api') => ({ id: 7, provider, profileId }) as unknown as Chat;
 

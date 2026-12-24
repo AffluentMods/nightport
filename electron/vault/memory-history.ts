@@ -2,8 +2,10 @@
 // them (a model, Obsidian, me in another editor), the version before is kept in .history, so a bad
 // change can be undone. Nightport remembers each file as it last saw it, notices a change (a folder
 // watch, and a check after a chat's write), and keeps the remembered text. No Electron.
-import { type FSWatcher, existsSync, readFileSync, watch } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import type { Logger } from '../log';
+import { FolderWatch } from '../watch-folder';
 import { keepVersion } from './editing';
 import { MEMORY_FILES, VAULT, absOf } from './layout';
 
@@ -12,8 +14,10 @@ export const EDITABLE_MEMORY = [MEMORY_FILES.aboutMe, MEMORY_FILES.rules] as con
 
 export class MemoryHistory {
   private readonly seen = new Map<string, string>();
-  private watcher: FSWatcher | null = null;
+  private watcher: FolderWatch | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** How many looks at the files were begun: only what the last one saw counts. */
+  private looks = 0;
 
   constructor(
     private readonly root: string,
@@ -21,9 +25,8 @@ export class MemoryHistory {
   ) {}
 
   private read(rel: string): string | null {
-    const abs = absOf(this.root, rel);
     try {
-      return existsSync(abs) ? readFileSync(abs, 'utf8') : null;
+      return readFileSync(absOf(this.root, rel), 'utf8');
     } catch {
       return null;
     }
@@ -35,23 +38,39 @@ export class MemoryHistory {
       const text = this.read(rel);
       if (text !== null) this.seen.set(rel, text);
     }
-    try {
-      this.watcher = watch(absOf(this.root, VAULT.memory), () => {
+    this.watcher ??= new FolderWatch({
+      dir: absOf(this.root, VAULT.memory),
+      seen: () => {
         if (this.timer) clearTimeout(this.timer);
-        this.timer = setTimeout(() => this.check(), 250);
-      });
-      this.watcher.on('error', () => this.stopWatching());
-    } catch (e) {
-      // No watch (the folder is missing, or the system won't): the check after each write still runs.
-      this.log.warn('memory_watch_failed', { error: e instanceof Error ? e.message : String(e) });
-    }
+        this.timer = setTimeout(() => void this.checkSlowly(), 250);
+      },
+      back: () => void this.checkSlowly(),
+      // The check after each write still runs.
+      failed: (e) => this.log.warn('memory_watch_failed', { error: e instanceof Error ? e.message : String(e) }),
+    });
+    this.watcher.look();
   }
 
   /** Keeps the version before any change since last time. The files that changed, by vault path. */
   check(): string[] {
+    this.looks += 1;
+    return this.compare(EDITABLE_MEMORY.map((rel) => this.read(rel)));
+  }
+
+  /** The same with the files read off this thread, for the watcher: nobody waits for that. */
+  private async checkSlowly(): Promise<void> {
+    const look = ++this.looks;
+    const texts = await Promise.all(
+      EDITABLE_MEMORY.map((rel) => readFile(absOf(this.root, rel), 'utf8').catch(() => null)),
+    );
+    // Closed, or somebody looked later than this.
+    if (this.watcher && look === this.looks) this.compare(texts);
+  }
+
+  private compare(texts: readonly (string | null)[]): string[] {
     const changed: string[] = [];
-    for (const rel of EDITABLE_MEMORY) {
-      const now = this.read(rel);
+    for (const [i, rel] of EDITABLE_MEMORY.entries()) {
+      const now = texts[i] ?? null;
       if (now === null) continue;
       const before = this.seen.get(rel);
       if (before !== undefined && before !== now) {
@@ -67,13 +86,9 @@ export class MemoryHistory {
     return changed;
   }
 
-  private stopWatching(): void {
-    this.watcher?.close();
-    this.watcher = null;
-  }
-
   close(): void {
     if (this.timer) clearTimeout(this.timer);
-    this.stopWatching();
+    this.watcher?.close();
+    this.watcher = null;
   }
 }

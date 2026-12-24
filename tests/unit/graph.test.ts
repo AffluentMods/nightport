@@ -169,6 +169,22 @@ describe('the knowledge graph', () => {
     expect(graphNodeTool(db, { id: 'n:Secret/diary.md' })).toContain("There's no node");
   });
 
+  it("never holds a chat's attachments or artifacts (11 Dec)", () => {
+    note(
+      `chats/2026-11-20 Parser work (${parser})/files/handoff.md`,
+      'attachment',
+      'Handoff',
+      'tokenizer handoff',
+      parser,
+    );
+    note(`chats/2026-11-20 Parser work (${parser})/artifacts/plan.md`, 'artifact', 'Plan', 'tokenizer plan', parser);
+    invalidateGraph(db);
+    const g = buildGraph(db);
+    expect(g.nodes.some((n) => n.path?.includes('/files/') || n.path?.includes('/artifacts/'))).toBe(false);
+    // The chat's own notes still are.
+    expect(g.byId.has(`n:chats/2026-11-20 Parser work (${parser})/notes.md`)).toBe(true);
+  });
+
   it('works without the project folders', () => {
     const g = buildGraph(db, { docs: false });
     expect(g.nodes.some((n) => n.type === 'doc')).toBe(false);

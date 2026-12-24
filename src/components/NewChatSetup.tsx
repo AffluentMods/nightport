@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Chat, ExternalSession, Project, ProviderId } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
-import { useClaudeAccounts } from '../claudeAccounts';
+import { useClaudeAccounts, useProviderAccounts } from '../claudeAccounts';
+import { useRedactor } from '../recording';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { Icon } from './Icon';
 
@@ -30,7 +31,9 @@ export function NewChatSetup({
   onError(message: string): void;
 }) {
   const accounts = useClaudeAccounts();
-  const { edition, profiles } = useProfilesStore();
+  const codexAccounts = useProviderAccounts().filter((a) => a.provider === 'codex');
+  const r = useRedactor();
+  const { profiles } = useProfilesStore();
   const [projects, setProjects] = useState<Project[]>([]);
   const [sessions, setSessions] = useState<ExternalSession[] | null>(null);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
@@ -50,12 +53,28 @@ export function NewChatSetup({
       ? `profile:${chat.profileId}`
       : chat.provider === 'claude' && accounts.length > 1
         ? `claude@${chat.claudeAccount ?? defaultAccount}`
-        : chat.provider;
+        : chat.provider === 'codex' && codexAccounts.length > 1
+          ? `codex@${chat.codexAccount ?? codexAccounts.find((a) => a.builtIn)?.id ?? ''}`
+          : chat.provider;
 
-  const retarget = (input: { projectId?: number; provider?: ProviderId; claudeAccount?: string | null }) =>
+  const retarget = (input: {
+    projectId?: number;
+    provider?: ProviderId;
+    claudeAccount?: string | null;
+    codexAccount?: string | null;
+  }) =>
     unwrap(api.chats.retarget({ chatId: chat.id, ...input }))
       .then(onChanged)
       .catch(report);
+
+  /** False once I've gone to another page: the chat this one turns into then doesn't take me off it. */
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   const pickProfile = async (profileId: string) => {
     try {
@@ -67,7 +86,7 @@ export function NewChatSetup({
         if (chat.listFolderId !== null) {
           await unwrap(api.chats.setListFolder({ chatId: created.id, folderId: chat.listFolderId }));
         }
-        onOpenChat(created.projectId, created.id);
+        if (here.current) onOpenChat(created.projectId, created.id);
         // The fresh chat it replaces goes, so no empty "New chat" is left behind.
         await unwrap(api.chats.discardIfEmpty({ id: chat.id })).catch(() => undefined);
       }
@@ -98,6 +117,7 @@ export function NewChatSetup({
             const v = e.target.value;
             if (v.startsWith('profile:')) void pickProfile(v.slice(8));
             else if (v.startsWith('claude@')) void retarget({ provider: 'claude', claudeAccount: v.slice(7) });
+            else if (v.startsWith('codex@')) void retarget({ provider: 'codex', codexAccount: v.slice(6) });
             else void retarget({ provider: v as ProviderId });
           }}
           data-testid="setup-provider"
@@ -111,22 +131,30 @@ export function NewChatSetup({
               ))}
             </optgroup>
           )}
-          {edition === 'private' && chat.provider !== 'api' && (
+          {chat.provider !== 'api' && (
             <optgroup label="Subscriptions & local">
               {accounts.length > 1 ? (
                 accounts.map((a) => (
                   <option key={a.id} value={`claude@${a.id}`}>
-                    Claude ({a.name})
+                    Claude ({r.name(a.name)})
                   </option>
                 ))
               ) : (
                 <option value="claude">Claude (Anthropic)</option>
               )}
-              {OTHERS.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
+              {OTHERS.flatMap((o) =>
+                o.id === 'codex' && codexAccounts.length > 1
+                  ? codexAccounts.map((a) => (
+                      <option key={a.id} value={`codex@${a.id}`}>
+                        Codex ({r.name(a.name)})
+                      </option>
+                    ))
+                  : [
+                      <option key={o.id} value={o.id}>
+                        {o.name}
+                      </option>,
+                    ],
+              )}
             </optgroup>
           )}
         </select>
@@ -142,19 +170,19 @@ export function NewChatSetup({
               void pickFolder();
             } else void retarget({ projectId: Number(v) });
           }}
-          title={cwd}
+          title={r.path(cwd)}
           data-testid="setup-folder"
         >
           {projects.map((p) => (
-            <option key={p.id} value={String(p.id)} title={p.path}>
-              {p.name}
+            <option key={p.id} value={String(p.id)} title={r.path(p.path)}>
+              {r.name(p.name)}
             </option>
           ))}
           <option value="pick">Choose a folder...</option>
         </select>
       </label>
-      <p className="setup-path mono" title={cwd}>
-        {cwd}
+      <p className="setup-path mono" title={r.path(cwd)}>
+        {r.path(cwd)}
       </p>
       {chat.provider === 'claude' && sessions === null && (
         <button
@@ -187,7 +215,7 @@ export function NewChatSetup({
                 }
                 data-testid={`import-${s.sessionId}`}
               >
-                {s.title}
+                {r.name(s.title)}
               </button>
             </li>
           ))}

@@ -77,6 +77,22 @@ export function isExternalWebUrl(url: string): boolean {
   }
 }
 
+/**
+ * An email link, as only its address (`mailto:me@example.com`): a subject, a body or an attachment
+ * a model wrote into the link never reaches the mail app. Null for anything else.
+ */
+export function mailLink(url: string): string | null {
+  const m = /^mailto:([^?#]+)/i.exec(url);
+  if (!m) return null;
+  let to = m[1]!;
+  try {
+    to = decodeURIComponent(to);
+  } catch {
+    return null;
+  }
+  return /^[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(to) ? `mailto:${to}` : null;
+}
+
 /** Maps an app:// request to a file inside the renderer folder, or null if it points anywhere else. */
 export function resolveAppPath(root: string, requestUrl: string): string | null {
   let u: URL;

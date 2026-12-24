@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProviderId, QuickAskMode, QuickAskScreenshot, QuickAskTargets } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { BrandMark, Icon, MODEL_NAMES } from './Icon';
-import { Markdown } from './Markdown';
+import { FileLinks } from './FileLinks';
+import { GrowingMarkdown, Markdown } from './Markdown';
+import { LinkChatContext } from './snippetContext';
 
 const NEW_CHAT_VALUE = '__new__';
 
@@ -15,6 +18,7 @@ const NEW_CHAT_VALUE = '__new__';
  */
 export function QuickAskOverlay() {
   const profilesStore = useProfilesStore();
+  const rec = useRedactor();
   const [targets, setTargets] = useState<QuickAskTargets | null>(null);
   const [selectedChat, setSelectedChat] = useState<string>(NEW_CHAT_VALUE);
   const [projectId, setProjectId] = useState<number | null>(null);
@@ -103,7 +107,7 @@ export function QuickAskOverlay() {
         setReplyBusy(event.busy);
         if (!event.busy) {
           // Pull final stored reply text in case deltas were coalesced or skipped.
-          void unwrap(api.chats.snapshot({ chatId }))
+          void unwrap(api.chats.snapshot({ chatId, tail: 30 }))
             .then((snap) => {
               const last = [...snap.items]
                 .reverse()
@@ -177,7 +181,7 @@ export function QuickAskOverlay() {
         setReplyChatId(res.chatId);
         setReplyTitle(res.title);
         // Hydrate snapshot in case fast replies emitted before the listener bound to a new chatId.
-        void unwrap(api.chats.snapshot({ chatId: res.chatId }))
+        void unwrap(api.chats.snapshot({ chatId: res.chatId, tail: 30 }))
           .then((snap) => {
             setReplyBusy(snap.busy);
             if (snap.draft) {
@@ -223,7 +227,6 @@ export function QuickAskOverlay() {
   };
 
   const isNew = selectedChat === NEW_CHAT_VALUE;
-  const privateEdition = profilesStore.edition === 'private';
 
   return (
     <div className="qa-root" data-testid="quick-ask-overlay">
@@ -278,7 +281,7 @@ export function QuickAskOverlay() {
             <option value={NEW_CHAT_VALUE}>+ New chat</option>
             {targets?.chats.map((c) => (
               <option key={c.id} value={String(c.id)}>
-                {c.title} ({c.projectName})
+                {rec.name(c.title)} ({rec.name(c.projectName)})
               </option>
             ))}
           </select>
@@ -296,7 +299,7 @@ export function QuickAskOverlay() {
               >
                 {targets.projects.map((p) => (
                   <option key={p.id} value={String(p.id)}>
-                    {p.name}
+                    {rec.name(p.name)}
                   </option>
                 ))}
               </select>
@@ -308,14 +311,12 @@ export function QuickAskOverlay() {
               onChange={(e) => setNewTargetKey(e.target.value)}
               data-testid="qa-model-select"
             >
-              {privateEdition && (
-                <optgroup label="Subscriptions">
-                  <option value="provider:claude">{MODEL_NAMES.claude}</option>
-                  <option value="provider:codex">{MODEL_NAMES.codex}</option>
-                  <option value="provider:gemini">{MODEL_NAMES.gemini}</option>
-                  <option value="provider:ollama">{MODEL_NAMES.ollama}</option>
-                </optgroup>
-              )}
+              <optgroup label="Subscriptions">
+                <option value="provider:claude">{MODEL_NAMES.claude}</option>
+                <option value="provider:codex">{MODEL_NAMES.codex}</option>
+                <option value="provider:gemini">{MODEL_NAMES.gemini}</option>
+                <option value="provider:ollama">{MODEL_NAMES.ollama}</option>
+              </optgroup>
               {profilesStore.profiles.length > 0 && (
                 <optgroup label="Model profiles">
                   {profilesStore.profiles.map((p) => (
@@ -403,7 +404,7 @@ export function QuickAskOverlay() {
       {replyChatId !== null && (
         <section className="qa-reply" data-testid="qa-reply">
           <div className="qa-reply-head">
-            <span className="qa-reply-title">{replyTitle || 'Reply'}</span>
+            <span className="qa-reply-title">{rec.name(replyTitle) || 'Reply'}</span>
             <div className="qa-reply-tools">
               {replyBusy && (
                 <button type="button" className="ghost small" onClick={stopReply} data-testid="qa-stop">
@@ -425,7 +426,11 @@ export function QuickAskOverlay() {
           </div>
           <div className="qa-reply-body" data-testid="qa-reply-body">
             {replyText ? (
-              <Markdown text={replyText} />
+              <FileLinks onError={setError}>
+                <LinkChatContext.Provider value={replyChatId}>
+                  {replyBusy ? <GrowingMarkdown text={replyText} /> : <Markdown text={replyText} />}
+                </LinkChatContext.Provider>
+              </FileLinks>
             ) : (
               <span className="muted">{replyBusy ? 'Thinking...' : 'Waiting for reply...'}</span>
             )}

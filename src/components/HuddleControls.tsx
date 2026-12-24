@@ -2,6 +2,7 @@
 // wrap, so any number fit a narrow window. A chip opens that member's menu: its plan's usage in full,
 // its model (and effort, and for Claude what it may do without asking); picking a model closes it.
 import { useEffect, useRef, useState } from 'react';
+import { useRedactor } from '../recording';
 import type {
   Chat,
   ChatPermissionMode,
@@ -26,8 +27,26 @@ const MODES: { value: ChatPermissionMode; label: string }[] = [
 /** How an AI is named to me: Codex runs on my ChatGPT plan. */
 const AI_NAMES: Partial<Record<ProviderId, string>> = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Gemini' };
 
+/** A member as its chip needs it: a chat, or one that joins once the huddle starts (a guest). */
+export type HuddleSeat = Pick<
+  Chat,
+  'id' | 'title' | 'provider' | 'claudeAccount' | 'profileId' | 'model' | 'effort' | 'permissionMode'
+> & {
+  /** Not a chat yet: its label. Its picks go to onGuest. */
+  guest?: string;
+};
+
 interface Props {
-  members: Chat[];
+  members: HuddleSeat[];
+  /** The member whose menu is open (the Members column opens one too). */
+  openId: number | null;
+  setOpenId(id: number | null): void;
+  /** Opened from the Members column: the menu is on its side. */
+  atEnd?: boolean;
+  /** A pick for a chat that hasn't joined yet. */
+  onGuest?(id: number, pick: { model: string | null; effort: EffortLevel | null }): void;
+  /** Each member's model by name, for the Members column. */
+  onNames?(names: Record<number, string>): void;
   /** A member changed (its model, effort or permissions). */
   onChanged(chat: Chat): void;
   onError(message: string): void;
@@ -36,12 +55,21 @@ interface Props {
 }
 
 /** The plans in play: one per AI, and per Claude account. */
-const planKey = (c: Chat) => `${c.provider}:${c.provider === 'claude' ? (c.claudeAccount ?? '') : ''}`;
+const planKey = (c: HuddleSeat) => `${c.provider}:${c.provider === 'claude' ? (c.claudeAccount ?? '') : ''}`;
 
-export function HuddleControls({ members, onChanged, onError, refreshKey }: Props) {
+export function HuddleControls({
+  members,
+  openId,
+  setOpenId,
+  atEnd,
+  onGuest,
+  onNames,
+  onChanged,
+  onError,
+  refreshKey,
+}: Props) {
+  const rec = useRedactor();
   const { profileById } = useProfilesStore();
-  /** The member whose menu is open. */
-  const [openId, setOpenId] = useState<number | null>(null);
   const [models, setModels] = useState<Partial<Record<ProviderId, ModelOption[]>>>({});
   const [plans, setPlans] = useState<Record<string, PlanUsage | null>>({});
   const root = useRef<HTMLDivElement>(null);
@@ -74,7 +102,9 @@ export function HuddleControls({ members, onChanged, onError, refreshKey }: Prop
   useEffect(() => {
     if (openId === null) return;
     const away = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpenId(null);
+      const at = e.target as Element;
+      // The Members column's model buttons toggle the menu themselves.
+      if (!root.current?.contains(at) && !at.closest?.('.room-strip-model')) setOpenId(null);
     };
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpenId(null);
     window.addEventListener('mousedown', away);
@@ -83,31 +113,41 @@ export function HuddleControls({ members, onChanged, onError, refreshKey }: Prop
       window.removeEventListener('mousedown', away);
       window.removeEventListener('keydown', esc);
     };
-  }, [openId]);
+  }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (
-    chat: Chat,
+    chat: HuddleSeat,
     opts: { model?: string | null; effort?: EffortLevel | null; permissionMode?: ChatPermissionMode },
-  ) =>
+  ) => {
+    if (chat.guest !== undefined) {
+      onGuest?.(chat.id, { model: chat.model, effort: chat.effort, ...opts });
+      return;
+    }
     void unwrap(api.chats.setOptions({ chatId: chat.id, ...opts }))
       .then(onChanged)
       .catch(report);
+  };
+  /** Another model; an effort it doesn't take goes back to Auto. */
+  const pickModel = (c: HuddleSeat, o: ModelOption) =>
+    set(c, { model: o.value, ...(c.effort && !o.efforts.includes(c.effort) ? { effort: null } : {}) });
 
-  const profileOf = (c: Chat) => (c.provider === 'api' && c.profileId ? (profileById.get(c.profileId) ?? null) : null);
-  const nameOf = (c: Chat) => {
+  const profileOf = (c: HuddleSeat) =>
+    c.provider === 'api' && c.profileId ? (profileById.get(c.profileId) ?? null) : null;
+  const nameOf = (c: HuddleSeat) => {
     const prof = profileOf(c);
     if (prof) return prof.model;
     const list = models[c.provider] ?? [];
     return currentModel(list, c.model, null)?.displayName ?? c.model ?? 'Default';
   };
-  const who = (c: Chat) => {
+  const who = (c: HuddleSeat) => {
+    if (c.guest !== undefined) return c.guest;
     const prof = profileOf(c);
     if (prof) return prof.name;
-    return `${AI_NAMES[c.provider] ?? c.provider} · ${c.title}`;
+    return `${AI_NAMES[c.provider] ?? c.provider} · ${rec.name(c.title)}`;
   };
 
   /** This member's plan: the fullest window first, as a percent, or null when not reported. */
-  const usageOf = (c: Chat) => {
+  const usageOf = (c: HuddleSeat) => {
     if (c.provider === 'api') return null;
     const plan = plans[planKey(c)];
     if (!plan?.available) return { plan, pct: null as number | null };
@@ -115,7 +155,7 @@ export function HuddleControls({ members, onChanged, onError, refreshKey }: Prop
     return { plan, pct: top ? Math.round(top.usedPercent) : null };
   };
 
-  const glyph = (c: Chat, size: number) => {
+  const glyph = (c: HuddleSeat, size: number) => {
     const prof = profileOf(c);
     return prof ? (
       <ProfileGlyph icon={prof.icon} color={prof.color} size={size} />
@@ -123,6 +163,9 @@ export function HuddleControls({ members, onChanged, onError, refreshKey }: Prop
       <ModelIcon provider={c.provider} account={c.claudeAccount} size={size} />
     );
   };
+
+  const names = Object.fromEntries(members.map((c) => [c.id, nameOf(c)]));
+  useEffect(() => onNames?.(names), [JSON.stringify(names)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const m = openId === null ? undefined : members.find((x) => x.id === openId);
   const list = m ? (models[m.provider] ?? []) : [];
@@ -147,7 +190,11 @@ export function HuddleControls({ members, onChanged, onError, refreshKey }: Prop
             data-testid={`huddle-model-${c.id}`}
           >
             {glyph(c, 12)}
-            <span className="room-member-model">{profileOf(c) ? profileOf(c)!.name : nameOf(c)}</span>
+            {/* Who answers first (Claude, Codex, Gemini, or the profile's own name), then its model. */}
+            <span className="room-member-model">
+              {profileOf(c) ? profileOf(c)!.name : (AI_NAMES[c.provider] ?? c.provider)}
+              {!profileOf(c) && <span className="room-member-sub"> · {nameOf(c)}</span>}
+            </span>
             {u && (
               <span className="room-member-usage" data-testid="huddle-usage-item">
                 <span className="room-usage-bar" aria-hidden="true">
@@ -163,7 +210,7 @@ export function HuddleControls({ members, onChanged, onError, refreshKey }: Prop
 
       {m && (
         <div
-          className="room-models-menu"
+          className={`room-models-menu${atEnd ? ' at-end' : ''}`}
           role="group"
           aria-label={`Model for ${who(m)}`}
           data-testid="huddle-models-menu"
@@ -200,7 +247,7 @@ export function HuddleControls({ members, onChanged, onError, refreshKey }: Prop
                       aria-checked={on}
                       className={on ? 'on' : ''}
                       onClick={() => {
-                        set(m, { model: o.value });
+                        pickModel(m, o);
                         setOpenId(null);
                       }}
                       title={o.description}
@@ -241,7 +288,8 @@ export function HuddleControls({ members, onChanged, onError, refreshKey }: Prop
               </div>
             </div>
           )}
-          {m.provider === 'claude' && (
+          {m.guest !== undefined && <p className="room-model-note">Used in every huddle until you change it.</p>}
+          {m.provider === 'claude' && m.guest === undefined && (
             <div className="room-model-row">
               <span>Permissions</span>
               <div className="room-chips">

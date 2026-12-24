@@ -52,12 +52,12 @@ afterEach(() => {
 });
 
 describe('pasted images', () => {
-  it('go in temp, not with the chat files', () => {
+  it('go in temp, not with the chat files', async () => {
     const pasted = folders.importData(chatId, 'pasted image.png', png, true);
     const kept = folders.importData(chatId, 'photo.png', png);
     expect(pasted.path).toBe('temp/pasted image.png');
     expect(kept.path).toBe('files/photo.png');
-    expect(folders.list(chatId).files.map((f) => f.name)).toEqual(['photo.png']);
+    expect((await folders.list(chatId)).files.map((f) => f.name)).toEqual(['photo.png']);
   });
 
   it('are deleted after a week, sent or not; newer ones and real files stay', () => {

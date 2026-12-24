@@ -8,8 +8,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-/** One chat's crew calls: the tool and its arguments in, the text the model gets back out. */
-export type CrewCall = (tool: string, args: Record<string, unknown>) => Promise<string>;
+/**
+ * One chat's crew calls: the tool and its arguments in, the text the model gets back out. `gone` fires
+ * when the caller stopped waiting (its tool call timed out, its turn was stopped, its program ended).
+ */
+export type CrewCall = (tool: string, args: Record<string, unknown>, gone: AbortSignal) => Promise<string>;
 
 export interface CrewReply {
   ok: boolean;
@@ -67,6 +70,7 @@ export class CrewBridge {
   private serve(socket: net.Socket): void {
     let buf = '';
     let done = false;
+    const gone = new AbortController();
     const reply = (r: CrewReply) => {
       if (done) return;
       done = true;
@@ -74,6 +78,10 @@ export class CrewBridge {
     };
     socket.setEncoding('utf8');
     socket.on('error', () => undefined);
+    socket.on('close', () => {
+      if (!done) gone.abort();
+      done = true;
+    });
     socket.on('data', (chunk: string) => {
       if (done) return;
       buf += chunk;
@@ -90,7 +98,7 @@ export class CrewBridge {
       if (!call) return reply({ ok: false, error: 'This chat is no longer connected to Nightport.' });
       if (typeof req.tool !== 'string') return reply({ ok: false, error: 'Bad request.' });
       const args = req.args && typeof req.args === 'object' ? (req.args as Record<string, unknown>) : {};
-      call(req.tool, args).then(
+      call(req.tool, args, gone.signal).then(
         (text) => reply({ ok: true, text }),
         (e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }),
       );

@@ -1,8 +1,10 @@
 // Native <dialog> to distill a chat or text into a Rule card or Decision (ADR), or create a new card.
-// Distilling generates a preview draft only; nothing is written to disk until the user clicks Save card.
+// Distilling generates a preview draft only; nothing is written to disk until the user clicks Save note.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
+import { useSafeClose } from '../components/useSafeClose';
 import { Markdown } from '../components/Markdown';
+import { useRedactor } from '../recording';
 import {
   CARD_STATUSES,
   CARD_STATUS_LABEL,
@@ -55,6 +57,7 @@ export function DistillDialog({
 }: DistillDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const idPrefix = useId();
+  const rec = useRedactor();
 
   const [kind, setKind] = useState<'rule-card' | 'adr'>('rule-card');
   const [sourceText, setSourceText] = useState(initialText);
@@ -76,6 +79,17 @@ export function DistillDialog({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const { tryClose, dialogProps } = useSafeClose(dialogRef, {
+    losing:
+      hasDraft && (title.trim() || body.trim())
+        ? 'this note'
+        : sourceText.trim() !== initialText.trim()
+          ? 'what you wrote'
+          : null,
+    busy: saving || distilling,
+    close: onClose,
+  });
 
   useLayoutEffect(() => {
     const el = dialogRef.current;
@@ -112,9 +126,7 @@ export function DistillDialog({
       setError(null);
       try {
         const input =
-          chatId !== undefined
-            ? { chatId, kind: chosenKind }
-            : { text: sourceText.trim(), kind: chosenKind };
+          chatId !== undefined ? { chatId, kind: chosenKind } : { text: sourceText.trim(), kind: chosenKind };
         const draft = await unwrapCards(api.distill(input));
         setTitle(draft.title);
         setType(draft.type);
@@ -150,7 +162,7 @@ export function DistillDialog({
     setError(null);
 
     if (!title.trim()) {
-      setError('Enter a card title before saving.');
+      setError('Give the note a title before saving.');
       return;
     }
     const dateErr = validateIsoDate(lastVerified);
@@ -190,31 +202,24 @@ export function DistillDialog({
     }
   };
 
-  const scopeChoices =
-    scopes.length > 0 ? scopes : [{ scope: 'playbooks', name: 'Playbooks', count: 0 }];
+  const scopeChoices = scopes.length > 0 ? scopes : [{ scope: 'playbooks', name: 'Playbooks', count: 0 }];
 
   return (
     <dialog
       ref={dialogRef}
       className="modal-dialog bc-distill-dialog"
       aria-labelledby={`${idPrefix}-heading`}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!saving && !distilling) onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === dialogRef.current && !saving && !distilling) onClose();
-      }}
+      {...dialogProps}
       data-testid="distill-dialog"
     >
       <form className="modal-card bc-distill-card" onSubmit={(e) => void handleSave(e)}>
         <header className="modal-head">
           <div>
-            <h2 id={`${idPrefix}-heading`}>{mode === 'create' ? 'Create card' : 'Distill to card'}</h2>
-            <p className="muted">
+            <h2 id={`${idPrefix}-heading`}>{mode === 'create' ? 'New note' : 'Save what this chat learned'}</h2>
+            <p className="muted bc-distill-why">
               {mode === 'create'
-                ? 'Creates one plain Markdown file in the folder you pick.'
-                : 'Drafts a reusable card from your notes. Nothing is written until you click Save card.'}
+                ? 'A short note your chats can read later. It is one Markdown file in your Brain folder.'
+                : "Turns this chat into a short note that your other chats read when they start, so you don't have to tell them the same thing again. Check it below; nothing is saved until you press Save note."}
             </p>
           </div>
           <button
@@ -222,7 +227,7 @@ export function DistillDialog({
             className="ghost small icon-only"
             aria-label="Close dialog"
             disabled={saving || distilling}
-            onClick={onClose}
+            onClick={tryClose}
             data-testid="distill-close"
           >
             <Icon name="x" size={16} />
@@ -242,7 +247,7 @@ export function DistillDialog({
                   onClick={() => setKind('rule-card')}
                   data-testid="distill-kind-rule"
                 >
-                  Rule card
+                  A rule to follow
                 </button>
                 <button
                   type="button"
@@ -250,11 +255,11 @@ export function DistillDialog({
                   aria-checked={kind === 'adr'}
                   className={kind === 'adr' ? 'on' : ''}
                   disabled={distilling}
-                  title="Architecture decision record (ADR)"
+                  title="A choice that was made, and why"
                   onClick={() => setKind('adr')}
                   data-testid="distill-kind-adr"
                 >
-                  Decision
+                  A decision we made
                 </button>
               </div>
               <button
@@ -265,13 +270,13 @@ export function DistillDialog({
                 data-testid="distill-generate-btn"
               >
                 <Icon name="sparkle" size={14} />
-                {distilling ? 'Generating draft...' : hasDraft ? 'Regenerate draft' : 'Generate draft'}
+                {distilling ? 'Writing it...' : hasDraft ? 'Write it again' : 'Write it'}
               </button>
             </div>
 
             {chatId !== undefined ? (
               <p className="muted bc-distill-chat-note">
-                Source: chat <strong>{chatTitle || `#${chatId}`}</strong>
+                From the chat <strong>{rec.name(chatTitle) || `#${chatId}`}</strong>
               </p>
             ) : (
               <div className="bc-field">
@@ -292,161 +297,169 @@ export function DistillDialog({
 
         {distilling && (
           <div className="bc-state-box" data-testid="distill-loading">
-            <p className="muted">Drafting card preview...</p>
+            <p className="muted">Reading the chat and writing the note...</p>
           </div>
         )}
 
         {hasDraft && !distilling && (
           <div className="bc-distill-form" data-testid="distill-draft-form">
-            <div className="bc-props-grid">
-              <div className="bc-field bc-field-full">
-                <label htmlFor={`${idPrefix}-title`}>Title</label>
-                <input
-                  id={`${idPrefix}-title`}
-                  className="text-input"
-                  type="text"
-                  maxLength={120}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Clear, specific card title"
-                  data-testid="distill-title"
-                />
-              </div>
+            <div className="bc-field bc-field-full">
+              <label htmlFor={`${idPrefix}-title`}>Title</label>
+              <input
+                id={`${idPrefix}-title`}
+                className="text-input"
+                type="text"
+                maxLength={120}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="What the note is about, in a few words"
+                data-testid="distill-title"
+              />
+            </div>
 
-              <div className="bc-field">
-                <label htmlFor={`${idPrefix}-scope`}>Scope</label>
-                <select
-                  id={`${idPrefix}-scope`}
-                  className="text-input"
-                  value={scope}
-                  onChange={(e) => setScope(e.target.value)}
-                  data-testid="distill-scope"
-                >
-                  {scopeChoices.map((s) => (
-                    <option key={s.scope} value={s.scope}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="bc-field">
+              <label htmlFor={`${idPrefix}-scope`}>Save to</label>
+              <select
+                id={`${idPrefix}-scope`}
+                className="text-input"
+                value={scope}
+                onChange={(e) => setScope(e.target.value)}
+                data-testid="distill-scope"
+              >
+                {scopeChoices.map((s) => (
+                  <option key={s.scope} value={s.scope}>
+                    {s.scope === 'playbooks' ? 'Playbooks (every project)' : rec.name(s.name)}
+                  </option>
+                ))}
+              </select>
+              <p className="muted bc-field-hint" data-testid="distill-scope-hint">
+                {scope === 'playbooks'
+                  ? 'Every chat in every project can read it.'
+                  : `Only chats in ${rec.name(scopeChoices.find((x) => x.scope === scope)?.name ?? 'this project')} read it. Pick Playbooks for something that applies everywhere.`}
+              </p>
+            </div>
 
-              <div className="bc-field">
-                <label htmlFor={`${idPrefix}-folder`}>Folder</label>
-                {folders.length > 0 ? (
+            <details className="bc-more" data-testid="distill-more">
+              <summary>More options</summary>
+              <div className="bc-props-grid">
+                <div className="bc-field">
+                  <label htmlFor={`${idPrefix}-folder`}>Folder</label>
+                  {folders.length > 0 ? (
+                    <select
+                      id={`${idPrefix}-folder`}
+                      className="text-input"
+                      value={folder}
+                      onChange={(e) => setFolder(e.target.value)}
+                      data-testid="distill-folder"
+                    >
+                      {!folders.includes(folder) && folder && <option value={folder}>{folder}</option>}
+                      {folders.map((f) => (
+                        <option key={f} value={f}>
+                          {f || '(root folder)'}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id={`${idPrefix}-folder`}
+                      className="text-input"
+                      type="text"
+                      value={folder}
+                      onChange={(e) => setFolder(e.target.value)}
+                      placeholder="50-Decisions"
+                      data-testid="distill-folder"
+                    />
+                  )}
+                </div>
+
+                <div className="bc-field">
+                  <label htmlFor={`${idPrefix}-type`}>Type</label>
                   <select
-                    id={`${idPrefix}-folder`}
+                    id={`${idPrefix}-type`}
                     className="text-input"
-                    value={folder}
-                    onChange={(e) => setFolder(e.target.value)}
-                    data-testid="distill-folder"
+                    value={type}
+                    onChange={(e) => setType(e.target.value as CardType)}
+                    title={CARD_TYPE_TOOLTIP[type]}
+                    data-testid="distill-type"
                   >
-                    {!folders.includes(folder) && folder && <option value={folder}>{folder}</option>}
-                    {folders.map((f) => (
-                      <option key={f} value={f}>
-                        {f || '(root folder)'}
+                    {CARD_TYPES.map((t) => (
+                      <option key={t} value={t} title={CARD_TYPE_TOOLTIP[t]}>
+                        {CARD_TYPE_LABEL[t]}
                       </option>
                     ))}
                   </select>
-                ) : (
+                </div>
+
+                <div className="bc-field">
+                  <label htmlFor={`${idPrefix}-domain`}>Domain</label>
                   <input
-                    id={`${idPrefix}-folder`}
+                    id={`${idPrefix}-domain`}
                     className="text-input"
                     type="text"
-                    value={folder}
-                    onChange={(e) => setFolder(e.target.value)}
-                    placeholder="50-Decisions"
-                    data-testid="distill-folder"
+                    list={`${idPrefix}-domains`}
+                    value={domain}
+                    maxLength={60}
+                    placeholder="general"
+                    onChange={(e) => setDomain(e.target.value)}
+                    data-testid="distill-domain"
                   />
-                )}
-              </div>
+                  <datalist id={`${idPrefix}-domains`}>
+                    {domains.map((d) => (
+                      <option key={d} value={d} />
+                    ))}
+                  </datalist>
+                </div>
 
-              <div className="bc-field">
-                <label htmlFor={`${idPrefix}-type`}>Type</label>
-                <select
-                  id={`${idPrefix}-type`}
-                  className="text-input"
-                  value={type}
-                  onChange={(e) => setType(e.target.value as CardType)}
-                  title={CARD_TYPE_TOOLTIP[type]}
-                  data-testid="distill-type"
-                >
-                  {CARD_TYPES.map((t) => (
-                    <option key={t} value={t} title={CARD_TYPE_TOOLTIP[t]}>
-                      {CARD_TYPE_LABEL[t]}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                <div className="bc-field">
+                  <label htmlFor={`${idPrefix}-status`}>Status</label>
+                  <select
+                    id={`${idPrefix}-status`}
+                    className="text-input"
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as CardStatus)}
+                    data-testid="distill-status"
+                  >
+                    {CARD_STATUSES.map((s) => (
+                      <option key={s || 'none'} value={s}>
+                        {CARD_STATUS_LABEL[s]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="bc-field">
-                <label htmlFor={`${idPrefix}-domain`}>Domain</label>
-                <input
-                  id={`${idPrefix}-domain`}
-                  className="text-input"
-                  type="text"
-                  list={`${idPrefix}-domains`}
-                  value={domain}
-                  maxLength={60}
-                  placeholder="general"
-                  onChange={(e) => setDomain(e.target.value)}
-                  data-testid="distill-domain"
-                />
-                <datalist id={`${idPrefix}-domains`}>
-                  {domains.map((d) => (
-                    <option key={d} value={d} />
-                  ))}
-                </datalist>
-              </div>
+                <div className="bc-field">
+                  <label htmlFor={`${idPrefix}-cycle`}>Review cycle (days)</label>
+                  <input
+                    id={`${idPrefix}-cycle`}
+                    className="text-input"
+                    type="number"
+                    min={1}
+                    max={3650}
+                    placeholder="None"
+                    value={reviewCycle}
+                    onChange={(e) => setReviewCycle(e.target.value)}
+                    data-testid="distill-cycle"
+                  />
+                </div>
 
-              <div className="bc-field">
-                <label htmlFor={`${idPrefix}-status`}>Status</label>
-                <select
-                  id={`${idPrefix}-status`}
-                  className="text-input"
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as CardStatus)}
-                  data-testid="distill-status"
-                >
-                  {CARD_STATUSES.map((s) => (
-                    <option key={s || 'none'} value={s}>
-                      {CARD_STATUS_LABEL[s]}
-                    </option>
-                  ))}
-                </select>
+                <div className="bc-field bc-field-full">
+                  <label htmlFor={`${idPrefix}-verified`}>Last checked</label>
+                  <input
+                    id={`${idPrefix}-verified`}
+                    className="text-input mono"
+                    type="date"
+                    value={lastVerified}
+                    onChange={(e) => setLastVerified(e.target.value)}
+                    data-testid="distill-verified"
+                  />
+                </div>
               </div>
-
-              <div className="bc-field">
-                <label htmlFor={`${idPrefix}-cycle`}>Review cycle (days)</label>
-                <input
-                  id={`${idPrefix}-cycle`}
-                  className="text-input"
-                  type="number"
-                  min={1}
-                  max={3650}
-                  placeholder="None"
-                  value={reviewCycle}
-                  onChange={(e) => setReviewCycle(e.target.value)}
-                  data-testid="distill-cycle"
-                />
-              </div>
-
-              <div className="bc-field bc-field-full">
-                <label htmlFor={`${idPrefix}-verified`}>Last checked</label>
-                <input
-                  id={`${idPrefix}-verified`}
-                  className="text-input mono"
-                  type="date"
-                  value={lastVerified}
-                  onChange={(e) => setLastVerified(e.target.value)}
-                  data-testid="distill-verified"
-                />
-              </div>
-            </div>
+            </details>
 
             <div className="bc-editor-section">
               <div className="bc-editor-head">
                 <label htmlFor={`${idPrefix}-body`} className="bc-section-label">
-                  Card body
+                  The note
                 </label>
                 <div className="segmented" role="tablist" aria-label="Draft body view">
                   <button
@@ -496,7 +509,7 @@ export function DistillDialog({
         )}
 
         <footer className="modal-foot">
-          <button type="button" className="secondary" disabled={saving || distilling} onClick={onClose}>
+          <button type="button" className="secondary" disabled={saving || distilling} onClick={tryClose}>
             Cancel
           </button>
           <button
@@ -505,7 +518,7 @@ export function DistillDialog({
             disabled={saving || distilling || !hasDraft || !title.trim()}
             data-testid="distill-save-btn"
           >
-            {saving ? 'Saving...' : 'Save card'}
+            {saving ? 'Saving...' : 'Save note'}
           </button>
         </footer>
       </form>

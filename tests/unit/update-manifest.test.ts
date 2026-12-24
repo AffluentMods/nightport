@@ -51,43 +51,43 @@ const base = () => ({
   },
 });
 
-describe('canonical bytes (Skylark format)', () => {
-  // The example manifest of Skylark docs/update-manifest-spec.md, and the bytes its rules give.
-  const skyExample = {
+describe('canonical bytes', () => {
+  // An example manifest, and the bytes the rules give.
+  const example = {
     version: '4.0.0',
     build: 310,
-    url: 'https://skylark.com/download',
+    url: 'https://example.com/download',
     notes: 'One or two lines about the release.',
     critical: false,
     platforms: {
       windows: {
-        url: 'https://skylark.com/downloads/Skylark-4.0.0-Setup.exe',
+        url: 'https://example.com/downloads/Example-4.0.0-Setup.exe',
         sha256: '<64 hex digits>',
         size: 22123456,
       },
       linux: {
-        url: 'https://skylark.com/downloads/Skylark-4.0.0-linux-x64.tar.gz',
+        url: 'https://example.com/downloads/Example-4.0.0-linux-x64.tar.gz',
         sha256: '<64 hex digits>',
         size: 31234567,
       },
-      macos: { url: 'https://skylark.com/downloads/Skylark-4.0.0.dmg', sha256: '<64 hex digits>', size: 41234567 },
+      macos: { url: 'https://example.com/downloads/Example-4.0.0.dmg', sha256: '<64 hex digits>', size: 41234567 },
     },
     signature: '<base64 Ed25519 signature>',
   };
   const expected =
     '{"build":310,"critical":false,"notes":"One or two lines about the release.","platforms":{' +
-    '"linux":{"sha256":"<64 hex digits>","size":31234567,"url":"https://skylark.com/downloads/Skylark-4.0.0-linux-x64.tar.gz"},' +
-    '"macos":{"sha256":"<64 hex digits>","size":41234567,"url":"https://skylark.com/downloads/Skylark-4.0.0.dmg"},' +
-    '"windows":{"sha256":"<64 hex digits>","size":22123456,"url":"https://skylark.com/downloads/Skylark-4.0.0-Setup.exe"}},' +
-    '"url":"https://skylark.com/download","version":"4.0.0"}';
+    '"linux":{"sha256":"<64 hex digits>","size":31234567,"url":"https://example.com/downloads/Example-4.0.0-linux-x64.tar.gz"},' +
+    '"macos":{"sha256":"<64 hex digits>","size":41234567,"url":"https://example.com/downloads/Example-4.0.0.dmg"},' +
+    '"windows":{"sha256":"<64 hex digits>","size":22123456,"url":"https://example.com/downloads/Example-4.0.0-Setup.exe"}},' +
+    '"url":"https://example.com/download","version":"4.0.0"}';
 
-  it("matches the spec example's canonical JSON and signed bytes exactly", () => {
-    const { signature: _s, ...rest } = skyExample;
+  it("matches the example's canonical JSON and signed bytes exactly", () => {
+    const { signature: _s, ...rest } = example;
     expect(canonicalJson(rest)).toBe(expected);
-    expect(signedBytes(skyExample, 'Skylark update manifest v1\n').toString('utf8')).toBe(
-      `Skylark update manifest v1\n${expected}`,
+    expect(signedBytes(example, 'Example update manifest v1\n').toString('utf8')).toBe(
+      `Example update manifest v1\n${expected}`,
     );
-    expect(signedBytes(skyExample).toString('utf8')).toBe(`Nightport update manifest v1\n${expected}`);
+    expect(signedBytes(example).toString('utf8')).toBe(`Nightport update manifest v1\n${expected}`);
   });
 
   it('sorts keys at every level, keeps arrays in order, and refuses fractions', () => {
@@ -187,15 +187,17 @@ describe('the manifest', () => {
 });
 
 describe('the pinned key', () => {
-  it('ships as the placeholder until the real key is set, and the placeholder verifies nothing', () => {
+  it('ships with the real release key, and the placeholder verifies nothing', () => {
     const key = throwawayKey();
     expect(updateKeySet(UPDATE_PUBLIC_KEY_PLACEHOLDER)).toBe(false);
     expect(updateKeySet(key.publicKey)).toBe(true);
     expect(updateKeySet('')).toBe(false);
     const signed = signWith(key.privateKey, base());
     expect(verifyManifestSignature(signed, UPDATE_PUBLIC_KEY_PLACEHOLDER)).toBe('bad');
-    // A reminder: this fails once the real key is put in, so this line is changed with it.
-    expect(UPDATE_PUBLIC_KEY).toBe(UPDATE_PUBLIC_KEY_PLACEHOLDER);
+    // The real key is in: 32 bytes of an Ed25519 public key, as base64.
+    expect(UPDATE_PUBLIC_KEY).not.toBe(UPDATE_PUBLIC_KEY_PLACEHOLDER);
+    expect(updateKeySet(UPDATE_PUBLIC_KEY)).toBe(true);
+    expect(Buffer.from(UPDATE_PUBLIC_KEY, 'base64')).toHaveLength(32);
   });
 });
 

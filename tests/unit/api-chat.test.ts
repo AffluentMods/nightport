@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   ApiProvider,
   ApiSession,
+  anthropicMaxTokens,
   anthropicMessages,
   openAiBase,
   openAiMessages,
@@ -289,6 +290,41 @@ describe('ApiSession', () => {
     expect(events.find((e) => e.kind === 'done')).toMatchObject({ isError: false });
   });
 
+  it('says when a reply was cut off at the length limit, and never runs half a tool call', async () => {
+    const cut = sseBody([
+      { data: { choices: [{ delta: { content: 'Half an ans' } }] } },
+      {
+        data: {
+          choices: [
+            { delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'read_file', arguments: '{"pa' } }] } },
+          ],
+        },
+      },
+      { data: { choices: [{ delta: {}, finish_reason: 'length' }] } },
+    ]);
+    const { events, calls } = await runTurn(target('openai'), [cut]);
+    expect(calls).toHaveLength(1);
+    expect(events.some((e) => e.kind === 'tool-start')).toBe(false);
+    expect(events.some((e) => e.kind === 'notice' && /length limit/.test(e.text))).toBe(true);
+  });
+
+  it('an empty reply is an error I can retry, and never goes back to the server as an empty turn', async () => {
+    const { events } = await runTurn(target('openai'), [openAiText('')]);
+    expect(events.some((e) => e.kind === 'message')).toBe(false);
+    expect(events.some((e) => e.kind === 'error' && /empty reply/.test(e.message))).toBe(true);
+    expect(
+      openAiMessages('s', [
+        { role: 'user', text: 'hi' },
+        { role: 'assistant', text: '', calls: [] },
+      ]),
+    ).toHaveLength(2);
+  });
+
+  it('gives Claude 4 and later room for long answers', () => {
+    expect(anthropicMaxTokens('claude-opus-5-6')).toBe(32_000);
+    expect(anthropicMaxTokens('claude-3-5-haiku-20241022')).toBe(8192);
+  });
+
   it('without project access, offers no tools and runs none, whatever the model sends', async () => {
     const { events, calls } = await runTurn(
       target('openai'),
@@ -370,7 +406,7 @@ describe('ApiProvider and the chat target', () => {
         if (id !== 'p') throw new Error('gone');
         return profile;
       },
-      getConnection: () => conn,
+      bareConnection: () => conn,
     } as unknown as Parameters<typeof apiTargetFor>[0];
     expect(apiTargetFor(profiles, { getConnection: () => KEY }, 'p')).toEqual({
       kind: 'anthropic',

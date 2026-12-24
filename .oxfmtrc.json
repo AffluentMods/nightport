@@ -1,5 +1,6 @@
 {
   "singleQuote": true,
   "printWidth": 120,
-  "sortPackageJson": false
+  "sortPackageJson": false,
+  "ignorePatterns": ["site/**", "phone/**", "tests/fixtures/**", "**/*.md"]
 }

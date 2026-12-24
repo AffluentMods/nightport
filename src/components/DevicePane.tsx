@@ -3,17 +3,40 @@
 // (with automatic ADB PNG screencap fallback), routes mouse/touch/key input to the device,
 // installs APKs, captures screenshots into the chat, and tails filtered logcat.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { addToComposer } from './Composer';
+import { appendToDraft, chatDraftKey } from './useDraft';
+import './studio.css';
 import type { AndroidFrameEvent, AndroidLogcatEntry, AndroidStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { Icon } from './Icon';
 import { ResourceLockBadge } from './ResourceLockBadge';
 
+// The phone's screen is only sent while this panel is open. Closing it, or going to another chat,
+// stops the stream; what was showing is kept here, so it starts again where I left it.
+const screen: { open: number; resume: string | null } = { open: 0, resume: null };
+
+/** Looks now and every `ms` until stopped, never while the last look is still going: a slow phone has one at a time. */
+export function lookEvery(ms: number, look: () => Promise<void>): () => void {
+  let looking = false;
+  const next = () => {
+    if (looking) return;
+    looking = true;
+    void look().finally(() => (looking = false));
+  };
+  next();
+  const timer = setInterval(next, ms);
+  return () => clearInterval(timer);
+}
+
 export function DevicePane({
   chatId,
   onScreenshotSaved,
   onError,
+  onClose,
 }: {
   chatId: number;
+  /** Closes the panel (the same as its button on the rail). */
+  onClose?(): void;
   /** Called after a device screenshot is saved into this chat's files/attachments. */
   onScreenshotSaved?(fileName: string): void;
   onError(message: string): void;
@@ -28,6 +51,9 @@ export function DevicePane({
   const [streamMode, setStreamMode] = useState<'scrcpy' | 'screencap' | null>(null);
   const [dims, setDims] = useState<{ width: number; height: number }>({ width: 1080, height: 1920 });
   const [logcatOpen, setLogcatOpen] = useState(false);
+  // An approximate notch and safe-area guide over the screen (a guide only: not read from the device).
+  const [safeGuide, setSafeGuide] = useState(() => localStorage.getItem('nightport.device.safeGuide') === '1');
+  const [guideBox, setGuideBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [logLevel, setLogLevel] = useState<'E' | 'W' | 'I'>('W');
   const [logFilter, setLogFilter] = useState('');
   const [logs, setLogs] = useState<{ entries: AndroidLogcatEntry[]; errors: number; warnings: number }>({
@@ -71,9 +97,40 @@ export function DevicePane({
     }
   }, [applyStatus, fail]);
 
+  const live = useRef<string | null>(null);
+  live.current = streamState === 'streaming' || streamState === 'connecting' ? selectedSerial || null : null;
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let here = true;
+    screen.open++;
+    void (async () => {
+      try {
+        const st = await unwrap(api.android.refresh());
+        if (!here) return;
+        const was = st.streamingSerial ?? screen.resume;
+        screen.resume = null;
+        const online = st.devices.some((d) => d.serial === was && d.state === 'device');
+        if (!was || !online) return applyStatus(st);
+        // A stream says what its video is made of once, as it starts: one already running is started again.
+        setSelectedSerial(was);
+        setStreamState('connecting');
+        applyStatus({ ...st, streamingSerial: null, streamMode: null });
+        if (st.streamingSerial) await unwrap(api.android.stopStream());
+        const started = await unwrap(api.android.startStream({ serial: was }));
+        if (here) applyStatus(started);
+      } catch (e) {
+        if (!here) return;
+        setStreamState((s) => (s === 'connecting' ? 'error' : s));
+        fail(e);
+      }
+    })();
+    return () => {
+      here = false;
+      screen.open--;
+      if (!live.current) return;
+      screen.resume = live.current;
+      if (screen.open === 0) void api.android.stopStream();
+    };
+  }, [applyStatus, fail]);
 
   // Clean up WebCodecs VideoDecoder on unmount.
   const closeDecoder = useCallback(() => {
@@ -212,9 +269,7 @@ export function DevicePane({
 
   useEffect(() => {
     if (!logcatOpen || !selectedSerial) return;
-    void loadLogcat();
-    const timer = setInterval(() => void loadLogcat(), 3000);
-    return () => clearInterval(timer);
+    return lookEvery(3000, loadLogcat);
   }, [logcatOpen, selectedSerial, loadLogcat]);
 
   const activeSerial = selectedSerial || status?.streamingSerial || '';
@@ -323,6 +378,57 @@ export function DevicePane({
     }
   };
 
+  /** A frame of the screen, saved to this chat and put in its message box to send with what I write. */
+  const handleSendFrame = async () => {
+    if (!activeSerial) return;
+    setBusyAction('frame');
+    try {
+      const att = await unwrap(api.android.attachScreenshot({ chatId, serial: activeSerial }));
+      setNote(
+        (await addToComposer(chatId, att))
+          ? 'The frame is in your message box. Say what to look at, then send.'
+          : 'The frame is saved, but the message box already holds as many files as a message can take.',
+      );
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  /** An error line from the logs, into this chat's message box (not sent until I send it). */
+  const sendErrorToChat = (entry: AndroidLogcatEntry) => {
+    appendToDraft(
+      chatDraftKey(chatId),
+      `This error came up on the device:\n\n\`\`\`\n${entry.level}/${entry.tag}: ${entry.message}\n\`\`\``,
+    );
+    setNote('The error is in your message box.');
+  };
+
+  const toggleSafeGuide = () =>
+    setSafeGuide((on) => {
+      localStorage.setItem('nightport.device.safeGuide', on ? '0' : '1');
+      return !on;
+    });
+
+  // Where the screen is drawn inside the stage, so the guide lies exactly over it.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !safeGuide) return;
+    const measure = () => {
+      const stage = canvas.parentElement;
+      if (!stage) return;
+      const c = canvas.getBoundingClientRect();
+      const st = stage.getBoundingClientRect();
+      setGuideBox({ left: c.left - st.left, top: c.top - st.top, width: c.width, height: c.height });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(canvas);
+    if (canvas.parentElement) ro.observe(canvas.parentElement);
+    return () => ro.disconnect();
+  }, [safeGuide, dims.width, dims.height, streamState]);
+
   const toDeviceCoords = (e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } => {
     const rect = e.currentTarget.getBoundingClientRect();
     const rx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
@@ -379,7 +485,6 @@ export function DevicePane({
       Enter: 'ENTER',
       Backspace: 'DEL',
       Escape: 'BACK',
-      Tab: 'TAB',
       ArrowUp: 'DPAD_UP',
       ArrowDown: 'DPAD_DOWN',
       ArrowLeft: 'DPAD_LEFT',
@@ -399,37 +504,37 @@ export function DevicePane({
   const onlineDevices = status?.devices.filter((d) => d.state === 'device') ?? [];
 
   return (
-    <aside className="changes device-pane" data-testid="device-pane" aria-label="Android device">
-      <div className="device-head">
+    <aside className="changes device-pane inspector" data-testid="device-pane" aria-label="Device Playtest Lab">
+      <div className="inspector-head device-head">
         <div className="device-head-title">
-          <Icon name="phone" size={14} />
-          <strong>Android</strong>
+          <Icon name="phone" size={15} />
+          <strong>Device Playtest Lab</strong>
           <ResourceLockBadge resource="android" allowTakeover />
         </div>
         <div className="device-head-actions">
-          {status && (
-            <button
-              type="button"
-              className={`ghost small${status.bridgeEnabled ? ' active' : ''}`}
-              disabled={busyAction !== null}
-              onClick={() => void handleToggleBridge()}
-              aria-pressed={status.bridgeEnabled}
-              title="Lets chats look at this device (screenshots, logs) and ask to tap, install your app and start emulators"
-              data-testid="android-bridge-toggle"
-            >
-              Chat tools: {status.bridgeEnabled ? 'on' : 'off'}
-            </button>
-          )}
           <button
             type="button"
-            className="ghost small"
+            className="ghost icon-only"
             disabled={busyAction !== null}
             onClick={() => void refresh()}
+            aria-label="Look again for emulators and phones"
             title="Look again for emulators and phones"
             data-testid="android-refresh-btn"
           >
-            Refresh
+            <Icon name="refresh" size={15} />
           </button>
+          {onClose && (
+            <button
+              type="button"
+              className="ghost icon-only"
+              onClick={onClose}
+              aria-label="Close Device Playtest Lab"
+              title="Close"
+              data-testid="device-close"
+            >
+              <Icon name="x" size={15} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -479,8 +584,7 @@ export function DevicePane({
             )}
 
             {onlineDevices.length > 0 && (
-              <div className="device-row">
-                <span className="device-row-label">Showing</span>
+              <div className="device-row device-pick">
                 <select
                   className="text-input device-select"
                   aria-label="Device to show"
@@ -494,6 +598,31 @@ export function DevicePane({
                     </option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  className={`small notch-toggle${safeGuide ? ' primary' : ' secondary'}`}
+                  aria-pressed={safeGuide}
+                  onClick={toggleSafeGuide}
+                  title="An approximate notch and safe-area guide over the screen. A guide only: not read from the device."
+                  data-testid="android-btn-safe-guide"
+                >
+                  Notch
+                </button>
+                <button
+                  type="button"
+                  className="secondary small icon-only"
+                  disabled={!activeSerial}
+                  onClick={() => void api.android.rotate({ serial: activeSerial })}
+                  aria-label="Rotate"
+                  title="Rotate the device"
+                  data-testid="android-btn-rotate"
+                >
+                  <Icon name="refresh" size={14} />
+                </button>
+              </div>
+            )}
+            {onlineDevices.length > 0 && (
+              <div className="device-row">
                 <button
                   type="button"
                   className="secondary small"
@@ -520,7 +649,7 @@ export function DevicePane({
             )}
           </div>
 
-          <div className="device-stage" data-testid="android-stage">
+          <div className="device-stage phone-frame" data-testid="android-stage">
             <canvas
               ref={canvasRef}
               tabIndex={0}
@@ -532,7 +661,7 @@ export function DevicePane({
               onPointerMove={onCanvasPointerMove}
               onPointerUp={onCanvasPointerUp}
               onKeyDown={onCanvasKeyDown}
-              aria-label="Android device screen"
+              aria-label="Android device screen. What you type goes to the device; Tab moves on."
               data-testid="android-screen"
             />
             {streamState !== 'streaming' && (
@@ -551,11 +680,45 @@ export function DevicePane({
                 )}
               </div>
             )}
+            {safeGuide && guideBox && streamState === 'streaming' && (
+              <div
+                className={`safe-guide ${dims.width > dims.height ? 'landscape' : 'portrait'}`}
+                style={{ left: guideBox.left, top: guideBox.top, width: guideBox.width, height: guideBox.height }}
+                aria-hidden="true"
+                data-testid="android-safe-guide"
+              >
+                <span className="safe-guide-notch" />
+                <span className="safe-guide-inset" />
+              </div>
+            )}
             {streamState === 'streaming' && (
               <span className="device-mode-badge" data-testid="android-stream-mode">
                 {streamMode === 'scrcpy' ? 'Live video' : 'Screenshots'}
               </span>
             )}
+          </div>
+
+          <div className="device-send" role="group" aria-label="Send">
+            <button
+              type="button"
+              className="primary small"
+              disabled={!activeSerial || busyAction !== null}
+              onClick={() => void handleSendFrame()}
+              title="Save a frame of the screen and put it in this chat's message box"
+              data-testid="android-btn-send-frame"
+            >
+              <Icon name="image" size={14} />
+              Send frame to chat
+            </button>
+            <button
+              type="button"
+              className="secondary small"
+              disabled={!activeSerial || busyAction !== null}
+              onClick={() => void handleScreenshotToChat()}
+              data-testid="android-btn-shot"
+            >
+              Save screenshot
+            </button>
           </div>
 
           <div className="device-controls" role="group" aria-label="Device buttons">
@@ -586,46 +749,63 @@ export function DevicePane({
             >
               Recents
             </button>
+            <div className="segmented" role="group" aria-label="Orientation">
+              {(['portrait', 'landscape'] as const).map((o) => {
+                const now = dims.width > dims.height ? 'landscape' : 'portrait';
+                return (
+                  <button
+                    key={o}
+                    type="button"
+                    className={now === o ? 'on' : ''}
+                    aria-pressed={now === o}
+                    disabled={!activeSerial}
+                    title={now === o ? `The device is in ${o} now` : `Turn the device to ${o}`}
+                    onClick={() => {
+                      if (now !== o) void api.android.rotate({ serial: activeSerial });
+                    }}
+                    data-testid={`android-orient-${o}`}
+                  >
+                    {o === 'portrait' ? 'Portrait' : 'Landscape'}
+                  </button>
+                );
+              })}
+            </div>
             <button
               type="button"
               className="ghost small"
-              disabled={!activeSerial}
-              onClick={() => void api.android.rotate({ serial: activeSerial })}
-              data-testid="android-btn-rotate"
-            >
-              Rotate
-            </button>
-          </div>
-          <div className="device-controls" role="group" aria-label="Actions">
-            <button
-              type="button"
-              className="secondary small"
               disabled={!activeSerial || busyAction !== null}
               onClick={() => void handleInstallApk()}
               data-testid="android-btn-apk"
             >
               Install APK
             </button>
+          </div>
+
+          <div className="inspector-tabs" role="group" aria-label="Device tools">
             <button
               type="button"
-              className="secondary small"
-              disabled={!activeSerial || busyAction !== null}
-              onClick={() => void handleScreenshotToChat()}
-              data-testid="android-btn-shot"
-            >
-              Save screenshot
-            </button>
-            <button
-              type="button"
-              className={`secondary small${logcatOpen ? ' active' : ''}`}
+              className={logcatOpen ? 'on' : ''}
               aria-expanded={logcatOpen}
               disabled={!activeSerial}
               onClick={() => setLogcatOpen((o) => !o)}
               data-testid="android-btn-logcat"
             >
-              {logcatOpen ? 'Hide logs' : 'Show logs'}
-              {logs.errors > 0 ? `, ${logs.errors} ${logs.errors === 1 ? 'error' : 'errors'}` : ''}
+              Logcat
+              {logs.errors > 0 ? ` (${logs.errors} ${logs.errors === 1 ? 'error' : 'errors'})` : ''}
             </button>
+            {status && (
+              <button
+                type="button"
+                className={status.bridgeEnabled ? 'on' : ''}
+                disabled={busyAction !== null}
+                onClick={() => void handleToggleBridge()}
+                aria-pressed={status.bridgeEnabled}
+                title="Lets chats look at this device (screenshots, logs) and ask to tap, install your app and start emulators"
+                data-testid="android-bridge-toggle"
+              >
+                Chat tools: {status.bridgeEnabled ? 'on' : 'off'}
+              </button>
+            )}
           </div>
 
           {note && (
@@ -679,6 +859,16 @@ export function DevicePane({
                   <div key={idx} className={`log-line lvl-${entry.level.toLowerCase()}`}>
                     <span className="log-lvl">{entry.level}</span>
                     <span className="log-tag">{entry.tag}:</span> {entry.message}
+                    {(entry.level === 'E' || entry.level === 'F') && (
+                      <button
+                        type="button"
+                        className="ghost small log-send"
+                        onClick={() => sendErrorToChat(entry)}
+                        data-testid={`android-log-send-${idx}`}
+                      >
+                        Send error to chat
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>

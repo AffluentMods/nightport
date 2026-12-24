@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ProviderId } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { Icon, MODEL_NAMES } from './Icon';
+import { useDraft } from './useDraft';
 
 const NAMES: Record<ProviderId, string> = MODEL_NAMES;
 
@@ -14,10 +15,24 @@ interface Props {
 
 /** Ask another model to review this chat's diff, or answer a question about it, once. */
 export function AskPanel({ chatId, chatProvider, onError, onClose }: Props) {
-  const others = (Object.keys(NAMES) as ProviderId[]).filter((p) => p !== chatProvider);
-  const [provider, setProvider] = useState<ProviderId>(others[0]!);
+  // Only the AIs that can answer now: ones that aren't set up would only give an error.
+  const [ready, setReady] = useState<ProviderId[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    void unwrap(api.providers.status())
+      .then((all) => live && setReady(all.filter((s) => s.ok && !s.unused).map((s) => s.id)))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  const possible = (Object.keys(NAMES) as ProviderId[]).filter((p) => p !== chatProvider && p !== 'api');
+  const set = possible.filter((p) => ready?.includes(p));
+  const others = set.length ? set : possible;
+  const [picked, setProvider] = useState<ProviderId | null>(null);
+  const provider = picked && others.includes(picked) ? picked : others[0]!;
   const [mode, setMode] = useState<'review' | 'ask'>('review');
-  const [question, setQuestion] = useState('');
+  const [question, setQuestion] = useDraft(`nightport:draft:ask:${chatId}`);
   const [running, setRunning] = useState(false);
 
   const run = async () => {

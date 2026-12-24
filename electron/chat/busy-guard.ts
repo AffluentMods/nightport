@@ -6,6 +6,8 @@ export interface WorkNow {
   chats: string[];
   /** Huddles still running. */
   huddles: number;
+  /** Huddles whose rounds are over and that wait for me to end them: their rooms go with the app. */
+  waiting?: number;
 }
 
 const list = (titles: string[]) => {
@@ -25,4 +27,20 @@ export function workWords(w: WorkNow): string | null {
   if (!parts.length) return null;
   const s = parts.join(', and ');
   return `${s[0]!.toUpperCase()}${s.slice(1)}.`;
+}
+
+/** What closing asks first, or null when nothing would be lost. */
+export function closeQuestion(w: WorkNow): { title: string; body: string } | null {
+  const words = workWords(w);
+  const n = w.waiting ?? 0;
+  const waits = n
+    ? `${n === 1 ? 'A huddle waits' : `${n} huddles wait`} for you to end ${n === 1 ? 'it' : 'them'}, and closing loses ` +
+      `${n === 1 ? 'its room and final write-up' : 'their rooms and final write-ups'}.`
+    : '';
+  if (words)
+    return {
+      title: 'Close Nightport while chats are working?',
+      body: `${words} Closing stops them.${waits ? ` ${waits}` : ''}`,
+    };
+  return waits ? { title: 'Close Nightport with a huddle waiting?', body: waits } : null;
 }

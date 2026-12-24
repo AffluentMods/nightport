@@ -1,54 +1,122 @@
 import type { CardLink, MessageRoute, OperatorCard, Tier } from '../../electron/shared/types';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Icon, MODEL_NAMES } from './Icon';
+import './router.css';
 
 // Phase 10.5: the router's chip on my messages, and the cards my commands show.
 
 const TIER_LIST: Tier[] = [1, 2, 3];
 
+/** Sends a message to another tier: a real button opening a short menu, closed by Esc or a click outside. */
+function TierMenu({ label, current, onPick }: { label: string; current: Tier | null; onPick(tier: Tier): void }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  useEffect(() => {
+    if (!open) return;
+    wrap.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    const onDown = (e: MouseEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [open]);
+  return (
+    <div
+      className="route-menu-wrap"
+      ref={wrap}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          e.stopPropagation();
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        className="route-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={menuId}
+        onClick={() => setOpen((o) => !o)}
+        data-testid="route-change"
+      >
+        {label}
+        <Icon name="chevronDown" size={12} />
+      </button>
+      {open && (
+        <div className="route-menu" role="menu" id={menuId} aria-label="Send this to another tier">
+          {TIER_LIST.filter((t) => t !== current).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onPick(t);
+              }}
+              data-testid={`route-tier-${t}`}
+            >
+              Send to Tier {t}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * How the router placed a message. A prefix routed it: "Routed to Tier 2 (Codex)". No prefix (D2):
- * it stayed here, and the classifier's tier is a suggestion with "Send there instead".
+ * it stayed here, and the classifier's pick is a suggestion: a bordered strip with Send to <model>
+ * and Choose model.
  */
 export function RouteChip({ route, onChange }: { route: MessageRoute; onChange(tier: Tier): void }) {
   // A failed classifier suggests nothing worth showing; the event is still logged.
   if (route.rule === 'fallback') return null;
   const suggested = route.rule === 'classifier' && route.suggestedTier !== null && route.suggestedTier !== route.tier;
+  if (suggested) {
+    const who = route.suggestedProvider ? MODEL_NAMES[route.suggestedProvider] : `Tier ${route.suggestedTier}`;
+    return (
+      <div
+        className="route-chip suggested route-suggest"
+        role="group"
+        aria-label={`Suggested model: ${who}`}
+        title={`The router suggests Tier ${route.suggestedTier}${route.suggestedProvider ? ` (${who})` : ''}`}
+        data-testid="route-chip"
+        data-rule={route.rule}
+      >
+        <Icon name="handoff" size={13} />
+        <span className="route-label">
+          Suggested: <strong>{who}</strong>
+          <span className="route-why">{route.reason}</span>
+        </span>
+        <button
+          type="button"
+          className="route-btn primary"
+          onClick={() => onChange(route.suggestedTier!)}
+          data-testid="route-send-there"
+        >
+          Send to {who}
+        </button>
+        <TierMenu label="Choose model" current={route.tier} onPick={onChange} />
+      </div>
+    );
+  }
   const label =
     route.rule === 'classifier'
-      ? suggested
-        ? `Suggested: Tier ${route.suggestedTier}${route.suggestedProvider ? ` (${MODEL_NAMES[route.suggestedProvider]})` : ''}: ${route.reason}`
-        : `Tier ${route.tier} fits: ${route.reason}`
+      ? `Tier ${route.tier} fits: ${route.reason}`
       : route.tier === null
         ? `Sent to ${MODEL_NAMES[route.provider]}: ${route.reason}`
         : `Routed to Tier ${route.tier} (${MODEL_NAMES[route.provider]}): ${route.reason}`;
   return (
-    <div className={`route-chip${suggested ? ' suggested' : ''}`} data-testid="route-chip" data-rule={route.rule}>
+    <div className="route-chip" data-testid="route-chip" data-rule={route.rule}>
       <Icon name="handoff" size={12} />
       <span className="route-label">{label}</span>
-      {suggested && (
-        <button
-          type="button"
-          className="ghost small"
-          onClick={() => onChange(route.suggestedTier!)}
-          data-testid="route-send-there"
-        >
-          Send there instead
-        </button>
-      )}
-      <select
-        className="route-change"
-        aria-label="Send this to another tier"
-        value=""
-        onChange={(e) => e.target.value && onChange(Number(e.target.value) as Tier)}
-        data-testid="route-change"
-      >
-        <option value="">Change</option>
-        {TIER_LIST.filter((t) => t !== route.tier).map((t) => (
-          <option key={t} value={t}>
-            Send to Tier {t}
-          </option>
-        ))}
-      </select>
+      <TierMenu label="Change" current={route.tier} onPick={onChange} />
     </div>
   );
 }

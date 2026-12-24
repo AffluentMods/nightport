@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { REDACTION_MARK, REDACTION_PATTERNS, redactText, redactValue } from '../../electron/store/redact';
+import {
+  REDACTION_MARK,
+  REDACTION_PATTERNS,
+  providerDetail,
+  redactText,
+  redactValue,
+} from '../../electron/store/redact';
 
 // Fake secrets are assembled at runtime so no secret-shaped string sits in the repo.
 const fake = {
@@ -57,6 +63,16 @@ describe('redaction', () => {
     expect(JSON.stringify(r.value)).not.toContain(fake.anthropic);
     expect(JSON.stringify(r.value)).not.toContain(fake.github);
     expect((r.value as { n: unknown }).n).toBeNull();
+  });
+
+  it("shows a provider's own words without the key the request carried, cut only after that", () => {
+    // A key of a home server looks like nothing in particular: it is known because the request had it.
+    expect(providerDetail('got  header:\n Bearer made-up-key', 'made-up-key')).toBe('got header: Bearer [REDACTED]');
+    expect(providerDetail(`got ${fake.anthropic}`, null)).toBe('got [REDACTED]');
+    const long = providerDetail(`${'x'.repeat(192)} made-up-key and more`, 'made-up-key');
+    expect(long).toHaveLength(200);
+    expect(long).not.toContain('made');
+    expect(providerDetail('Invalid file format.', '')).toBe('Invalid file format.');
   });
 
   it('is stable when called repeatedly (global regex state is reset)', () => {

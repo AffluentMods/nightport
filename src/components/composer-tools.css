@@ -1,0 +1,40 @@
+/* The message box: the text on top, and under it, inside the box, + on the left and the
+   microphone and send on the right. The model, usage and context stay in the row below the box. */
+.composer-row.is-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding-right: 0;
+}
+
+.composer-row.is-stacked textarea {
+  /* In this column the box takes the height the composer sets as you type (flex: 1 would size it
+     from one row and ignore that). */
+  flex: none;
+  min-height: 44px;
+  padding: 14px 18px 4px;
+}
+
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 8px 8px;
+}
+
+.composer-tools .attach-button {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--color-text-2);
+}
+
+.composer-tools .attach-button:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+
+.composer-row.is-stacked .send-slot {
+  padding-bottom: 0;
+}

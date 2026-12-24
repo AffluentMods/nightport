@@ -7,7 +7,11 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
-    "cf:dev": "vite build && wrangler dev"
+    "predeploy": "node scripts/predeploy-git.mjs",
+    "deploy": "vite build && wrangler deploy",
+    "postdeploy": "node scripts/postdeploy-check.mjs",
+    "cf:dev": "vite build && wrangler dev",
+    "upload": "node scripts/upload-downloads.mjs"
   },
   "devDependencies": {
     "@sveltejs/adapter-cloudflare": "^7.2.9",

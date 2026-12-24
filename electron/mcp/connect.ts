@@ -1,7 +1,6 @@
 // Reaching the MCP servers I added: the settings a Claude chat gets for each, and a test connection
 // that lists a server's tools. The values (keys in environment variables or headers) go to that
 // server only, and never into the log. No Electron imports.
-import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -9,6 +8,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { Program } from '../providers/find';
 import type { Secrets } from '../secrets';
 import type { McpProbeResult } from '../shared/mcp';
 import { readStoredOAuth, safeOAuthFetch, storedOAuthProvider } from './oauth';
@@ -26,31 +26,43 @@ export interface CommandLookup {
   exists(file: string): boolean;
 }
 
-const hostLookup = (): CommandLookup => ({
-  platform: process.platform,
-  envPath: process.env.PATH ?? '',
-  exists: existsSync,
-});
+/** The files a command without an ending may mean on Windows, in the order Windows tries them. */
+function commandPlaces(command: string, envPath: string): string[] {
+  const dirs = /[\\/]/.test(command) ? [''] : envPath.split(';').filter(Boolean);
+  return dirs.flatMap((dir) =>
+    ['.exe', '.com', '.cmd', '.bat'].map((e) => (dir ? path.win32.join(dir, command + e) : command + e)),
+  );
+}
+
+/** Each server's command on this PC: asked for every server whenever a chat gets its servers. */
+const commands = new Map<string, Program>();
+
+function commandHere(command: string): string | null {
+  let p = commands.get(command);
+  if (!p) commands.set(command, (p = new Program(() => commandPlaces(command, process.env.PATH ?? ''))));
+  return p.now();
+}
+
+/** The servers changed in Settings: a command that wasn't there may have been installed for it. */
+export function forgetMissingCommands(): void {
+  for (const p of commands.values()) p.forgetMiss();
+}
 
 /**
  * On Windows, npx, npm and the like are .cmd scripts, which Claude Code can't start directly; they
- * run through cmd /c, as Claude Code's own instructions say.
+ * run through cmd /c, as Claude Code's own instructions say. Without `look`: on this PC, remembered.
  */
-export function needsCmdShim(command: string, look: CommandLookup): boolean {
-  if (look.platform !== 'win32') return false;
+export function needsCmdShim(command: string, look?: CommandLookup): boolean {
+  if ((look?.platform ?? process.platform) !== 'win32') return false;
   const ext = path.win32.extname(command).toLowerCase();
   if (ext === '.cmd' || ext === '.bat') return true;
   if (ext) return false;
-  const dirs = /[\\/]/.test(command) ? [''] : look.envPath.split(';').filter(Boolean);
-  for (const dir of dirs)
-    for (const e of ['.exe', '.com', '.cmd', '.bat']) {
-      if (look.exists(dir ? path.win32.join(dir, command + e) : command + e)) return e === '.cmd' || e === '.bat';
-    }
-  return false;
+  const file = look ? commandPlaces(command, look.envPath).find((f) => look.exists(f)) : commandHere(command);
+  return /\.(cmd|bat)$/.test(file ?? '');
 }
 
 /** What a Claude chat is given for one server. */
-export function claudeConfig(s: ResolvedMcpServer, look: CommandLookup = hostLookup()): ClaudeMcpConfig {
+export function claudeConfig(s: ResolvedMcpServer, look?: CommandLookup): ClaudeMcpConfig {
   if (s.transport === 'stdio') {
     const command = s.command ?? '';
     const env = Object.keys(s.env).length ? { env: s.env } : {};
@@ -88,6 +100,7 @@ const LAUNCHER_ENV_EXACT = new Set([
   'TMP',
   'TMPDIR',
   'NODE_ENV',
+  'NODE_EXTRA_CA_CERTS',
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
   'HTTP_PROXY',
@@ -126,6 +139,7 @@ function transportFor(
   stderr: (text: string) => void,
   oauthSecrets?: OAuthStore,
   onTokenUpdated?: () => void,
+  renew?: () => Promise<void>,
 ): Transport {
   if (s.transport === 'stdio') {
     const t = new StdioClientTransport({
@@ -145,7 +159,7 @@ function transportFor(
     Boolean(oauthSecrets && s.url && readStoredOAuth(oauthSecrets, s.name, s.url)) && !hasAuthHeader;
   const authProvider =
     hasStoredOAuth && oauthSecrets && s.url
-      ? storedOAuthProvider(s.name, s.url, oauthSecrets, { onTokenUpdated })
+      ? storedOAuthProvider(s.name, s.url, oauthSecrets, { onTokenUpdated, renew })
       : undefined;
   if (!authProvider && s.oauthAccessToken && !hasAuthHeader) {
     headers.Authorization = `Bearer ${s.oauthAccessToken}`;
@@ -200,6 +214,8 @@ export interface McpLive {
   tools(): Promise<McpToolInfo[]>;
   call(name: string, args: Record<string, unknown>, timeoutMs: number): Promise<{ ok: boolean; text: string }>;
   close(): Promise<void>;
+  /** Told when the connection ends by itself: the server stopped, crashed or restarted. */
+  onClose?(cb: () => void): void;
 }
 
 /** What a tool returned, as text: its text parts; anything else is named, not passed on. */
@@ -217,7 +233,14 @@ export function toolResultText(content: unknown): string {
 /** Connects to a server and stays connected. Its errors are given in words, never logged. */
 export async function connectMcp(
   s: ResolvedMcpServer,
-  o: { version: string; timeoutMs?: number; secrets?: OAuthStore; onTokenUpdated?: () => void },
+  o: {
+    version: string;
+    timeoutMs?: number;
+    secrets?: OAuthStore;
+    onTokenUpdated?: () => void;
+    /** Renews this server's token through the app's one refresh per server (main.ts). */
+    renew?: () => Promise<void>;
+  },
 ): Promise<McpLive> {
   let stderr = '';
   const client = new Client({ name: 'nightport', version: o.version });
@@ -233,6 +256,7 @@ export async function connectMcp(
       },
       o.secrets,
       o.onTokenUpdated,
+      o.renew,
     );
     await Promise.race([client.connect(transport), timeout]);
   } catch (e) {
@@ -242,6 +266,9 @@ export async function connectMcp(
     clearTimeout(timer);
   }
   return {
+    onClose: (cb) => {
+      client.onclose = cb;
+    },
     async tools() {
       const out: McpToolInfo[] = [];
       let cursor: string | undefined;

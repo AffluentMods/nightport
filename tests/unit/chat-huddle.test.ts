@@ -101,6 +101,20 @@ describe('a huddle a chat asks for (start_huddle)', () => {
     ]);
   });
 
+  it("a team lead's own is short, ends by itself, and leaves the building to its team", () => {
+    const w = world();
+    w.busy.add(1);
+    w.d.leadsTeam = () => true;
+    w.d.endsItself = () => true;
+    const answer = new ChatHuddles(w.d).ask(1, 'Which art style?');
+    expect(answer).toContain('ends by itself');
+    expect(answer).not.toContain('Once the user ends it');
+    const state = { status: 'talked' as never, round: 2, topic: 'Which art style?' };
+    const team = reviewRequest(state, 'Two rounds.', [], [], true);
+    expect(team).toContain("what you take from it for the team's work");
+    expect(reviewRequest(state, 'Two rounds.', [])).toContain('the final handoff');
+  });
+
   it('one at a time per chat; what fails to start is said in the chat', async () => {
     const w = world();
     w.busy.add(1);
@@ -263,6 +277,38 @@ describe("the lead's review when its huddle ends", () => {
     expect(w2.sent).toHaveLength(1);
   });
 
+  it('a review that was stopped halfway, or never written: the huddle waits for me again and can be ended anew', async () => {
+    const w = world();
+    const written: string[] = [];
+    const gaveUp: number[] = [];
+    let reply: string | null = 'I would shi\n\n*(stopped)*';
+    const h = new ChatHuddles({
+      ...w.d,
+      replyAfter: () => reply,
+      outcome: (_id, _by, text) => void written.push(text),
+      gaveUp: (id) => void gaveUp.push(id),
+    });
+    await h.ended(ended(), 1, new Map(), 'x');
+    await w.settle(50);
+    expect(written).toEqual([]);
+    expect(gaveUp).toEqual([5]);
+    expect(h.reviewOf(5, 1)).toBe('failed');
+    // Ended again: a new request, and this time it gets written.
+    reply = 'Ship it.';
+    await h.ended(ended(), 1, new Map(), 'x');
+    await w.settle(50);
+    expect(w.recorded).toHaveLength(2);
+    expect(written).toEqual(['Ship it.']);
+    expect(gaveUp).toEqual([5]);
+  });
+
+  it('what I wrote that never reached the others goes into the request', async () => {
+    const w = world();
+    await new ChatHuddles(w.d).ended(ended({ status: 'timeout' }), 1, new Map(), "Time's up.", ['And the Mac build?']);
+    expect(w.sent[0]!.text).toContain('it never reached the others');
+    expect(w.sent[0]!.text).toContain('And the Mac build?');
+  });
+
   it('a deleted huddle whose lead is still busy gets no review either', async () => {
     const w = world();
     const h = new ChatHuddles(w.d);
@@ -318,7 +364,7 @@ describe('a huddle the lead leads', () => {
     const h = new Huddle(w.deps, { id: 1, folderId: 0, chatId: 1, topic: 't', memberIds: [1, 11] });
     const end = await h.run();
     expect(w.sent[0]!.text).toContain('you lead this huddle');
-    expect(w.sent[0]!.text).toContain('Nightport asks you for the overall review');
+    expect(w.sent[0]!.text).toContain('When the user ends it, Nightport asks you for the final handoff, here.');
     expect(w.sent[1]!.text).toContain('Check what it says against the files');
     // Round 2 went out only once the lead was free again, and nothing failed.
     const round2 = w.sent.filter((s) => s.text.includes('round 2'));

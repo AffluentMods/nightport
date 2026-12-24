@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Notarizes a signed Nightport dmg with Apple and staples the ticket to it, on the Mac mini:
+# Notarizes a signed Nightport dmg with Apple and staples the ticket to it, on a Mac:
 #
 #   NIGHTPORT_NOTARY_PROFILE=<profile> scripts/release/notarize-mac.sh out/release/Nightport-<version>-mac-universal.dmg
 #

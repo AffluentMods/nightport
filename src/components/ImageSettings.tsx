@@ -131,9 +131,11 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
               max={500}
               defaultValue={s.geminiDailyLimit}
               onBlur={(e) => {
-                const n = Math.round(Number(e.target.value));
-                if (Number.isFinite(n) && n >= 0 && n <= 500 && n !== s.geminiDailyLimit)
-                  apply(api.images.setDailyLimit({ limit: n }));
+                // What stays in the box is what is saved: nothing typed keeps the old number, too much is 500.
+                const typed = e.target.value.trim();
+                const n = typed === '' ? s.geminiDailyLimit : Math.min(500, Math.max(0, Math.round(Number(typed))));
+                e.target.value = String(n);
+                if (n !== s.geminiDailyLimit) apply(api.images.setDailyLimit({ limit: n }));
               }}
               data-testid="gemini-limit"
             />

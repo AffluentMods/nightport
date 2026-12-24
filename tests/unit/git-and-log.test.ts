@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { gitTopLevel } from '../../electron/git';
+import { gitTopLevel, runGit } from '../../electron/git';
+import { GitOps } from '../../electron/git-ops';
 import { createLogger } from '../../electron/log';
 
 let dir: string;
@@ -33,6 +34,36 @@ describe('gitTopLevel', () => {
     mkdirSync(plain);
     expect(await gitTopLevel(plain)).toEqual({ ok: false, reason: 'not-a-repo' });
     expect(await gitTopLevel(path.join(dir, 'missing'))).toEqual({ ok: false, reason: 'not-a-repo' });
+  });
+
+  it.runIf(process.platform === 'win32')('never runs a git.exe that lies in the project', async () => {
+    const repo = path.join(dir, 'repo');
+    execFileSync('git', ['init', '-q', repo]);
+    // One of Windows' own programs under git's name, where Windows would look first.
+    const other = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe');
+    copyFileSync(other, path.join(repo, 'git.exe'));
+    // Some shells set this, and then Windows doesn't look there: the test would prove nothing.
+    const before = process.env.NoDefaultCurrentDirectoryInExePath;
+    delete process.env.NoDefaultCurrentDirectoryInExePath;
+    try {
+      const planted = spawnSync('git', ['--version'], { cwd: repo, encoding: 'utf8' });
+      expect(planted.stdout).not.toContain('git version');
+      expect((await runGit(['--version'], { cwd: repo })).stdout).toContain('git version');
+      const ops = new GitOps(path.join(dir, 'hooks'));
+      expect(await ops.run(repo, ['rev-parse', '--is-inside-work-tree'])).toContain('true');
+    } finally {
+      if (before !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = before;
+    }
+  });
+
+  it('says so when there is no git on PATH, and looks in no folder that is not named in full', async () => {
+    const before = process.env.PATH;
+    process.env.PATH = [dir, '.', 'relative'].join(path.delimiter);
+    try {
+      expect(await gitTopLevel(dir)).toEqual({ ok: false, reason: 'git-missing' });
+    } finally {
+      process.env.PATH = before;
+    }
   });
 
   it('treats an argument that looks like an option as a path, not an option', async () => {

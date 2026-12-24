@@ -5,6 +5,7 @@
 // names, the names of the tools I use, and my own word list. No Electron imports.
 import type { Connection } from '../shared/profiles';
 import { TransportError, providerFetch, readCapped, type Fetch, type Lookup } from '../providers/http-guard';
+import { providerDetail } from '../store/redact';
 import { UserError } from '../store/repo';
 import { MAX_AUDIO_BYTES, type VoiceMime } from '../shared/voice';
 
@@ -160,7 +161,7 @@ export async function transcribe(r: TranscribeRequest): Promise<string> {
     let detail = '';
     try {
       const m = (JSON.parse(body) as { error?: { message?: unknown } }).error?.message;
-      if (typeof m === 'string') detail = m.replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (typeof m === 'string') detail = providerDetail(m, r.key);
     } catch {
       // Not JSON: the status is enough.
     }

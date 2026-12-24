@@ -34,19 +34,21 @@ let deps: SendDeps;
 let fakes: Record<ProviderId, FakeProvider>;
 let projectId: number;
 let chat: Record<ProviderId, Chat>;
+let suggesting = true;
 let classifierMode: string | undefined;
 let classifierInputs: string[];
-let wazuh: Record<string, unknown>[];
+let toolLog: Record<string, unknown>[];
 let ready: Partial<Record<ProviderId, boolean>>;
 
 beforeEach(() => {
+  suggesting = true;
   db = openDatabase(':memory:');
   store = new Store(db);
   history = new History(db);
   tiers = new Tiers(db);
   classifierMode = undefined;
   classifierInputs = [];
-  wazuh = [];
+  toolLog = [];
   ready = {};
   fakes = Object.fromEntries(
     (['claude', 'codex', 'gemini', 'ollama', 'claude-api'] as const).map((p) => [p, new FakeProvider(p)]),
@@ -76,9 +78,10 @@ beforeEach(() => {
     tiers,
     history,
     ready: (p) => ready[p] ?? true,
+    suggests: { on: () => suggesting, set: (on) => (suggesting = on) },
     classifiers: () => [spy],
     log,
-    wazuh: (e) => wazuh.push(e),
+    toolLog: (e) => toolLog.push(e),
   });
   const operator = new Operator({
     db,
@@ -149,6 +152,18 @@ describe('the order of rules', () => {
     expect(db.prepare('SELECT command, chat_id FROM operator_commands').all()).toEqual([
       { command: '/status', chat_id: chat.claude.id },
     ]);
+  });
+
+  it('a / not followed by a command name is a message: a // note, a path, a number', async () => {
+    for (const text of ['// just a note', '/usr/local/bin is where it lives', '/2 is the answer', '/ spaced']) {
+      const r = await routeAndSend(deps, chat.claude.id, text);
+      expect(r.card, text).toBeFalsy();
+      await idle();
+    }
+    expect(db.prepare('SELECT COUNT(*) AS n FROM operator_commands').get()).toEqual({ n: 0 });
+    expect(mine(chat.claude.id)).toEqual(
+      expect.arrayContaining(['// just a note', '/usr/local/bin is where it lives', '/2 is the answer', '/ spaced']),
+    );
   });
 
   it("2. @name goes to that model's chat without the name; a name with no chat sends nothing", async () => {
@@ -223,6 +238,23 @@ describe('the order of rules', () => {
       await routeAndSend(deps, chat.claude.id, 'x'.repeat(5000))
     ).suggestion;
     expect(classifierInputs[1]).toHaveLength(CLASSIFIER_INPUT_MAX);
+  });
+
+  it('with suggestions off nothing else reads a message, and /route suggest turns them on', async () => {
+    suggesting = false;
+    const r = await routeAndSend(deps, chat.claude.id, 'please write a spec for the export');
+    expect(r.suggestion).toBeUndefined();
+    expect(classifierInputs).toEqual([]);
+    expect(events()).toEqual([]);
+    await idle();
+    const card = (await routeAndSend(deps, chat.claude.id, '/route suggest on')).card!;
+    expect(card.title).toBe('Suggestions are on');
+    await (
+      await routeAndSend(deps, chat.claude.id, 'please write a spec for the import')
+    ).suggestion;
+    expect(classifierInputs).toEqual(['please write a spec for the import']);
+    expect((await routeAndSend(deps, chat.claude.id, '/route suggest')).card!.title).toBe('Suggestions are on');
+    expect((await routeAndSend(deps, chat.claude.id, '/route suggest off')).card!.title).toBe('Suggestions are off');
   });
 
   it('!3 always beats the classifier', async () => {
@@ -302,9 +334,9 @@ describe('the classifier', () => {
 });
 
 describe('routing log', () => {
-  it('reaches the Wazuh tool log without my text', async () => {
+  it('reaches the tool log without my text', async () => {
     await routeAndSend(deps, chat.claude.id, '@codex the secret plan');
-    expect(wazuh).toEqual([
+    expect(toolLog).toEqual([
       expect.objectContaining({
         event: 'routing',
         rule: 'mention',
@@ -313,7 +345,7 @@ describe('routing log', () => {
         toChat: chat.codex.id,
       }),
     ]);
-    expect(JSON.stringify(wazuh)).not.toContain('secret plan');
+    expect(JSON.stringify(toolLog)).not.toContain('secret plan');
     await idle();
   });
 

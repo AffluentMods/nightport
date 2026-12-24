@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { AttachmentInfo, ChatFileEntry, ChatFiles, FilePreview, LinkedNote } from '../../electron/shared/types';
+import { opensInApp } from '../../electron/shared/file-kinds';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { formatWhen } from '../format';
 import { KIND_LABELS, isoForFormat } from '../vault';
 import { Icon } from './Icon';
+import { LoadFailed } from './LoadFailed';
 import { Markdown } from './Markdown';
 import { Menu, type MenuItem } from './Menu';
 import { isRemote } from '../remote/bridge';
+import { LinkFromContext } from './snippetContext';
 
 export { SaveSnippetContext } from './snippetContext';
 
-/** Kept in step with OPENABLE in electron/chat/folders.ts: documents and images only. */
-const OPENABLE = /\.(pdf|png|jpe?g|gif|webp|md|txt|csv|json|docx|xlsx|pptx)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
 /** Files whose contents can be copied as plain text on hover. */
 const BINARY_FILE =
@@ -91,7 +93,7 @@ export function fileMenuItems(opts: {
           .catch(report),
     },
   );
-  if (OPENABLE.test(name))
+  if (opensInApp(name))
     items.push({
       id: 'open',
       label: 'Open in its app',
@@ -303,6 +305,7 @@ function FileList({
   onError(message: string): void;
   testId: string;
 }) {
+  const rec = useRedactor();
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const copyTimer = useRef<number | null>(null);
@@ -359,12 +362,12 @@ function FileList({
               type="button"
               className="row-main"
               onClick={() => onSelect(e.path)}
-              title={`${e.path}\n${fileSize(e.size)}, changed ${formatWhen(e.modifiedAt.replace('T', ' ').slice(0, 19)).toLowerCase()}`}
+              title={`${absolute(e.path) ? rec.path(e.path) : e.path}\n${fileSize(e.size)}, changed ${formatWhen(e.modifiedAt.replace('T', ' ').slice(0, 19)).toLowerCase()}`}
             >
               <Icon name={IMAGE.test(e.name) ? 'image' : 'file'} size={14} />
               <span className="label">
                 {absolute(e.path) ? e.name : e.path.split('/').slice(1).join('/')}
-                {absolute(e.path) && <span className="file-where"> {shortFolder(e.path)}</span>}
+                {absolute(e.path) && <span className="file-where"> {shortFolder(rec.path(e.path))}</span>}
               </span>
               <span className="file-size">{fileSize(e.size)}</span>
             </button>
@@ -417,6 +420,7 @@ export function FullView({
   const [actual, setActual] = useState(false);
   const [scripts, setScripts] = useState(scriptsAtFirst);
   const [copiedText, setCopiedText] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const copyTimer = useRef<number | null>(null);
   useEffect(
@@ -440,7 +444,9 @@ export function FullView({
     const before = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // A link's menu open over it takes its own Escape, and so does a file opened from a link in it.
+      if (e.key !== 'Escape' || (e.target as Element | null)?.closest?.('[role="menu"]')) return;
+      if ([...document.querySelectorAll('.fullview')].at(-1) === rootRef.current) {
         e.stopPropagation();
         onClose();
       }
@@ -453,6 +459,7 @@ export function FullView({
   }, [onClose]);
   return createPortal(
     <div
+      ref={rootRef}
       className="fullview"
       role="dialog"
       aria-modal="true"
@@ -519,6 +526,7 @@ export function FullView({
           </div>
         )}
         {preview.kind === 'pdf' && <PdfFrame data={preview.data} name={name} className="fullview-frame" />}
+        {preview.kind === 'none' && <p className="muted">{preview.reason}</p>}
       </div>
     </div>,
     document.body,
@@ -542,6 +550,7 @@ function Preview({
   onError(message: string): void;
   onClose(): void;
 }) {
+  const rec = useRedactor();
   const name = fileName(path);
   const fullPath = resolveDisplayPath(folder, path);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
@@ -634,7 +643,7 @@ function Preview({
           type="button"
           className={`ghost small${copiedPath ? ' is-copied' : ''}`}
           onClick={copyFullPath}
-          title={`Copy full path: ${fullPath}`}
+          title={`Copy full path: ${rec.path(fullPath)}`}
           data-testid="file-copy-path"
         >
           <Icon name={copiedPath ? 'check' : 'copy'} size={13} />
@@ -674,7 +683,7 @@ function Preview({
           <Icon name="importIcon" size={13} />
           Save a copy
         </button>
-        {OPENABLE.test(name) && (
+        {opensInApp(name) && (
           <button
             type="button"
             className="ghost small"
@@ -695,8 +704,8 @@ function Preview({
         </button>
       </div>
       {absolute(path) && (
-        <p className="small-label file-full-path" title={path}>
-          {path}
+        <p className="small-label file-full-path" title={rec.path(path)}>
+          {rec.path(path)}
         </p>
       )}
       {saved && (
@@ -782,54 +791,113 @@ interface Props {
   /** Changes whenever the chat may have written files (a turn finished, a tool ran). */
   refreshKey: string;
   /** A file to show, from a chip or a saved code block. */
-  focus: string | null;
+  /** A file to open; `n` counts the asks, so the same file can be asked for again. */
+  focus: { path: string; n: number } | null;
   /** A vault note outside the chat folder (research, a library copy). */
   onOpenNote(path: string): void;
   onError(message: string): void;
+}
+
+/** The size and time of a file as the list has it; null when it isn't listed. */
+function stampIn(l: ChatFiles, file: string): string | null {
+  const inFolder = l.inFolder ? [...l.inFolder.shared, ...l.inFolder.chats.flatMap((c) => c.entries)] : [];
+  const e = [...l.artifacts, ...l.files, ...l.made, ...inFolder].find((x) => x.path === file);
+  return e ? `${e.size} ${e.modifiedAt}` : null;
 }
 
 /** This chat's folder: what the models made and what I attached, with a preview. */
 export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Props) {
   const [listing, setListing] = useState<ChatFiles | null>(null);
   const [linked, setLinked] = useState<LinkedNote[]>([]);
-  const [selected, setSelected] = useState<string | null>(focus);
+  const [selected, setSelected] = useState<string | null>(focus?.path ?? null);
   const [preview, setPreview] = useState<FilePreview | null>(null);
+  /** The list, or the picked file, that couldn't be read: said where it would be, with a way to try again. */
+  const [failed, setFailed] = useState<'list' | 'file' | null>(null);
+  const [again, setAgain] = useState(0);
+  /** The reads of the list, by number: one that comes in after a newer one, or for the chat before this, isn't shown. */
+  const reads = useRef({ chatId, asked: 0, shown: 0 });
   const paneRef = useRef<HTMLElement>(null);
+  /** The chat and file whose preview is on screen. */
+  const shownFile = useRef<string | null>(null);
+  const rec = useRedactor();
   const report = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
 
   useEffect(() => {
     if (!focus) return;
-    setSelected(focus);
+    setSelected(focus.path);
     paneRef.current?.scrollTo({ top: 0 });
   }, [focus]);
 
   useEffect(() => {
-    unwrap(api.chatFiles.list({ chatId })).then(setListing).catch(report);
+    const read = ++reads.current.asked;
+    reads.current.chatId = chatId;
+    const late = () => reads.current.chatId !== chatId || read < reads.current.shown;
+    unwrap(api.chatFiles.list({ chatId }))
+      .then((l) => {
+        if (late()) return;
+        reads.current.shown = read;
+        setListing(l);
+        setFailed((f) => (f === 'list' ? null : f));
+      })
+      .catch((e: unknown) => {
+        if (late()) return;
+        setFailed('list');
+        report(e);
+      });
     unwrap(api.chatFiles.linked({ chatId }))
-      .then(setLinked)
-      .catch(() => setLinked([]));
-  }, [chatId, refreshKey, focus, report]);
+      .catch(() => [])
+      .then((l) => {
+        if (!late()) setLinked(l);
+      });
+  }, [chatId, refreshKey, focus, report, again]);
+
+  // What the list says about the picked file: read again only when that changes, not with every step of the chat.
+  // Null until there is a list: nothing is shown before.
+  const pickedNow = listing && selected ? `${listing.folder} ${stampIn(listing, selected) ?? refreshKey}` : null;
 
   useEffect(() => {
     if (!selected) {
+      shownFile.current = null;
       setPreview(null);
       return;
     }
     let live = true;
-    // Never the last file's preview under this one's name while it loads (or if it fails).
-    setPreview(null);
-    // The preview is at the top of the panel: bring it into view, however long the list is.
-    paneRef.current?.scrollTo({ top: 0 });
+    // The same file read again as the chat works: swapped in when it comes, and I keep my place in it.
+    const which = `${chatId}:${selected}`;
+    if (shownFile.current !== which) {
+      shownFile.current = which;
+      // Never the last file's preview under this one's name while it loads (or if it fails).
+      setPreview(null);
+      setFailed((f) => (f === 'file' ? null : f));
+      // The preview is at the top of the panel: bring it into view, however long the list is.
+      paneRef.current?.scrollTo({ top: 0 });
+    }
+    if (pickedNow === null) return;
     unwrap(api.chatFiles.preview({ chatId, path: selected }))
-      .then((p) => live && setPreview(p))
-      .catch(report);
+      .then((p) => {
+        if (!live) return;
+        setPreview(p);
+        setFailed((f) => (f === 'file' ? null : f));
+      })
+      .catch((e: unknown) => {
+        if (!live) return;
+        setFailed('file');
+        report(e);
+      });
     return () => {
       live = false;
     };
-  }, [chatId, selected, refreshKey, report]);
+  }, [chatId, selected, pickedNow, report, again]);
 
-  if (!listing) return <aside className="changes files-pane" data-testid="files-pane" />;
-  const folderName = listing.folder.split(/[\\/]/).pop();
+  if (!listing)
+    return (
+      <aside className="changes files-pane" data-testid="files-pane">
+        {failed === 'list' && <LoadFailed what="this chat's files" onRetry={() => setAgain((n) => n + 1)} />}
+      </aside>
+    );
+  // Shown only: the folder's stand-in while recording mode is on.
+  const shownFolder = rec.path(listing.folder);
+  const folderName = shownFolder.split(/[\\/]/).pop();
 
   return (
     <aside ref={paneRef} className="changes files-pane" data-testid="files-pane">
@@ -839,7 +907,7 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
             <Icon name="folder" size={14} />
             <span className="label">This chat's folder</span>
           </div>
-          <div className="small-label label" title={listing.folder}>
+          <div className="small-label label" title={shownFolder}>
             {folderName}
           </div>
         </div>
@@ -868,16 +936,21 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
 
       {/* At the top, under the folder: a chat can have made hundreds of files, and a preview below
           them all was out of sight. */}
+      {selected && !preview && failed === 'file' && (
+        <LoadFailed what={selected.split(/[\\/]/).pop() ?? 'this file'} onRetry={() => setAgain((n) => n + 1)} />
+      )}
       {selected && preview && (
-        <Preview
-          chatId={chatId}
-          folder={listing.folder}
-          path={selected}
-          preview={preview}
-          onOpenNote={onOpenNote}
-          onError={onError}
-          onClose={() => setSelected(null)}
-        />
+        <LinkFromContext.Provider value={selected}>
+          <Preview
+            chatId={chatId}
+            folder={listing.folder}
+            path={selected}
+            preview={preview}
+            onOpenNote={onOpenNote}
+            onError={onError}
+            onClose={() => setSelected(null)}
+          />
+        </LinkFromContext.Provider>
       )}
 
       <div className="section-title">
@@ -928,6 +1001,46 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
         onError={onError}
       />
 
+      {listing.inFolder && (
+        <div data-testid="folder-files">
+          <div className="section-title">
+            <span title={rec.path(listing.inFolder.sharedDir)}>
+              Shared in {rec.name(listing.inFolder.name)}{' '}
+              <span className="count">{listing.inFolder.shared.length}</span>
+            </span>
+          </div>
+          <FileList
+            entries={listing.inFolder.shared}
+            selected={selected}
+            onSelect={setSelected}
+            empty="Nothing yet. A chat puts a file here when every chat in this folder should use it."
+            testId="shared-list"
+            chatId={chatId}
+            folder={listing.folder}
+            onError={onError}
+          />
+          {listing.inFolder.chats.map((c) => (
+            <div key={c.chatId} data-testid={`sibling-files-${c.chatId}`}>
+              <div className="section-title">
+                <span>
+                  From {rec.name(c.title)} <span className="count">{c.entries.length}</span>
+                </span>
+              </div>
+              <FileList
+                entries={c.entries}
+                selected={selected}
+                onSelect={setSelected}
+                empty=""
+                testId={`sibling-list-${c.chatId}`}
+                chatId={chatId}
+                folder={listing.folder}
+                onError={onError}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
       {linked.length > 0 && (
         <>
           <div className="section-title">
@@ -942,7 +1055,7 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
                   type="button"
                   className="row-main"
                   onClick={() => onOpenNote(n.path)}
-                  title={`${n.path}\n${KIND_LABELS[n.kind]}, changed ${formatWhen(isoForFormat(n.modifiedAt)).toLowerCase()}`}
+                  title={`${absolute(n.path) ? rec.path(n.path) : n.path}\n${KIND_LABELS[n.kind]}, changed ${formatWhen(isoForFormat(n.modifiedAt)).toLowerCase()}`}
                   data-testid={`linked-${n.kind}`}
                 >
                   <Icon name={n.kind === 'research' ? 'search' : 'notes'} size={14} />

@@ -25,40 +25,76 @@
 :root {
 	color-scheme: dark;
 
-	--color-page: oklch(0.205 0 0);
-	--color-chrome: oklch(0.232 0 0);
-	--color-raised: oklch(0.255 0 0);
-	--color-overlay: oklch(0.285 0 0);
-	--color-control: oklch(0.309 0 0);
-	--color-hover: oklch(1 0 0 / 0.06);
-	--color-border-subtle: oklch(0.3 0 0);
-	--color-border: oklch(0.36 0 0);
-	--color-border-control: oklch(0.58 0 0);
+	/* Ground and surfaces, the Affluent Labs ladder in Nightport's cool grey:
+	   the page, quiet panels, cards, raised cards, controls. */
+	--color-page: #0b0c10;
+	--color-chrome: #12141b;
+	--color-raised: #171a23;
+	--color-overlay: #1d212c;
+	--color-control: oklch(0.265 0.01 270);
+	--color-hover: oklch(1 0 0 / 0.05);
+	--color-ground-deep: #08090c;
 
-	--color-text: oklch(0.952 0 0);
-	--color-text-2: oklch(0.8 0 0);
-	--color-text-3: oklch(0.7 0 0);
+	/* Lines: dividers stay quiet; anything you operate gets the control line (3:1 or more). */
+	--color-border-subtle: rgb(255 255 255 / 0.08);
+	--color-border: rgb(255 255 255 / 0.13);
+	--color-border-control: oklch(0.56 0.012 270);
 
-	--color-brand: oklch(0.7 0.15 275);
-	--color-brand-hover: oklch(0.75 0.14 275);
-	--color-on-brand: oklch(0.17 0.02 275);
-	--color-brand-text: oklch(0.8 0.1 275);
-	--color-brand-soft: oklch(0.7 0.15 275 / 0.14);
+	/* Text on the page: about 17, 11, 8 and 6 to 1. */
+	--color-text: oklch(0.955 0.003 270);
+	--color-text-2: oklch(0.83 0.006 270);
+	--color-text-3: oklch(0.72 0.008 270);
+	--color-text-4: oklch(0.64 0.01 270);
+
+	/* The app's accent: the primary action, links and the live parts of a picture. */
+	--color-brand: #7b83ff;
+	--color-brand-hover: #939aff;
+	--color-on-brand: #0b0c1a;
+	--color-brand-text: #a5abff;
+	--color-brand-soft: rgb(123 131 255 / 0.14);
+	--color-brand-line: rgb(123 131 255 / 0.42);
 
 	--color-ok: oklch(0.8 0.15 155);
 	--color-warn: oklch(0.82 0.14 75);
+	--color-danger: oklch(0.72 0.16 22);
+
+	/* Profile colors in the product pictures, as the app draws them. */
+	--p-claude: oklch(0.76 0.14 55);
+	--p-codex: oklch(0.78 0.13 165);
+	--p-gemini: oklch(0.74 0.13 250);
+	--p-ollama: oklch(0.84 0.02 270);
+	--p-violet: oklch(0.74 0.14 305);
 
 	--font-ui: 'Geist', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
 	--font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
 
-	--radius-sm: 6px;
-	--radius: 10px;
-	--radius-lg: 14px;
+	/* Type, 360px to 1440px wide. */
+	--fs-sm: 0.875rem;
+	--fs-lg: clamp(1.0625rem, 1rem + 0.3vw, 1.25rem);
+	--fs-2xl: clamp(1.5rem, 1.25rem + 1.1vw, 2.125rem);
+	--fs-3xl: clamp(2rem, 1.45rem + 2.4vw, 3.25rem);
+	--fs-hero: clamp(2.5rem, 1.6rem + 4.2vw, 5rem);
 
-	--content: 1120px;
+	/* Section rhythm: three steps, so neighbouring sections don't all breathe the same. */
+	--section-sm: clamp(56px, 4vw + 32px, 96px);
+	--section-md: clamp(80px, 6vw + 48px, 136px);
+	--section-lg: clamp(104px, 8vw + 56px, 176px);
+
+	--radius-sm: 10px;
+	--radius: 14px;
+	--radius-lg: 20px;
+	--radius-xl: 28px;
+
+	--shadow-2: inset 0 1px 0 oklch(1 0 0 / 0.05), 0 12px 32px -12px oklch(0 0 0 / 0.7);
+	--shadow-frame: 0 0 0 1px oklch(1 0 0 / 0.07), 0 2px 0 0 oklch(1 0 0 / 0.03) inset,
+		0 50px 100px -30px oklch(0 0 0 / 0.9), 0 30px 80px -40px rgb(123 131 255 / 0.3);
+
+	--content: 1200px;
+	--page-wide: 1200px;
 	--prose: 680px;
 
 	--ease: cubic-bezier(0.2, 0, 0, 1);
+	--ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 *,
@@ -202,6 +238,12 @@ code {
 	background: var(--color-brand-hover);
 	border-color: var(--color-brand-hover);
 }
+.btn-lg {
+	min-height: 50px;
+	padding: 0 22px;
+	font-size: 16px;
+	border-radius: 12px;
+}
 .btn-small {
 	min-height: 36px;
 	padding: 0 14px;
@@ -212,6 +254,81 @@ code {
 	color: var(--color-text-3);
 	border-style: dashed;
 	pointer-events: none;
+}
+
+/* The editorial set: the home and download pages use these five text styles and no others.
+   Meta's grey is one step lighter than #6B7280, which is 4.0:1 on the page; this is 4.5:1. */
+:root {
+	--grid-max: 1200px;
+	--grid-gutter: 24px;
+	--section-gap: clamp(120px, 10vw, 160px);
+	--t-lead: #a1a6b3;
+	--t-body: #8f95a3;
+	--t-meta: #747b88;
+}
+.t-display {
+	font-size: clamp(3rem, 5.5vw, 4.75rem);
+	line-height: 1.02;
+	letter-spacing: -0.04em;
+	font-weight: 600;
+	color: var(--color-text);
+}
+.t-heading {
+	font-size: clamp(2rem, 3vw, 2.75rem);
+	line-height: 1.08;
+	letter-spacing: -0.03em;
+	font-weight: 600;
+	color: var(--color-text);
+}
+.t-lead {
+	max-width: 52ch;
+	font-size: 1.125rem;
+	line-height: 1.55;
+	color: var(--t-lead);
+}
+.t-body {
+	font-size: 0.9375rem;
+	line-height: 1.6;
+	color: var(--t-body);
+}
+/* A title inside a card or a list: Body, in the text color. */
+.t-body.strong,
+.t-body strong {
+	color: var(--color-text);
+	font-weight: 600;
+}
+.t-meta {
+	font-family: var(--font-mono);
+	font-size: 0.75rem;
+	line-height: 1.5;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	font-variant-numeric: tabular-nums;
+	color: var(--t-meta);
+}
+/* A quiet link that reads as text: no accent. */
+.link-quiet {
+	color: var(--color-text);
+	text-decoration: underline;
+	text-decoration-color: rgb(255 255 255 / 0.25);
+	text-underline-offset: 4px;
+}
+.link-quiet:hover {
+	text-decoration-color: currentColor;
+}
+.btn-ghost {
+	background: transparent;
+	border-color: transparent;
+	color: var(--color-text);
+}
+.btn-ghost:hover {
+	background: var(--color-hover);
+	border-color: var(--color-border-subtle);
+}
+.grid-12 {
+	display: grid;
+	grid-template-columns: repeat(12, minmax(0, 1fr));
+	column-gap: var(--grid-gutter);
 }
 
 /* Text */
@@ -249,6 +366,69 @@ code {
 	color: var(--color-warn);
 	font-weight: 600;
 	letter-spacing: 0.02em;
+}
+.placeholder.inline {
+	display: inline-flex;
+	gap: 8px;
+	padding: 2px 10px;
+	margin: 4px 0;
+	border-radius: var(--radius-sm);
+	vertical-align: middle;
+}
+
+/* Document pages (pricing, account, support, legal) */
+.doc {
+	padding-top: 72px;
+}
+.doc h1 {
+	font-size: clamp(2rem, 1.6rem + 1.5vw, 2.6rem);
+	margin-bottom: 14px;
+}
+.doc .updated {
+	margin-top: 48px;
+}
+
+/* Rows in a bordered card, as on the download page */
+.card-rows {
+	list-style: none;
+	margin: 0 0 16px;
+	padding: 0;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	background: var(--color-chrome);
+	overflow: hidden;
+}
+.card-rows > li {
+	margin: 0;
+	padding: 16px 20px;
+}
+.card-rows > li + li {
+	border-top: 1px solid var(--color-border-subtle);
+}
+
+.prose table {
+	width: 100%;
+	border-collapse: collapse;
+	margin: 0 0 16px;
+	font-size: 15px;
+	color: var(--color-text-2);
+}
+.prose th,
+.prose td {
+	text-align: left;
+	vertical-align: top;
+	padding: 10px 12px 10px 0;
+	border-top: 1px solid var(--color-border-subtle);
+}
+.prose th {
+	color: var(--color-text);
+	font-weight: 600;
+}
+.prose thead th {
+	border-top: 0;
+	color: var(--color-text-3);
+	font-weight: 500;
+	font-size: 14px;
 }
 
 /* Prose (docs, privacy) */
@@ -306,4 +486,64 @@ code {
 	overflow: hidden;
 	clip: rect(0 0 0 0);
 	white-space: nowrap;
+}
+
+/* Subpage header (download, changelog, pricing, docs): a small periwinkle label, a large tight title
+   and a lede, over a faint glow of the brand color. */
+.page-head {
+	position: relative;
+	isolation: isolate;
+	padding: clamp(56px, 8vw, 104px) 0 clamp(32px, 4vw, 48px);
+}
+.page-head::before {
+	content: '';
+	position: absolute;
+	inset: -40px 0 auto;
+	height: 420px;
+	z-index: -1;
+	background: radial-gradient(50% 60% at 30% 30%, rgb(123 131 255 / 0.13), transparent 70%);
+	pointer-events: none;
+}
+.page-head.center {
+	text-align: center;
+}
+.page-head.center::before {
+	background: radial-gradient(45% 60% at 50% 30%, rgb(123 131 255 / 0.14), transparent 70%);
+}
+.eyebrow {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 14px;
+	color: var(--color-brand-text);
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+.eyebrow::before {
+	content: '';
+	width: 2px;
+	height: 14px;
+	border-radius: 2px;
+	background: var(--color-brand);
+}
+.page-head h1 {
+	font-size: clamp(2.4rem, 1.6rem + 3.4vw, 4.25rem);
+	line-height: 1.02;
+	letter-spacing: -0.045em;
+	font-weight: 650;
+	max-width: 900px;
+}
+.page-head.center h1,
+.page-head.center .lead {
+	margin-inline: auto;
+}
+.page-head .lead {
+	margin-top: 18px;
+	max-width: 680px;
+	font-size: var(--fs-lg);
+}
+.soft {
+	color: var(--color-text-4);
 }

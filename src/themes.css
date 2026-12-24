@@ -1,0 +1,148 @@
+/* The app's themes (Settings, Appearance). Each one sets only the surfaces, text and brand colors;
+   status colors (ok, warn, danger) stay the same everywhere. Every theme is checked by
+   scripts/check-contrast.mjs with the same WCAG and APCA floors as the default. The default theme
+   is the :root block in styles.css. */
+
+html[data-theme='midnight'] {
+  --color-chrome: oklch(0.22 0.03 265);
+  --color-page: oklch(0.195 0.03 265);
+  --color-raised: oklch(0.245 0.03 265);
+  --color-overlay: oklch(0.265 0.03 265);
+  --color-control: oklch(0.29 0.03 265);
+  --color-selected: oklch(0.35 0.035 265);
+  --color-border-subtle: oklch(0.285 0.03 265);
+  --color-border-button: oklch(0.385 0.03 265);
+  --color-border-control: oklch(0.57 0.03 265);
+  --color-text: oklch(0.955 0.01 265);
+  --color-text-2: oklch(0.8 0.02 265);
+  --color-text-3: oklch(0.715 0.02 265);
+  --color-brand: oklch(0.8 0.12 210);
+  --color-on-brand: oklch(0.18 0.03 230);
+  --color-brand-text: oklch(0.84 0.1 210);
+  --color-brand-soft: oklch(0.8 0.12 210 / 0.16);
+  --color-brand-hover: oklch(0.85 0.1 210);
+  --color-code-bg: oklch(0.205 0.03 265);
+  --color-scrollbar: oklch(0.39 0.03 265);
+}
+
+html[data-theme='graphite'] {
+  --color-chrome: oklch(0.235 0.008 60);
+  --color-page: oklch(0.21 0.008 60);
+  --color-raised: oklch(0.26 0.008 60);
+  --color-overlay: oklch(0.28 0.008 60);
+  --color-control: oklch(0.305 0.008 60);
+  --color-selected: oklch(0.365 0.01 60);
+  --color-border-subtle: oklch(0.3 0.008 60);
+  --color-border-button: oklch(0.4 0.008 60);
+  --color-border-control: oklch(0.58 0.008 60);
+  --color-text: oklch(0.95 0.006 60);
+  --color-text-2: oklch(0.79 0.01 60);
+  --color-text-3: oklch(0.7 0.01 60);
+  --color-brand: oklch(0.78 0.13 60);
+  --color-on-brand: oklch(0.18 0.03 60);
+  --color-brand-text: oklch(0.83 0.1 60);
+  --color-brand-soft: oklch(0.78 0.13 60 / 0.16);
+  --color-brand-hover: oklch(0.83 0.11 60);
+  --color-code-bg: oklch(0.22 0.008 60);
+  --color-scrollbar: oklch(0.4 0.008 60);
+}
+
+html[data-theme='black'] {
+  --color-chrome: oklch(0.16 0 0);
+  --color-page: oklch(0.13 0 0);
+  --color-raised: oklch(0.19 0 0);
+  --color-overlay: oklch(0.215 0 0);
+  --color-control: oklch(0.245 0 0);
+  --color-selected: oklch(0.31 0 0);
+  --color-border-subtle: oklch(0.235 0 0);
+  --color-border-button: oklch(0.34 0 0);
+  --color-border-control: oklch(0.55 0 0);
+  --color-text: oklch(0.95 0 0);
+  --color-text-2: oklch(0.78 0 0);
+  --color-text-3: oklch(0.68 0 0);
+  --color-code-bg: oklch(0.15 0 0);
+  --color-scrollbar: oklch(0.34 0 0);
+}
+
+html[data-theme='frost'] {
+  --color-chrome: oklch(0.275 0.025 250);
+  --color-page: oklch(0.25 0.025 250);
+  --color-raised: oklch(0.3 0.025 250);
+  --color-overlay: oklch(0.305 0.025 250);
+  --color-control: oklch(0.345 0.025 250);
+  --color-selected: oklch(0.405 0.03 250);
+  --color-border-subtle: oklch(0.335 0.025 250);
+  --color-border-button: oklch(0.43 0.025 250);
+  --color-border-control: oklch(0.63 0.025 250);
+  --color-text: oklch(0.96 0.008 250);
+  --color-text-2: oklch(0.84 0.015 250);
+  --color-text-3: oklch(0.76 0.015 250);
+  --color-brand: oklch(0.8 0.08 215);
+  --color-on-brand: oklch(0.2 0.03 240);
+  --color-brand-text: oklch(0.85 0.07 215);
+  --color-brand-soft: oklch(0.8 0.08 215 / 0.16);
+  --color-brand-hover: oklch(0.85 0.07 215);
+  --color-code-bg: oklch(0.26 0.025 250);
+  --color-scrollbar: oklch(0.44 0.025 250);
+}
+
+html[data-theme='violet'] {
+  --color-chrome: oklch(0.235 0.03 290);
+  --color-page: oklch(0.21 0.03 290);
+  --color-raised: oklch(0.26 0.03 290);
+  --color-overlay: oklch(0.28 0.03 290);
+  --color-control: oklch(0.305 0.03 290);
+  --color-selected: oklch(0.37 0.035 290);
+  --color-border-subtle: oklch(0.3 0.03 290);
+  --color-border-button: oklch(0.4 0.03 290);
+  --color-border-control: oklch(0.58 0.03 290);
+  --color-text: oklch(0.96 0.01 290);
+  --color-text-2: oklch(0.8 0.02 290);
+  --color-text-3: oklch(0.715 0.02 290);
+  --color-brand: oklch(0.78 0.13 310);
+  --color-on-brand: oklch(0.18 0.04 300);
+  --color-brand-text: oklch(0.83 0.1 310);
+  --color-brand-soft: oklch(0.78 0.13 310 / 0.16);
+  --color-brand-hover: oklch(0.83 0.11 310);
+  --color-code-bg: oklch(0.22 0.03 290);
+  --color-scrollbar: oklch(0.4 0.03 290);
+}
+
+html[data-theme='ember'] {
+  --color-chrome: oklch(0.24 0.008 340);
+  --color-page: oklch(0.215 0.008 340);
+  --color-raised: oklch(0.265 0.008 340);
+  --color-overlay: oklch(0.285 0.008 340);
+  --color-control: oklch(0.31 0.008 340);
+  --color-selected: oklch(0.37 0.01 340);
+  --color-border-subtle: oklch(0.305 0.008 340);
+  --color-border-button: oklch(0.405 0.008 340);
+  --color-border-control: oklch(0.58 0.008 340);
+  --color-text: oklch(0.96 0.005 90);
+  --color-text-2: oklch(0.8 0.01 90);
+  --color-text-3: oklch(0.71 0.01 90);
+  --color-brand: oklch(0.88 0.14 95);
+  --color-on-brand: oklch(0.2 0.03 90);
+  --color-brand-text: oklch(0.89 0.12 95);
+  --color-brand-soft: oklch(0.88 0.14 95 / 0.16);
+  --color-brand-hover: oklch(0.92 0.12 95);
+  --color-code-bg: oklch(0.225 0.008 340);
+  --color-scrollbar: oklch(0.4 0.008 340);
+}
+
+/* Compact: a little less room around text and rows, so more fits. Text stays at least 12 px and
+   every control at least 24 px. */
+html[data-density='compact'] {
+  --text-sm: 12.5px;
+  --text-base: 13px;
+  --text-md: 15px;
+  --text-lg: 16px;
+}
+
+html[data-density='compact'] .set-row {
+  padding-block: 8px;
+}
+
+html[data-density='compact'] .nav-item {
+  min-height: 28px;
+}

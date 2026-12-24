@@ -2,8 +2,8 @@
 // Nightport's, and that the file it downloads for it is the one that was released. No Electron
 // imports, so it is tested on plain Node.
 //
-// The format is Skylark's (Skylark docs/update-manifest-spec.md, lib/services/update_manifest.dart),
-// with Nightport's own prefix, host and file kinds. The site serves one static file:
+// The signature covers Nightport's own prefix, and only its host and file kinds are taken. The site
+// serves one static file:
 //
 //   {
 //     "version": "1.3.0", "build": 14, "url": "https://nightport.affluentlabs.dev/download",
@@ -42,11 +42,16 @@ export const UPDATE_PUBLIC_KEY_PLACEHOLDER = 'NIGHTPORT-UPDATE-PUBLIC-KEY-NOT-SE
  * `node scripts/release/sign-manifest.mjs --public` prints). This must be set to the real key
  * before a release. While it is the placeholder the updater refuses to run.
  */
-export const UPDATE_PUBLIC_KEY: string = UPDATE_PUBLIC_KEY_PLACEHOLDER;
+export const UPDATE_PUBLIC_KEY: string = 'lqoj+qh6w2VFzSS6mLW0+Xl/2q/DVau5afhu7WdO2e8=';
 
 /** The one host the manifest and the releases come from. */
 export const UPDATE_HOST = 'nightport.affluentlabs.dev';
 export const UPDATE_MANIFEST_URL = `https://${UPDATE_HOST}/app/latest.json`;
+
+/** Returns the update manifest URL only for official release builds; null for community/source builds. */
+export function officialUpdateManifestUrl(officialBuild: boolean): string | null {
+  return officialBuild ? UPDATE_MANIFEST_URL : null;
+}
 /** The folder the release files are served from on UPDATE_HOST. */
 export const UPDATE_DOWNLOAD_PATH = '/downloads/';
 /** The largest manifest read. */

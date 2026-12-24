@@ -41,6 +41,7 @@ export const COMMANDS: [string, string][] = [
   ['/pause [all]', 'Pause this chat, or every chat'],
   ['/resume [all]', 'Resume this chat, or every chat'],
   ['/route <1-3>', 'Send your next message from this chat to that tier'],
+  ['/route suggest <on|off>', 'A small model reads each message and suggests a better fitting model (off at first)'],
   [
     '/image [local] [16:9] <description>',
     "Make an image with Gemini (or on this PC with local), saved in this chat's artifacts",
@@ -749,12 +750,32 @@ export class Operator {
   }
 
   private route(args: string, from: Chat): OperatorCard {
+    const suggest = /^suggest(?:\s+(on|off))?$/i.exec(args.trim());
+    if (suggest) {
+      if (suggest[1]) this.deps.router.setSuggesting(suggest[1].toLowerCase() === 'on');
+      const on = this.deps.router.suggesting;
+      return {
+        command: '/route suggest',
+        title: `Suggestions are ${on ? 'on' : 'off'}`,
+        sections: [
+          {
+            rows: [
+              {
+                text: on
+                  ? 'Your local model, or Claude through the API when it has a key, reads each message and says when another model fits it better. Turn it off with /route suggest off.'
+                  : 'A message goes to the chat you type it in and nothing else reads it. Turn suggestions on with /route suggest on.',
+              },
+            ],
+          },
+        ],
+      };
+    }
     const m = /^([123])$/.exec(args.trim());
     if (!m)
       return {
         command: '/route',
         title: 'Route where?',
-        sections: [{ rows: [{ text: 'Use /route 1, /route 2 or /route 3.' }] }],
+        sections: [{ rows: [{ text: 'Use /route 1, /route 2 or /route 3, or /route suggest on.' }] }],
       };
     const tier = Number(m[1]) as Tier;
     const pick = this.deps.router.pickInTier(from.projectId, tier, from);

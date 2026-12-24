@@ -33,14 +33,15 @@ const zero = (): UsageTotals => ({ messages: 0, inputTokens: 0, outputTokens: 0,
  * API price of its tokens, which my plan covers); `spentUsd` is money actually charged: only the rows
  * the Anthropic API reported exactly (Tier 2 and the router on a key).
  */
-export function usageReport(db: DatabaseSync, now = new Date()): Omit<UsageReport, 'tier2'> {
+export function usageReport(db: DatabaseSync, now = new Date(), only?: UsagePeriod['key']): Omit<UsageReport, 'tier2'> {
   const starts = periodStarts(now);
-  const periods = (Object.keys(starts) as UsagePeriod['key'][]).map((key) => {
+  const keys = only ? [only] : (Object.keys(starts) as UsagePeriod['key'][]);
+  const periods = keys.map((key) => {
     const rows = db
       .prepare(
         `SELECT provider, COUNT(*) AS n, SUM(input_tokens) AS i, SUM(output_tokens) AS o, SUM(cost_usd) AS c,
                 SUM(CASE WHEN exact = 1 THEN cost_usd ELSE 0 END) AS s, MIN(exact) AS allExact
-         FROM usage_events WHERE created_at >= ? GROUP BY provider ORDER BY SUM(input_tokens + output_tokens) DESC`,
+         FROM usage_events WHERE created_at >= ? GROUP BY +provider ORDER BY SUM(input_tokens + output_tokens) DESC`,
       )
       .all(sqlTime(starts[key])) as {
       provider: string;
@@ -72,6 +73,10 @@ export function usageReport(db: DatabaseSync, now = new Date()): Omit<UsageRepor
   });
   return { periods };
 }
+
+/** Today's totals alone, for the title bar, which asks after every turn. */
+export const usageToday = (db: DatabaseSync, now = new Date()): UsageTotals =>
+  usageReport(db, now, 'today').periods[0]!.total;
 
 type Window = { utilization: number | null; resets_at: string | null } | null | undefined;
 

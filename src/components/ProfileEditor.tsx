@@ -23,7 +23,9 @@ import {
   type ProfileDraft,
   type ProfilesStoreValue,
 } from '../public-ui/profilesStore';
+import { useFormEscape } from './useFormEscape';
 import { Icon } from './Icon';
+import { useLoadingPhase } from './loadingPhase';
 import { ProfileChip, ProfileGlyph } from './ProfileGlyph';
 
 const EFFORT_CHOICES: readonly { value: ModelProfile['effort']; label: string }[] = [
@@ -76,6 +78,7 @@ export function ProfileEditor({ store, onGoToConnections }: { store: ProfilesSto
   const [draft, setDraft] = useState<ProfileDraft>(() => buildNewDraft(connections, profiles));
   const [liveModels, setLiveModels] = useState<CatalogModel[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
+  const modelsLoadPhase = useLoadingPhase(loadingModels);
   const [customModelMode, setCustomModelMode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,17 +96,8 @@ export function ProfileEditor({ store, onGoToConnections }: { store: ProfilesSto
     setError(null);
   };
 
-  useEffect(() => {
-    if (!editingId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        closeEditor();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [editingId]);
+  // The model fills itself in once the list is read, so it alone doesn't count as a change.
+  useFormEscape(editingId, { ...draft, model: '' }, 'this profile', closeEditor);
 
   const kindCounts = useMemo(() => {
     const counts = new Map<ConnectionKind, number>();
@@ -414,7 +408,7 @@ export function ProfileEditor({ store, onGoToConnections }: { store: ProfilesSto
             <div className="pub-field">
               <div className="pub-label-row">
                 <label className="pub-label" htmlFor={`${baseId}-model`}>
-                  Model{loadingModels ? ' (loading...)' : ''}
+                  Model{modelsLoadPhase === 'loader' ? ' (loading...)' : ''}
                 </label>
                 {modelOptions.length > 0 && (
                   <button type="button" className="pub-link-btn" onClick={toggleCustomModel}>

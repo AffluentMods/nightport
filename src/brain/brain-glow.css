@@ -1,0 +1,61 @@
+/* The Names choice, and a slim key line in place of the full key bar. */
+.core-names {
+  display: flex;
+  gap: 2px;
+  margin: 2px 8px 10px;
+  padding: 3px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-chrome);
+}
+
+.core-names button {
+  flex: 1;
+  min-height: 26px;
+  padding: 0 6px;
+  border: none;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.core-names button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.core-names button[aria-checked='true'] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+/* No key yet: one quiet line, and the key box only when I open it. */
+.jv-keyline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto;
+  padding: 6px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  background: oklch(0.18 0.008 260 / 0.92);
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  width: fit-content;
+}
+
+.jv-keyline button.link-like {
+  min-height: 24px;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  color: var(--color-brand-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.jv-keyline button.link-like:hover {
+  text-decoration: underline;
+}

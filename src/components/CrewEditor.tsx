@@ -7,6 +7,7 @@ import {
 } from '../../electron/shared/profiles';
 import { shortKindLabel } from '../public-ui/catalog';
 import { reorderList, validateCrewDraft, type CrewDraft, type ProfilesStoreValue } from '../public-ui/profilesStore';
+import { useFormEscape } from './useFormEscape';
 import { Icon } from './Icon';
 import { ProfileChip, ProfileGlyph } from './ProfileGlyph';
 
@@ -60,17 +61,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
     setError(null);
   };
 
-  useEffect(() => {
-    if (!editingId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        closeEditor();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [editingId]);
+  useFormEscape(editingId, draft, 'this team', closeEditor);
 
   const openNew = () => {
     setEditingId('new');
@@ -100,7 +91,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
   const removeMember = (index: number) => {
     setDraft((d) => {
       const removedId = d.profileIds[index];
-      const nextRoles = { ...(d.roles ?? {}) };
+      const nextRoles = { ...d.roles };
       if (removedId) delete nextRoles[removedId];
       return {
         ...d,
@@ -117,7 +108,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
       return {
         ...d,
         roles: {
-          ...(d.roles ?? {}),
+          ...d.roles,
           [profileId]: { ...cur, ...patch },
         },
       };

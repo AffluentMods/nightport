@@ -233,6 +233,7 @@ describe('submit_for_review, the crew tool', () => {
       remind: () => '',
       schedule: () => '',
       rename: () => '',
+      queue: () => '',
       message: async () => '',
       startHelper: async () => '',
       startHuddle: () => '',

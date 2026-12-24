@@ -4,29 +4,44 @@ import { MakerZIP } from '@electron-forge/maker-zip';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
-import { cpSync, existsSync } from 'node:fs';
+import { defaultSanitizePackageJson } from '@electron/packager';
+import { cpSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { EDITION, resolveRuntimePackages } from './edition.config';
+import { EDITION, isCliProgram, resolveRuntimePackages, RUNTIME_PACKAGES } from './edition.config';
 
 const ROOT = process.cwd();
 
-// Packages the main process loads from node_modules at runtime instead of bundling: the SDKs find
-// their native binaries relative to their own folders, and the Gemini CLI runs under the system Node.
-// The public edition (edition.config.ts) has no subscription models, so it ships neither SDK.
-const RUNTIME_PACKAGES = EDITION === 'private' ? ['@anthropic-ai/claude-agent-sdk', '@openai/codex-sdk'] : [];
-const runtime = resolveRuntimePackages(ROOT, RUNTIME_PACKAGES);
+// Packages the main process loads from node_modules at runtime instead of bundling (the list and
+// which edition ships what are in edition.config.ts). Only the private edition ships the Claude Code
+// and Codex programs too; the public one runs the copies the person installed and signed in to.
+const runtime = resolveRuntimePackages(ROOT, RUNTIME_PACKAGES, EDITION === 'public' ? isCliProgram : undefined);
 // Anything another program runs or reads must be outside the asar archive: native binaries and the
 // memory server (system Node).
 const unpack = ['**/.vite/build/stdio-server.cjs', '**/*.exe', '**/*.node'];
+// The public build's package.json names no private-only package (it ships none of them).
+// A checkout of the public repo has no electron/private folder, and so nothing to drop.
+const privateList = path.join(ROOT, 'electron', 'private', 'runtime-packages.json');
+const privateOnly: string[] =
+  EDITION === 'public' && existsSync(privateList) ? JSON.parse(readFileSync(privateList, 'utf8')) : [];
+const dropPrivateOnly = (pkg: Record<string, unknown>) => {
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    const deps = pkg[field] as Record<string, string> | undefined;
+    for (const name of privateOnly) if (deps) delete deps[name];
+  }
+  return pkg;
+};
 
 const config: ForgeConfig = {
   packagerConfig: {
     asar: { unpack: `{${unpack.join(',')}}` },
     executableName: 'Nightport',
+    sanitizePackageJson: [defaultSanitizePackageJson, dropPrivateOnly],
     icon: path.join(ROOT, 'assets', 'icon'),
     appCopyright: '© 2026 Affluent Labs LLC. All rights reserved.',
     // macOS 15 asks before an app talks to the local network (Desktop link, Ollama on another PC).
     extendInfo: {
+      NSMicrophoneUsageDescription:
+        'Nightport uses the microphone only while you record a voice message, to turn it into text.',
       NSLocalNetworkUsageDescription:
         'Nightport talks to devices on your network only when you use Desktop link or a model server on another computer.',
     },

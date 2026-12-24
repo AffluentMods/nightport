@@ -1,9 +1,8 @@
-// nightport.affluentlabs.dev on Cloudflare Workers.
+// nightport.affluentlabs.dev on Cloudflare Workers. Deploy with `npm run deploy`
+// (README.md has the first-deploy steps).
 // Pages and static files come from the ASSETS binding; installers and latest.json
 // are in the R2 bucket below, served at /downloads/<file> and /app/latest.json by
 // src/routes/downloads/[...file]/+server.js and src/routes/app/latest.json/+server.js.
-// Not deployed yet: there is no route here on purpose. Add the route for
-// nightport.affluentlabs.dev only when the site is approved to go live.
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "nightport-website",
@@ -17,6 +16,14 @@
 		{
 			"binding": "DOWNLOADS",
 			"bucket_name": "nightport-downloads"
+		}
+	],
+	// A custom domain: Cloudflare makes the subdomain's DNS record and certificate itself
+	// on the first deploy (the subdomain had no record of its own).
+	"routes": [
+		{
+			"pattern": "nightport.affluentlabs.dev",
+			"custom_domain": true
 		}
 	],
 	"workers_dev": false,

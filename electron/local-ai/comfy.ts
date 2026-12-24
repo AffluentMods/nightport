@@ -1,12 +1,12 @@
 // Local images through ComfyUI on this PC (the portable Windows build). Nightport talks to it over
-// http://127.0.0.1 only, the way the user's own batch scripts do: it queues an API-format workflow,
+// http://127.0.0.1 only: it queues an API-format workflow,
 // waits for the result and downloads the image. When ComfyUI isn't running, Nightport starts the
 // portable build itself, bound to 127.0.0.1, and stops the copy it started after ten idle minutes
 // (it holds the graphics card's memory) and when Nightport quits. A ComfyUI that was already
 // running is left alone. No Electron imports.
 //
-// A workflow is a ComfyUI "Export (API)" file whose nodes carry these titles, as in the user's
-// batch_comfy.py: POSITIVE (the prompt, required), NEGATIVE (optional), SIZE (width and height;
+// A workflow is a ComfyUI "Export (API)" file whose nodes carry these titles:
+// POSITIVE (the prompt, required), NEGATIVE (optional), SIZE (width and height;
 // otherwise any node with both) and SEED (otherwise every seed input).
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
@@ -192,7 +192,7 @@ export class Comfy {
         "ComfyUI isn't running and Nightport doesn't know where it is. Choose its folder in Settings, Images and local AI.",
       );
     const python = path.join(folder, 'python_embeded', 'python.exe');
-    // The same command as the user's run-all-images.bat: on 127.0.0.1 only, no browser, some memory
+    // As the portable build's own .bat files start it, but on 127.0.0.1 only, no browser, some memory
     // left for the rest of the PC.
     const args = [
       '-s',

@@ -6,19 +6,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { assistantDid, parseAssistantCall } from '../../electron/chat/assistant';
+import { askAssistantArgs } from '../../electron/chat/crew';
 import { claudeConfig, minimalStdioEnv, probeMcp } from '../../electron/mcp/connect';
 import {
   CLIENT_URL_CALLBACK_PORT,
   NIGHTPORT_CLIENT_URL,
   bumpMcpOAuthEpoch,
   isAllowedOAuthUrl,
+  isOAuthTokenExpired,
+  isOAuthTokenExpiring,
+  oauthRefreshSkew,
+  readStoredOAuth,
+  refreshMcpOAuthToken,
   signInMcpOAuth,
+  stampOAuthExpiry,
 } from '../../electron/mcp/oauth';
 import { parseRegistryRecord, safePublicHttpsUrl, searchOfficialMcpRegistry } from '../../electron/mcp/registry';
 import { McpServers } from '../../electron/mcp/servers';
 import { Secrets } from '../../electron/secrets';
 import { MCP_NAME, parseMcpJson } from '../../electron/shared/mcp';
-import { MCP_PLUGIN_CATALOG, findCatalogPlugin, searchMcpCatalog } from '../../electron/shared/mcp-catalog';
+import {
+  MCP_PLUGIN_CATALOG,
+  findCatalogPlugin,
+  findCatalogPluginByUrl,
+  searchMcpCatalog,
+} from '../../electron/shared/mcp-catalog';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -50,21 +62,34 @@ function makeSecrets() {
  * Starts a real local HTTP server implementing MCP OAuth 2.1 (RFC 9728 + RFC 8414 + dynamic
  * registration + PKCE S256) and a minimal Streamable HTTP JSON-RPC MCP endpoint.
  */
-async function startMockOAuthMcpServer(o: { byUrlOnly?: boolean } = {}): Promise<{
+async function startMockOAuthMcpServer(
+  o: {
+    byUrlOnly?: boolean;
+    /**
+     * Like Ory Hydra (Tripo): the tool server lists its own scopes, and a refresh token comes only
+     * with `offline_access`, which the authorization server lists when `offline` is true.
+     */
+    hydra?: { offline: boolean };
+  } = {},
+): Promise<{
   baseUrl: string;
   mcpUrl: string;
   expectedToken: string;
   /** What the authorize step was asked with. */
-  asked(): { clientId: string; redirectUri: string };
+  asked(): { clientId: string; redirectUri: string; scope: string };
   close(): Promise<void>;
 }> {
   const expectedToken = 'oauth-access-' + Math.random().toString(36).slice(2, 12);
+  let activeToken = expectedToken;
+  const refreshToken = 'oauth-refresh-' + Math.random().toString(36).slice(2, 12);
+  let refreshCount = 0;
   let lastChallenge = '';
   let lastRedirectUri = '';
   let issuedCode = '';
   // byUrlOnly: a service with no registration that takes a client by its metadata document's URL.
   let registeredClientId = o.byUrlOnly ? NIGHTPORT_CLIENT_URL : '';
   let askedClientId = '';
+  let askedScope = '';
 
   const readBody = (req: import('node:http').IncomingMessage) =>
     new Promise<string>((resolve) => {
@@ -85,6 +110,7 @@ async function startMockOAuthMcpServer(o: { byUrlOnly?: boolean } = {}): Promise
         JSON.stringify({
           resource: `${hostBase}/mcp`,
           authorization_servers: [hostBase],
+          ...(o.hydra ? { scopes_supported: ['asset:read', 'task:read'] } : {}),
         }),
       );
       return;
@@ -103,6 +129,15 @@ async function startMockOAuthMcpServer(o: { byUrlOnly?: boolean } = {}): Promise
           grant_types_supported: ['authorization_code', 'refresh_token'],
           code_challenge_methods_supported: ['S256'],
           token_endpoint_auth_methods_supported: ['none'],
+          ...(o.hydra
+            ? {
+                scopes_supported: [
+                  ...(o.hydra.offline ? ['offline_access', 'offline'] : []),
+                  'asset:read',
+                  'task:read',
+                ],
+              }
+            : {}),
         }),
       );
       return;
@@ -125,6 +160,7 @@ async function startMockOAuthMcpServer(o: { byUrlOnly?: boolean } = {}): Promise
       lastChallenge = u.searchParams.get('code_challenge') ?? '';
       lastRedirectUri = u.searchParams.get('redirect_uri') ?? '';
       askedClientId = u.searchParams.get('client_id') ?? '';
+      askedScope = u.searchParams.get('scope') ?? '';
       const state = u.searchParams.get('state') ?? '';
       issuedCode = 'auth-code-xyz';
       const cb = new URL(lastRedirectUri);
@@ -136,6 +172,23 @@ async function startMockOAuthMcpServer(o: { byUrlOnly?: boolean } = {}): Promise
 
     if (u.pathname === '/token' && req.method === 'POST') {
       const params = new URLSearchParams(await readBody(req));
+      if (params.get('grant_type') === 'refresh_token') {
+        if (params.get('refresh_token') !== refreshToken || params.get('client_id') !== registeredClientId) {
+          res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'invalid_grant' }));
+          return;
+        }
+        refreshCount++;
+        activeToken = `oauth-refreshed-${refreshCount}-${Math.random().toString(36).slice(2, 8)}`;
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            access_token: activeToken,
+            refresh_token: refreshToken,
+            token_type: 'Bearer',
+            expires_in: 3600,
+          }),
+        );
+        return;
+      }
       const verifier = params.get('code_verifier') ?? '';
       const computed = createHash('sha256').update(verifier).digest('base64url');
       if (
@@ -146,11 +199,13 @@ async function startMockOAuthMcpServer(o: { byUrlOnly?: boolean } = {}): Promise
         res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'invalid_grant' }));
         return;
       }
+      const offline = !o.hydra || askedScope.split(' ').includes('offline_access');
       res.writeHead(200, { 'content-type': 'application/json' }).end(
         JSON.stringify({
-          access_token: expectedToken,
+          access_token: activeToken,
+          ...(offline ? { refresh_token: refreshToken } : {}),
           token_type: 'Bearer',
-          expires_in: 3600,
+          expires_in: o.hydra ? 300 : 3600,
         }),
       );
       return;
@@ -158,7 +213,7 @@ async function startMockOAuthMcpServer(o: { byUrlOnly?: boolean } = {}): Promise
 
     if (u.pathname === '/mcp') {
       const authHeader = req.headers.authorization ?? '';
-      if (authHeader !== `Bearer ${expectedToken}`) {
+      if (authHeader !== `Bearer ${activeToken}`) {
         res
           .writeHead(401, {
             'www-authenticate': `Bearer resource_metadata="${hostBase}/.well-known/oauth-protected-resource/mcp"`,
@@ -231,7 +286,7 @@ async function startMockOAuthMcpServer(o: { byUrlOnly?: boolean } = {}): Promise
     baseUrl,
     mcpUrl: `${baseUrl}/mcp`,
     expectedToken,
-    asked: () => ({ clientId: askedClientId, redirectUri: lastRedirectUri }),
+    asked: () => ({ clientId: askedClientId, redirectUri: lastRedirectUri, scope: askedScope }),
     close,
   };
 }
@@ -320,6 +375,7 @@ describe('Native MCP OAuth 2.1 flow', () => {
       transport: 'http',
       secrets,
       version: '1.0.0',
+      officialBuild: true,
       openUrl: async (url) => {
         const r = await fetch(url, { redirect: 'follow' });
         expect(r.status).toBe(200);
@@ -327,7 +383,7 @@ describe('Native MCP OAuth 2.1 flow', () => {
     });
     expect(probe.ok).toBe(true);
     // It named itself by the document's URL, and used the callback address that document lists.
-    expect(mock.asked()).toEqual({
+    expect(mock.asked()).toMatchObject({
       clientId: NIGHTPORT_CLIENT_URL,
       redirectUri: `http://127.0.0.1:${CLIENT_URL_CALLBACK_PORT}/oauth/callback`,
     });
@@ -499,6 +555,45 @@ describe('Curated MCP plugin catalog and Official MCP Registry parser', () => {
     expect(findCatalogPlugin('cloudflare')?.auth).toBe('oauth');
     expect(searchMcpCatalog('3d', '3d_audio').map((p) => p.name)).toContain('tripo');
     expect(searchMcpCatalog('3d', '3d_audio').map((p) => p.name)).toContain('meshy');
+
+    // Verified mobile QA and UE 5.8 entries parse and pass McpServers validation (including loopback HTTP).
+    const maestro = findCatalogPlugin('maestro');
+    expect(maestro).toMatchObject({
+      name: 'maestro',
+      category: 'code_docs',
+      maintainer: 'official',
+      auth: 'local_bridge',
+      transport: 'stdio',
+    });
+    const unreal = findCatalogPlugin('unreal');
+    expect(unreal).toMatchObject({
+      name: 'unreal',
+      category: 'engines',
+      maintainer: 'official',
+      auth: 'local_bridge',
+      transport: 'http',
+    });
+    expect(searchMcpCatalog('mobile', 'code_docs').map((p) => p.name)).toContain('maestro');
+    expect(searchMcpCatalog('ue5', 'engines').map((p) => p.name)).toContain('unreal');
+
+    const { servers } = makeSecrets();
+    for (const entry of [maestro!, unreal!]) {
+      const parsed = parseMcpJson(entry.setupText);
+      const spec = parsed.servers[0]!;
+      const resolved = servers.draft(
+        {
+          name: spec.name,
+          transport: spec.transport,
+          command: spec.command,
+          args: spec.args,
+          url: spec.url,
+          secrets: [],
+        },
+        null,
+      );
+      expect(resolved.name).toBe(entry.name);
+      expect(resolved.transport).toBe(entry.transport);
+    }
   });
 
   it('parses safe Official MCP Registry records and rejects hostile URLs or package names', async () => {
@@ -634,12 +729,174 @@ describe('Assistant plugin actions', () => {
     expect(assistantDid(listCall, {})).toBe('Looked up plugins matching "tripo"');
 
     const propCall = parseAssistantCall({ action: 'propose_plugin', plugin: 'cloudflare', reason: 'Deploy Workers' });
-    expect(propCall).toEqual({ action: 'propose_plugin', plugin: 'cloudflare', reason: 'Deploy Workers' });
+    expect(propCall).toEqual({
+      action: 'propose_plugin',
+      plugin: 'cloudflare',
+      url: null,
+      name: null,
+      transport: null,
+      auth: null,
+      reason: 'Deploy Workers',
+    });
     expect(assistantDid(propCall, { plugin: 'Cloudflare' })).toBe('Prepared a setup card for Cloudflare');
 
-    expect(() => parseAssistantCall({ action: 'propose_plugin' })).toThrow(/plugin is needed/i);
+    const customProp = parseAssistantCall({
+      action: 'propose_plugin',
+      url: 'https://mcp.example.com/mcp',
+      name: 'custom_mesh',
+      auth: 'oauth',
+      reason: 'Custom 3D server',
+    });
+    expect(customProp).toEqual({
+      action: 'propose_plugin',
+      plugin: null,
+      url: 'https://mcp.example.com/mcp',
+      name: 'custom_mesh',
+      transport: null,
+      auth: 'oauth',
+      reason: 'Custom 3D server',
+    });
+
+    expect(() => parseAssistantCall({ action: 'propose_plugin' })).toThrow(/Provide either plugin/i);
     expect(() => parseAssistantCall({ action: 'delete_chat', chat: 1 })).toThrow(
       /I can't delete anything|Nothing that deletes or archives is offered/,
     );
+  });
+});
+
+describe('Proactive OAuth refresh and chat-to-assistant MCP handoff', () => {
+  it('tracks token expiry, flags expired servers in McpServers, and silently refreshes tokens for Claude chats', async () => {
+    const mock = await startMockOAuthMcpServer();
+    cleanups.push(() => mock.close());
+    const { secrets, servers } = makeSecrets();
+
+    servers.save({ name: 'tripo', transport: 'http', url: mock.mcpUrl, secrets: [], enabled: true }, null);
+
+    const { probe } = await signInMcpOAuth({
+      serverName: 'tripo',
+      url: mock.mcpUrl,
+      transport: 'http',
+      secrets,
+      openUrl: async (authUrl) => {
+        const first = await fetch(authUrl, { redirect: 'manual' });
+        const loc = first.headers.get('location');
+        if (!loc) throw new Error('missing callback redirect');
+        await fetch(loc, { redirect: 'manual' });
+      },
+      version: '1.2.54',
+    });
+    expect(probe.ok).toBe(true);
+
+    const stored = readStoredOAuth(secrets, 'tripo', mock.mcpUrl)!;
+    expect(stored.obtainedAt).toBeTypeOf('number');
+    expect(stored.expiresAt).toBeTypeOf('number');
+    expect(isOAuthTokenExpired(stored)).toBe(false);
+    expect(servers.list().find((s) => s.name === 'tripo')).toMatchObject({ oauthSignedIn: true });
+    expect(servers.list().find((s) => s.name === 'tripo')?.oauthExpired).toBeUndefined();
+
+    // Simulate the access token expiring after 2 hours: list() flags oauthExpired, and
+    // refreshMcpOAuthToken exchanges refresh_token silently and fires onTokenUpdated for Claude.
+    const expiredStored = { ...stored, expiresAt: Date.now() - 10_000 };
+    secrets.setMcpOAuth('tripo', expiredStored as unknown as Record<string, unknown>);
+    expect(isOAuthTokenExpired(expiredStored)).toBe(true);
+    expect(isOAuthTokenExpiring(expiredStored)).toBe(true);
+    expect(servers.list().find((s) => s.name === 'tripo')?.oauthExpired).toBe(true);
+
+    let refreshedNotified = 0;
+    const res = await refreshMcpOAuthToken({
+      serverName: 'tripo',
+      url: mock.mcpUrl,
+      secrets,
+      onTokenUpdated: () => refreshedNotified++,
+    });
+    expect(res).toEqual({ refreshed: true, expired: false });
+    expect(refreshedNotified).toBe(1);
+    expect(servers.list().find((s) => s.name === 'tripo')?.oauthExpired).toBeUndefined();
+
+    // Claude config now gets the newly refreshed Bearer token, not the expired one.
+    const resolved = servers.enabled().find((s) => s.name === 'tripo')!;
+    const cfg = claudeConfig(resolved);
+    expect(cfg.type).toBe('http');
+    if (cfg.type === 'http') {
+      expect(cfg.headers?.Authorization).toMatch(/^Bearer oauth-refreshed-1-/);
+      expect(cfg.headers?.Authorization).not.toBe(`Bearer ${mock.expectedToken}`);
+    }
+
+    // Fallback refresh window works when a server omits expires_in.
+    const noExp = stampOAuthExpiry({ access_token: 'abc', token_type: 'Bearer', refresh_token: 'r1' }, 1_000);
+    expect(noExp.expiresAt).toBeUndefined();
+    expect(
+      isOAuthTokenExpiring(
+        { url: mock.mcpUrl, tokens: { access_token: 'abc', token_type: 'Bearer', refresh_token: 'r1' }, ...noExp },
+        5 * 60_000,
+        1_000 + 55 * 60_000,
+      ),
+    ).toBe(true);
+  });
+
+  it('auto-matches official catalog plugins by URL and validates ask_assistant arguments strictly', () => {
+    expect(findCatalogPluginByUrl('https://msapi.tripo3d.ai/mcp')?.name).toBe('tripo');
+    expect(findCatalogPluginByUrl('https://MSAPI.TRIPO3D.AI/mcp/')?.name).toBe('tripo');
+    expect(findCatalogPluginByUrl('https://unknown.example.com/mcp')).toBeNull();
+
+    expect(
+      askAssistantArgs({
+        plugin: 'tripo',
+        url: 'https://msapi.tripo3d.ai/mcp',
+        request: 'Connect Tripo Studio MCP with OAuth',
+      }),
+    ).toEqual({
+      plugin: 'tripo',
+      url: 'https://msapi.tripo3d.ai/mcp',
+      request: 'Connect Tripo Studio MCP with OAuth',
+    });
+
+    expect(() => askAssistantArgs({ request: 'Need setup' })).toThrow(/Provide either plugin/i);
+    expect(() => askAssistantArgs({ url: 'http://evil.example.com/mcp', request: 'Plain http' })).toThrow(
+      /https:\/\//i,
+    );
+    expect(() => askAssistantArgs({ plugin: 'tripo', request: '' })).toThrow(/request must be/i);
+  });
+});
+
+describe('A service that renews sign-ins only on request (Ory Hydra, as Tripo runs)', () => {
+  const signIn = async (offline: boolean) => {
+    const mock = await startMockOAuthMcpServer({ hydra: { offline } });
+    const { secrets, servers } = makeSecrets();
+    servers.save({ name: 'tripo_like', transport: 'http', url: mock.mcpUrl, secrets: [] }, null);
+    await signInMcpOAuth({
+      serverName: 'tripo_like',
+      url: mock.mcpUrl,
+      transport: 'http',
+      secrets,
+      version: '1.0.0',
+      openUrl: async (url) => {
+        await fetch(url, { redirect: 'follow' });
+      },
+    });
+    return { mock, secrets, stored: readStoredOAuth(secrets, 'tripo_like', mock.mcpUrl) };
+  };
+
+  it('asks for offline_access, gets a refresh token, and renews without a browser', async () => {
+    const { mock, secrets, stored } = await signIn(true);
+    expect(mock.asked().scope.split(' ')).toEqual(['asset:read', 'task:read', 'offline_access']);
+    expect(stored?.tokens?.refresh_token).toBeTruthy();
+    const before = stored!.tokens!.access_token;
+    const r = await refreshMcpOAuthToken({ serverName: 'tripo_like', url: mock.mcpUrl, secrets });
+    expect(r).toMatchObject({ refreshed: true, expired: false });
+    expect(readStoredOAuth(secrets, 'tripo_like', mock.mcpUrl)?.tokens?.access_token).not.toBe(before);
+  });
+
+  it("never asks for offline_access where the service doesn't list it", async () => {
+    const { mock, stored } = await signIn(false);
+    expect(mock.asked().scope).toBe('asset:read task:read');
+    expect(stored?.tokens?.refresh_token).toBeUndefined();
+  });
+
+  it('renews a five-minute token at half its life, and a long one five minutes before its end', () => {
+    expect(oauthRefreshSkew({ url: 'u', obtainedAt: 0, expiresAt: 300_000 })).toBe(150_000);
+    expect(oauthRefreshSkew({ url: 'u', obtainedAt: 0, expiresAt: 3_600_000 })).toBe(300_000);
+    expect(oauthRefreshSkew({ url: 'u', obtainedAt: 0, expiresAt: 20_000 })).toBe(30_000);
+    expect(oauthRefreshSkew({ url: 'u' })).toBe(300_000);
   });
 });

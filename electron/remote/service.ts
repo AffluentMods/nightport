@@ -1,7 +1,6 @@
 // Phone access as Settings sees it: on or off, the address, the paired phones, pairing a new one.
-// It listens on one address of the PC, the one I pick: a LAN address when my phone's VPN routes
-// into the network (a self-hosted Tailscale with a subnet router, no Tailscale on the PC), or the
-// PC's own Tailscale address (the default, when nothing is picked). Checked again every minute, as
+// It listens on one address of the PC, the one I pick: a LAN address when a phone's VPN routes into
+// the network, or the PC's own Tailscale address (the default, when nothing is picked). Checked again every minute, as
 // addresses come and go. No Electron imports.
 import os from 'node:os';
 import QRCode from 'qrcode';

@@ -56,6 +56,15 @@ afterEach(() => {
 });
 
 describe('an empty New chat', () => {
+  it('stays while it is on a team', () => {
+    const [lead, builder, none] = [newChat(), newChat(), newChat()];
+    db.prepare('INSERT INTO teams (id, project_id, lead_chat_id) VALUES (1, ?, ?)').run(projectId, lead.id);
+    db.prepare('INSERT INTO team_members (team_id, chat_id, ord) VALUES (1, ?, 1)').run(builder.id);
+    expect(store.emptyChats().map((c) => c.id)).toEqual([none.id]);
+    db.prepare("UPDATE teams SET ended_at = datetime('now')").run();
+    expect(store.emptyChats()).toHaveLength(3);
+  });
+
   it('goes, with the folder Nightport made for it', () => {
     const chat = newChat();
     const dir = folderOf(chat.id);

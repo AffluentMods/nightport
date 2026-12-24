@@ -1,0 +1,248 @@
+/* The full-page views that sit in a .settings frame outside the Settings dialog (Skills, Needs you,
+   Reminders, Assets, Archived chats, Notes, Search...). The frame itself scrolls, so a long page
+   always reaches its end with the scrollbar at the window's edge, and the page is centred up to
+   1280px instead of hugging the left edge on a wide screen. Pages that ask for more width keep it. */
+.settings:not(.settings-dialog) {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.settings:not(.settings-dialog) > .page {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding-inline: clamp(20px, 3vw, 40px);
+}
+.settings.needs-you > .page {
+  max-width: 1480px;
+}
+
+/* Skills lay themselves out in skills.css: the list beside the skill being edited. */
+
+/* A note open to edit (memory, a library note): a real editing area, not a two-line box. */
+.note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.note-editor textarea {
+  width: 100%;
+  min-height: max(360px, 60vh);
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-md);
+  background: var(--color-control);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+/* The sidebar's current page: a periwinkle bar on its left edge over a faint tint. */
+.nav-item.active {
+  background: var(--color-brand-soft);
+  box-shadow: inset 2px 0 0 var(--color-brand);
+}
+
+/* A field you type into gets the periwinkle ring when focused. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 1px;
+}
+
+/* Needs you: the two columns share the width evenly once there is room. */
+@container needs (min-width: 1080px) {
+  .needs-cols {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 24px;
+  }
+}
+
+/* A handoff card: who passes it to whom, the project and when, then the summary and its actions. */
+.handoff-card {
+  border-radius: var(--radius-lg);
+  transition: border-color var(--dur-fast) ease;
+}
+.handoff-card:hover {
+  border-color: color-mix(in oklch, var(--color-brand) 45%, transparent);
+}
+.handoff-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 6px;
+}
+.handoff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.handoff-project {
+  padding: 1px 8px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+}
+.handoff-when {
+  margin-left: auto;
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+}
+
+/* My own messages (UserText.tsx): Markdown inside a bubble stays compact, and a long one is folded
+   to its start under a fade until "Show all". */
+.user-text-body .markdown > :first-child {
+  margin-top: 0;
+}
+.user-text-body .markdown > :last-child {
+  margin-bottom: 0;
+}
+.user-text-body .markdown h1,
+.user-text-body .markdown h2,
+.user-text-body .markdown h3 {
+  font-size: 1.02em;
+  margin: 0.8em 0 0.3em;
+}
+.user-text.is-folded .user-text-body {
+  max-height: 16em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
+}
+/* Messages from other chats: who said what. */
+.relayed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.relayed-count {
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+}
+.relayed .queue-from {
+  margin-bottom: 2px;
+}
+.relayed-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: inherit;
+}
+.relayed-open:hover {
+  color: var(--color-brand-text);
+  text-decoration: underline;
+}
+.relayed-one + .relayed-one {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+.user-text-more {
+  margin-top: 6px;
+  color: var(--color-brand-text);
+}
+
+/* A step's card: a periwinkle edge on hover, and Diff and Open beside the head of a file it wrote. */
+.tool-card {
+  transition: border-color var(--dur-fast) ease;
+}
+.tool-card:hover {
+  border-color: color-mix(in oklch, var(--color-brand) 40%, transparent);
+}
+.tool-head-row {
+  display: flex;
+  align-items: center;
+}
+.tool-head-row > .tool-head {
+  flex: 1;
+  min-width: 0;
+}
+.tool-quick {
+  display: inline-flex;
+  gap: 2px;
+  padding-right: 6px;
+}
+.tool-quick button {
+  min-height: 26px;
+  padding: 0 8px;
+  color: var(--color-text-2);
+}
+.tool-quick button:hover {
+  color: var(--color-brand-text);
+}
+
+/* The panels beside a chat (Tasks, the device lab) sit on the sidebar's surface, apart from the chat. */
+.chat-rail-panel,
+.tasks-panel,
+.device-pane {
+  background: var(--color-chrome);
+}
+
+/* Archived chats: a wider list, and under each title the start of its first message. */
+.settings > .page.archived-page {
+  max-width: 1040px;
+}
+.archived-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.archived-preview {
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Setup another AI proposed: one card each, its changes listed, Approve or Deny (SetupProposals.tsx). */
+.setup-proposals {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.setup-card {
+  display: grid;
+  gap: 8px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in oklch, var(--color-brand) 45%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+.setup-from {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+}
+.setup-reason {
+  color: var(--color-text);
+  font-weight: 550;
+}
+.setup-lines {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+.setup-note,
+.setup-done {
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+}
+.setup-done {
+  color: var(--color-ok);
+}

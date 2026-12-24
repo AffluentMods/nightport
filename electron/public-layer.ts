@@ -1,42 +1,17 @@
-// The public edition's layer (electron/edition-layer.ts): no subscription sign-ins and no homelab.
-// Models run on the user's own API keys (connections and model profiles) and local Ollama.
-import type { AccountsApi, EditionLayer } from './edition-layer';
-import { UserError } from './store/repo';
-
-const PRIVATE_ONLY = 'Claude accounts are not part of this edition. Add a connection with an API key instead.';
-
-/** No Claude accounts: listing finds none, and changing one says why. */
-function noAccounts(root: string): AccountsApi {
-  return {
-    root,
-    list: () => [],
-    get: () => {
-      throw new UserError(PRIVATE_ONLY);
-    },
-    configDir: () => null,
-    add: () => {
-      throw new UserError(PRIVATE_ONLY);
-    },
-    remove: () => {
-      throw new UserError(PRIVATE_ONLY);
-    },
-    helper: () => null,
-    setHelper: () => {
-      throw new UserError(PRIVATE_ONLY);
-    },
-  };
-}
+// The public edition's layer (electron/edition-layer.ts): the same subscription models as the
+// private edition, run through the CLIs the person installed and signed in to themselves (this
+// build ships none of them), and the browser extension (off until turned on in Settings, Tools).
+// No homelab. Model profiles on API keys and local Ollama are in the core.
+import type { EditionLayer } from './edition-layer';
+import { BrowserService } from './browser/service';
+import { INSTALLED_ONLY } from './subscriptions/exe';
+import { subscriptionLayer } from './subscriptions/layer';
 
 export const layer: EditionLayer = {
   edition: 'public',
-  accounts: (_store, root) => noAccounts(root),
-  providers: () => ({}),
-  statuses: async () => [],
-  accountStatus: async () => ({ signedIn: false, detail: 'Not part of this edition' }),
-  claudeSignIn: async () => {
-    throw new UserError(PRIVATE_ONLY);
-  },
+  ...subscriptionLayer(INSTALLED_ONLY),
   lab: () => null,
   labPreamble: '',
-  browser: () => null,
+  // The browser through the Nightport extension, for every chat once it's turned on.
+  browser: (d) => new BrowserService(d),
 };

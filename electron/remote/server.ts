@@ -36,6 +36,8 @@ export interface RemoteServerDeps {
 
 const MAX_FAILURES = 20;
 const FAILURE_WINDOW_MS = 60_000;
+/** How many addresses the failed-try count keeps at most. */
+const MAX_FAILURE_IPS = 1000;
 const KEEPALIVE_MS = 25_000;
 /** A phone whose stream falls this far behind is dropped; it reconnects and catches up. */
 const MAX_BACKLOG = 8 * 1024 * 1024;
@@ -196,6 +198,12 @@ export class RemoteServer {
   }
 
   private failed(ip: string): void {
+    // Bounded: many addresses guessing once each can't grow it without end.
+    if (this.failures.size >= MAX_FAILURE_IPS) {
+      const now = Date.now();
+      for (const [k, v] of this.failures) if (now - v.since > FAILURE_WINDOW_MS) this.failures.delete(k);
+      if (this.failures.size >= MAX_FAILURE_IPS) this.failures.delete(this.failures.keys().next().value!);
+    }
     const f = this.failures.get(ip);
     if (!f || Date.now() - f.since > FAILURE_WINDOW_MS) this.failures.set(ip, { count: 1, since: Date.now() });
     else f.count++;
@@ -250,10 +258,13 @@ export class RemoteServer {
 
   private async api(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): Promise<void> {
     const ip = req.socket.remoteAddress ?? '';
-    if (this.tooManyFailures(ip)) return this.send(res, 429, { ok: false, error: 'Too many tries. Wait a minute.' });
     const key = bearer(req.headers.authorization);
+    // A paired phone's key always gets in: behind a proxy every caller shares one address, and a
+    // stranger's wrong guesses must not lock the real phones out. The keys are long and random, so
+    // the limit is there to slow guessing, not to stop it alone.
     const found = key ? this.deps.devices.check(key) : null;
     if (!found) {
+      if (this.tooManyFailures(ip)) return this.send(res, 429, { ok: false, error: 'Too many tries. Wait a minute.' });
       this.failed(ip);
       this.deps.log.warn('remote_unauthorized', { ip, path: pathname });
       return this.send(res, 401, { ok: false, error: 'This phone is not paired, or its pairing was removed.' });
@@ -297,7 +308,20 @@ export class RemoteServer {
         this.deps.log.warn('remote_refused', { channel, device: found.device.name });
         return this.send(res, 403, { ok: false, error: 'That can only be done on the PC.' });
       }
-      const pending = this.deps.call(channel, decodeWire(input));
+      const decoded = decodeWire(input);
+      // Security: remote clients may switch model or effort, never escalate permission mode or file edits.
+      if (
+        channel === 'chats:setOptions' &&
+        decoded &&
+        typeof decoded === 'object' &&
+        ('permissionMode' in decoded || 'allowEdits' in decoded) &&
+        ((decoded as Record<string, unknown>).permissionMode !== undefined ||
+          (decoded as Record<string, unknown>).allowEdits !== undefined)
+      ) {
+        this.deps.log.warn('remote_refused', { channel, field: 'permissionMode', device: found.device.name });
+        return this.send(res, 403, { ok: false, error: 'Permission mode can only be changed on the PC.' });
+      }
+      const pending = this.deps.call(channel, decoded);
       if (!pending) return this.send(res, 404, { ok: false, error: 'Unknown call.' });
       const result = await pending;
       return this.send(res, 200, encodeWire(result));

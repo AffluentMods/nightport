@@ -2,12 +2,20 @@ import { useState } from 'react';
 import type { PermissionRequest } from '../../electron/shared/types';
 import { ToolDetails, toolSummary } from './ToolCard';
 import { Icon } from './Icon';
+import { useRedactor } from '../recording';
 
 interface Props {
   request: PermissionRequest;
   providerName: string;
-  cwd: string;
-  onAnswer(answer: { allow: boolean; message?: string; remember?: boolean; always?: boolean }): void;
+  /** Its working folder; left out where the chat's own page isn't open (a huddle). */
+  cwd?: string;
+  onAnswer(answer: {
+    allow: boolean;
+    message?: string;
+    remember?: boolean;
+    always?: boolean;
+    server?: 'once' | 'always';
+  }): void;
 }
 
 /** The crew tools say what they'd do in words: whom a message goes to, or that a helper starts. */
@@ -21,16 +29,35 @@ function crewTitle(tool: string, input: unknown): string | null {
   if (tool === 'mcp__switchboard__start_huddle') {
     const who = Array.isArray(i.with) && i.with.length ? i.with.join(' and ') : 'the other models';
     return i.mode === 'plan'
-      ? `ask the others to plan: a huddle it leads, with fresh ${who}, once this turn ends, on this brief; no changes until the plan is agreed, then it does the work`
+      ? `ask the others to plan: a huddle it leads, with fresh ${who}, once this turn ends, on this brief; no changes until they agree and you end the huddle, then it does the work`
       : `ask the others: a huddle it leads, with fresh ${who}, once this turn ends, on this brief`;
+  }
+  if (tool === 'mcp__switchboard__ask_assistant') {
+    const target =
+      typeof i.plugin === 'string' && i.plugin.trim()
+        ? i.plugin.trim()
+        : typeof i.name === 'string' && i.name.trim()
+          ? i.name.trim()
+          : typeof i.url === 'string' && i.url.trim()
+            ? i.url.trim()
+            : 'a tool server';
+    const req = typeof i.request === 'string' && i.request.trim() ? `: "${i.request.trim().slice(0, 140)}"` : '';
+    return `ask Ask Nightport (your manager) to set up ${target}${req}`;
   }
   return null;
 }
 
 export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) {
   const [message, setMessage] = useState('');
+  const r = useRedactor();
+  const leaf =
+    cwd
+      ?.replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .pop() || cwd;
   const summary = toolSummary(request.tool, request.input);
   const crew = crewTitle(request.tool, request.input);
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(request.tool);
   return (
     <div
       className="permission-card"
@@ -42,11 +69,12 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
         <Icon name="alert" />
         {crew ? (
           <span data-testid="permission-crew">
-            {providerName} wants to {crew}
+            {providerName} wants to {r.text(crew)}
           </span>
         ) : (
           <span>
-            {providerName} wants to use <strong>{request.tool}</strong>
+            {providerName} wants to use <strong>{mcp ? mcp[2]!.replace(/_/g, ' ') : request.tool}</strong>
+            {mcp && ` from ${mcp[1]!.replace(/_/g, ' ')}`}
             {summary && (
               <span className="muted"> on {summary.length > 80 ? `${summary.slice(0, 80)}...` : summary}</span>
             )}
@@ -55,16 +83,15 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
       </div>
       {request.description && <div className="muted">{request.description}</div>}
       <ToolDetails tool={request.tool} input={request.input} />
-      <div className="small-label">
-        {/* The folder's own name; its whole path is a hover away, not a line of the card. */}
-        Working folder:{' '}
-        <span className="mono" title={cwd}>
-          {cwd
-            .replace(/[\\/]+$/, '')
-            .split(/[\\/]/)
-            .pop() || cwd}
-        </span>
-      </div>
+      {cwd && leaf && (
+        <div className="small-label">
+          {/* The folder's own name; its whole path is a hover away, not a line of the card. */}
+          Working folder:{' '}
+          <span className="mono" title={r.path(cwd)}>
+            {r.name(leaf)}
+          </span>
+        </div>
+      )}
       <input
         className="text-input"
         placeholder={`Tell ${providerName} why, if you deny (optional)`}
@@ -74,10 +101,34 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
         data-testid="permission-message"
       />
       <div className="permission-actions">
-        <button type="button" onClick={() => onAnswer({ allow: true })} data-testid="permission-allow">
-          <Icon name="check" size={14} />
-          Allow
-        </button>
+        {request.mcpServer ? (
+          // A tool server on Auto asks once per chat: until this job is done, or for good.
+          <>
+            <button
+              type="button"
+              onClick={() => onAnswer({ allow: true, server: 'once' })}
+              title={`${request.mcpServer}'s tools run without asking in this chat until this job is done.`}
+              data-testid="permission-allow-once"
+            >
+              <Icon name="check" size={14} />
+              Allow once
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => onAnswer({ allow: true, server: 'always' })}
+              title={`${request.mcpServer}'s tools always run without asking in this chat.`}
+              data-testid="permission-allow-always"
+            >
+              Always allow
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={() => onAnswer({ allow: true })} data-testid="permission-allow">
+            <Icon name="check" size={14} />
+            Allow
+          </button>
+        )}
         {request.canRemember && (
           <button
             type="button"
@@ -92,7 +143,7 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
           <button
             type="button"
             className="secondary"
-            title={`Never ask again about ${request.file}, in any chat. Settings, Deny rules lists these and removes them.`}
+            title={`Never ask again about ${r.path(request.file)}, in any chat. Settings, Deny rules lists these and removes them.`}
             onClick={() => onAnswer({ allow: true, always: true })}
             data-testid="permission-allow-file"
           >

@@ -18,6 +18,8 @@ import type {
 /** What a provider session reports. The chat manager turns these into stored items and UI events. */
 export type ChatEvent =
   | { kind: 'session'; providerSessionId: string; model?: string; credential?: string; version?: string }
+  /** The model's program ended without being closed: its tasks, and any turn still open, went with it. */
+  | { kind: 'session-ended' }
   | { kind: 'busy'; busy: boolean }
   | { kind: 'text-delta'; text: string }
   | {
@@ -85,16 +87,23 @@ export interface PermissionAnswer {
   remember?: boolean;
   /** Always allow the file this request is about, in every chat (Settings, Deny rules removes it). */
   always?: boolean;
+  /** A tool server's card on Auto: open the server for this chat until the job is done, or for good. */
+  server?: 'once' | 'always';
 }
 
 export interface StartOptions {
   cwd: string;
   model?: string | null;
   effort?: EffortLevel | null;
+  /** Claude's Ultracode or Codex's Ultra (shared/types.ts, Chat.ultra). */
+  ultra?: boolean;
   permissionMode: ChatPermissionMode;
   /** Provider session to continue. */
   resume?: string | null;
-  /** Claude only: the sign-in folder of the chat's Claude account (CLAUDE_CONFIG_DIR); none for the default. */
+  /**
+   * The sign-in folder of the chat's account: Claude's CLAUDE_CONFIG_DIR or Codex's CODEX_HOME; none for
+   * the CLI's own sign-in.
+   */
   configDir?: string | null;
   /** Provider session id to use for a brand-new session (Claude accepts a UUID). */
   newSessionId?: string;
@@ -108,6 +117,8 @@ export interface StartOptions {
   /** Scoped deny rules, enforced by the provider in every permission mode. */
   denyRules: string[];
   readOnly: boolean;
+  /** Read-only because of what this chat is (a guest of a huddle for ideas), not by my setting. */
+  lookOnly?: boolean;
   /** Which project and chat this session belongs to (memory tools are scoped to the project). */
   scope: { projectId: number; chatId: number };
   /**
@@ -119,6 +130,8 @@ export interface StartOptions {
   skills?: SessionSkills;
   /** My about-me and rules, absolute: a change to one always asks, in every mode (memory-guard.ts). */
   memoryFiles?: string[];
+  /** The vault's chats folder, absolute: a step touching a chat folder's records asks (chat-folder-guard.ts). */
+  chatsDir?: string;
   /** Tier 2 only: the three read-only tools, bound to this chat and this model. */
   tier2?: Tier2ToolDeps;
   /** The chat's own folder (files I attach, artifacts it makes). Readable by the session. */
@@ -150,6 +163,8 @@ export interface ListFolderInfo {
   name: string;
   dir: string;
   note: string;
+  /** The folder every chat here may write in without asking. */
+  shared?: string;
 }
 
 export interface SessionSkills {
@@ -182,12 +197,16 @@ export interface OneShotUsage {
 }
 
 export interface ProviderSession {
-  /** Sends one user turn. `messageId` lets the provider tie the turn to its own ids (Claude rewind). */
-  send(text: string, messageId: string, attachments?: SendAttachment[]): void;
+  /**
+   * Sends one user turn. `messageId` lets the provider tie the turn to its own ids (Claude rewind).
+   * `ultraOnce`: I wrote "ultracode" in this message myself, so Claude uses it for this turn.
+   */
+  send(text: string, messageId: string, attachments?: SendAttachment[], ultraOnce?: boolean): void;
   interrupt(): Promise<void>;
   answerPermission(requestId: string, answer: PermissionAnswer): boolean;
   setModel(model: string | null): Promise<void>;
-  setEffort(effort: EffortLevel | null): Promise<void>;
+  /** Both at once: Claude Code turns Ultracode off when it hears of a new effort alone. */
+  setEffort(effort: EffortLevel | null, ultra?: boolean): Promise<void>;
   setPermissionMode(mode: ChatPermissionMode): Promise<void>;
   rewind(messageId: string, dryRun: boolean): Promise<RewindPreview>;
   /** Stops one of the session's own tasks (Claude Code's shell commands and subagents). */
@@ -234,6 +253,12 @@ export interface Provider {
    */
   oneShot?(
     prompt: string,
-    opts: { cwd: string; model?: string | null; onUsage?(u: OneShotUsage): void },
+    opts: {
+      cwd: string;
+      model?: string | null;
+      /** The rules a chat gets on what may not be read, for a provider whose answer can read files. */
+      denyRules?: readonly string[];
+      onUsage?(u: OneShotUsage): void;
+    },
   ): Promise<string>;
 }

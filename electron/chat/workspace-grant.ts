@@ -20,13 +20,13 @@ interface Settings {
   setSetting(key: string, value: unknown): void;
 }
 
-type Lookup = Pick<Profiles, 'getProfile' | 'getConnection'>;
+type Lookup = Pick<Profiles, 'getProfile' | 'bareConnection'>;
 
 /** The connection an API chat's profile uses now, or null. */
 function connectionOf(profiles: Lookup, chat: Chat) {
   if (chat.provider !== 'api' || !chat.profileId) return null;
   try {
-    return profiles.getConnection(profiles.getProfile(chat.profileId).connectionId);
+    return profiles.bareConnection(profiles.getProfile(chat.profileId).connectionId);
   } catch {
     return null;
   }
@@ -40,6 +40,14 @@ export function grantedWorkspace(settings: Settings, profiles: Lookup, chat: Cha
   return g.root === root && g.connectionId === conn.id && g.kind === conn.kind && g.baseUrl === conn.baseUrl
     ? root
     : null;
+}
+
+/** A deleted chat's access goes with it, so nothing that comes after can pick it up. */
+export function forgetWorkspaceGrant(settings: Settings, chatId: number): void {
+  const all = settings.getSetting<Record<string, WorkspaceGrant>>(WORKSPACE_GRANTS_KEY, {});
+  if (!(String(chatId) in all)) return;
+  const { [String(chatId)]: _gone, ...rest } = all;
+  settings.setSetting(WORKSPACE_GRANTS_KEY, rest);
 }
 
 /** Turns project access on (for the chat's folder and connection as they are now) or off. */

@@ -1,8 +1,9 @@
 // What a huddle's models made: the files in its Downloads folder (Nightport huddles\<run> huddle <n>),
 // what each member's huddle chat left in its temporary artifacts folder, and the files each member
 // wrote anywhere else during the huddle. The room lists them so I can look at a mockup without
-// opening the hidden chats the guests work in. Pure (paths and stats only), so it's unit tested.
-import { readdirSync, statSync } from 'node:fs';
+// opening the hidden chats the guests work in. The room asks every few seconds, so in the background.
+// Pure (paths and stats only), so it's unit tested.
+import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { HuddleFile } from '../shared/types';
 
@@ -13,11 +14,11 @@ const inside = (dir: string, f: string) => {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 };
 
-function walk(dir: string, out: string[], depth = 0): void {
+async function walk(dir: string, out: string[], depth = 0): Promise<void> {
   if (depth > 4 || out.length >= MAX) return;
   let names: string[];
   try {
-    names = readdirSync(dir);
+    names = await readdir(dir);
   } catch {
     return;
   }
@@ -26,8 +27,8 @@ function walk(dir: string, out: string[], depth = 0): void {
     if (name.endsWith('.tmp')) continue;
     const abs = path.join(dir, name);
     try {
-      const st = statSync(abs);
-      if (st.isDirectory()) walk(abs, out, depth + 1);
+      const st = await stat(abs);
+      if (st.isDirectory()) await walk(abs, out, depth + 1);
       else if (st.isFile()) out.push(abs);
     } catch {
       // Gone since.
@@ -45,11 +46,11 @@ export interface HuddleFileSources {
   /** The member's own huddle chat folder (a guest's stand-in), or undefined for a chat taking part as itself. */
   runFolder(member: number): string | undefined;
   /** True for a file never shown (a key, a sign-in, .env). */
-  refused(abs: string): boolean;
+  refused(abs: string): Promise<boolean>;
 }
 
 /** Everything the huddle made, newest first, each with the members that wrote it (none: the shared folder's). */
-export function huddleFiles(s: HuddleFileSources): HuddleFile[] {
+export async function huddleFiles(s: HuddleFileSources): Promise<HuddleFile[]> {
   const by = new Map<string, { abs: string; by: Set<number> }>();
   const add = (abs: string, member?: number) => {
     const k = key(abs);
@@ -59,7 +60,7 @@ export function huddleFiles(s: HuddleFileSources): HuddleFile[] {
   };
   if (s.output) {
     const found: string[] = [];
-    walk(s.output, found);
+    await walk(s.output, found);
     for (const f of found) add(f);
   }
   for (const m of s.members) {
@@ -68,7 +69,7 @@ export function huddleFiles(s: HuddleFileSources): HuddleFile[] {
     const mine = run ? path.join(run, 'files') : null;
     if (run) {
       const left: string[] = [];
-      walk(path.join(run, 'artifacts'), left);
+      await walk(path.join(run, 'artifacts'), left);
       for (const f of left) add(f, m);
     }
     for (const f of s.written(m)) if (!mine || !inside(mine, f)) add(f, m);
@@ -76,9 +77,9 @@ export function huddleFiles(s: HuddleFileSources): HuddleFile[] {
   const out: HuddleFile[] = [];
   for (const e of by.values()) {
     if (out.length >= MAX) break;
-    if (s.refused(e.abs)) continue;
+    if (await s.refused(e.abs)) continue;
     try {
-      const st = statSync(e.abs);
+      const st = await stat(e.abs);
       if (!st.isFile()) continue;
       out.push({
         path: e.abs,

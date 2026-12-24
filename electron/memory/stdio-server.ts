@@ -11,6 +11,7 @@
 // ask_local reaches Ollama on 127.0.0.1 and nothing else.
 import { DatabaseSync } from 'node:sqlite';
 import { createInterface } from 'node:readline';
+import path from 'node:path';
 import { ASK_LOCAL_DEF, ASK_LOCAL_MAX, askLocal, firstLocalModel, localAnswerText } from '../local-ai/ask';
 import { crewRequest } from '../chat/crew-bridge';
 import { CREW_TOOL_DEFS, PIPE_CREW_TOOLS } from '../chat/crew';
@@ -30,6 +31,9 @@ import {
   type MemoryScope,
 } from './tools';
 import { GRAPH_TOOL_DEFS, GRAPH_TOOL_NAMES, callGraphTool } from '../graph/tools';
+import { SETUP_TOOL_DEFS, proposeSetupTool, setupStateText } from '../setup/bridge';
+import { collectSetupState } from '../setup/bridge-state';
+import { vaultIs } from '../vault/kept';
 
 interface Request {
   jsonrpc: '2.0';
@@ -50,6 +54,13 @@ export interface ServerState {
   askLocal?: boolean;
   /** Nightport's pipe and this chat's key: list_chats and message_chat (Codex chats). */
   crew?: { address: string; key: string };
+  /** Nightport's data folder (the database's), for get_setup_state and propose_setup's path rules. */
+  dataDir?: string;
+  /**
+   * The one write the desktop server makes: a pending setup proposal, which does nothing until
+   * the user approves it in the app. Everything else it does stays read-only.
+   */
+  proposals?(): DatabaseSync;
   /** Tests: where Ollama answers. */
   ollamaUrl?: string;
   fetch?: typeof fetch;
@@ -123,6 +134,12 @@ async function pipeTools(crew: NonNullable<ServerState['crew']>): Promise<PipeTo
   }
 }
 
+/**
+ * The app itself copies the journal back into the database, at a quiet moment (store/checkpoints.ts). And as in the
+ * app, a write doesn't wait for the disk: nobody else can write while it does.
+ */
+const WRITING = 'PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 0;';
+
 const ok = (id: Request['id'], result: unknown) => ({ jsonrpc: '2.0' as const, id: id ?? null, result });
 const fail = (id: Request['id'], code: number, message: string) => ({
   jsonrpc: '2.0' as const,
@@ -133,8 +150,10 @@ const fail = (id: Request['id'], code: number, message: string) => ({
 const asInt = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) ? v : undefined);
 
 export function toolsFor(state: ServerState) {
-  if (!state.scope) return [...VAULT_TOOL_DEFS, ...GRAPH_TOOL_DEFS, SAVE_RESEARCH_DEF];
+  const setup = state.proposals ? SETUP_TOOL_DEFS : [];
+  if (!state.scope) return [...VAULT_TOOL_DEFS, ...GRAPH_TOOL_DEFS, SAVE_RESEARCH_DEF, ...setup];
   return [
+    ...setup,
     ...MEMORY_TOOL_DEFS,
     ...VAULT_TOOL_DEFS,
     ...GRAPH_TOOL_DEFS,
@@ -147,6 +166,8 @@ export function toolsFor(state: ServerState) {
 /** Runs one tool. Returns its text, or a JSON-RPC error for bad arguments. */
 function callTool(state: ServerState, name: unknown, args: Record<string, unknown>): string | { error: string } {
   if (!toolsFor(state).some((t) => t.name === name)) return { error: `Unknown tool: ${String(name)}` };
+  if (name === 'propose_setup' && state.proposals)
+    return proposeSetupTool(state.proposals(), args, state.source, state.dataDir ?? null);
   const scope = state.scope;
   if (GRAPH_TOOL_NAMES.includes(name as never)) return callGraphTool(state.read, name as string, args);
   if ((name === 'update_memory' || name === 'save_skill') && state.vault)
@@ -244,17 +265,25 @@ export function handle(state: ServerState, msg: Request): object | Promise<objec
       return ok(msg.id, { tools: toolsFor(state) });
     case 'tools/call': {
       const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
-      let result: string | { error: string };
-      try {
-        result = callTool(state, msg.params?.name, args);
-      } catch (e) {
-        return ok(msg.id, {
+      const wrap = (result: string | { error: string }) =>
+        typeof result !== 'string'
+          ? fail(msg.id, -32602, result.error)
+          : ok(msg.id, { content: [{ type: 'text', text: result }] });
+      const failed = (e: unknown) =>
+        ok(msg.id, {
           content: [{ type: 'text', text: `Error: ${e instanceof Error ? e.message : String(e)}` }],
           isError: true,
         });
+      // get_setup_state checks Ollama and the installed apps, so it answers a moment later.
+      if (msg.params?.name === 'get_setup_state' && toolsFor(state).some((t) => t.name === 'get_setup_state'))
+        return collectSetupState(state.read, { dataDir: state.dataDir ?? '', vaultRoot: state.vault ?? null })
+          .then((st) => wrap(setupStateText(st)))
+          .catch(failed);
+      try {
+        return wrap(callTool(state, msg.params?.name, args));
+      } catch (e) {
+        return failed(e);
       }
-      if (typeof result !== 'string') return fail(msg.id, -32602, result.error);
-      return ok(msg.id, { content: [{ type: 'text', text: result }] });
     }
     default:
       return fail(msg.id, -32601, `Method not found: ${msg.method}`);
@@ -283,7 +312,9 @@ function main(): void {
   }
   const read = new DatabaseSync(dbPath, { readOnly: true });
   read.exec('PRAGMA busy_timeout = 5000;');
+  if (vault) vaultIs(read, vault);
   let writer: DatabaseSync | null = null;
+  let proposalWriter: DatabaseSync | null = null;
   const state: ServerState = {
     scope: desktop ? null : { projectId, ...(Number.isInteger(chatId) && chatId > 0 ? { chatId } : {}) },
     source,
@@ -295,16 +326,25 @@ function main(): void {
       !desktop && arg('crew') && process.env.NIGHTPORT_CREW_KEY
         ? { address: arg('crew')!, key: process.env.NIGHTPORT_CREW_KEY }
         : undefined,
+    dataDir: path.dirname(path.resolve(dbPath)),
+    proposals: () => {
+      if (!proposalWriter) {
+        proposalWriter = new DatabaseSync(dbPath);
+        proposalWriter.exec(WRITING);
+      }
+      return proposalWriter;
+    },
     write: () => {
       if (desktop) throw new Error('This server writes nothing to the database.');
       if (!writer) {
         writer = new DatabaseSync(dbPath);
-        writer.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+        writer.exec(`${WRITING} PRAGMA foreign_keys = ON;`);
       }
       return writer;
     },
   };
   const rl = createInterface({ input: process.stdin });
+  const pending = new Set<Promise<void>>();
   rl.on('line', (line) => {
     if (!line.trim()) return;
     let msg: Request;
@@ -315,11 +355,20 @@ function main(): void {
       return;
     }
     const res = handle(state, msg);
-    if (res) void Promise.resolve(res).then((r) => process.stdout.write(`${JSON.stringify(r)}\n`));
+    if (!res) return;
+    const done = Promise.resolve(res).then((r) => {
+      process.stdout.write(`${JSON.stringify(r)}\n`);
+    });
+    pending.add(done);
+    void done.finally(() => pending.delete(done));
   });
+  // Input ended: answer what is still being worked on (a tool may wait), then close the database.
   rl.on('close', () => {
-    read.close();
-    writer?.close();
+    void Promise.allSettled([...pending]).then(() => {
+      read.close();
+      writer?.close();
+      proposalWriter?.close();
+    });
   });
 }
 

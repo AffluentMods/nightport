@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { EffortLevel, ModelOption } from '../../electron/shared/types';
+import type { Answerer } from '../answerers';
 import { Icon } from './Icon';
 
 // The model button under the message box and its menu, as Claude's app has them: this chat's
-// models only (another AI is a new chat), a check on the one in use and its number key, then
-// Effort and More models, each opening to the side. Arrow keys move, a number picks, Right opens
+// models, a check on the one in use and its number key, then Effort, More models and Switch to
+// another AI (which asks first), each opening to the side. Arrow keys move, a number picks, Right opens
 // a side menu, Left or Esc closes it, Esc closes the menu and gives focus back to the button.
 
 export const EFFORT_WORDS: Record<EffortLevel, string> = {
@@ -18,6 +19,16 @@ export const EFFORT_WORDS: Record<EffortLevel, string> = {
 /** On the button, where room is short: "Extra" for extra high, as Claude's shows it. */
 const EFFORT_SHORT: Record<EffortLevel, string> = { ...EFFORT_WORDS, xhigh: 'Extra' };
 
+/** Ultracode (Claude) or Ultra (Codex): the model splits bigger jobs across several agents by itself. */
+export interface UltraChoice {
+  name: 'Ultracode' | 'Ultra';
+  on: boolean;
+  /** Codex's is an effort of its own, above Max; Claude's goes with any effort. */
+  isEffort: boolean;
+}
+
+const ULTRA_ABOUT = 'Splits bigger jobs across several agents. Uses your plan faster.';
+
 /** How many models are in the menu itself; the rest are under More models. */
 const MAIN = 5;
 
@@ -26,10 +37,7 @@ export function currentModel(models: ModelOption[], chosen: string | null, sessi
   const bySlug = (slug: string | null) =>
     slug
       ? (models.find(
-          (m) =>
-            m.value === slug ||
-            m.resolvedModel === slug ||
-            m.efforts.some((e) => `${m.value}-${e}` === slug),
+          (m) => m.value === slug || m.resolvedModel === slug || m.efforts.some((e) => `${m.value}-${e}` === slug),
         ) ?? null)
       : null;
   if (chosen)
@@ -44,7 +52,7 @@ export function currentModel(models: ModelOption[], chosen: string | null, sessi
 /** "Per use" for a model billed per use (Gemini's API key models). */
 const badgeOf = (m: ModelOption) => (m.group ? 'Per use' : null);
 
-type Side = 'effort' | 'more' | null;
+type Side = 'effort' | 'more' | 'switch' | null;
 
 export function ModelPicker({
   providerName,
@@ -53,8 +61,12 @@ export function ModelPicker({
   sessionModel,
   effort,
   efforts,
+  ultra = null,
   onModel,
   onEffort,
+  onUltra,
+  others = [],
+  onSwitch,
 }: {
   providerName: string;
   models: ModelOption[];
@@ -64,8 +76,14 @@ export function ModelPicker({
   effort: EffortLevel | null;
   /** The levels the model in use takes; none: no Effort row. */
   efforts: readonly EffortLevel[];
+  /** Null: the model in use has no such mode, and there is no row for it. */
+  ultra?: UltraChoice | null;
   onModel(value: string): void;
   onEffort(level: EffortLevel | null): void;
+  onUltra?(on: boolean): void;
+  /** The other AIs and accounts this chat can move to; none: no such row. */
+  others?: readonly Answerer[];
+  onSwitch?(to: Answerer): void;
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -86,9 +104,9 @@ export function ModelPicker({
         data-testid="model-button"
       >
         <span className="model-name">{name}</span>
-        {effort && (
+        {(ultra?.on || effort) && (
           <span className="model-effort" data-testid="model-button-effort">
-            {EFFORT_SHORT[effort]}
+            {ultra?.on ? ultra.name : EFFORT_SHORT[effort!]}
           </span>
         )}
         {badge && <span className="model-badge">{badge}</span>}
@@ -102,8 +120,12 @@ export function ModelPicker({
           chosen={chosen}
           effort={effort}
           efforts={efforts}
+          ultra={ultra}
           onModel={onModel}
           onEffort={onEffort}
+          onUltra={onUltra}
+          others={others}
+          onSwitch={onSwitch}
           onClose={(giveBack) => {
             setOpen(false);
             if (giveBack) button.current?.focus();
@@ -122,8 +144,12 @@ function ModelMenu({
   chosen,
   effort,
   efforts,
+  ultra,
   onModel,
   onEffort,
+  onUltra,
+  others,
+  onSwitch,
   onClose,
 }: {
   anchor: HTMLElement | null;
@@ -133,8 +159,12 @@ function ModelMenu({
   chosen: string | null;
   effort: EffortLevel | null;
   efforts: readonly EffortLevel[];
+  ultra: UltraChoice | null;
   onModel(value: string): void;
   onEffort(level: EffortLevel | null): void;
+  onUltra?(on: boolean): void;
+  others: readonly Answerer[];
+  onSwitch?(to: Answerer): void;
   onClose(giveBack: boolean): void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
@@ -293,6 +323,9 @@ function ModelMenu({
   };
 
   const groups = [...new Set(more.map((m) => m.group ?? ''))];
+  /** Codex's Ultra stands in for the effort while it's on; picking an effort turns it off. */
+  const ultraEffort = Boolean(ultra?.on && ultra.isEffort);
+  const shownEffort = ultraEffort ? null : effort;
 
   return (
     <>
@@ -316,7 +349,7 @@ function ModelMenu({
           )}
           {main.map((m, i) => row(m, String(i + 1)))}
         </ul>
-        {(efforts.length > 0 || more.length > 0) && (
+        {(efforts.length > 0 || ultra || more.length > 0 || others.length > 0) && (
           <ul role="none" className="menu-separator">
             {efforts.length > 0 && (
               <li role="none">
@@ -333,8 +366,32 @@ function ModelMenu({
                 >
                   <span className="menu-label">Effort</span>
                   <span className="model-row-end">
-                    <span className="model-row-value">{effort ? EFFORT_WORDS[effort] : 'Auto'}</span>
+                    <span className="model-row-value">
+                      {shownEffort ? EFFORT_WORDS[shownEffort] : ultra?.on && ultra.isEffort ? ultra.name : 'Auto'}
+                    </span>
                     <Icon name="chevronRight" size={14} />
+                  </span>
+                </button>
+              </li>
+            )}
+            {ultra && (
+              <li role="none">
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={ultra.on}
+                  className="menu-item model-row model-ultra"
+                  // The menu stays open: the switch shows what it did.
+                  onClick={() => onUltra?.(!ultra.on)}
+                  onMouseEnter={() => setSide(null)}
+                  data-testid="model-menu-ultra"
+                >
+                  <span className="model-ultra-words">
+                    <span className="menu-label">{ultra.name}</span>
+                    <span className="model-ultra-about">{ULTRA_ABOUT}</span>
+                  </span>
+                  <span className="model-row-end">
+                    <span className="model-ultra-switch" aria-hidden="true" />
                   </span>
                 </button>
               </li>
@@ -359,6 +416,26 @@ function ModelMenu({
                 </button>
               </li>
             )}
+            {others.length > 0 && (
+              <li role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={side === 'switch'}
+                  className="menu-item model-row"
+                  data-side="switch"
+                  onClick={(e) => openSide('switch', e.currentTarget, true)}
+                  onMouseEnter={(e) => openSide('switch', e.currentTarget, false)}
+                  data-testid="model-menu-switch"
+                >
+                  <span className="menu-label">Switch to another AI</span>
+                  <span className="model-row-end">
+                    <Icon name="chevronRight" size={14} />
+                  </span>
+                </button>
+              </li>
+            )}
           </ul>
         )}
       </div>
@@ -367,10 +444,10 @@ function ModelMenu({
           ref={sideMenu}
           className="menu model-menu model-side"
           role="menu"
-          aria-label={side === 'effort' ? 'Effort' : 'More models'}
+          aria-label={side === 'effort' ? 'Effort' : side === 'switch' ? 'Switch to another AI' : 'More models'}
           style={{ top: sideTop, left: sideLeft }}
           onKeyDown={onSideKey}
-          data-testid={side === 'effort' ? 'effort-menu' : 'more-models-menu'}
+          data-testid={side === 'effort' ? 'effort-menu' : side === 'switch' ? 'switch-menu' : 'more-models-menu'}
         >
           {side === 'effort' &&
             [null, ...efforts].map((level) => (
@@ -378,14 +455,33 @@ function ModelMenu({
                 <button
                   type="button"
                   role="menuitemradio"
-                  aria-checked={effort === level}
+                  aria-checked={!ultraEffort && effort === level}
                   className="menu-item model-row"
                   title={level ? undefined : `${providerName} decides how hard to think`}
                   onClick={() => pickEffort(level)}
                   data-testid={`effort-option-${level ?? 'auto'}`}
                 >
                   <span className="menu-label">{level ? EFFORT_WORDS[level] : 'Auto'}</span>
-                  <span className="model-row-end">{effort === level && <Icon name="check" size={15} />}</span>
+                  <span className="model-row-end">
+                    {!ultraEffort && effort === level && <Icon name="check" size={15} />}
+                  </span>
+                </button>
+              </li>
+            ))}
+          {side === 'switch' &&
+            others.map((o) => (
+              <li key={o.key} role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item model-row"
+                  onClick={() => {
+                    onClose(true);
+                    onSwitch?.(o);
+                  }}
+                  data-testid={`switch-to-${o.key}`}
+                >
+                  <span className="menu-label">{o.name}</span>
                 </button>
               </li>
             ))}

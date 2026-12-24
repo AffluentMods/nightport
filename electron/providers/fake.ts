@@ -11,12 +11,17 @@
 //   "read the obsidian settings" tries the vault's .obsidian and is stopped by the vault's rule
 //   "hand in the design doc" saves artifacts/design.md and hands it in with submit_for_review
 //   "hand in the build" saves a playtest screenshot and hands in a build with its checks (one fails)
+//   "hand out: the map in maps; the lights in maps after 1" (a team's lead) puts those on the work list;
+//     its builders report on each ("hard": stuck at first, "long": takes a while), and it accepts what
+//     comes back, all but a task "with me"
+//   the Skills page skill writer brief: answers with a real SKILL.md (an edit adds one rule)
 //   anything else: echoes the prompt back, streamed in pieces, naming any attached files
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { rulePath } from '../vault/rules';
+import { SKILL_WRITER_MARK } from '../vault/skill-writer';
 import { runTier2Tool } from './tier2';
 import type {
   ChatPermissionMode,
@@ -39,7 +44,16 @@ import type {
   StartOptions,
 } from './types';
 
-import { type CrewLink, scheduleArgs, submitArgs } from '../chat/crew';
+import {
+  CREW_TOOLS,
+  type CrewLink,
+  askAssistantArgs,
+  messageArgs,
+  queueArgs,
+  scheduleArgs,
+  submitArgs,
+} from '../chat/crew';
+import { teamArgs } from '../chat/team-tool';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -59,9 +73,10 @@ export class FakeSession implements ProviderSession {
   private interrupted = false;
   private answers = new Map<string, (a: PermissionAnswer) => void>();
   private isAlive = true;
-  readonly sent: { text: string; messageId: string; attachments: SendAttachment[] }[] = [];
+  readonly sent: { text: string; messageId: string; attachments: SendAttachment[]; ultraOnce: boolean }[] = [];
   model: string | null;
   effort: EffortLevel | null;
+  ultra: boolean;
   mode: ChatPermissionMode;
 
   constructor(
@@ -71,6 +86,7 @@ export class FakeSession implements ProviderSession {
   ) {
     this.model = opts.model ?? null;
     this.effort = opts.effort ?? null;
+    this.ultra = opts.ultra ?? false;
     this.mode = opts.permissionMode;
     setTimeout(() => {
       this.emit({
@@ -93,8 +109,8 @@ export class FakeSession implements ProviderSession {
 
   private attachments: SendAttachment[] = [];
 
-  send(text: string, messageId: string, attachments: SendAttachment[] = []): void {
-    this.sent.push({ text, messageId, attachments });
+  send(text: string, messageId: string, attachments: SendAttachment[] = [], ultraOnce = false): void {
+    this.sent.push({ text, messageId, attachments, ultraOnce });
     this.attachments = attachments;
     this.interrupted = false;
     void this.script(text.toLowerCase(), text);
@@ -139,20 +155,22 @@ export class FakeSession implements ProviderSession {
   private async crewCall(
     tool:
       | 'message_chat'
+      | 'message_queue'
       | 'start_helper'
       | 'start_huddle'
       | 'usage'
       | 'remind_me'
       | 'schedule_me'
       | 'rename_chat'
-      | 'submit_for_review',
+      | 'submit_for_review'
+      | 'ask_assistant',
     input: Record<string, unknown>,
   ): Promise<void> {
     const toolUseId = `toolu_${randomUUID()}`;
     const name = `mcp__switchboard__${tool}`;
     this.emit({ kind: 'tool-start', toolUseId, tool: name, input });
     let answer: PermissionAnswer = { allow: true };
-    if (tool === 'start_helper' || tool === 'start_huddle') {
+    if (tool === 'start_helper' || tool === 'start_huddle' || tool === 'ask_assistant') {
       const requestId = randomUUID();
       answer = await new Promise<PermissionAnswer>((resolve) => {
         this.answers.set(requestId, resolve);
@@ -168,29 +186,35 @@ export class FakeSession implements ProviderSession {
     try {
       const out =
         tool === 'message_chat'
-          ? await this.crew.tools.message(this.opts.scope.chatId, input as { to: string; text: string })
-          : tool === 'usage'
-            ? await this.crew.tools.usage(this.opts.scope.chatId)
-            : tool === 'remind_me'
-              ? this.crew.tools.remind(this.opts.scope.chatId, input as { minutes: number; text: string })
-              : tool === 'schedule_me'
-                ? this.crew.tools.schedule(this.opts.scope.chatId, scheduleArgs(input))
-                : tool === 'rename_chat'
-                  ? this.crew.tools.rename(this.opts.scope.chatId, input as { title: string })
-                  : tool === 'submit_for_review'
-                    ? await this.crew.tools.submitForReview(this.opts.scope.chatId, submitArgs(input))
-                    : tool === 'start_helper'
-                      ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
-                      : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
+          ? await this.crew.tools.message(this.opts.scope.chatId, messageArgs(input))
+          : tool === 'message_queue'
+            ? this.crew.tools.queue(this.opts.scope.chatId, queueArgs(input))
+            : tool === 'usage'
+              ? await this.crew.tools.usage(this.opts.scope.chatId)
+              : tool === 'remind_me'
+                ? this.crew.tools.remind(this.opts.scope.chatId, input as { minutes: number; text: string })
+                : tool === 'schedule_me'
+                  ? this.crew.tools.schedule(this.opts.scope.chatId, scheduleArgs(input))
+                  : tool === 'rename_chat'
+                    ? this.crew.tools.rename(this.opts.scope.chatId, input as { title: string })
+                    : tool === 'submit_for_review'
+                      ? await this.crew.tools.submitForReview(this.opts.scope.chatId, submitArgs(input))
+                      : tool === 'start_helper'
+                        ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
+                        : tool === 'ask_assistant'
+                          ? this.crew.tools.askAssistant!(this.opts.scope.chatId, askAssistantArgs(input))
+                          : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
       this.emit({ kind: 'tool-end', toolUseId, ok: true, output: out });
       await this.reply(
         tool === 'message_chat'
           ? `Codex answered: ${out.startsWith('<chat_reply') ? (out.split('\n').at(-2) ?? '') : out}`
-          : tool === 'usage' ||
+          : tool === 'message_queue' ||
+              tool === 'usage' ||
               tool === 'remind_me' ||
               tool === 'schedule_me' ||
               tool === 'rename_chat' ||
-              tool === 'submit_for_review'
+              tool === 'submit_for_review' ||
+              tool === 'ask_assistant'
             ? out
             : tool === 'start_helper'
               ? 'The helper is on it.'
@@ -202,6 +226,77 @@ export class FakeSession implements ProviderSession {
     }
   }
 
+  /** team_work, once for each input, then what the last one answered. */
+  private async teamCalls(inputs: Record<string, unknown>[]): Promise<void> {
+    const chatId = this.opts.scope.chatId;
+    let said = '';
+    for (const input of inputs) {
+      const toolUseId = `toolu_${randomUUID()}`;
+      this.emit({ kind: 'tool-start', toolUseId, tool: CREW_TOOLS.team, input });
+      let ok = true;
+      try {
+        if (chatId === undefined || !this.crew?.tools?.team || !this.crew.onTeam?.(chatId))
+          throw new Error('Not on a team.');
+        said = this.crew.tools.team(chatId, teamArgs(input));
+      } catch (e) {
+        ok = false;
+        said = e instanceof Error ? e.message : String(e);
+      }
+      this.emit({ kind: 'tool-end', toolUseId, ok, output: said });
+    }
+    await this.reply(said);
+  }
+
+  /** What a chat on a team does with what reaches it (teams.ts); false when it's none of that. */
+  private async teamScript(original: string): Promise<boolean> {
+    const title = /Task \d+ on the team's work list: ([^\n]+)/.exec(original)?.[1];
+    if (title) {
+      if (/\bhard\b/.test(title) && !original.includes('What to fix, or to know first')) {
+        await this.reply('STUCK: I need to know how big it is.');
+      } else if (/\blong\b/.test(title) && !(await this.stream('Building it. '.repeat(300), 4, 25))) {
+        this.finish('interrupted');
+      } else await this.reply(`${title}: built, and I looked at it running.`);
+      return true;
+    }
+    const back = [...original.matchAll(/Task (\d+) "([^"]+)" is ready for you to check/g)];
+    if (back.length) {
+      const good = back.filter((m) => !/\bwith me\b/.test(m[2]!));
+      if (good.length) await this.teamCalls(good.map((m) => ({ action: 'accept', task: Number(m[1]) })));
+      else await this.reply(`Have a look at ${back[0]![2]} with me.`);
+      return true;
+    }
+    if (/Chat \d+ was stopped by /.test(original)) {
+      await this.reply('I leave that chat alone until I hear more.');
+      return true;
+    }
+    if (original.includes('Nobody on your team is working')) {
+      await this.reply('The rest waits for a word from you.');
+      return true;
+    }
+    if (original.includes("what you take from it for the team's work")) {
+      await this.reply('Taken from it: small maps first.');
+      return true;
+    }
+    // On its own line: what Nightport left for the chat (its place on the team) can stand before it.
+    const list = /^(?:hand out|send back (\d+)): ([^\n]+)$/im.exec(original.trim());
+    if (!list) return false;
+    if (list[1]) {
+      await this.teamCalls([{ action: 'send_back', task: Number(list[1]), note: list[2] }]);
+      return true;
+    }
+    const tasks = list[2]!.split(';').map((t) => {
+      const m = /^(.*?)(?: in (\S+))?(?: after (\d+))?$/.exec(t.trim())!;
+      return {
+        title: m[1],
+        brief: `Build ${m[1]} so that it can be looked at.`,
+        ...(m[2] ? { files: [m[2]] } : {}),
+        ...(m[3] ? { after: [Number(m[3])] } : {}),
+      };
+    });
+    await this.teamCalls([{ action: 'hand_out', tasks }]);
+    return true;
+  }
+
   /** In a huddle on a "quick plan" topic: it answers like a member that plans and agrees. */
   private quickHuddle = false;
 
@@ -211,6 +306,22 @@ export class FakeSession implements ProviderSession {
     if (original.includes("You are Nightport's assistant")) {
       // Like a model that follows its brief: it passes on what it read and what it couldn't do, and
       // leaves what it did to the rows Nightport shows under its answer.
+      // The ways a turn can end badly, for the tests of how the assistant says so.
+      const mine = lower;
+      if (mine.includes('say nothing at all')) {
+        this.finish();
+        return;
+      }
+      if (mine.includes('break the model')) {
+        this.emit({ kind: 'error', message: 'The stand-in model failed: 429 rate limit exceeded' });
+        this.emit({ kind: 'done', reason: 'error', isError: true });
+        return;
+      }
+      if (mine.includes('take your time')) {
+        const ok = await this.stream('Still working on it. '.repeat(400), 4, 25);
+        this.finish(ok ? 'completed' : 'interrupted');
+        return;
+      }
       const said: string[] = [];
       let calls = 0;
       let failed = 0;
@@ -233,22 +344,57 @@ export class FakeSession implements ProviderSession {
       await this.reply([lead, ...said].filter(Boolean).join('\n\n'));
       return;
     }
+    if (await this.teamScript(original)) return;
+    // The Skills page's skill writer: a real SKILL.md in a fenced block. An edit keeps the skill and
+    // adds one rule; a new one is made from the request.
+    if (original.includes(SKILL_WRITER_MARK)) {
+      const cur = /<current_skill>\n([\s\S]*?)\n<\/current_skill>/.exec(original)?.[1];
+      const named = /new skill named ([a-z0-9-]+)/.exec(original)?.[1] ?? 'drafted-skill';
+      const file = cur
+        ? `${cur.trimEnd()}\n- Always end with a short summary of what changed.\n`
+        : [
+            '---',
+            `name: ${named}`,
+            'description: "Writes the Friday report from the week\'s work: wins, risks and next steps. Use when asked for a weekly report."',
+            '---',
+            '',
+            `# ${named.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase())}`,
+            '',
+            '1. Read what changed this week.',
+            '2. Write three short sections: Wins, Risks, Next steps.',
+            '',
+          ].join('\n');
+      await this.reply(`Here is the skill.\n\n\`\`\`markdown\n${file}\`\`\``);
+      return;
+    }
+    // What a huddle's final handoff brought along with my message: this model says whether it has it.
+    if (lower.includes('how did the huddle end')) {
+      const handoff = /<huddle_handoff>\n([^\n]*)/.exec(original);
+      await this.reply(handoff ? `The handoff says: ${handoff[1]}` : 'Nobody told me.');
+      return;
+    }
     // A huddle on a "quick plan" topic: a view in round 1, AGREE after, and the plan when asked.
     if (original.includes('From Nightport (management)')) {
-      if (lower.includes('quick plan') && original.includes('the user started a huddle with you'))
-        this.quickHuddle = true;
-      if (original.includes('Start on your part now') || original.includes('Start on the plan you just wrote')) {
+      const begins =
+        original.includes('the user started a huddle with you') || original.includes("words, not the user's:");
+      if (lower.includes('quick plan') && begins) this.quickHuddle = true;
+      if (original.includes("Go by the plan's order.") || original.includes('Start on the plan you just wrote')) {
         await this.reply(`Starting on my part: ${this.providerId === 'claude' ? 'the parser' : 'the tests'}.`);
         return;
       }
       if (this.quickHuddle) {
         if (original.includes('You write it up for everyone') || original.includes('Now write the final plan'))
           await this.reply('Retries for the uploader.\n\n## Claude\nThe parser.\n\n## Codex\nThe tests.');
-        else if (original.includes('the user started a huddle with you'))
+        else if (begins)
           await this.reply(`Split it: ${this.providerId === 'claude' ? 'Claude the parser' : 'Codex the tests'}.`);
         else await this.reply('AGREE');
         return;
       }
+    }
+    if (this.providerId === 'gemini' && lower.includes('simulate usage limit')) {
+      this.emit({ kind: 'error', message: "You've hit Gemini's usage limit. Wait for it to reset, then try again." });
+      this.finish('error');
+      return;
     }
     // A message from another chat with the user's go-ahead: only this chat's own code counts.
     const goAhead = /\[the user's go-ahead, checked by Nightport: code ([^\]]+)\]/.exec(original);
@@ -290,6 +436,20 @@ export class FakeSession implements ProviderSession {
         title: 'Design doc: Stack Market',
         summary: 'One-page doc: core loop, first minute, win state, what the slice includes.',
         files: [file],
+      });
+      return;
+    }
+    if (lower.includes('hand in before and after') && this.opts.chatFolder) {
+      const before = path.join(this.opts.chatFolder, 'artifacts', 'before-screen.png');
+      const after = path.join(this.opts.chatFolder, 'artifacts', 'after-screen.png');
+      mkdirSync(path.dirname(before), { recursive: true });
+      writeFileSync(before, Buffer.from(FAKE_PNG, 'base64'));
+      writeFileSync(after, Buffer.from(FAKE_PNG, 'base64'));
+      await this.crewCall('submit_for_review', {
+        kind: 'asset',
+        title: 'Visual check: Checkout button spacing',
+        summary: 'Added 16px safe-area padding below the checkout button.',
+        files: [before, after],
       });
       return;
     }
@@ -337,8 +497,34 @@ export class FakeSession implements ProviderSession {
       await this.crewCall('message_chat', { to: 'codex', text: 'When you are free, look at the parser.', queue: true });
       return;
     }
+    // "Tell codex now: ...", "tell codex later: ...", 'tell codex about "api": ...': a message that waits.
+    const tell = /^tell (codex|\d+)(?: (now|later))?(?: about "([^"]+)")?: ([\s\S]+)$/i.exec(original);
+    if (this.providerId === 'claude' && tell) {
+      await this.crewCall('message_chat', {
+        to: tell[1]!.toLowerCase(),
+        text: tell[4],
+        queue: true,
+        wait: false,
+        ...(tell[2] ? { priority: tell[2].toLowerCase() } : {}),
+        ...(tell[3] ? { topic: tell[3] } : {}),
+      });
+      return;
+    }
+    const again = /^bring back message (\d+)/.exec(lower);
+    if (again) {
+      await this.crewCall('message_queue', { action: 'again', id: Number(again[1]) });
+      return;
+    }
+    if (lower.startsWith('list the waiting messages') || lower.startsWith('read the waiting messages')) {
+      await this.crewCall('message_queue', { action: lower.startsWith('list') ? 'list' : 'read' });
+      return;
+    }
     if (this.providerId === 'claude' && lower.includes('check your usage')) {
       await this.crewCall('usage', {});
+      return;
+    }
+    if (this.providerId === 'claude' && lower.includes('ask gemini to simulate usage limit')) {
+      await this.crewCall('message_chat', { to: 'gemini', text: 'Please simulate usage limit.' });
       return;
     }
     if (this.providerId === 'claude' && lower.includes('ask codex to check')) {
@@ -350,9 +536,37 @@ export class FakeSession implements ProviderSession {
       await this.crewCall('start_huddle', { topic: original.replace(/^ask the others:?\s*/i, '') || original });
       return;
     }
+    if (lower.includes('install tripo')) {
+      await this.crewCall('ask_assistant', {
+        plugin: 'tripo',
+        url: 'https://msapi.tripo3d.ai/mcp',
+        request: 'Connect Tripo Studio MCP with browser OAuth sign-in',
+      });
+      return;
+    }
+    if (lower.includes('connect custom mcp')) {
+      await this.crewCall('ask_assistant', {
+        url: 'https://mcp.example.com/mcp',
+        name: 'studio_mesh',
+        auth: 'oauth',
+        request: 'Connect the custom Studio Mesh MCP server',
+      });
+      return;
+    }
     if (this.providerId === 'claude' && lower.includes('start a helper')) {
       await this.crewCall('start_helper', { task: 'Add retries to the uploader' });
       return;
+    }
+    if (lower.includes('write a long report')) {
+      // With all that a reply can hold, one part after another.
+      const part = (n: number) =>
+        `## Part ${n}\n\nWhat was found in part ${n}, in **some** detail and with \`src/part${n}.ts\` in it.\n\n` +
+        `1. The first thing.\n\n2. The second, with more to say.\n\n` +
+        `\`\`\`ts\nconst part = ${n};\n\nexport { part };\n\`\`\`\n\n| Name | Count |\n|---|---|\n| part | ${n} |\n\n`;
+      const report = Array.from({ length: 25 }, (_, i) => part(i + 1)).join('');
+      if (!(await this.stream(report, 24, 10))) return this.finish('interrupted');
+      this.emit({ kind: 'message', text: report, model: this.model ?? 'fake-large' });
+      return this.finish();
     }
     if (lower.includes('slow')) {
       const ok = await this.stream('Thinking about this for a long while. '.repeat(200), 4, 25);
@@ -660,8 +874,9 @@ export class FakeSession implements ProviderSession {
     this.model = model;
   }
 
-  async setEffort(effort: EffortLevel | null): Promise<void> {
+  async setEffort(effort: EffortLevel | null, ultra = false): Promise<void> {
     this.effort = effort;
+    this.ultra = ultra;
   }
 
   async setPermissionMode(mode: ChatPermissionMode): Promise<void> {
@@ -820,6 +1035,7 @@ export class FakeProvider implements Provider {
         displayName: 'Fake Large',
         description: 'Scripted test model',
         efforts: ['low', 'medium', 'high'],
+        ultra: true,
         resolvedModel: 'fake-large',
         isDefault: true,
       },

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { api, unwrap } from '../api';
+import { chatPageOf, sendQuote } from '../chat/quote';
 import { useContextMenu } from './ContextMenu';
 import type { MenuItem } from './Menu';
 
@@ -27,6 +28,15 @@ function readingItems(target: EventTarget | null, selected: string): MenuItem[] 
   const items: MenuItem[] = [];
   if (selected.trim())
     items.push({ id: 'copy', label: 'Copy', hint: 'Ctrl+C', testId: 'text-menu-copy', run: copy(selected) });
+  // Words picked out of a message in a chat with a message box: reply to just those.
+  const inMessage = el?.closest('.msg');
+  if (selected.trim() && inMessage && chatPageOf(el)?.querySelector('[data-testid="composer"]'))
+    items.push({
+      id: 'reply',
+      label: 'Reply to selection',
+      testId: 'text-menu-reply',
+      run: () => sendQuote(selected, inMessage),
+    });
   const code = el?.closest('.code-block pre, pre.tool-io');
   if (code instanceof HTMLElement && code.innerText.trim())
     items.push({

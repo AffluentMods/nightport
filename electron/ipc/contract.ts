@@ -21,6 +21,7 @@ import {
   TIER_ROLES,
 } from '../shared/types';
 import { MCP_NAME, MCP_TRANSPORTS } from '../shared/mcp';
+import { PROJECT_PROFILE_IDS } from '../shared/project-profiles';
 import { MAX_AUDIO_BYTES, VOICE_MIME } from '../shared/voice';
 
 // Every IPC channel and the exact input it accepts. The main process validates every call against
@@ -42,7 +43,19 @@ const profileInput = z.strictObject({
 const accountId = z.string().regex(/^[a-z0-9-]{1,30}$/);
 const title = z.string().trim().min(1).max(200);
 const folderName = z.string().trim().min(1).max(80);
+/** A new chat on a model, for a Hivemind or a team. */
+const newMember = z.strictObject({
+  provider: z.enum(PROVIDER_IDS),
+  claudeAccount: accountId.nullable().optional(),
+  codexAccount: accountId.nullable().optional(),
+  profileId: uuidId.nullable().optional(),
+  title: z.string().trim().min(1).max(80).optional(),
+});
+/** A place on a team: a chat I have, or a new one. */
+const teamSeat = z.union([z.strictObject({ chatId: id }), newMember]);
 const none = z.undefined();
+/** `again`: not an answer from some seconds ago ("Check again"). */
+const lookAgain = z.strictObject({ again: z.boolean().optional() }).optional();
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 const requestId = z.string().min(1).max(200);
 const modelName = z
@@ -58,6 +71,9 @@ const chatPath = z
   .max(500)
   .regex(/^(files|artifacts|logs|temp)[\\/]/);
 /** A file the viewer may show: in the chat's folder (relative), or absolute (main checks where). */
+/** A link as the model wrote it, and the file it's written in. */
+const linkText = z.string().min(1).max(4000);
+const linkFrom = z.string().min(1).max(1000);
 const fileRef = z.union([
   chatPath,
   z
@@ -125,6 +141,13 @@ export const contract = {
   /** A text box's right-click menu: done by the window, so the page never reads the clipboard. */
   'app:edit': z.strictObject({ action: z.enum(['undo', 'cut', 'copy', 'paste', 'selectAll']) }),
   'app:openFolder': none,
+  'app:markVersionSeen': none,
+  /** The window's own buttons in the theme's colors (Settings, Appearance). */
+  'app:setTitleBarColors': z.strictObject({
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+    symbolColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  }),
+  'app:moveNoticeSeen': none,
   'projects:list': none,
   'projects:pickFolder': none,
   'projects:add': z.strictObject({ path: z.string().min(1).max(1024) }),
@@ -148,27 +171,41 @@ export const contract = {
     projectId: id,
     folderId: id.nullable().optional(),
     folderName: folderName.optional(),
-    members: z
-      .array(
-        z.strictObject({
-          provider: z.enum(PROVIDER_IDS),
-          claudeAccount: accountId.nullable().optional(),
-          profileId: uuidId.nullable().optional(),
-          title: z.string().trim().min(1).max(80).optional(),
-        }),
-      )
-      .min(1)
-      .max(12),
+    members: z.array(newMember).min(1).max(12),
   }),
+  'teams:list': none,
+  'teams:create': z.strictObject({
+    projectId: id,
+    folderId: id.nullable().optional(),
+    folderName: folderName.optional(),
+    lead: teamSeat,
+    builders: z.array(teamSeat).min(1).max(8),
+    ideas: z.boolean(),
+    goal: z.string().trim().max(20_000).optional(),
+  }),
+  'teams:setPaused': z.strictObject({ id, paused: z.boolean() }),
+  'teams:setIdeas': z.strictObject({ id, ideas: z.boolean() }),
+  'teams:setLead': z.strictObject({ id, chatId: id }),
+  'teams:addBuilder': z.strictObject({ id, seat: teamSeat }),
+  'teams:removeBuilder': z.strictObject({ id, chatId: id }),
+  'teams:end': z.strictObject({ id }),
   'projectFolders:move': z.strictObject({ id, beforeId: id.nullable() }),
   'chats:list': z.strictObject({ projectId: id }),
   'chats:setStarred': z.strictObject({ id, starred: z.boolean() }),
   'chats:openIn': z.strictObject({ chatId: id, where: z.enum(['terminal', 'explorer']) }),
   'chats:commands': z.strictObject({ chatId: id }),
   /** A file a step read or wrote: opened (or shown in its folder), if it's in the chat's project or folder. */
-  'chats:openLink': z.strictObject({ chatId: id, target: z.string().min(1).max(2000) }),
+  'chats:openLink': z.strictObject({ chatId: id, target: linkText, from: linkFrom.optional() }),
+  /** A link to a file or folder outside a chat's own pane, or one looked at for its right-click menu. */
+  'links:open': z.strictObject({
+    target: linkText,
+    chatId: id.nullable(),
+    from: linkFrom.nullable(),
+    how: z.enum(['view', 'look', 'app', 'reveal']),
+  }),
   'chats:openPath': z.strictObject({ chatId: id, path: z.string().min(1).max(1000), reveal: z.boolean().optional() }),
   'chats:markOpened': z.strictObject({ id }),
+  'chats:watchDrafts': z.strictObject({ chatIds: z.array(id).max(64).nullable() }),
   'chats:setListFolder': z.strictObject({ chatId: id, folderId: id.nullable() }),
   'chats:place': z.strictObject({ chatId: id, folderId: id.nullable(), beforeId: id.nullable() }),
   'chats:retarget': z.strictObject({
@@ -176,6 +213,15 @@ export const contract = {
     projectId: id.optional(),
     provider: z.enum(PROVIDER_IDS).optional(),
     claudeAccount: z.string().max(80).nullable().optional(),
+    codexAccount: accountId.nullable().optional(),
+  }),
+  'chats:switchCost': z.strictObject({ chatId: id, provider: z.enum(PROVIDER_IDS) }),
+  'chats:switchTo': z.strictObject({
+    chatId: id,
+    provider: z.enum(PROVIDER_IDS),
+    claudeAccount: z.string().max(80).nullable().optional(),
+    codexAccount: accountId.nullable().optional(),
+    profileId: uuidId.nullable().optional(),
   }),
   'chats:pinned': none,
   'chats:activity': none,
@@ -185,6 +231,8 @@ export const contract = {
     provider: z.enum(PROVIDER_IDS).optional(),
     worktree: z.boolean().optional(),
     claudeAccount: accountId.optional(),
+    /** A Codex chat's account (absent: the one I chose for new Codex chats). */
+    codexAccount: accountId.optional(),
     /** A model-profile chat: the provider is then 'api'. */
     profileId: uuidId.optional(),
     /** Optional team role (job description only; never grants permissions). */
@@ -210,6 +258,20 @@ export const contract = {
   'claudeAccounts:remove': z.strictObject({ id: accountId }),
   'claudeAccounts:signIn': z.strictObject({ id: accountId }),
   'claudeAccounts:setHelper': z.strictObject({ id: accountId }),
+  'accounts:list': z.strictObject({ status: z.boolean() }),
+  'accounts:add': z.strictObject({
+    provider: z.enum(['claude', 'codex']),
+    name: z.string().trim().min(1).max(40),
+  }),
+  'accounts:rename': z.strictObject({
+    provider: z.enum(['claude', 'codex']),
+    id: accountId,
+    name: z.string().trim().min(1).max(40),
+  }),
+  'accounts:remove': z.strictObject({ provider: z.enum(['claude', 'codex']), id: accountId }),
+  'accounts:signIn': z.strictObject({ provider: z.enum(['claude', 'codex']), id: accountId }),
+  'accounts:setForNewChats': z.strictObject({ provider: z.enum(['claude', 'codex']), id: accountId }),
+  'accounts:openFolder': z.strictObject({ provider: z.enum(['claude', 'codex']), id: accountId }),
   'chats:archiveCheck': z.strictObject({ id }),
   'chats:rename': z.strictObject({ id, title }),
   'chats:archive': z.strictObject({ id }),
@@ -217,7 +279,12 @@ export const contract = {
   'chats:restore': z.strictObject({ id }),
   'chats:deleteForever': z.strictObject({ id }),
   'chats:discardIfEmpty': z.strictObject({ id }),
-  'chats:snapshot': z.strictObject({ chatId: id }),
+  'chats:setDraft': z.strictObject({ id, draft: z.boolean() }),
+  'chats:snapshot': z.strictObject({
+    chatId: id,
+    tail: z.number().int().positive().max(10_000).optional(),
+    reach: id.optional(),
+  }),
   'chats:workspaceAccess': z.strictObject({ chatId: id }),
   'chats:setWorkspaceAccess': z.strictObject({ chatId: id, on: z.boolean() }),
   'chats:messagePage': z.strictObject({ chatId: id, before: id.nullable(), limit: z.number().int().min(1).max(100) }),
@@ -242,10 +309,13 @@ export const contract = {
   }),
   'chats:editResend': z.strictObject({ chatId: id, messageId: id, text: z.string().trim().min(1).max(200_000) }),
   'chats:retry': z.strictObject({ chatId: id }),
-  'chats:queueEdit': z.strictObject({ id, text: z.string().trim().min(1).max(100_000) }),
-  'chats:queueRemove': z.strictObject({ id }),
-  'chats:queueSendNow': z.strictObject({ id }),
+  'chats:queueList': z.strictObject({ chatId: id }),
+  'chats:queueEdit': z.strictObject({ id, chatId: id.optional(), text: z.string().trim().min(1).max(100_000) }),
+  'chats:queueRemove': z.strictObject({ id, chatId: id.optional() }),
+  'chats:queueSendNow': z.strictObject({ id, chatId: id.optional() }),
   'chats:queueSendNext': z.strictObject({ chatId: id }),
+  'chats:queueHold': z.strictObject({ id, chatId: id.optional(), held: z.boolean() }),
+  'chats:queueMove': z.strictObject({ id, chatId: id.optional(), toChatId: id }),
   'chats:interrupt': z.strictObject({ chatId: id }),
   'chats:answerPermission': z.strictObject({
     chatId: id,
@@ -254,11 +324,13 @@ export const contract = {
     message: z.string().max(2000).optional(),
     remember: z.boolean().optional(),
     always: z.boolean().optional(),
+    server: z.enum(['once', 'always']).optional(),
   }),
   'chats:setOptions': z.strictObject({
     chatId: id,
     model: modelName.nullable().optional(),
     effort: z.enum(EFFORT_LEVELS).nullable().optional(),
+    ultra: z.boolean().optional(),
     permissionMode: z.enum(PERMISSION_MODES).optional(),
     allowEdits: z.boolean().optional(),
   }),
@@ -372,6 +444,13 @@ export const contract = {
     attachments: z.array(id).max(MAX_MESSAGE_FILES).optional(),
     mode: z.enum(['talk', 'plan']).optional(),
   }),
+  'huddle:guestModels': none,
+  'huddle:setGuestModel': z.strictObject({
+    provider: z.enum(['claude', 'codex', 'gemini']),
+    claudeAccount: z.string().min(1).max(100).nullable(),
+    model: modelName.nullable(),
+    effort: z.enum(EFFORT_LEVELS).nullable(),
+  }),
   'huddle:say': z.strictObject({
     id,
     text: z.string().trim().min(1).max(HUDDLE_TEXT_MAX),
@@ -382,6 +461,7 @@ export const contract = {
     text: z.string().trim().min(1).max(HUDDLE_TEXT_MAX),
     attachments: z.record(z.string().regex(/^\d+$/), z.array(id).max(MAX_MESSAGE_FILES)).optional(),
   }),
+  'huddle:finish': z.strictObject({ id }),
   'huddle:stop': z.strictObject({ id }),
   'huddle:delete': z.strictObject({ id }),
   'huddle:pause': z.strictObject({ id }),
@@ -459,6 +539,9 @@ export const contract = {
   'graph:node': z.strictObject({ id: z.string().min(1).max(1200) }),
   'graph:brief': z.strictObject({ id: z.string().min(1).max(1200) }),
   'graph:reveal': z.strictObject({ id: z.string().min(1).max(1200) }),
+  // The Brain's file card: open a changed or saved file in its own app, or put it in a chat's message box.
+  'graph:open': z.strictObject({ id: z.string().min(1).max(1200) }),
+  'graph:attach': z.strictObject({ id: z.string().min(1).max(1200), chatId: id.optional() }),
   // The assistant at the top of the window (electron/chat/assistant.ts).
   'assistant:get': none,
   'assistant:ask': z.strictObject({ text: z.string().trim().min(1).max(8000) }),
@@ -466,6 +549,8 @@ export const contract = {
     provider: z.enum(PROVIDER_IDS),
     claudeAccount: z.string().max(80).nullable().optional(),
     profileId: z.string().max(80).nullable().optional(),
+    /** Which of the provider's models (an Ollama model's name); null: the provider's default. */
+    model: modelName.nullable().optional(),
   }),
   'assistant:reset': none,
   'assistant:answer': z.strictObject({
@@ -475,6 +560,7 @@ export const contract = {
   }),
   'assistant:undo': z.strictObject({ id: z.number().int().positive() }),
   'assistant:stop': none,
+  'assistant:retry': z.strictObject({ turn: z.number().int().min(0).max(100000) }),
   'assistant:approveProposal': z.strictObject({
     id: z.string().trim().min(1).max(64),
     secrets: z
@@ -523,6 +609,14 @@ export const contract = {
     name: z.string().trim().min(1).max(64),
     description: z.string().trim().min(1).max(500),
   }),
+  // A model drafts a skill (new, or a change to one) in a throwaway chat; the page shows the draft.
+  'skills:draft': z.strictObject({
+    name: z.string().trim().max(64).nullable(),
+    request: z.string().trim().min(1).max(4000),
+    current: z.string().max(200_000).nullable(),
+  }),
+  'skills:draftStatus': z.strictObject({ chatId: id }),
+  'skills:draftEnd': z.strictObject({ chatId: id }),
   'usage:report': none,
   /** accountId: a Claude account's id; none or null for the default one. */
   'usage:plan': z.strictObject({ refresh: z.boolean(), accountId: z.string().max(80).nullable().optional() }),
@@ -562,6 +656,30 @@ export const contract = {
   'preview:page': z.strictObject({ html: z.string().max(1024 * 1024) }),
   'chatFiles:list': z.strictObject({ chatId: id }),
   'chatFiles:preview': z.strictObject({ chatId: id, path: fileRef }),
+  'chatFiles:bytes': z.strictObject({
+    chatId: id,
+    path: chatPath,
+    max: z
+      .number()
+      .int()
+      .min(1)
+      .max(256 * 1024 * 1024),
+  }),
+  'chatFiles:workspaceList': z.strictObject({
+    chatId: id,
+    dir: z.string().max(500).optional(),
+    query: z.string().max(120).optional(),
+  }),
+  'chatFiles:workspacePreview': z.strictObject({ chatId: id, path: z.string().trim().min(1).max(600) }),
+  'chatFiles:workspaceBytes': z.strictObject({
+    chatId: id,
+    path: z.string().trim().min(1).max(600),
+    max: z
+      .number()
+      .int()
+      .min(1)
+      .max(256 * 1024 * 1024),
+  }),
   'chatFiles:open': z.strictObject({ chatId: id, path: fileRef }),
   'chatFiles:reveal': z.strictObject({ chatId: id, path: fileRef.optional() }),
   'chatFiles:saveAs': z.strictObject({ chatId: id, path: fileRef }),
@@ -599,6 +717,10 @@ export const contract = {
   }),
   'chatFiles:linked': z.strictObject({ chatId: id }),
   'vault:info': none,
+  'vault:cleanupInfo': none,
+  'vault:setCleanup': z.strictObject({ enabled: z.boolean() }),
+  'vault:cleanupNow': none,
+  'vault:undoCleanup': none,
   'vault:search': z.strictObject({ query: z.string().trim().min(1).max(500), projectId: id.optional() }),
   'vault:read': z.strictObject({ path: vaultPath }),
   'vault:source': z.strictObject({ path: vaultPath }),
@@ -614,6 +736,7 @@ export const contract = {
   'search:query': z.strictObject({
     query: z.string().trim().min(1).max(500),
     projectId: id.optional(),
+    chatId: id.optional(),
     provider: z.enum(PROVIDER_IDS).optional(),
     author: z.enum(AUTHORS).optional(),
     since: z
@@ -627,6 +750,8 @@ export const contract = {
   'data:exportChat': z.strictObject({ chatId: id }),
   'data:backup': none,
   'settings:get': none,
+  'recording:get': none,
+  'recording:set': z.strictObject({ on: z.boolean().optional(), level: z.enum(['strict', 'layout']).optional() }),
   'profile:get': none,
   'profile:setName': z.strictObject({
     name: z
@@ -652,6 +777,10 @@ export const contract = {
     provider: z.enum(PROVIDER_IDS),
     model: modelName.nullable(),
     effort: z.enum(EFFORT_LEVELS).nullable(),
+  }),
+  'settings:setProjectProfile': z.strictObject({
+    projectId: id,
+    profileId: z.enum(PROJECT_PROFILE_IDS).nullable(),
   }),
   'settings:setToolEventLog': z.strictObject({ enabled: z.boolean() }),
   'settings:setApiKey': z.strictObject({
@@ -681,7 +810,7 @@ export const contract = {
   'mcp:test': z.strictObject({ name: mcpServerName }),
   'mcp:setLabForClaude': z.strictObject({ enabled: z.boolean() }),
   'lab:tools': none,
-  'providers:status': none,
+  'providers:status': lookAgain,
   'providers:models': z.strictObject({ provider: z.enum(PROVIDER_IDS) }),
   'providers:limits': z.strictObject({
     provider: z.enum(PROVIDER_IDS),
@@ -708,11 +837,21 @@ export const contract = {
   'browser:resetPairing': none,
   'browser:setSites': z.strictObject({ sites: z.array(z.string().max(300)).max(100) }),
   'browser:showExtension': none,
+  'browser:extensionFolder': none,
   'link:status': none,
   'link:setEnabled': z.strictObject({ enabled: z.boolean() }),
   'link:setListen': z.strictObject({ listen: z.union([z.ipv4(), z.literal('all')]).nullable() }),
   'link:pair': none,
   'link:revoke': z.strictObject({ id: z.string().regex(/^[0-9a-f]{12}$/) }),
+  'link:setApproveRemote': z.strictObject({ id: z.string().regex(/^[0-9a-f]{12}$/), on: z.boolean() }),
+  'link:relay': none,
+  'link:setRelay': z.strictObject({ on: z.boolean() }),
+  'account:status': none,
+  'account:signIn': none,
+  'account:cancelSignIn': none,
+  'account:signOut': none,
+  'account:refresh': none,
+  'account:upgrade': none,
   // Connections, model profiles and crews (docs/contracts.md, section 1). Values are checked again
   // in electron/store/profiles.ts; these only bound their size.
   'app:edition': none,
@@ -801,10 +940,10 @@ export const contract = {
   'createStudio:listJobs': z.strictObject({ limit: z.number().int().min(1).max(200).optional() }).optional(),
   'createStudio:requestJob': z.strictObject({
     gameId: z.string().trim().min(1).max(120).nullable().optional(),
-    provider: z.enum(['meshy', 'tripo3d', 'elevenlabs', 'comfyui']),
-    assetKind: z.enum(['3d_model', '3d_kit', 'sfx', 'texture']),
+    provider: z.enum(['meshy', 'tripo3d', 'elevenlabs']),
+    assetKind: z.enum(['3d_model', 'sfx']),
     prompt: z.string().trim().min(1).max(2000),
-    polyTier: z.enum(['low_poly', 'mid_poly', 'high_poly', 'rigged_character']).optional(),
+    polyTier: z.enum(['low_poly', 'mid_poly', 'high_poly']).optional(),
   }),
   'createStudio:approveJob': z.strictObject({
     jobId: z.string().trim().min(1).max(120),
@@ -948,11 +1087,49 @@ export const contract = {
   }),
   'orchestrator:setPaused': z.strictObject({ gameId, paused: z.boolean() }),
   'artworkVault:listProjectAssets': z.strictObject({ projectId: id.optional() }).optional(),
+  /** A picture or sound in a project's assets folder, as a data URL for its card (null: none). */
+  'artworkVault:projectMedia': z.strictObject({ projectId: id, relPath: z.string().min(1).max(400) }),
+  // The Official Cloud catalog (electron/assets/catalog.ts), behind CATALOG_LIVE.
+  'catalog:status': none,
+  'catalog:search': z
+    .strictObject({
+      query: z.string().max(200).optional(),
+      style: z.string().max(60).optional(),
+      kind: z.enum(['3d', 'audio']).optional(),
+      maxTriangles: z.number().int().min(0).max(1_000_000).optional(),
+      riggedOnly: z.boolean().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    })
+    .optional(),
+  'catalog:add': z.strictObject({
+    itemId: z.string().trim().min(1).max(80),
+    format: z.enum(['glb', 'fbx', 'ogg', 'wav', 'mp3']),
+    projectId: id,
+  }),
   'setup:state': none,
   'setup:markDone': z.strictObject({ done: z.boolean().optional() }).optional(),
-  'setup:detectClients': none,
+  // A question from the main process, shown in Nightport's own dialog (electron/ipc/ask.ts).
+  'asks:seen': z.strictObject({ id: z.number().int().positive() }),
+  'asks:answer': z.strictObject({ id: z.number().int().positive(), ok: z.boolean() }),
+  'setup:detectClients': lookAgain,
   'setup:pasteText': z.strictObject({ id: z.enum(['claude', 'codex', 'gemini', 'cursor', 'other']) }),
   'setup:connectClient': z.strictObject({ id: z.enum(['claude', 'codex', 'gemini', 'ollama']) }),
+  // Setup another AI proposed through propose_setup, waiting for my OK; and my answer to one.
+  'setup:proposals': none,
+  'setup:decideProposal': z.strictObject({ id: z.number().int().positive(), approve: z.boolean() }),
+  'broadcast:start': z.strictObject({
+    dispatchId: z.string().uuid(),
+    chatIds: z.array(id).min(1).max(25),
+    text: z.string().trim().min(1).max(50_000),
+  }),
+  'broadcast:get': z.strictObject({ dispatchId: z.string().uuid() }),
+  'broadcast:list': none,
+  'broadcast:stop': z.strictObject({ dispatchId: z.string().uuid() }),
+  'broadcast:retry': z.strictObject({
+    dispatchId: z.string().uuid(),
+    chatId: id,
+    attempt: z.number().int().min(1).max(100),
+  }),
 } as const;
 
 export type Channel = keyof typeof contract;

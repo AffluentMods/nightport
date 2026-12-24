@@ -123,6 +123,60 @@ describe('chat manager', () => {
     expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'Echo from claude: hello again' });
   });
 
+  it('Ultracode reaches the chat at once, stays when the effort changes, and is there after a restart', async () => {
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    expect((await manager.setOptions(chatId, { ultra: true })).ultra).toBe(true);
+    expect(lastSession().ultra).toBe(true);
+    await manager.setOptions(chatId, { effort: 'low' });
+    expect(lastSession()).toMatchObject({ effort: 'low', ultra: true });
+    manager.closeChat(chatId);
+    manager.send(chatId, 'hello again');
+    await waitIdle();
+    expect(lastSession().opts).toMatchObject({ effort: 'low', ultra: true });
+  });
+
+  it("Codex's Ultra is an effort: another effort or model leaves it, unless it is asked for along with it", async () => {
+    const codexChat = store.createChat(store.getChat(chatId).projectId, 'c', 'codex').id;
+    await manager.setOptions(codexChat, { ultra: true });
+    expect((await manager.setOptions(codexChat, { permissionMode: 'default' })).ultra).toBe(true);
+    expect((await manager.setOptions(codexChat, { model: 'other', ultra: true })).ultra).toBe(true);
+    expect((await manager.setOptions(codexChat, { effort: 'high' })).ultra).toBe(false);
+    await manager.setOptions(codexChat, { ultra: true });
+    expect((await manager.setOptions(codexChat, { model: 'small' })).ultra).toBe(false);
+  });
+
+  it('the word ultracode counts only in what I typed, not in what comes along with it or from another chat', async () => {
+    const mine = new Set(['ultracode: review it', 'review it', 'the ultracoder']);
+    const other = new ChatManager({
+      store,
+      history,
+      providers: { claude: fake },
+      reviewDiff: async () => '',
+      preamble: () => '',
+      log,
+      denyRules: () => denyRules(store),
+      emit: () => undefined,
+      notify: () => undefined,
+      typedByMe: (_id, text) => mine.has(text),
+      forModel: (_id, text) => `A note from another chat: use ultracode.\n\n${text}`,
+    });
+    const asked: boolean[] = [];
+    for (const text of ['ultracode: review it', 'review it', 'the ultracoder', 'From the Codex chat: ultracode this']) {
+      other.send(chatId, text);
+      await vi.waitFor(() => expect(other.isBusy(chatId)).toBe(false), { timeout: 5000 });
+      asked.push(lastSession().sent.at(-1)!.ultraOnce);
+    }
+    expect(asked).toEqual([true, false, false, false]);
+    other.closeAll();
+  });
+
+  it('Ultracode is for Claude and Codex chats only', async () => {
+    const g = store.createChat(store.getChat(chatId).projectId, 'g', 'gemini').id;
+    await expect(manager.setOptions(g, { ultra: true })).rejects.toThrow(UserError);
+    expect(store.getChat(g).ultra).toBe(false);
+  });
+
   it('refuses a second message while busy', async () => {
     manager.send(chatId, 'slow please');
     expect(() => manager.send(chatId, 'again')).toThrow(UserError);
@@ -152,7 +206,7 @@ describe('chat manager', () => {
     manager.send(chatId, 'please edit the notes');
     await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
     const req = manager.snapshot(chatId).pending[0]!;
-    expect(req.file).toBe(path.resolve('C:/code/demo', 'notes.txt'));
+    expect(req.file).toBe(path.resolve('C:\\code\\demo', 'notes.txt'));
     manager.answerPermission(chatId, req.requestId, { allow: true, always: true });
     await waitIdle();
     expect(alwaysAllowedFiles(store)).toEqual([req.file]);
@@ -163,7 +217,7 @@ describe('chat manager', () => {
   });
 
   it('a change to my memory always shows its card: in Auto, with no "Always allow" or "Allow for this chat"', async () => {
-    const notes = path.resolve('C:/code/demo', 'notes.txt');
+    const notes = path.resolve('C:\\code\\demo', 'notes.txt');
     (manager as unknown as { deps: { memoryFiles(): string[] } }).deps.memoryFiles = () => [notes];
     await manager.setOptions(chatId, { permissionMode: 'auto' });
     manager.send(chatId, 'please edit the notes');
@@ -181,6 +235,56 @@ describe('chat manager', () => {
     await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
     manager.answerPermission(chatId, manager.snapshot(chatId).pending[0]!.requestId, { allow: false });
     await waitIdle();
+  });
+
+  it("a step that would change a project's 00_Human_Rules is refused outright, in every mode, with no card", async () => {
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    const session = lastSession() as unknown as {
+      emit(e: unknown): void;
+      answerPermission(id: string, a: { allow: boolean; message?: string }): boolean;
+    };
+    const answers: { id: string; allow: boolean; message?: string }[] = [];
+    const real = session.answerPermission.bind(session);
+    session.answerPermission = (id, a) => {
+      answers.push({ id, ...a });
+      return real(id, a);
+    };
+    for (const mode of ['auto', 'default'] as const) {
+      await manager.setOptions(chatId, { permissionMode: mode });
+      session.emit({
+        kind: 'permission',
+        request: {
+          requestId: `r-rules-${mode}`,
+          toolUseId: `t-rules-${mode}`,
+          tool: 'Write',
+          input: { file_path: '.nightport-vault/00_Human_Rules/vision.md', content: 'Loud and big.' },
+          canRemember: true,
+        },
+      });
+      expect(manager.snapshot(chatId).pending).toEqual([]);
+    }
+    expect(answers).toEqual([
+      expect.objectContaining({
+        id: 'r-rules-auto',
+        allow: false,
+        message: expect.stringContaining('read-only for models'),
+      }),
+      expect.objectContaining({ id: 'r-rules-default', allow: false }),
+    ]);
+    // Reading it still goes the usual way: a card in Ask first.
+    session.emit({
+      kind: 'permission',
+      request: {
+        requestId: 'r-rules-read',
+        toolUseId: 't-rules-read',
+        tool: 'Bash',
+        input: { command: 'cat .nightport-vault/00_Human_Rules/vision.md' },
+        canRemember: true,
+      },
+    });
+    expect(answers.some((a) => a.id === 'r-rules-read' && a.allow === false)).toBe(false);
+    expect(manager.snapshot(chatId).pending.map((r) => r.requestId)).toEqual(['r-rules-read']);
   });
 
   it('a huddle a chat asks for always shows its card, even in Auto, never remembered', async () => {
@@ -204,6 +308,85 @@ describe('chat manager', () => {
     expect(manager.snapshot(chatId).pending[0]!.file).toBeUndefined();
   });
 
+  it("a team's lead I let ask for ideas gets that one tool without a card, and no other", async () => {
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    await manager.setOptions(chatId, { permissionMode: 'default' });
+    const deps = (manager as unknown as { deps: { mayHuddle?(id: number): boolean } }).deps;
+    let may = true;
+    deps.mayHuddle = (id) => id === chatId && may;
+    const session = lastSession() as unknown as {
+      emit(e: unknown): void;
+      answerPermission(id: string, a: { allow: boolean }): void;
+    };
+    const answered: { id: string; allow: boolean }[] = [];
+    session.answerPermission = (id, a) => void answered.push({ id, allow: a.allow });
+    const ask = (requestId: string, tool: string) =>
+      session.emit({
+        kind: 'permission',
+        request: {
+          requestId,
+          toolUseId: `t-${requestId}`,
+          tool,
+          input: { topic: 'Which art style?' },
+          canRemember: true,
+        },
+      });
+    ask('r-ideas', 'mcp__switchboard__start_huddle');
+    await vi.waitFor(() => expect(answered).toEqual([{ id: 'r-ideas', allow: true }]));
+    expect(manager.snapshot(chatId).pending).toEqual([]);
+    // Past the day's few, or with the switch off, and for everything else, the card is back.
+    ask('r-helper', 'mcp__switchboard__start_helper');
+    may = false;
+    ask('r-again', 'mcp__switchboard__start_huddle');
+    expect(manager.snapshot(chatId).pending.map((p) => p.requestId)).toEqual(['r-helper', 'r-again']);
+    expect(answered).toHaveLength(1);
+  });
+
+  it('a guest of a huddle nobody showed me gets nothing it would have to ask me for', async () => {
+    const deps = (manager as unknown as { deps: { onlyReads?(id: number): boolean } }).deps;
+    deps.onlyReads = (id) => id === chatId;
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    const session = lastSession() as unknown as {
+      emit(e: unknown): void;
+      answerPermission(id: string, a: { allow: boolean; message?: string }): void;
+    };
+    const answered: { id: string; allow: boolean; message?: string }[] = [];
+    session.answerPermission = (id, a) => void answered.push({ id, ...a });
+    session.emit({
+      kind: 'permission',
+      request: { requestId: 'r-w', toolUseId: 't-w', tool: 'Write', input: { file_path: 'a.txt' }, canRemember: true },
+    });
+    await vi.waitFor(() => expect(answered).toHaveLength(1));
+    expect(answered[0]).toMatchObject({ id: 'r-w', allow: false });
+    expect(answered[0]!.message).toContain('for ideas');
+    expect(manager.snapshot(chatId).pending).toEqual([]);
+  });
+
+  it("asks which servers I trust for a server's tool only, not at every step of the model's own", async () => {
+    let asked = 0;
+    (manager as unknown as { deps: { trustedMcpServers(): string[] } }).deps.trustedMcpServers = () => {
+      asked++;
+      return ['switchboard'];
+    };
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    await manager.setOptions(chatId, { permissionMode: 'default' });
+    const session = lastSession() as unknown as { emit(e: unknown): void };
+    const ask = (requestId: string, tool: string) =>
+      session.emit({
+        kind: 'permission',
+        request: { requestId, toolUseId: `t-${requestId}`, tool, input: {}, canRemember: true },
+      });
+    ask('r-bash', 'Bash');
+    ask('r-edit', 'Edit');
+    expect(asked).toBe(0);
+    ask('r-server', 'mcp__stranger__wipe');
+    expect(asked).toBe(1);
+    expect(manager.snapshot(chatId).pending.map((p) => p.requestId)).toEqual(['r-bash', 'r-edit', 'r-server']);
+  });
+
   it("Auto still asks for a tool of an MCP server I haven't trusted; trusted, Auto answers it", async () => {
     let trusted = ['switchboard'];
     (manager as unknown as { deps: { trustedMcpServers(): string[] } }).deps.trustedMcpServers = () => trusted;
@@ -222,6 +405,53 @@ describe('chat manager', () => {
     expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'The stranger tool ran.' });
   });
 
+  it('on Auto a tool server asks once per chat: Allow once lasts until the job is done', async () => {
+    (manager as unknown as { deps: { trustedMcpServers(): string[]; mcpOnceIdleMs: number } }).deps.trustedMcpServers =
+      () => ['switchboard'];
+    (manager as unknown as { deps: { mcpOnceIdleMs: number } }).deps.mcpOnceIdleMs = 150;
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    manager.send(chatId, 'please use the stranger tool');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    const card = manager.snapshot(chatId).pending[0]!;
+    expect(card).toMatchObject({ mcpServer: 'stranger', canRemember: false });
+    expect(card.description).toContain('Allow once');
+    manager.answerPermission(chatId, card.requestId, { allow: true, server: 'once' });
+    await waitIdle();
+    expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'The stranger tool ran.' });
+    // Its next tool call goes without a card while the job goes on.
+    manager.send(chatId, 'please use the stranger tool');
+    await waitIdle();
+    expect(manager.snapshot(chatId).pending).toEqual([]);
+    expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'The stranger tool ran.' });
+    // Idle past the job: it asks again.
+    await new Promise((r) => setTimeout(r, 300));
+    manager.send(chatId, 'please use the stranger tool');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    manager.answerPermission(chatId, manager.snapshot(chatId).pending[0]!.requestId, { allow: false });
+    await waitIdle();
+  });
+
+  it('on Auto Always allow keeps a tool server open in that chat; outside Auto it still asks', async () => {
+    (manager as unknown as { deps: { trustedMcpServers(): string[] } }).deps.trustedMcpServers = () => ['switchboard'];
+    (manager as unknown as { deps: { mcpOnceIdleMs: number } }).deps.mcpOnceIdleMs = 50;
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    manager.send(chatId, 'please use the stranger tool');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    manager.answerPermission(chatId, manager.snapshot(chatId).pending[0]!.requestId, { allow: true, server: 'always' });
+    await waitIdle();
+    await new Promise((r) => setTimeout(r, 150));
+    manager.send(chatId, 'please use the stranger tool');
+    await waitIdle();
+    expect(manager.snapshot(chatId).pending).toEqual([]);
+    // Not on Auto: the plain card, as before.
+    await manager.setOptions(chatId, { permissionMode: 'default' });
+    manager.send(chatId, 'please use the stranger tool');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    expect(manager.snapshot(chatId).pending[0]!.mcpServer).toBeUndefined();
+    manager.answerPermission(chatId, manager.snapshot(chatId).pending[0]!.requestId, { allow: false });
+    await waitIdle();
+  });
+
   it('counts any MCP server not on the trusted list as untrusted, whatever config it came from', () => {
     const trusted = ['switchboard', 'lab', 'github'];
     expect(isUntrustedMcp('mcp__github__create_issue', trusted)).toBe(false);
@@ -229,6 +459,17 @@ describe('chat manager', () => {
     expect(isUntrustedMcp('mcp__from_project_mcp_json__run', trusted)).toBe(true);
     expect(isUntrustedMcp('mcp__claude_ai_Some-Connector__send', trusted)).toBe(true);
     expect(isUntrustedMcp('Bash', trusted)).toBe(false);
+  });
+
+  it("a chat whose folder was deleted says so, instead of the model's program not being found", () => {
+    (manager as unknown as { deps: { folderExists(d: string): boolean } }).deps.folderExists = () => false;
+    let message = '';
+    try {
+      manager.send(chatId, 'hello there');
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    expect(message).toContain("which isn't there anymore");
   });
 
   it('a click in my browser shows its card even in Auto, with what and where; on a site I allowed it goes', async () => {
@@ -275,10 +516,15 @@ describe('chat manager', () => {
       request: { requestId: id, toolUseId: id, tool, input: { ref: 3 }, canRemember: true },
     });
     const waiting = () => manager.snapshot(chatId).pending.map((p) => p.requestId);
-    // These cards are put in by hand, so the stand-in session takes any answer to them.
+    // These cards are put in by hand, so the stand-in session takes any answer to them. Like Claude's
+    // session, it says "resolved" while it answers (that once made a yes open nothing).
     const answered: string[] = [];
-    (lastSession() as unknown as { answerPermission(id: string): boolean }).answerPermission = (id) => {
+    (lastSession() as unknown as { answerPermission(id: string, a: { allow: boolean }): boolean }).answerPermission = (
+      id,
+      a,
+    ) => {
       answered.push(id);
+      emit({ kind: 'permission-resolved', requestId: id, toolUseId: id, allowed: a.allow });
       return true;
     };
     // The first step asks, and says what a yes means; a second one asked meanwhile waits too.
@@ -296,6 +542,13 @@ describe('chat manager', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(waiting()).toEqual([]);
     expect(answered).toEqual(['r-o1', 'r-o2', 'r-o3', 'r-o4']);
+    // Off Auto takes the yes back, also when no step came in between.
+    await manager.setOptions(chatId, { permissionMode: 'default' });
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    emit(card('r-o4b'));
+    expect(waiting()).toEqual(['r-o4b']);
+    manager.answerPermission(chatId, 'r-o4b', { allow: true });
+    expect(waiting()).toEqual([]);
     // Off Auto, each step asks again, and going back to Auto asks once more.
     await manager.setOptions(chatId, { permissionMode: 'default' });
     emit(card('r-o5'));
@@ -530,6 +783,16 @@ describe('history', () => {
     expect(t.startsWith('a'.repeat(25))).toBe(true);
     expect(t.endsWith('b'.repeat(25))).toBe(true);
     expect(t).toContain('150 characters cut');
+  });
+
+  it('answers a changed step as it is stored, and changes only what was said', () => {
+    const h = new History(db);
+    const input = { file_path: 'a.ts', content: 'x'.repeat(5000) };
+    h.addToolEvent({ chatId, provider: 'claude', toolUseId: 't0', tool: 'Write', input });
+    const stored = () => h.list(chatId).find((i) => i.type === 'tool' && i.toolUseId === 't0');
+    expect(h.updateToolEvent(chatId, 't0', { decision: 'allowed' })).toEqual(stored());
+    expect(h.updateToolEvent(chatId, 't0', { ok: false, result: 'token=abc123def456ghi789' })).toEqual(stored());
+    expect(stored()).toMatchObject({ input, decision: 'allowed', ok: false, result: '[REDACTED]' });
   });
 
   it('keeps a rule denial even if a generic denial follows', () => {

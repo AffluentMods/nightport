@@ -4,8 +4,56 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Nightport</title>
+    <!--
+      Before any stylesheet or script has loaded: the page is the window's own dark, never white,
+      and a slow start shows a quiet splash (src/bootSplash.ts takes it away). Its fade-in waits
+      220ms, so a normal start never shows it. Keep the colors in step with src/styles.css.
+    -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #0e0f13;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        display: grid;
+        place-items: center;
+        background: #0e0f13;
+        color: #a3a3a3;
+        font:
+          500 15px/1 system-ui,
+          'Segoe UI',
+          sans-serif;
+        letter-spacing: 0.02em;
+        opacity: 0;
+        pointer-events: none;
+        animation: boot-in 160ms ease-out 220ms forwards;
+      }
+      #boot.boot-out {
+        animation: none;
+        opacity: 0;
+        transition: opacity 140ms ease-out;
+      }
+      @keyframes boot-in {
+        to {
+          opacity: 1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot {
+          animation-duration: 1ms;
+        }
+        #boot.boot-out {
+          transition: none;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="boot" aria-hidden="true">Nightport</div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

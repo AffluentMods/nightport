@@ -7,18 +7,29 @@ import path from 'node:path';
 import type { BrainCardProps } from '../shared/types';
 import { UserError } from '../store/repo';
 import { createOnce, frontMatter, parseFrontMatter, writeAtomic, type PropValue } from '../vault/markdown';
-import { CARD_STATUSES, CARD_TYPES, slugOf } from './model';
-import type { CardRoot } from './index';
+import { CARD_STATUSES, CARD_TYPES, HUMAN_RULES_DIR, inHumanRules, slugOf } from './model';
+import { SKIP_DIRS, type CardRoot } from './index';
 
 const BODY_MAX = 400_000;
 
+/** Who is writing: the person in the drawer, or a model through a tool. */
+export type CardWriter = 'person' | 'model';
+
+/** The person's own folder takes no write from a model, whatever tool it came through. */
+function refuseModel(by: CardWriter, rel: string): void {
+  if (by === 'model' && inHumanRules(rel))
+    throw new UserError(`${HUMAN_RULES_DIR} is read-only for models: only the person changes it.`);
+}
+
 export interface CardWriteDeps {
-  roots(): CardRoot[];
+  /** With `wanted` only those scopes (in lower case). */
+  roots(wanted?: (scope: string) => boolean): CardRoot[];
   denied(abs: string): boolean;
 }
 
 const rootOf = (d: CardWriteDeps, scope: string): CardRoot => {
-  const root = d.roots().find((r) => r.scope.toLowerCase() === scope.toLowerCase());
+  const wanted = scope.toLowerCase();
+  const root = d.roots((s) => s === wanted).find((r) => r.scope.toLowerCase() === wanted);
   if (!root) throw new UserError(`There is no project or playbook folder for "${scope}".`);
   return root;
 };
@@ -96,7 +107,9 @@ export function saveCardFile(
   at: { scope: string; path: string },
   props: BrainCardProps,
   body?: string,
+  by: CardWriter = 'person',
 ): void {
+  refuseModel(by, at.path);
   checkProps(props);
   if (body !== undefined && body.length > BODY_MAX) throw new UserError('That is too long for one card.');
   const abs = cardFile(d, at.scope, at.path);
@@ -106,17 +119,39 @@ export function saveCardFile(
   writeAtomic(abs, text.endsWith('\n') ? text : `${text}\n`);
 }
 
+/**
+ * The names of a folder's path as the disk has them, and as given from the first that isn't there yet:
+ * where capitals don't count, "Build" is the "build" folder that is there already. All as given when a link
+ * leads out of the root: cardFile refuses that path.
+ */
+function namesOnDisk(root: string, folder: string): string[] {
+  const parts = folder.split('/').filter(Boolean);
+  let there = parts.length;
+  while (there && !existsSync(path.join(root, ...parts.slice(0, there)))) there -= 1;
+  const real = path.relative(realpathSync.native(root), realpathSync.native(path.join(root, ...parts.slice(0, there))));
+  if (real.startsWith('..') || path.isAbsolute(real)) return parts;
+  return [...real.split(path.sep).filter(Boolean), ...parts.slice(there)];
+}
+
 /** Makes a new card in a folder of its scope. Never replaces a file. Returns its relative path. */
 export function createCardFile(
   d: CardWriteDeps,
   input: { scope: string; folder: string; title: string; props: BrainCardProps; body: string },
+  by: CardWriter = 'person',
 ): string {
+  refuseModel(by, input.folder);
   checkProps(input.props);
   const title = input.title.replace(/\s+/g, ' ').trim();
   if (!title || title.length > 160) throw new UserError('Give the card a title, up to 160 characters.');
   if (input.body.length > BODY_MAX) throw new UserError('That is too long for one card.');
-  const folder = safeRel(input.folder);
-  if (folder === null) throw new UserError("That folder name can't be used.");
+  const given = safeRel(input.folder);
+  if (given === null) throw new UserError("That folder name can't be used.");
+  // From here on by its name on the disk: that is the one the index knows the card by.
+  const names = namesOnDisk(rootOf(d, input.scope).dir, given);
+  const folder = names.join('/');
+  refuseModel(by, folder);
+  const skipped = names.find((s) => SKIP_DIRS.has(s));
+  if (skipped) throw new UserError(`Notes in a "${skipped}" folder aren't read. Pick another folder.`);
   const slug = slugOf(title).slice(0, 80);
   let rel = '';
   let abs = '';
@@ -144,7 +179,7 @@ export function cardFolders(d: CardWriteDeps, scope: string): string[] {
       return;
     }
     for (const name of names) {
-      if (name.startsWith('.') || name === 'node_modules' || out.size >= 200) continue;
+      if (name.startsWith('.') || SKIP_DIRS.has(name) || out.size >= 200) continue;
       const childRel = rel ? `${rel}/${name}` : name;
       const abs = path.join(dir, name);
       try {

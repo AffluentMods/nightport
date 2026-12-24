@@ -1,0 +1,212 @@
+/* A project's Overview: two columns (live view and progress; agents, approvals, changes). Calm and
+   flat, defined tokens only, laid out like Settings' cards and rows. */
+
+.ov-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--color-page);
+  color: var(--color-text);
+}
+
+.ov-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 36px 32px 18px;
+}
+
+.ov-head h1 {
+  margin: 0 0 4px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.ov-lead {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-md);
+}
+
+.ov-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 32px 40px;
+}
+
+.ov-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ov-card {
+  background: var(--color-raised);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+}
+
+.ov-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.ov-card-head h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+/* The live view keeps a viewport-sized place, so the page does not jump when a picture arrives. */
+.ov-live {
+  display: flex;
+  flex-direction: column;
+  min-height: 320px;
+}
+
+.ov-live > .ov-frame,
+.ov-live > .ov-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.ov-empty,
+.ov-sub {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.ov-sub + .ov-sub {
+  margin-top: 6px;
+}
+
+.ov-frame {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.ov-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 460px;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-page);
+}
+
+.ov-frame-phone img {
+  max-height: 520px;
+}
+
+.ov-frame figcaption {
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+}
+
+.ov-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-page);
+  border: 1px solid var(--color-border-subtle);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.ov-bar span {
+  display: block;
+  height: 100%;
+  background: var(--color-brand);
+  border-radius: inherit;
+}
+
+.ov-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ov-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.ov-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.ov-row > svg {
+  flex: none;
+  color: var(--color-text-3);
+}
+
+.ov-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ov-row-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-row-sub {
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-row-sub.is-working {
+  color: var(--color-brand-text);
+}
+
+.ov-row-sub.is-waiting {
+  color: var(--color-warn);
+}
+
+.ov-row > button {
+  flex: none;
+}
+
+.ov-assets-line {
+  margin-top: 10px;
+}
+
+@media (max-width: 960px) {
+  .ov-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

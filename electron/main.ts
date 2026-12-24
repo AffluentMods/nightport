@@ -13,41 +13,43 @@ import {
   shell,
 } from 'electron';
 import { GO_AHEAD_SECRET_KEY, GoAhead, newSecret } from './chat/go-ahead';
+import { HandoffNotes } from './chat/handoff-notes';
 import type { DatabaseSync } from 'node:sqlite';
 import { watchActivity } from './graph/watch';
 import os from 'node:os';
 import path from 'node:path';
 import { huddleOutput, setDownloadsFolder } from './providers/attachments';
 import started from 'electron-squirrel-startup';
-import { configureUserData, switchboardFolder } from './paths';
+import { CodexAccounts } from './subscriptions/codex-accounts';
+import { MoveRefused, configureUserData, moveFromPrivateThisStart, switchboardFolder } from './paths';
 import { createLogger, type Logger } from './log';
+import { endProgramThread, onProgramThreadFailed } from './programs';
+import { type SmallFiles, smallFilesApart } from './small-files';
+import { watchApart } from './watches';
 import { hardenSession, installContentsGuards, registerAppScheme, servePreviews, serveRenderer } from './security';
 import { APP_ENTRY, isAppUrl } from './security-policy';
+import { copyBackApart } from './store/checkpoints';
 import { openDatabase } from './store/db';
 import { Store, UserError } from './store/repo';
 import { History } from './store/history';
+import { graphChanged } from './graph/build';
 import { MessageQueue } from './store/queue';
+import type { AskOptions } from './ipc/ask';
 import { GENERAL_PROJECT_KEY, registerIpc } from './ipc/handlers';
-import { workWords } from './chat/busy-guard';
+import { closeQuestion } from './chat/busy-guard';
 import { spentThisMonth } from './brain/assistant';
 import { graphNote, otherProjectFolders, projectsNote } from './projects-note';
 import { ChatManager } from './chat/manager';
+import { DraftCoalescer } from './chat/draft-coalescer';
+import { EventLoopMonitor } from './perf-monitor';
 import { ResourceLockManager } from './chat/resource-lock';
 import { AndroidService } from './android/service';
+import { placeWindow } from './window-bounds';
 import { WINDOW_KEY, denyRules, providerDefaults, savedWindowBounds, tier2Cap, toolEventLogEnabled } from './settings';
 import { redactValue } from './store/redact';
-import {
-  appendFileSync,
-  chmodSync,
-  cpSync,
-  existsSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { keepAhead, lowerChatPrograms } from './chat-priority';
 import { UpdateError, Updater } from './update/updater';
 import { FakeProvider } from './providers/fake';
 import { OLLAMA_SYSTEM, OllamaProvider, ollamaClassifier } from './providers/ollama';
@@ -57,13 +59,16 @@ import { canEdit, isEditorProvider, roleLine } from './editors';
 import { ProfileStore } from './profile';
 import { Secrets } from './secrets';
 import { ArtworkVaultService } from './assets/vault';
+import { CatalogClient } from './assets/catalog';
 import { CreateStudioService } from './create/service';
 // The edition's own parts (electron/edition-layer.ts): the private build's subscription sign-ins and
 // lab, or nothing in the public build. Picked when the app is bundled (edition.config.ts).
 import { layer } from '#edition-layer';
 import type { BudgetLink } from './budgets/pacer';
 import type { BrowserApi, LabApi, McpLink } from './edition-layer';
-import { EDITION } from './edition';
+import { EDITION, OFFICIAL_BUILD } from './edition';
+import { AccountService, type AccountEndpoints } from './account/account';
+import { officialAccountEndpoints, relayUrlFor } from './account/endpoints';
 import { Profiles } from './store/profiles';
 import { apiTargetFor } from './chat/api-target';
 import { grantedWorkspace } from './chat/workspace-grant';
@@ -71,24 +76,25 @@ import { ApiProvider } from './providers/api-chat';
 import { providerStatuses } from './providers/status';
 import { createMemoryService, type MemoryService } from './memory/service';
 import type { Provider } from './providers/types';
+import {
+  WORKING_CLEANUP_KEY,
+  type CleanupResult,
+  cleanupWorkingFiles,
+  cleanupWorkingFilesSlowly,
+  workingChats,
+} from './vault/working-cleanup';
 import { MemoryHistory } from './vault/memory-history';
 import { Vault } from './vault/vault';
 import { VaultIndexer } from './vault/indexer';
-import {
-  accountFolderRules,
-  excludedReadRules,
-  listFolderEditRules,
-  secretFolderRules,
-  vaultDenyRules,
-} from './vault/rules';
+import { accountFolderRules, excludedReadRules, secretFolderRules, vaultDenyRules } from './vault/rules';
 import { excludedFolders } from './vault/search';
-import { syncSkillsPlugin } from './vault/skills';
+import { rememberSkills, skillsHeard, syncSkillsPlugin } from './vault/skills';
 import { VAULT, absOf } from './vault/layout';
 import { PROVIDER_IDS, PROVIDER_NAMES, type Chat, type ProviderId, type Result, type UiEvent } from './shared/types';
 import { GitOps } from './git-ops';
 import { Worktrees } from './chat/worktrees';
 import { ChatFolders } from './chat/folders';
-import { discardAllEmpty } from './chat/discard';
+import { DRAFTED_KEY, discardAllEmpty } from './chat/discard';
 import { Attachments } from './store/attachments';
 import { Tiers } from './store/tiers';
 import { Handoffs } from './store/handoffs';
@@ -107,15 +113,31 @@ import type { CrewLink } from './chat/crew';
 import { CrewBridge } from './chat/crew-bridge';
 import type { PipeAccess } from './chat/seat';
 import { McpHub } from './mcp/hub';
-import { LAB_FOR_CLAUDE_KEY, McpServers } from './mcp/servers';
-import { claudeConfig, connectMcp } from './mcp/connect';
+import {
+  PROJECT_PROFILES_SETTING_KEY,
+  parseProjectProfileMap,
+  profilePreferredServers,
+  projectProfileById,
+} from './shared/project-profiles';
+import { LAB_FOR_CLAUDE_KEY, McpServers, type ResolvedMcpServer } from './mcp/servers';
+import { claudeConfig, connectMcp, forgetMissingCommands } from './mcp/connect';
+import {
+  isOAuthTokenExpiring,
+  oauthRefreshSkew,
+  readStoredOAuth,
+  refreshMcpOAuthToken,
+  storedOAuthAccessToken,
+} from './mcp/oauth';
+import { OAuthProxy } from './mcp/oauth-proxy';
 import { RemoteService } from './remote/service';
 import { LinkService } from './link/service';
 import { QuickAskManager } from './quick-ask/manager';
+import { trustSystemCertificates } from './tls-trust';
+import { uncaughtHandler } from './uncaught';
 
 /** What every chat model can call on, whatever it may edit. */
 const CREW_LINE =
-  'Quick text jobs a small local model does well (summaries, rewording, sorting) can go to ask_local. You can work with the other chats in this project or sidebar folder: list_chats shows them and message_chat asks one and waits for its answer. usage shows how much of each plan is used. remind_me wakes this chat later, rename_chat retitles it. submit_for_review hands finished work (a design doc, a build, an asset) in to the review feed; the verdict comes back here.';
+  'Quick text jobs a small local model does well (summaries, rewording, sorting) can go to ask_local. You can work with the other chats in this project or sidebar folder: list_chats shows them and message_chat asks one and waits for its answer. usage shows how much of each plan is used. remind_me wakes this chat later, rename_chat retitles it. submit_for_review hands finished work (a design doc, a build, an asset) in to the review feed; the verdict comes back here. To install or sign in to an MCP tool server, never run claude mcp add or login in a shell: call ask_assistant instead so the user can approve and finish browser sign-in in Ask Nightport.';
 
 const devServerUrl =
   !app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === 'string' && MAIN_WINDOW_VITE_DEV_SERVER_URL
@@ -125,38 +147,57 @@ const devServerUrl =
 /** Scripted providers for tests. Never available in packaged builds. */
 const fakeProviders = !app.isPackaged && process.env.SWITCHBOARD_FAKE_PROVIDERS === '1';
 
+// Servers behind a private CA in this computer's store (a homelab's own root) work like any other:
+// before any connection is made, Node trusts what the system trusts (tls-trust.ts).
+const systemRootsAdded = trustSystemCertificates();
+
 /**
  * The window draws its own top edge (src/components/TitleBar.tsx); Windows keeps the caption
  * buttons, painted over the page's top bar in these colors. Keep them in step with --color-page,
  * --color-text-2 and --titlebar-h in src/styles.css. Nightport is dark only, whatever Windows uses.
  */
-const CHROME = { color: '#191919', symbolColor: '#a3a3a3' } as const;
+const CHROME = { color: '#13151b', symbolColor: '#a3a3a3' } as const;
+/** The canvas under the page before it paints: --color-page, so the first frame is already right. */
+const PAGE_COLOR = '#0e0f13';
 const TITLE_BAR_HEIGHT = 44;
 /** How long a pasted screenshot is kept (it was a quick fix, not a file to keep). */
 const PASTED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
-function createMainWindow(store: Store): BrowserWindow {
-  // Reopen where it was, unless that spot is no longer on any screen.
-  const saved = savedWindowBounds(store);
-  const visible =
-    saved &&
-    screen.getAllDisplays().some(({ workArea: a }) => {
-      const w = Math.min(a.x + a.width, saved.x + saved.width) - Math.max(a.x, saved.x);
-      const h = Math.min(a.y + a.height, saved.y + saved.height) - Math.max(a.y, saved.y);
-      return w >= 120 && h >= 80;
-    });
+/** The main window's first size, and its smallest. */
+const WINDOW_SIZES = { initial: { width: 1280, height: 820 }, min: { width: 900, height: 600 } } as const;
+/** If the page never reports its first paint, the window is shown anyway after this long. */
+const SHOW_FALLBACK_MS = 4000;
+
+/** Tests only, never in a packaged build: saved bounds to start from, as "x,y,width,height[,max]". */
+function testWindowBounds(): { x: number; y: number; width: number; height: number; maximized: boolean } | null {
+  const raw = app.isPackaged ? undefined : process.env.NIGHTPORT_TEST_WINDOW_BOUNDS;
+  if (!raw) return null;
+  const [x, y, width, height] = raw.split(',').map(Number);
+  if (![x, y, width, height].every((n) => Number.isFinite(n))) return null;
+  return { x: x!, y: y!, width: width!, height: height!, maximized: raw.endsWith(',max') };
+}
+
+function createMainWindow(store: Store, log?: Logger): BrowserWindow {
+  // Reopen where it was, if that place is still on a screen that is plugged in: else on the main
+  // screen (window-bounds.ts). The bounds kept are the unmaximised ones, with maximised beside them.
+  const place = placeWindow(
+    testWindowBounds() ?? savedWindowBounds(store),
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay(),
+    WINDOW_SIZES,
+  );
+  if (place.how === 'fitted' || place.how === 'recentred') log?.info('window_moved_on_screen', { how: place.how });
+  log?.info('window_placed', { how: place.how, maximized: place.maximized, ...place.bounds });
   const win = new BrowserWindow({
-    ...(saved && visible
-      ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
-      : { width: 1280, height: 820 }),
-    minWidth: 900,
-    minHeight: 600,
+    ...place.bounds,
+    minWidth: WINDOW_SIZES.min.width,
+    minHeight: WINDOW_SIZES.min.height,
     show: false,
     title: 'Nightport',
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     titleBarOverlay: { ...CHROME, height: TITLE_BAR_HEIGHT },
-    backgroundColor: CHROME.color,
+    backgroundColor: PAGE_COLOR,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -172,49 +213,106 @@ function createMainWindow(store: Store): BrowserWindow {
       devTools: !app.isPackaged,
     },
   });
-  if (saved && visible && saved.maximized) win.maximize();
-  win.once('ready-to-show', () => win.show());
-  win.on('close', () => {
-    store.setSetting(WINDOW_KEY, { ...win.getNormalBounds(), maximized: win.isMaximized() });
+  // Shown once, on its first paint: never a white or half-drawn window. Should that paint never be
+  // reported (a page that failed to load, a display that went away under it), it is shown anyway,
+  // so the app can't sit running with no window.
+  // What the system made of the bounds asked for (see the note on saving below), read before
+  // maximising hides it. Maximised while still hidden, so it is never seen at its smaller size.
+  const madeBounds = win.getNormalBounds();
+  if (place.maximized) win.maximize();
+  let shown = false;
+  const show = (why: string) => {
+    if (shown || win.isDestroyed()) return;
+    shown = true;
+    clearTimeout(fallback);
+    // A test run's window (never a release build) appears without taking focus from whatever I'm
+    // doing on this PC.
+    if (!app.isPackaged && process.env.SWITCHBOARD_E2E_QUIET === '1') win.showInactive();
+    else win.show();
+    if (why !== 'ready') log?.warn('window_shown_without_first_paint', { why });
+  };
+  const fallback = setTimeout(() => show('timeout'), SHOW_FALLBACK_MS);
+  win.once('ready-to-show', () => show('ready'));
+  win.webContents.once('did-fail-load', () => show('load-failed'));
+  // Where it is, kept as it changes and not only on a clean close: its unmaximised bounds, and
+  // whether it is maximised, separately. A minimised window keeps what it had.
+  // On a scaled display Windows hands back a window a pixel or three bigger than was asked for. So
+  // what is kept is what was asked for, until I really move or resize it: else it would grow a
+  // little on every start.
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let asked = place.bounds;
+  let got: typeof asked = madeBounds;
+  const same = (a: typeof asked, b: typeof asked) =>
+    Math.abs(a.x - b.x) <= 4 &&
+    Math.abs(a.y - b.y) <= 4 &&
+    Math.abs(a.width - b.width) <= 4 &&
+    Math.abs(a.height - b.height) <= 4;
+  const saveNow = () => {
+    clearTimeout(saveTimer);
+    if (win.isDestroyed() || !shown || win.isMinimized()) return;
+    const now = win.getNormalBounds();
+    if (!same(now, got)) {
+      asked = now;
+      got = now;
+    }
+    store.setSetting(WINDOW_KEY, { ...asked, maximized: win.isMaximized() });
+  };
+  const saveSoon = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 500);
+  };
+  for (const event of ['move', 'resize', 'maximize', 'unmaximize'] as const) win.on(event as 'move', saveSoon);
+  win.on('close', saveNow);
+  win.on('closed', () => {
+    clearTimeout(saveTimer);
+    clearTimeout(fallback);
   });
   void win.loadURL(devServerUrl ?? APP_ENTRY);
   return win;
 }
 
 /**
- * Closing the window quits Nightport and stops every chat that's working: if one is, it asks first
- * ("Keep Nightport open" is the default). Windows shutting down or signing out closes it anyway.
+ * Closing the window quits Nightport and stops every chat that's working: if one is (or a huddle waits
+ * for me to end it), it asks first,
+ * in Nightport's own dialog ("Keep Nightport open" is the safe choice). Windows shutting down or
+ * signing out closes it anyway.
  * `testAnswer` (fake providers only) answers in place of the dialog: keep or close (tests that
- * close mid-turn get close unless they ask for keep, so no real dialog ever waits on a test).
+ * close mid-turn get close unless they ask for keep, so no real dialog ever waits on a test), or
+ * ask, which puts the in-app question up for the test to answer.
  */
-function guardClose(win: BrowserWindow, busy: () => string | null, log: Logger, testAnswer?: string): void {
+function guardClose(
+  win: BrowserWindow,
+  question: () => { title: string; body: string } | null,
+  log: Logger,
+  ask: (opts: AskOptions) => Promise<boolean>,
+  testAnswer?: string,
+): void {
   let closing = false;
+  let asking = false;
   win.on('session-end', () => {
     closing = true;
   });
   win.on('close', (e) => {
     if (closing) return;
-    const words = busy();
-    if (!words) return;
+    const q = question();
+    if (!q) return;
     e.preventDefault();
+    // A second click on X while the question is up doesn't ask again.
+    if (asking) return;
     log.info('close_held', {});
+    asking = true;
     const decide =
       testAnswer === 'keep' || testAnswer === 'close'
-        ? Promise.resolve(testAnswer === 'close' ? 1 : 0)
-        : dialog
-            .showMessageBox(win, {
-              type: 'warning',
-              title: 'Nightport',
-              message: 'Close Nightport while chats are working?',
-              detail: `${words} Closing stops them.`,
-              buttons: ['Keep Nightport open', 'Close anyway'],
-              defaultId: 0,
-              cancelId: 0,
-              noLink: true,
-            })
-            .then((r) => r.response);
-    void decide.then((choice) => {
-      if (choice !== 1 || win.isDestroyed()) return;
+        ? Promise.resolve(testAnswer === 'close')
+        : ask({
+            ...q,
+            confirm: 'Close anyway',
+            cancel: 'Keep Nightport open',
+            danger: true,
+          });
+    void decide.then((close) => {
+      asking = false;
+      if (!close || win.isDestroyed()) return;
       log.info('close_anyway', {});
       closing = true;
       win.close();
@@ -227,22 +325,17 @@ export function unpacked(p: string): string {
   return p.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
 }
 
-/** JSON lines of tool calls, for a Wazuh agent to read. Only written when the setting is on. */
-function toolEventWriter(file: string, enabled: () => boolean) {
+/** JSON lines of tool calls, for a log collector to read. Only written when the setting is on. */
+function toolEventWriter(files: SmallFiles, file: string, enabled: () => boolean) {
   return (entry: Record<string, unknown>) => {
     if (!enabled()) return;
     try {
-      try {
-        if (statSync(file).size > 20 * 1024 * 1024) renameSync(file, `${file}.1`);
-      } catch {
-        // No file yet.
-      }
       const line = JSON.stringify({
         t: new Date().toISOString(),
         app: 'switchboard',
         ...(redactValue(entry).value as object),
       });
-      appendFileSync(file, `${line}\n`);
+      files.append(file, `${line}\n`, 20 * 1024 * 1024, [`${file}.1`]);
     } catch {
       // Never let logging break a chat.
     }
@@ -279,10 +372,10 @@ function buildProviders(
   }
   const ollama = new OllamaProvider();
   return {
-    // Claude, Codex and Gemini on their subscriptions: the private edition's only.
+    // Claude, Codex and Gemini on their subscriptions, through the edition's layer.
     ...layer.providers({ log, appVersion: app.getVersion(), memory, localAi, crew, mcp, pipe, agyHome }),
     ollama,
-    // Model profiles: API keys typed into Settings, any provider (docs/PUBLIC-PLAN.md).
+    // Model profiles: API keys typed into Settings, any provider.
     api: new ApiProvider(),
     'claude-api': new ClaudeApiProvider({
       log,
@@ -311,7 +404,10 @@ const monthStart = () => {
 function worktreesRoot(userData: string): string {
   if (!app.isPackaged && process.env.SWITCHBOARD_USER_DATA) return path.join(userData, 'worktrees');
   const local = process.env.LOCALAPPDATA ?? path.join(app.getPath('home'), 'AppData', 'Local');
-  return path.join(local, app.isPackaged ? 'Nightport' : 'Nightport-dev', 'worktrees');
+  // Not inside %LOCALAPPDATA%\Nightport: that is the Squirrel installer's own folder, and removing
+  // the app deletes it, worktrees and all. Worktrees made there before keep their stored paths and
+  // stay where they are (moving one would cut it off from its Claude Code sessions).
+  return path.join(local, app.isPackaged ? 'Nightport Worktrees' : 'Nightport-dev Worktrees');
 }
 
 function main(): void {
@@ -321,7 +417,17 @@ function main(): void {
     return;
   }
 
-  const userData = configureUserData();
+  let userData: string;
+  try {
+    userData = configureUserData();
+  } catch (e) {
+    // The private build's data couldn't be brought over: nothing was changed, and starting on
+    // another folder would split it in two. Say why, plainly, and stop.
+    if (!(e instanceof MoveRefused)) throw e;
+    dialog.showErrorBox('Nightport', e.message);
+    app.exit(1);
+    return;
+  }
   if (!app.requestSingleInstanceLock()) {
     app.quit();
     return;
@@ -330,12 +436,32 @@ function main(): void {
   registerAppScheme();
   app.enableSandbox();
 
-  const log = createLogger(path.join(userData, 'logs'));
-  log.info('app_start', { version: app.getVersion(), packaged: app.isPackaged });
+  const files = smallFilesApart((error) => log.warn('file_thread_failed', { error }));
+  // After will-quit, whatever went wrong in it. app.exit() doesn't come by here: this goes before that.
+  app.once('quit', () => files.end());
+  const log = createLogger(path.join(userData, 'logs'), { files });
+  const watchFolders = watchApart((error) => log.warn('watch_thread_failed', { error }));
+  onProgramThreadFailed((error) => log.warn('program_thread_failed', { error }));
+  log.info('app_start', { version: app.getVersion(), packaged: app.isPackaged, systemRoots: systemRootsAdded });
+  const moved = moveFromPrivateThisStart();
+  if (moved?.moved) log.info('moved_from_private', { backup: moved.backup });
   installContentsGuards(log, devServerUrl);
 
   let mainWindow: BrowserWindow | null = null;
+  let closing = false;
+  const uncaught = uncaughtHandler({
+    log,
+    closing: () => closing,
+    ready: () => mainWindow !== null && !mainWindow.isDestroyed(),
+    box: (text) => dialog.showErrorBox('Nightport', text),
+    note: (message) => {
+      if (mainWindow) void dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Nightport', message });
+    },
+  });
+  process.on('uncaughtException', (e) => uncaught('exception', e));
+  process.on('unhandledRejection', (e) => uncaught('rejection', e));
   let db: DatabaseSync | null = null;
+  let endCopying: (() => void) | null = null;
   let chats: ChatManager | null = null;
   let indexer: VaultIndexer | null = null;
   let lab: LabApi | null = null;
@@ -345,7 +471,7 @@ function main(): void {
   let crewBridge: CrewBridge | null = null;
   /** The Settings MCP servers Nightport runs for Codex and Gemini chats: stopped on the way out. */
   let mcpHub: McpHub | null = null;
-  /** My browser through the Nightport extension (private edition): its port closes on the way out. */
+  /** My browser through the Nightport extension: its port closes on the way out. */
   let browser: BrowserApi | null = null;
   /** Embedded Android emulator and USB device bridge: stops streams and managed emulators on quit. */
   let android: AndroidService | null = null;
@@ -358,10 +484,15 @@ function main(): void {
   /** Phone access (electron/remote): stopped on the way out. */
   let remote: RemoteService | null = null;
   let link: LinkService | null = null;
+  let account: AccountService | null = null;
   /** The public edition's updater (electron/update): its timers stop on the way out. */
   let updater: Updater | null = null;
   /** Global Quick-Ask overlay and shortcut manager. */
   let quickAsk: QuickAskManager | null = null;
+  let chatFolders: ChatFolders | null = null;
+  let vault: Vault | null = null;
+  let coalescer: DraftCoalescer | null = null;
+  let perfMonitor: EventLoopMonitor | null = null;
 
   app.on('second-instance', () => {
     log.info('second_instance');
@@ -373,10 +504,16 @@ function main(): void {
   app.on('window-all-closed', () => app.quit());
   // The overlay hides instead of closing; on the way out it must close, or it would cancel the quit.
   app.on('before-quit', () => quickAsk?.dispose());
-  app.on('before-quit', () => void browser?.dispose());
-  app.on('before-quit', () => void android?.dispose());
-  app.on('before-quit', () => disposeIpc?.());
+  // Not on before-quit: "Keep Nightport open" can still call that off, and these would stay shut.
   app.on('will-quit', () => {
+    closing = true;
+    endProgramThread();
+    void browser?.dispose();
+    void android?.dispose();
+    disposeIpc?.();
+    account?.cancelSignIn();
+    perfMonitor?.stop();
+    coalescer?.dispose();
     quickAsk?.dispose();
     void remote?.stop();
     void link?.close();
@@ -388,12 +525,22 @@ function main(): void {
     indexer?.close();
     memoryHistory?.close();
     chats?.closeAll();
+    chatFolders?.flushPendingSync();
+    vault?.finish();
     removeHuddleChats?.();
     finalStatus?.();
+    endCopying?.();
     db?.close();
   });
 
   void app.whenReady().then(() => {
+    // Before any chat can start: typing here goes before the builds and renders chats run.
+    lowerChatPrograms();
+    keepAhead(() =>
+      BrowserWindow.getAllWindows()
+        .filter((w) => !w.isDestroyed() && w.isVisible() && !w.isMinimized())
+        .map((w) => w.webContents.getOSProcessId()),
+    );
     const dbFile = path.join(userData, 'switchboard.db');
     try {
       db = openDatabase(dbFile);
@@ -401,9 +548,11 @@ function main(): void {
       const message = e instanceof Error ? e.message : String(e);
       log.error('db_open_failed', { error: message });
       dialog.showErrorBox("Nightport can't open its database", `${message}\n\nDatabase: ${dbFile}`);
+      files.end();
       app.exit(1);
       return;
     }
+    endCopying = copyBackApart(db, dbFile, log);
 
     hardenSession(session.defaultSession, log, devServerUrl);
     servePreviews(log);
@@ -420,9 +569,10 @@ function main(): void {
     const root = switchboardFolder(userData);
     // My Claude accounts beyond the default: each signs in to a folder of its own here.
     const claudeAccounts = layer.accounts(store, path.join(userData, 'claude-accounts'));
+    // My Codex accounts: each its own CODEX_HOME here. No model may read or change anything in them.
+    const codexAccounts = new CodexAccounts(store, path.join(userData, 'codex-accounts'));
     const secretDirs = [path.join(userData, 'keys')];
     // The vault needs the folders and the folders tell the vault about renames, so it's made second.
-    let vault: Vault | null = null;
     const folders = new ChatFolders({
       root,
       store,
@@ -430,6 +580,7 @@ function main(): void {
       log,
       secretDirs,
       accountDirs: [claudeAccounts.root],
+      files,
       attachments: new Attachments(db),
       onRenamed: (chatId, from, to) => vault?.chatRenamed(chatId, from, to),
       onWritten: (chat) => vault?.writeProjectIndex(chat.projectId),
@@ -459,7 +610,21 @@ function main(): void {
     };
     sweepPasted();
     setInterval(sweepPasted, 24 * 60 * 60 * 1000).unref();
-    vault = new Vault({ root, store, db, log, folders });
+    // Working files of chats untouched for 30 days go to the vault's .trash (Undo in Settings, Notes).
+    const oldChats = () => workingChats(store.chatFolderUse());
+    const sweepWorking = async (sweep: () => CleanupResult | Promise<CleanupResult>) => {
+      try {
+        if (!store.getSetting<boolean>(WORKING_CLEANUP_KEY, true)) return;
+        const r = await sweep();
+        if (r.files) log.info('working_files_trashed', { files: r.files, chats: r.chats });
+      } catch (e) {
+        log.warn('working_cleanup_failed', { error: e instanceof Error ? e.message : String(e) });
+      }
+    };
+    void sweepWorking(() => cleanupWorkingFiles({ root, chats: oldChats() }));
+    const daily = () => void sweepWorking(() => cleanupWorkingFilesSlowly({ root, chats: oldChats }));
+    setInterval(daily, 24 * 60 * 60 * 1000).unref();
+    vault = new Vault({ root, store, db, log, folders, files });
     removeHuddleChats = () => {
       for (const c of store.tempChats()) {
         // Only ever a folder under .huddles: nothing of mine is in one.
@@ -474,7 +639,10 @@ function main(): void {
           // A huddle that made nothing leaves nothing in Downloads.
           if (out && existsSync(out) && !readdirSync(out).length) rmSync(out, { recursive: true, force: true });
           store.purgeTempChat(c.id);
-          if (dir) rmSync(dir, { recursive: true, force: true });
+          if (dir) {
+            folders.letGo(dir);
+            rmSync(dir, { recursive: true, force: true });
+          }
         } catch (e) {
           log.warn('huddle_chat_remove_failed', { id: c.id, error: e instanceof Error ? e.message : String(e) });
         }
@@ -502,19 +670,23 @@ function main(): void {
     // Chats opened with New chat and left with nothing sent (Nightport closed while one was open,
     // or made before they went on their own): gone, as if never made.
     try {
-      const lost = discardAllEmpty({ store, folders, log });
+      const lost = discardAllEmpty({ store, folders, log }, store.getSetting<number[]>(DRAFTED_KEY, []));
       for (const p of lost) theVault.writeProjectIndex(p);
       if (lost.length) theVault.writeHome();
     } catch (e) {
       log.warn('empty_chats_discard_failed', { error: e instanceof Error ? e.message : String(e) });
     }
-    const wazuh = toolEventWriter(toolEventLogFile, () => toolEventLogEnabled(store));
+    // Nightport closed in the middle of their turn, before their transcripts had it.
+    if (interrupted.length)
+      for (const id of store.chatIdsWithFolder()) if (interrupted.includes(id)) void folders.writeTranscriptAsync(id);
+    const toolLog = toolEventWriter(files, toolEventLogFile, () => toolEventLogEnabled(store));
     const memory = createMemoryService({
       db,
       dbFile,
       script: memoryServerScript(),
       dataDir: userData,
       vaultRoot: root,
+      op: (name) => perfMonitor?.beginOp(name) ?? (() => undefined),
     });
     const secrets = new Secrets(path.join(userData, 'keys'), {
       // On Linux, Electron falls back to a fixed, built-in password ("basic_text") when there's no
@@ -535,6 +707,7 @@ function main(): void {
       setSetting: (k, v) => store.setSetting(k, v),
       getSecret: () => secrets.get('browser'),
       setSecret: (v) => secrets.set('browser', v),
+      refusedFile: (f) => folders.refused(f),
       // Tests with the stand-in models call the browser's tools directly (never in a real build).
       ...(fakeProviders && process.env.NIGHTPORT_BROWSER_MCP_FILE
         ? { announce: (s) => writeFileSync(process.env.NIGHTPORT_BROWSER_MCP_FILE!, JSON.stringify(s)) }
@@ -555,8 +728,103 @@ function main(): void {
     // Connections, model profiles and crews; API keys stay in secrets.
     const profiles = new Profiles(db, EDITION, (cid) => secrets.hasConnection(cid));
     // What a Claude chat gets: the servers I turned on, and the lab once I've let Claude use it.
+    // A project's profile does not narrow this list. A profile never takes a server out of reach for
+    // any model: for Codex and Gemini it only decides which tools are listed with their schemas and
+    // which sit behind the catalog search (mcp/hub.ts), and Claude Code holds tool schemas back by
+    // itself when there are many. So every model in a project can reach the same servers.
+    let onMcpTokenUpdated: (() => void) | undefined;
+    const oauthRefreshCooldown = new Map<string, number>();
+    // One refresh at a time per server, shared by whoever needs it: services that rotate refresh
+    // tokens (Hydra) treat a second use of the old one as theft and sign the account out.
+    const oauthRefreshing = new Map<string, Promise<void>>();
+    /** A remote server signed in with OAuth (no Authorization header of my own), or null. */
+    const oauthOf = (s: ResolvedMcpServer | null) => {
+      if (!s || s.transport === 'stdio' || !s.url) return null;
+      if (Object.keys(s.headers).some((k) => k.toLowerCase() === 'authorization')) return null;
+      return s as typeof s & { url: string };
+    };
+    const oauthServer = (name: string) => oauthOf(mcpServers.on(name));
+    const refreshOAuthNow = (s: { name: string; url: string; headers: Record<string, string> }) => {
+      const going = oauthRefreshing.get(s.name);
+      if (going) return going;
+      oauthRefreshCooldown.set(s.name, Date.now());
+      const run = (async () => {
+        try {
+          const res = await refreshMcpOAuthToken({
+            serverName: s.name,
+            url: s.url,
+            headers: s.headers,
+            secrets,
+            onTokenUpdated: () => onMcpTokenUpdated?.(),
+          });
+          if (res.refreshed) log.info('mcp_oauth_refreshed', { name: s.name });
+          else if (res.error) log.warn('mcp_oauth_refresh_failed', { name: s.name, expired: res.expired });
+        } catch (err) {
+          log.warn('mcp_oauth_refresh_failed', {
+            name: s.name,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        } finally {
+          oauthRefreshing.delete(s.name);
+        }
+      })();
+      oauthRefreshing.set(s.name, run);
+      return run;
+    };
+    const refreshExpiringOAuth = async (onlyServer?: string, force = false) => {
+      if (fakeProviders) return;
+      const now = Date.now();
+      for (const s of mcpServers.enabled()) {
+        if (onlyServer && s.name !== onlyServer) continue;
+        const o = oauthOf(s);
+        if (!o) continue;
+        const stored = readStoredOAuth(secrets, o.name, o.url);
+        if (!stored?.tokens?.refresh_token) continue;
+        if (!force && !isOAuthTokenExpiring(stored, oauthRefreshSkew(stored), now)) continue;
+        if (oauthRefreshing.has(o.name)) continue;
+        if (now - (oauthRefreshCooldown.get(o.name) ?? 0) < 30_000) continue;
+        // The list may be older than another server's refresh: this one as it is now, if it's still on.
+        const current = oauthServer(o.name);
+        if (current) await refreshOAuthNow(current);
+      }
+    };
+    // Claude chats reach OAuth servers through a relay on this PC that adds the token as it is at
+    // each request (mcp/oauth-proxy.ts): their settings never change when a token is renewed, so a
+    // long job keeps its connection. Until the relay is up, a chat gets the token directly.
+    const oauthProxy = new OAuthProxy({
+      server: (name) => {
+        const s = oauthServer(name);
+        return s && s.transport === 'http' ? { url: s.url, headers: s.headers } : null;
+      },
+      token: (name) => {
+        const s = oauthServer(name);
+        return s ? storedOAuthAccessToken(secrets, name, s.url) : null;
+      },
+      refresh: async (name) => {
+        const s = oauthServer(name);
+        if (!s) return;
+        // Renewed a moment ago by someone else: the retry uses that one.
+        if (!oauthRefreshing.has(name) && Date.now() - (oauthRefreshCooldown.get(name) ?? 0) < 5_000) return;
+        await refreshOAuthNow(s);
+      },
+      log,
+    });
+    if (!fakeProviders)
+      oauthProxy
+        .start()
+        .then(() => onMcpTokenUpdated?.())
+        .catch((e: unknown) =>
+          log.warn('mcp_proxy_start_failed', { error: e instanceof Error ? e.message : String(e) }),
+        );
+    const forClaude = (s: ReturnType<typeof chatServers>[number]) =>
+      oauthProxy.running && s.transport === 'http' && s.oauthAccessToken && oauthOf(s)
+        ? oauthProxy.configFor(s.name)
+        : claudeConfig(s);
     const mcpLink: McpLink = {
-      servers: (projectId) => Object.fromEntries(chatServers(projectId).map((s) => [s.name, claudeConfig(s)])),
+      servers: (projectId) => Object.fromEntries(chatServers(projectId).map((s) => [s.name, forClaude(s)])),
+      onServerError: (name) => {
+        void refreshExpiringOAuth(name, true);
+      },
       lab: () => (lab && store.getSetting<unknown>(LAB_FOR_CLAUDE_KEY, false) === true ? lab : null),
     };
     const tiers = new Tiers(db);
@@ -614,15 +882,41 @@ function main(): void {
       const { width } = img.getSize();
       return `data:image/jpeg;base64,${(width > 480 ? img.resize({ width: 480, quality: 'good' }) : img).toJPEG(82).toString('base64')}`;
     };
-    // _status.json (Phase 10.6): set up once the router can say who's ready; every chat event nudges it.
+    // _status.json (Phase 10.6): set up once the router can say who's ready; non-draft chat events nudge it.
     let statusWriter: StatusWriter | null = null;
-    const emitChat = (chatId: number, event: UiEvent) => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('chat:event', { chatId, event });
+    const draftCoalescer = new DraftCoalescer((chatId, event, forMainWindow) => {
+      if (forMainWindow && mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send('chat:event', { chatId, event });
       quickAsk?.forwardChatEvent(chatId, event);
       remote?.broadcast('chat:event', { chatId, event });
       link?.chatEvent(chatId, event);
-      statusWriter?.schedule();
+    });
+    coalescer = draftCoalescer;
+    chatFolders = folders;
+    const perf = new EventLoopMonitor({
+      context: () => {
+        const list = chats?.activity() ?? [];
+        return {
+          busyChats: list.filter((a) => a.busy).length,
+          waitingChats: list.filter((a) => a.waiting > 0).length,
+        };
+      },
+      onStall: (s) => log.warn('perf_main_stall', { ...s }),
+    });
+    perfMonitor = perf;
+    perf.start();
+    const emitChat = (chatId: number, event: UiEvent) => {
+      draftCoalescer.push(chatId, event);
+      // A question for me, or a finished turn, while my phone is away and not connected: it is
+      // woken (a data-only push with nothing of the chat in it) so it can connect and show it.
+      if ((event.kind === 'permission' || (event.kind === 'busy' && !event.busy)) && link?.phonesAsleep())
+        void account?.wakePhones();
+      if (event.kind !== 'draft' && event.kind !== 'draft-clear') statusWriter?.schedule();
       if (event.kind === 'busy' && !event.busy) refreshPlan(chatId);
+      // The Brain reloads its graph on these; a finished turn or a new chat must show, not wait out the cache.
+      if ((event.kind === 'busy' && !event.busy) || event.kind === 'chat' || event.kind === 'handoffs') {
+        if (db) graphChanged(db);
+      }
     };
     /**
      * After a Claude turn, its still-running process is asked for the plan's windows (at most every
@@ -667,10 +961,33 @@ function main(): void {
       .start()
       .catch((e: unknown) => log.warn('crew_bridge_failed', { error: e instanceof Error ? e.message : String(e) }));
     // My Settings servers for Codex and Gemini: Nightport connects to them itself, so their keys stay here.
-    let onMcpTokenUpdated: (() => void) | undefined;
     const hub = new McpHub(
       (projectId) => chatServers(projectId),
-      (s) => connectMcp(s, { version: app.getVersion(), secrets, onTokenUpdated: () => onMcpTokenUpdated?.() }),
+      (s) =>
+        connectMcp(s, {
+          version: app.getVersion(),
+          secrets,
+          onTokenUpdated: () => onMcpTokenUpdated?.(),
+          renew: async () => {
+            const o = oauthServer(s.name);
+            if (!o) return;
+            // One just tried and failed: the request goes on with what there is.
+            if (!oauthRefreshing.has(o.name) && Date.now() - (oauthRefreshCooldown.get(o.name) ?? 0) < 30_000) return;
+            await refreshOAuthNow(o);
+          },
+        }),
+      (projectId, chatId) => {
+        if (projectId == null) return undefined;
+        const map = parseProjectProfileMap(store.getSetting<unknown>(PROJECT_PROFILES_SETTING_KEY, {}));
+        const profileId = map[String(projectId)];
+        const def = projectProfileById(profileId);
+        if (!def) return undefined;
+        const roleName = chatId != null ? (store.getChat(chatId)?.teamRoleName ?? null) : null;
+        return {
+          profileLabel: roleName ? `${def.title} (${roleName})` : def.title,
+          preferredServers: profilePreferredServers(profileId, roleName),
+        };
+      },
     );
     mcpHub = hub;
     const providers = buildProviders(
@@ -687,11 +1004,18 @@ function main(): void {
       path.join(userData, 'agy'),
     );
     onMcpTokenUpdated = () => providers.claude?.refreshMcp?.();
+    if (!fakeProviders) {
+      // Proactively refresh expiring OAuth tokens so Claude chats never stay on a stale Bearer header.
+      void refreshExpiringOAuth();
+      // Every minute: a check reads the key file only; a refresh runs only near a token's end.
+      setInterval(() => void refreshExpiringOAuth(), 60_000).unref();
+    }
     // No model reads or changes Nightport's keys or a Claude account's sign-in.
     const fixedRules = [
       ...vaultDenyRules(root),
       ...secretFolderRules(secretDirs),
       ...accountFolderRules(claudeAccounts.root),
+      ...secretFolderRules([codexAccounts.root]),
     ];
     const database = db;
     const pluginDir = path.join(userData, 'vault-plugin');
@@ -702,6 +1026,8 @@ function main(): void {
       store.setSetting(GO_AHEAD_SECRET_KEY, goAheadSecret);
     }
     const goAhead = new GoAhead(goAheadSecret);
+    // A huddle's final handoff, for the members' models: it goes along with their next message.
+    const handoffNotes = new HandoffNotes(store);
     const resourceLocks = new ResourceLockManager();
     android = new AndroidService(
       {
@@ -736,30 +1062,33 @@ function main(): void {
     // The budget pacer is made with the IPC layer; the chat manager reaches it through this.
     const budgetLink: BudgetLink = { usage: null, guard: null };
     chats = new ChatManager({
+      folderExists: existsSync,
       turnUsage: (chatId, usage) => budgetLink.usage?.(chatId, usage),
       budgetGuard: (chatId) => budgetLink.guard?.(chatId) ?? null,
       forModel: (chatId, text) =>
         // The assistant's brief rides along with each message: the model reads it, nothing stores it.
         crew.assistantChatId === chatId
           ? `${ASSISTANT_BRIEF}\n\nthe user says:\n${goAhead.reveal(chatId, text)}`
-          : goAhead.reveal(chatId, text),
+          : handoffNotes.withMessage(chatId, goAhead.reveal(chatId, text)),
+      typedByMe: (chatId, text) => goAhead.isTyped(chatId, text),
       isAssistant: (chatId) => crew.assistantChatId === chatId,
       onTurnEnded: (chatId, stopped) => {
+        if (crew.assistantChatId === chatId) crew.assistantTurnEnded?.(chatId, stopped);
         resourceLocks.releaseForChat(chatId, { force: stopped });
       },
       goAheadCode: (chatId) => goAhead.code(chatId),
+      onChatsAsked: (chatId, itemId, askers) => crew.asked?.(chatId, itemId, askers),
       store,
       history,
       queue: new MessageQueue(db),
       providers,
       log,
-      denyRules: () => [
-        ...denyRules(store),
-        ...fixedRules,
-        ...listFolderEditRules(root, folders.listFolderDirNames()),
-        ...excludedReadRules(root, excludedFolders(database)),
-      ],
-      claudeConfigDir: (chat) => claudeAccounts.configDir(chat.claudeAccount),
+      denyRules: () => [...denyRules(store), ...fixedRules, ...excludedReadRules(root, excludedFolders(database))],
+      chatsDir: () => path.join(root, VAULT.chats),
+      claudeConfigDir: (chat) =>
+        chat.provider === 'codex'
+          ? codexAccounts.home(chat.codexAccount)
+          : claudeAccounts.configDir(chat.claudeAccount),
       memoryFiles: () => [path.join(root, 'memory', 'about-me.md'), path.join(root, 'memory', 'rules.md')],
       trustedMcpServers: () => [
         'switchboard',
@@ -767,10 +1096,11 @@ function main(): void {
         // Its reading tools skip the card; acting on a page has its own rule (browserAct).
         'browser',
         ...mcpServers
-          .list()
+          .views()
           .filter((s) => s.trustReadOnly)
           .map((s) => s.name),
       ],
+      toolServer: (name) => mcpServers.views().find((s) => s.name === name) ?? null,
       // Clicking, typing or a key on a page in my browser: a card unless I allowed the site.
       browserAct: (tool, input) => theBrowser?.act(tool, input) ?? null,
       // An Android device step: its own gate (the android lock, a fresh card for acting).
@@ -855,12 +1185,14 @@ ${CREW_LINE}`
         if (entry.event === 'tool_start' && typeof entry.chatId === 'number' && typeof entry.tool === 'string') {
           try {
             const chat = store.getChat(entry.chatId);
-            watchActivity.record(chat.id, chat.provider, chat.projectId, entry.tool, entry.input);
+            // A chat in its own worktree works on the same files under another folder.
+            const root = chat.worktreePath ?? store.getProject(chat.projectId).path;
+            watchActivity.record(chat.id, chat.provider, chat.projectId, entry.tool, entry.input, root);
           } catch {
             // Chat may be temporary or already deleted.
           }
         }
-        wazuh(entry);
+        toolLog(entry);
         if (typeof entry.chatId === 'number') {
           const { chatId, ...rest } = entry;
           folders.appendToolLog(chatId, rest);
@@ -868,20 +1200,35 @@ ${CREW_LINE}`
       },
       folders,
       emit: emitChat,
-      notify: (title, body) => {
+      inHuddle: (chatId) => crew.inHuddle?.(chatId) ?? false,
+      teamNote: (chatId) => crew.teamNote?.(chatId) ?? '',
+      mayHuddle: (chatId) => crew.mayHuddle?.(chatId) ?? false,
+      onlyReads: (chatId) => crew.onlyReads?.(chatId) ?? false,
+      notify: (title, body, chatId) => {
         if (mainWindow?.isFocused() || !Notification.isSupported()) return;
-        const n = new Notification({ title, body, silent: false });
-        n.on('click', () => mainWindow?.focus());
+        // Recording mode: a Windows notification is on screen too, and it would name the chat.
+        const hide = store.getSetting<{ on?: unknown } | null>('recordingMode', null)?.on === true;
+        const n = new Notification({ title, body: hide ? 'A chat has something for you.' : body, silent: false });
+        n.on('click', () => {
+          // The chat it is about, not whatever was open last. The assistant's chat has no page of its own.
+          if (chatId !== undefined && chatId !== crew.assistantChatId && quickAsk) quickAsk.focusChatInMain(chatId);
+          else mainWindow?.focus();
+        });
         n.show();
       },
     });
 
     // The vault index: a full scan now, then the file watcher keeps it current.
     const manager = chats;
+    /** Names background work to the freeze recorder, so a stall in the log says what held things up. */
+    const op = (name: string) => perf.beginOp(name);
     indexer = new VaultIndexer({
       root,
       db,
       log,
+      op,
+      heard: (rel) => skillsHeard(root, rel),
+      watch: watchFolders,
       onChange: (changes) => {
         if (changes.some((c) => c.kind === 'research' || c.kind === 'library' || c.kind === 'claude-ai'))
           theVault.writeHome();
@@ -897,6 +1244,8 @@ ${CREW_LINE}`
         }
       },
     });
+    // First: what changes while the vault is read is heard of then.
+    indexer.watch();
     try {
       const changed = indexer.scan();
       log.info('vault_indexed', { changed: changed.length });
@@ -904,7 +1253,7 @@ ${CREW_LINE}`
     } catch (e) {
       log.error('vault_index_failed', { error: e instanceof Error ? e.message : String(e) });
     }
-    indexer.watch();
+    rememberSkills(root);
 
     const tier2Provider = providers['claude-api'] instanceof ClaudeApiProvider ? providers['claude-api'] : null;
     const providerStatus = () =>
@@ -934,6 +1283,10 @@ ${CREW_LINE}`
       tiers,
       history,
       ready,
+      suggests: {
+        on: () => store.getSetting<boolean>('router.suggest', false),
+        set: (on) => store.setSetting('router.suggest', on),
+      },
       classifiers: () =>
         fakeProviders
           ? [fakeClassifier(process.env.SWITCHBOARD_FAKE_CLASSIFIER)]
@@ -946,7 +1299,7 @@ ${CREW_LINE}`
               }),
             ],
       log,
-      wazuh: (entry) => wazuh(entry),
+      toolLog: (entry) => toolLog(entry),
     });
     const chatManager = chats;
     statusWriter = new StatusWriter(
@@ -958,9 +1311,11 @@ ${CREW_LINE}`
         busy: () => chatManager.busyProviders(),
         waitingPermissions: () => chatManager.waitingPermissions().reduce((n, w) => n + w.count, 0),
         tier2: { spent: tier2Spent, cap: () => tier2Cap(store) },
+        op,
       },
       2000,
       (e) => log.warn('status_write_failed', { error: e instanceof Error ? e.message : String(e) }),
+      files,
     );
     statusWriter.flush();
     const writer = statusWriter;
@@ -1043,6 +1398,39 @@ ${CREW_LINE}`
         : {}),
     });
 
+    // The Nightport account (electron/account): only official builds once the service is live, or
+    // a development run pointed at a local backend. Nothing connects out until I sign in.
+    const devAccountApi = !app.isPackaged ? process.env.NIGHTPORT_ACCOUNT_API : undefined;
+    const accountEndpoints: AccountEndpoints | null = devAccountApi
+      ? {
+          api: devAccountApi,
+          site: process.env.NIGHTPORT_ACCOUNT_SITE ?? devAccountApi,
+          purchaseUrl: process.env.NIGHTPORT_PURCHASE_URL ?? null,
+        }
+      : officialAccountEndpoints(OFFICIAL_BUILD);
+    account = accountEndpoints
+      ? new AccountService({
+          endpoints: accountEndpoints,
+          secrets: { get: (n) => secrets.get(n), set: (n, v) => secrets.set(n, v) },
+          settings: store,
+          log,
+          pcId: () => link?.thisPcId() ?? '',
+          // Signed out (by me or by the service refusing the session): the relay stops.
+          changed: () => {
+            if (account && !account.status().signedIn) link?.accountSignedOut();
+          },
+          openExternal: async (url) => {
+            if (recordOpen)
+              appendFileSync(
+                recordOpen,
+                `${JSON.stringify({ kind: 'account-sign-in', target: url })}
+`,
+              );
+            else await shell.openExternal(url);
+          },
+        })
+      : null;
+
     // The phone app's Desktop link (docs/contracts.md, section 3): pinned TLS, its own pairing,
     // and the same checked calls, mapped to the v1 shapes.
     link = new LinkService({
@@ -1058,6 +1446,21 @@ ${CREW_LINE}`
       },
       appVersion: app.getVersion(),
       edition: EDITION,
+      // A picture's preview for a phone: longest side at most `maxSide`, as JPEG.
+      scaleImage: (data, maxSide) => {
+        const img = nativeImage.createFromBuffer(data);
+        if (img.isEmpty()) return null;
+        const { width, height } = img.getSize();
+        const k = Math.min(1, maxSide / Math.max(width, height, 1));
+        const sized = k < 1 ? img.resize({ width: Math.round(width * k), height: Math.round(height * k) }) : img;
+        return sized.toJPEG(82);
+      },
+      // The relay, for the phone app away from home: only with an account to sign in with.
+      ...(account && accountEndpoints
+        ? {
+            relay: { url: relayUrlFor(accountEndpoints.api), token: async () => (await account?.relayToken()) ?? null },
+          }
+        : {}),
       ...(fakeProviders && process.env.NIGHTPORT_LINK_HOST
         ? { hostOverride: process.env.NIGHTPORT_LINK_HOST, port: Number(process.env.NIGHTPORT_LINK_PORT ?? 0) }
         : {}),
@@ -1066,20 +1469,49 @@ ${CREW_LINE}`
     // The updater: a signed latest.json, a download checked against it, and the file run only
     // when I press Install. It refuses to run in the private edition and while the release key is
     // the placeholder (electron/update/manifest.ts UPDATE_PUBLIC_KEY).
+    // Seed lastSeenVersion on first launch so brand-new installs start clean; existing installs
+    // with an older stored version show the post-update "What's new" card on Home until dismissed.
+    const appVersion = app.getVersion();
+    const storedLastSeen = store.getSetting<string | null>('app.lastSeenVersion', null);
+    const initialLastSeen = storedLastSeen ?? appVersion;
+    if (storedLastSeen === null) {
+      store.setSetting('app.lastSeenVersion', appVersion);
+    }
+
     updater = new Updater({
       edition: EDITION,
+      officialBuild: OFFICIAL_BUILD,
       packaged: app.isPackaged,
       currentVersion: app.getVersion(),
       platform: process.platform,
       arch: process.arch,
       fetch: (url, init) => fetch(url, init),
       settings: store,
-      tempRoot: os.tmpdir(),
+      downloadRoot: path.join(userData, 'updates'),
+      oldRoot: os.tmpdir(),
+      runningFrom: process.env.APPIMAGE ?? null,
       log,
       launch: async (file, platform) => {
         if (platform === 'windows') {
-          // The Inno Setup installer, on its own; Nightport quits so it can replace the files.
-          spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
+          // The Inno Setup installer, with no wizard (only its progress window) and no questions;
+          // Nightport quits so it can replace the files, and the installer opens it again after.
+          await new Promise<void>((resolve, reject) => {
+            const p = spawn(file, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1'], {
+              detached: true,
+              stdio: 'ignore',
+            });
+            p.once('spawn', () => {
+              p.unref();
+              resolve();
+            });
+            // Blocked by an antivirus or a policy: Nightport stays open and says so.
+            p.once('error', (e) => {
+              log.error('update_launch_failed', { error: e.message });
+              reject(
+                new UpdateError("Windows didn't let the update start. Download it from the Nightport site instead."),
+              );
+            });
+          });
           setTimeout(() => app.quit(), 500);
           return;
         }
@@ -1107,14 +1539,28 @@ ${CREW_LINE}`
     quickAsk.init();
 
     const artworkVault = new ArtworkVaultService(db, path.join(userData, 'artwork-vault'));
-    const createStudio = new CreateStudioService(db, secrets, path.join(userData, 'create-studio'), () =>
-      store.getSetting<string>('comfyUrl', 'http://127.0.0.1:8188'),
-    );
+    const createStudio = new CreateStudioService(db, secrets, path.join(userData, 'create-studio'));
+
+    // The relay comes back on if I left it on, and Pro is asked for again (the answer is kept).
+    link.resumeRelay();
+    if (account?.status().signedIn) void account.refreshEntitlement().catch(() => undefined);
 
     const ipc = registerIpc({
+      perfOp: (name) => perfMonitor?.beginOp(name) ?? (() => undefined),
+      watch: watchFolders,
       updater,
       quickAsk,
       link,
+      ...(account ? { account } : {}),
+      // The Official Cloud goes through the account's backend; it answers only once CATALOG_LIVE is on.
+      ...(account && accountEndpoints
+        ? {
+            catalog: new CatalogClient({
+              api: accountEndpoints.api,
+              accessToken: () => account!.accessToken().catch(() => null),
+            }),
+          }
+        : {}),
       browser,
       locks: resourceLocks,
       budgetLink,
@@ -1125,6 +1571,7 @@ ${CREW_LINE}`
         ? { huddleLimitMs: Number(process.env.NIGHTPORT_HUDDLE_LIMIT_MS) }
         : {}),
       goAhead,
+      handoffNotes,
       ...(fakeProviders && process.env.NIGHTPORT_TICK_MS ? { tickMs: Number(process.env.NIGHTPORT_TICK_MS) } : {}),
       profiles,
       edition: EDITION,
@@ -1142,6 +1589,7 @@ ${CREW_LINE}`
       tiers,
       handoffs,
       emitChat,
+      watchDrafts: (chatIds) => draftCoalescer.setWatched(chatIds),
       changed: () => statusWriter?.schedule(),
       secrets,
       labKeyChanged: () => {
@@ -1150,7 +1598,10 @@ ${CREW_LINE}`
       },
       mcpServers,
       // Open Claude chats pick up a change to the servers at once.
-      mcpChanged: () => providers.claude?.refreshMcp?.(),
+      mcpChanged: () => {
+        forgetMissingCommands();
+        providers.claude?.refreshMcp?.();
+      },
       labTools: async () => {
         if (!lab) throw new UserError('The lab client is not ready yet.');
         return lab.listTools();
@@ -1180,6 +1631,18 @@ ${CREW_LINE}`
         }
         await layer.claudeSignIn(folder);
       },
+      codexAccounts,
+      codexAccountStatus: (folder) =>
+        fakeProviders ? Promise.resolve({ signedIn: true, detail: 'Fake provider' }) : layer.codexAccountStatus(folder),
+      forgetStatuses: () => layer.forgetStatuses(),
+      // Codex's own sign-in (codex login), in a console window, with the account's CODEX_HOME.
+      codexSignIn: async (folder) => {
+        if (recordOpen) {
+          appendFileSync(recordOpen, `${JSON.stringify({ kind: 'codex-sign-in', target: folder ?? 'default' })}\n`);
+          return;
+        }
+        await layer.codexSignIn(folder);
+      },
       git,
       db,
       toolEventLogFile,
@@ -1198,8 +1661,10 @@ ${CREW_LINE}`
       providerStatus,
       log,
       info: {
-        version: app.getVersion(),
+        version: appVersion,
         packaged: app.isPackaged,
+        officialBuild: OFFICIAL_BUILD,
+        lastSeenVersion: initialLastSeen,
         userData,
         database: dbFile,
         electron: process.versions.electron,
@@ -1219,13 +1684,30 @@ ${CREW_LINE}`
 
     // Dark only: the page's prefers-color-scheme and native menus and dialogs follow this, not Windows.
     nativeTheme.themeSource = 'dark';
-    mainWindow = createMainWindow(store);
+    mainWindow = createMainWindow(store, log);
     guardClose(
       mainWindow,
-      () => workWords(ipc.workNow()),
+      () => closeQuestion(ipc.workNow()),
       log,
+      ipc.ask.ask,
       fakeProviders ? (process.env.NIGHTPORT_CLOSE_ANSWER ?? 'close') : undefined,
     );
+    // A reload or a crashed page drops the in-app questions it showed: the native box asks them.
+    mainWindow.webContents.on('did-start-loading', () => ipc.ask.reset());
+    let crashes: number[] = [];
+    mainWindow.webContents.on('render-process-gone', (_e, details) => {
+      ipc.ask.reset();
+      if (details.reason === 'clean-exit') return;
+      log.error('page_crashed', { reason: details.reason, code: details.exitCode });
+      // The chats run on in the main process: the page comes back on its own, unless it keeps crashing.
+      crashes = [...crashes.filter((t) => Date.now() - t < 60_000), Date.now()];
+      if (crashes.length <= 3 && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
+      else
+        dialog.showErrorBox(
+          'Nightport',
+          'The window keeps crashing. Your chats are saved: close Nightport and open it again.',
+        );
+    });
     mainWindow.on('closed', () => {
       quickAsk?.dispose();
       mainWindow = null;

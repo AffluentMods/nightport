@@ -1,5 +1,5 @@
 <svg viewBox="0 0 24 24" width="24" height="24" xmlns="http://www.w3.org/2000/svg">
-  <!-- Nightport's mark: the logo (assets/logo-source.jpg) drawn simply enough to read at 16 px. -->
+  <!-- Nightport's mark: the logo (assets/logo.png) drawn simply enough to read at 16 px. -->
   <defs>
     <linearGradient id="np-sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#5468c8"/>

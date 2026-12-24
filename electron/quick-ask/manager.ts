@@ -169,7 +169,7 @@ export class QuickAskManager {
         this.registeredShortcut = shortcut;
         this.deps.log.info('quick_ask_shortcut_registered', { shortcut });
       } else {
-        this.shortcutError = `Could not register ${shortcut}. Another app may already be using it.`;
+        this.shortcutError = `Could not register ${shortcut.replace('CommandOrControl', process.platform === 'darwin' ? 'Cmd' : 'Ctrl')}. Another app may already be using it.`;
         this.deps.log.warn('quick_ask_shortcut_failed', { shortcut });
       }
     } catch (e) {
@@ -302,10 +302,10 @@ export class QuickAskManager {
     } else {
       const thumbW = Math.max(1, Math.round(display.size.width * scale));
       const thumbH = Math.max(1, Math.round(display.size.height * scale));
-      const sources = await desktopCapturer.getSources({
-        types: ['screen'],
-        thumbnailSize: { width: thumbW, height: thumbH },
-      });
+      // A refusal counts as no picture: the overlay comes back and says so.
+      const sources = await desktopCapturer
+        .getSources({ types: ['screen'], thumbnailSize: { width: thumbW, height: thumbH } })
+        .catch((): Electron.DesktopCapturerSource[] => []);
       const match = sources.find((s) => s.display_id === String(display.id)) ?? sources[0];
       if (!match || match.thumbnail.isEmpty()) {
         if (wasVisible) this.open();

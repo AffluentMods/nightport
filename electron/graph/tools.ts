@@ -10,14 +10,26 @@ import type { DatabaseSync } from 'node:sqlite';
 import { closeSync, existsSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { FilePreview, GraphEdge, GraphEdgeKind, GraphNeighbor, GraphNode, GraphNodeDetail } from '../shared/types';
+import type {
+  FileChange,
+  FilePreview,
+  GraphEdge,
+  GraphEdgeKind,
+  GraphNeighbor,
+  GraphNode,
+  GraphNodeDetail,
+} from '../shared/types';
 import { analyzeBridges, describeBridgeItems } from '../shared/bridges';
-import { type BuiltGraph, NODE_TYPES, docRank, graphOf, outlineOf } from './build';
+import { type BuiltGraph, NODE_TYPES, editedPaths, graphOf, outlineOf, relInside } from './build';
+import { docRank } from './disk';
 import { ftsQuery } from '../memory/fts';
-import { searchVault } from '../vault/search';
+import { isHiddenRel, isWorkingKind } from '../vault/layout';
+import { keptFromModels } from '../vault/kept';
+import { indexedNote, matchingNotes } from '../vault/search';
 import { parseFrontMatter } from '../vault/markdown';
+import { orderOf } from '../store/chat-order';
 import { redactText } from '../store/redact';
-import { readGuard } from '../providers/read-guard';
+import { holdsSecrets, readGuard } from '../providers/read-guard';
 import { DEFAULT_DENY_RULES } from '../settings';
 
 const DATA_NOTE =
@@ -107,6 +119,16 @@ export function absPathOf(g: BuiltGraph, n: GraphNode): string | null {
   return path.join(root, ...n.path.split('/'));
 }
 
+/** A node's whole text. A doc's or a memory's is in the graph; a note's is read from the vault index as it is now. */
+function textOf(db: DatabaseSync, g: BuiltGraph, node: GraphNode): string | undefined {
+  if (node.type !== 'note' || !node.path) return g.body.get(node.id);
+  const note = indexedNote(db, node.path);
+  // What the graph leaves out, asked again: the note may have been moved or put away since it was built.
+  if (!note || isHiddenRel(note.path) || isWorkingKind(note.kind) || keptFromModels(db).note(note.path))
+    return undefined;
+  return note.text;
+}
+
 interface ChatEnds {
   first: string | null;
   last: string | null;
@@ -116,11 +138,12 @@ interface ChatEnds {
 
 function chatEnds(db: DatabaseSync, chatId: number): ChatEnds {
   const row = (sql: string) => db.prepare(sql).get(chatId) as { text: string; author: string } | undefined;
+  const order = orderOf(db, chatId);
   const first = row(
-    `SELECT text, author FROM messages WHERE chat_id = ? AND author = 'affluent' AND kind = 'text' ORDER BY COALESCE(ord, id), id LIMIT 1`,
+    `SELECT text, author FROM messages WHERE chat_id = ? AND author = 'affluent' AND kind = 'text' ORDER BY ${order}, id LIMIT 1`,
   );
   const last = row(
-    `SELECT text, author FROM messages WHERE chat_id = ? AND author <> 'affluent' AND author <> 'app' AND kind IN ('text','review') ORDER BY COALESCE(ord, id) DESC, id DESC LIMIT 1`,
+    `SELECT text, author FROM messages WHERE chat_id = ? AND author <> 'affluent' AND author <> 'app' AND kind IN ('text','review') ORDER BY ${order} DESC, id DESC LIMIT 1`,
   );
   const count = (
     db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE chat_id = ? AND kind IN ('text','review')`).get(chatId) as {
@@ -145,8 +168,6 @@ const IMAGE_MIME: Record<string, string> = {
 };
 const PREVIEW_TEXT_MAX = 64 * 1024;
 const PREVIEW_IMAGE_MAX = 4 * 1024 * 1024;
-const EXTRA_SECRET_FILE_RE =
-  /(?:^|[\\/])(?:\.env(?:\..+)?|id_rsa|id_ed25519|credentials\.json|service-account[^\\/]*\.json|.*\.(?:pem|key|p12|pfx|kdbx|jks|keystore|ppk))$/i;
 
 function isInsideRealRoot(realTarget: string, rootDir: string | null | undefined): boolean {
   if (!rootDir) return false;
@@ -189,14 +210,14 @@ function previewGraphFile(
 ): FilePreview | null {
   if (!absPath) return null;
   const guard = readGuard(denyRulesList, os.homedir());
-  if (EXTRA_SECRET_FILE_RE.test(absPath) || guard.denied(absPath)) {
+  if (holdsSecrets(absPath) || guard.denied(absPath)) {
     return { kind: 'none', reason: 'Preview hidden: this file matches your safety rules.', size: 0 };
   }
   let fd: number | null = null;
   try {
     if (!existsSync(absPath)) return null;
     const realTarget = realpathSync.native(absPath);
-    if (EXTRA_SECRET_FILE_RE.test(realTarget) || guard.denied(realTarget)) {
+    if (holdsSecrets(realTarget) || guard.denied(realTarget)) {
       return { kind: 'none', reason: 'Preview hidden: this file matches your safety rules.', size: 0 };
     }
     if (allowedRoots.length > 0 && !allowedRoots.some((r) => isInsideRealRoot(realTarget, r))) {
@@ -238,14 +259,150 @@ function previewGraphFile(
   }
 }
 
+/** The longest diff kept for a file's last change. */
+export const DIFF_MAX = 4096;
+
+const PROVIDER_WORD: Record<string, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  gemini: 'Gemini',
+  ollama: 'Ollama',
+  'claude-api': 'Claude',
+};
+
+const clipDiff = (t: string) => (t.length > DIFF_MAX ? `${t.slice(0, DIFF_MAX - 2)}\n…` : t);
+const asLines = (t: string, mark: '-' | '+') =>
+  t
+    .split(/\r?\n/)
+    .map((l) => `${mark} ${l}`)
+    .join('\n');
+
+/**
+ * A compact diff of one edit, as the tool call described it: an Edit's old and new text, a
+ * MultiEdit's pairs, a written file's start, or the part of a patch about this file.
+ */
+export function diffOfEdit(tool: string, input: string, rel: string): string | null {
+  let v: Record<string, unknown>;
+  try {
+    v = JSON.parse(input) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const str = (k: string) => (typeof v[k] === 'string' ? (v[k] as string) : null);
+  const pair = (o: unknown) => {
+    const e = o as { old_string?: unknown; new_string?: unknown };
+    return typeof e.old_string === 'string' && typeof e.new_string === 'string'
+      ? `${asLines(e.old_string, '-')}\n${asLines(e.new_string, '+')}`
+      : null;
+  };
+  if (/^(Edit|replace|edit_file)$/i.test(tool)) {
+    const one =
+      pair(v) ??
+      (str('old_text') !== null && str('new_text') !== null
+        ? `${asLines(str('old_text')!, '-')}\n${asLines(str('new_text')!, '+')}`
+        : null);
+    return one ? clipDiff(one) : null;
+  }
+  if (/^MultiEdit$/i.test(tool) && Array.isArray(v.edits)) {
+    const parts = (v.edits as unknown[]).map(pair).filter((x): x is string => x !== null);
+    return parts.length ? clipDiff(parts.join('\n@@\n')) : null;
+  }
+  if (/^(Write|write_file)$/i.test(tool)) {
+    const c = str('content');
+    return c !== null ? clipDiff(asLines(c, '+')) : null;
+  }
+  // A patch (apply_patch, or Codex's file changes with a diff each): only this file's part. A path
+  // matches when it is the file's path, or one ends with the other at a folder boundary (a worktree
+  // or an absolute path); a bare file name never does, so two util.ts files never swap diffs.
+  const want = rel.replace(/\\/g, '/').toLowerCase();
+  const norm = (p: string) => p.trim().replace(/\\/g, '/').toLowerCase();
+  const exact = (p: string) => p === want || p.endsWith(`/${want}`) || want.endsWith(`/${p}`);
+  const pick = <T>(parts: { path: string; v: T }[]): T[] => parts.filter((x) => exact(x.path)).map((x) => x.v);
+  for (const k of ['changes', 'files'])
+    if (Array.isArray(v[k])) {
+      const parts: { path: string; v: string }[] = [];
+      for (const c of v[k] as unknown[]) {
+        const ch = c as { path?: unknown; diff?: unknown; unified_diff?: unknown };
+        const d = typeof ch.diff === 'string' ? ch.diff : typeof ch.unified_diff === 'string' ? ch.unified_diff : null;
+        if (d && typeof ch.path === 'string') parts.push({ path: norm(ch.path), v: d });
+      }
+      const mine = pick(parts);
+      if (mine.length) return clipDiff(mine[0]!);
+    }
+  const patch = str('patch') ?? str('input') ?? str('diff');
+  if (patch) {
+    const sections = patch
+      .split(/(?=^\*\*\* (?:Update|Add|Delete) File: |^diff --git )/m)
+      .filter((sec) => /^(\*\*\* (?:Update|Add|Delete) File: |diff --git )/.test(sec));
+    if (!sections.length) return clipDiff(patch.trim());
+    const pathOf = (sec: string) => {
+      const head = sec.split(/\r?\n/, 1)[0]!;
+      const m = /^\*\*\* (?:Update|Add|Delete) File: (.+)$/.exec(head) ?? /^diff --git a\/(.+?) b\//.exec(head);
+      return norm(m ? m[1]! : head);
+    };
+    const mine = pick(sections.map((sec) => ({ path: pathOf(sec), v: sec })));
+    // One section and it isn't this file: nothing to show rather than someone else's change.
+    const text = mine.join('').trim();
+    return text ? clipDiff(text) : null;
+  }
+  return null;
+}
+
+/** A file's last change: which chat made it, with which model, and its diff (desktop only). */
+function fileChangeOf(db: DatabaseSync, g: BuiltGraph, node: GraphNode, withDiff: boolean): FileChange | null {
+  if (node.type !== 'file' && node.type !== 'doc') return null;
+  const root = node.project ? g.byId.get(`p:${node.project}`)?.sub : undefined;
+  const chatId = node.lastChatId ?? null;
+  const chat = chatId ? g.byId.get(`c:${chatId}`) : undefined;
+  let diff: string | null = null;
+  if (withDiff && chatId && root && node.path) {
+    const want = node.path.toLowerCase();
+    // One after the other, from the newest: each holds the whole text it wrote, and one of the first is nearly
+    // always the one.
+    const rows = db
+      .prepare(
+        `SELECT tool, input FROM tool_events
+          WHERE chat_id = ? AND tool IN ('Edit','Write','MultiEdit','NotebookEdit','apply_patch','file_change','edit_file','write_file','replace')
+          ORDER BY id DESC LIMIT 400`,
+      )
+      .iterate(chatId) as unknown as Iterable<{ tool: string; input: string }>;
+    for (const r of rows) {
+      if (!editedPaths(r.tool, r.input).some((f) => relInside(root, f)?.toLowerCase() === want)) continue;
+      const d = diffOfEdit(r.tool, r.input, node.path);
+      diff = d === null ? null : redactText(d).value;
+      break;
+    }
+  }
+  const model = chat?.provider ? (PROVIDER_WORD[chat.provider] ?? chat.provider) : null;
+  return {
+    kind: node.fileKind ?? 'other',
+    // A file only saved in assets has no chat and no edits; a file or doc a chat changed counts its
+    // changes, from the "changed" links of every chat that touched it.
+    edits: (g.adj.get(node.id) ?? []).reduce(
+      (n, e) => (e.to === node.id && e.kind === 'changed' ? n + e.weight : n),
+      0,
+    ),
+    saved: node.saved === true,
+    lastChatId: chatId,
+    lastChatLabel: chat?.label ?? null,
+    lastAgent: chat ? (model ? `${chat.label} · ${model}` : chat.label) : null,
+    model,
+    diff,
+  };
+}
+
 /** The structured node for the page's card. */
-export function nodeDetail(db: DatabaseSync, id: string, opts?: NodeDetailOptions): GraphNodeDetail | null {
-  const g = graphOf(db);
+export function nodeDetail(
+  db: DatabaseSync,
+  id: string,
+  opts?: NodeDetailOptions,
+  g: BuiltGraph = graphOf(db),
+): GraphNodeDetail | null {
   const node = resolveNode(g, id);
   if (!node) return null;
   let excerpt: string | null = null;
   let outline: GraphNodeDetail['outline'] = [];
-  const text = g.body.get(node.id);
+  const text = textOf(db, g, node);
   if (text) {
     const { body } = parseFrontMatter(text);
     excerpt = body.trim().slice(0, 4000);
@@ -274,13 +431,21 @@ export function nodeDetail(db: DatabaseSync, id: string, opts?: NodeDetailOption
     includePreview && (node.type === 'file' || node.type === 'doc' || node.type === 'note')
       ? previewGraphFile(absPath, allowedRoots, opts?.denyRules ?? DEFAULT_DENY_RULES)
       : null;
-  return { node, excerpt, outline, absPath, preview, neighbors: neighborsOf(g, node.id) };
+  const file = fileChangeOf(db, g, node, includePreview);
+  return {
+    node,
+    excerpt,
+    outline,
+    absPath,
+    preview,
+    neighbors: neighborsOf(g, node.id),
+    ...(file ? { file, exists: absPath ? existsSync(absPath) : null } : {}),
+  };
 }
 
 // ---------- graph_map ----------
 
-export function graphMapTool(db: DatabaseSync): string {
-  const g = graphOf(db);
+export function graphMapTool(db: DatabaseSync, g: BuiltGraph = graphOf(db)): string {
   const byType = (t: string) => g.nodes.filter((n) => n.type === t);
   const projects = byType('project').sort((a, b) => lastActive(g, b.id) - lastActive(g, a.id));
   const lines: string[] = [
@@ -302,7 +467,7 @@ export function graphMapTool(db: DatabaseSync): string {
       .sort((a, b) => docRank(a.label) - docRank(b.label) || a.label.localeCompare(b.label));
     const files = filesOf(g, p.id);
     lines.push(
-      `- ${p.id} ${q(p.label)} at ${p.sub}: ${plural(chats.length, 'chat')}, ${plural(docs.length, 'doc')}, ${plural(files.length, 'file')} changed by chats, last active ${day(lastActive(g, p.id))}`,
+      `- ${p.id} ${q(p.label)} at ${p.sub}: ${plural(chats.length, 'chat')}, ${plural(docs.length, 'doc')}, ${filesLine(g, p.id)}, last active ${day(lastActive(g, p.id))}`,
     );
     if (docs.length)
       lines.push(
@@ -362,17 +527,33 @@ function lastActive(g: BuiltGraph, projectId: string): number {
   return t;
 }
 
+/** "3 files changed by chats, 40 saved assets": the two kinds of file node, told apart. */
+function filesLine(g: BuiltGraph, projectId: string): string {
+  const pid = Number(projectId.slice(2));
+  const all = g.nodes.filter((n) => n.type === 'file' && n.project === pid);
+  const saved = all.filter((f) => f.saved && f.lastChatId === undefined).length;
+  const changed = all.length - saved;
+  return saved
+    ? `${plural(changed, 'file')} changed by chats, ${plural(saved, 'saved asset')}`
+    : `${plural(changed, 'file')} changed by chats`;
+}
+
 function filesOf(g: BuiltGraph, projectId: string): GraphNode[] {
   const pid = Number(projectId.slice(2));
   return g.nodes
-    .filter((n) => n.type === 'file' && n.project === pid)
+    .filter((n) => n.type === 'file' && n.project === pid && !(n.saved && n.lastChatId === undefined))
     .sort((a, b) => b.size - a.size || b.time - a.time);
 }
 
 // ---------- graph_find ----------
 
-export function findNodes(db: DatabaseSync, query: string, type?: string, limit = 15): GraphNode[] {
-  const g = graphOf(db);
+export function findNodes(
+  db: DatabaseSync,
+  query: string,
+  type?: string,
+  limit = 15,
+  g: BuiltGraph = graphOf(db),
+): GraphNode[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const score = new Map<string, number>();
@@ -391,7 +572,7 @@ export function findNodes(db: DatabaseSync, query: string, type?: string, limit 
   }
   // The text itself: vault notes through their index, chats through their messages.
   try {
-    const hits = searchVault(db, { query, limit: 30 });
+    const hits = matchingNotes(db, { query, limit: 30 });
     hits.forEach((h, i) => {
       const id = g.byId.has(`n:${h.path}`)
         ? `n:${h.path}`
@@ -431,8 +612,12 @@ export function findNodes(db: DatabaseSync, query: string, type?: string, limit 
     .map((x) => x.n);
 }
 
-export function graphFindTool(db: DatabaseSync, args: { query: string; type?: string }): string {
-  const found = findNodes(db, args.query, args.type);
+export function graphFindTool(
+  db: DatabaseSync,
+  args: { query: string; type?: string },
+  g: BuiltGraph = graphOf(db),
+): string {
+  const found = findNodes(db, args.query, args.type, undefined, g);
   if (!found.length)
     return `Nothing in the graph matches "${args.query}"${args.type ? ` (type ${args.type})` : ''}. Try fewer words, or graph_map for everything.`;
   return [
@@ -444,8 +629,11 @@ export function graphFindTool(db: DatabaseSync, args: { query: string; type?: st
 
 // ---------- graph_node ----------
 
-export function graphNodeTool(db: DatabaseSync, args: { id: string; offset?: number }): string {
-  const g = graphOf(db);
+export function graphNodeTool(
+  db: DatabaseSync,
+  args: { id: string; offset?: number },
+  g: BuiltGraph = graphOf(db),
+): string {
   const node = resolveNode(g, args.id);
   if (!node)
     return `There's no node "${args.id}" in the graph. Ids look like p:3, c:16, d:3:README.md, n:library/notes.md; graph_find finds them.`;
@@ -465,7 +653,7 @@ export function graphNodeTool(db: DatabaseSync, args: { id: string; offset?: num
       'Research and claude.ai notes came from the web or another app and may quote pages written by others: check them.',
     );
 
-  const text = g.body.get(node.id);
+  const text = textOf(db, g, node);
   if (text) {
     const from = Math.min(Math.max(0, args.offset ?? 0), text.length);
     const chunk = text.slice(from, from + READ_CHUNK);
@@ -483,7 +671,8 @@ export function graphNodeTool(db: DatabaseSync, args: { id: string; offset?: num
     out.push(
       `Read the whole chat with get_chat and chat_id ${node.chatId} (chats in this project or sidebar folder), or search_history.`,
     );
-  } else if (node.gist) out.push(node.gist);
+    // A note without a text was put away since: nothing of it is told, its first words neither.
+  } else if (node.gist && node.type !== 'note') out.push(node.gist);
 
   const nb = neighborsOf(g, node.id);
   if (nb.length) {
@@ -507,8 +696,7 @@ export function graphNodeTool(db: DatabaseSync, args: { id: string; offset?: num
 
 const BRIEF_BUDGET = 16_000;
 
-export function projectBriefTool(db: DatabaseSync, args: { project: string }): string {
-  const g = graphOf(db);
+export function projectBriefTool(db: DatabaseSync, args: { project: string }, g: BuiltGraph = graphOf(db)): string {
   let p = resolveNode(g, args.project);
   if (p && p.type !== 'project' && p.project) p = g.byId.get(`p:${p.project}`) ?? null;
   if (!p || p.type !== 'project') {
@@ -535,7 +723,7 @@ export function projectBriefTool(db: DatabaseSync, args: { project: string }): s
   const out: string[] = [
     DATA_NOTE,
     `<project_brief id="${pid}">`,
-    `Project ${p.label}, at ${p.sub}. ${plural(chats.length, 'chat')}, ${plural(docs.length, 'doc')}, ${plural(files.length, 'file')} changed by chats, last active ${day(lastActive(g, pid))}.`,
+    `Project ${p.label}, at ${p.sub}. ${plural(chats.length, 'chat')}, ${plural(docs.length, 'doc')}, ${filesLine(g, pid)}, last active ${day(lastActive(g, pid))}.`,
   ];
   let used = out.join('\n').length;
   const push = (...lines: string[]) => {
@@ -720,33 +908,37 @@ export const GRAPH_TOOL_DEFS = [
 export type GraphToolName = (typeof GRAPH_TOOL_DEFS)[number]['name'];
 export const GRAPH_TOOL_NAMES: readonly GraphToolName[] = GRAPH_TOOL_DEFS.map((t) => t.name);
 
+/** The tools that answer from the graph; the others (brain_*) read the Markdown cards. */
+export const READS_GRAPH: ReadonlySet<string> = new Set(['graph_map', 'graph_find', 'graph_node', 'project_brief']);
+
 /** Runs a graph tool from untyped arguments (the stdio server). Returns its text or an error. */
 export function callGraphTool(
   db: DatabaseSync,
   name: string,
   args: Record<string, unknown>,
+  g?: BuiltGraph,
 ): string | { error: string } {
   const str = (k: string) => (typeof args[k] === 'string' ? (args[k] as string) : undefined);
   switch (name) {
     case 'graph_map':
-      return graphMapTool(db);
+      return graphMapTool(db, g);
     case 'graph_find': {
       const query = str('query');
       if (!query) return { error: 'query must be a string' };
       const type = str('type');
       if (type && !NODE_TYPES.includes(type as never)) return { error: `type must be one of ${NODE_TYPES.join(', ')}` };
-      return graphFindTool(db, { query, type });
+      return graphFindTool(db, { query, type }, g);
     }
     case 'graph_node': {
       const id = str('id');
       if (!id) return { error: 'id must be a string' };
       const offset = typeof args.offset === 'number' && Number.isInteger(args.offset) ? args.offset : undefined;
-      return graphNodeTool(db, { id, offset });
+      return graphNodeTool(db, { id, offset }, g);
     }
     case 'project_brief': {
       const project = str('project');
       if (!project) return { error: 'project must be a string' };
-      return projectBriefTool(db, { project });
+      return projectBriefTool(db, { project }, g);
     }
     case 'brain_get_index': {
       const project = str('project');

@@ -2,6 +2,7 @@
 // otherwise a plain console window. Each is spawned directly with its arguments as an array, never
 // through a shell (the ground rules), and nothing runs inside Nightport.
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { cmdProgram } from './providers/find';
 
 type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
@@ -20,7 +21,7 @@ export async function openTerminal(cwd: string, spawn: Spawn = nodeSpawn): Promi
   // wt.exe splits its command line at ";" (its separator between commands), even inside a path,
   // so a folder whose path has one opens in the plain console, which takes the folder as cwd.
   if (cwd.includes(';')) {
-    await launch(spawn, 'cmd.exe', [], { cwd });
+    await launch(spawn, cmdProgram(), [], { cwd });
     return 'console';
   }
   try {
@@ -28,7 +29,7 @@ export async function openTerminal(cwd: string, spawn: Spawn = nodeSpawn): Promi
     return 'windows-terminal';
   } catch {
     // No Windows Terminal: a console in that folder (detached, so it gets a window of its own).
-    await launch(spawn, 'cmd.exe', [], { cwd });
+    await launch(spawn, cmdProgram(), [], { cwd });
     return 'console';
   }
 }

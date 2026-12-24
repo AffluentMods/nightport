@@ -1,64 +1,136 @@
 <script>
+	// The docs frame: a search bar on top, the sections by category on the left, the page in a
+	// readable column, and "On this page" on the right. All plain links and a form: no script.
 	import { page } from '$app/state';
+	import { DOCS } from '$lib/docs-nav.js';
 
 	let { children } = $props();
 
-	const sections = [
-		{
-			href: '/docs',
-			label: 'Getting started',
-			parts: [
-				['install', 'Install'],
-				['connection', 'Add a connection'],
-				['profile', 'Make a profile'],
-				['chat', 'Start a chat'],
-				['project-access', 'Turn on project access'],
-				['huddles', 'Huddles and crews'],
-				['desktop-link', 'Pair a phone']
-			]
-		},
-		{ href: '/docs/security', label: 'Privacy and security', parts: [] }
-	];
+	const here = $derived(DOCS.flatMap((g) => g.pages).find((p) => p.href === page.url.pathname) ?? null);
 </script>
 
-<div class="container docs">
-	<aside class="side">
-		<nav aria-label="Docs">
-			<ul>
-				{#each sections as s (s.href)}
-					{@const here = page.url.pathname === s.href}
-					<li>
-						<a class="top" href={s.href} aria-current={here ? 'page' : undefined}>{s.label}</a>
-						{#if here && s.parts.length}
-							<ul class="parts">
-								{#each s.parts as [id, label] (id)}
-									<li><a href={`#${id}`}>{label}</a></li>
-								{/each}
-							</ul>
-						{/if}
-					</li>
+<div class="container">
+	<div class="docs-top">
+		<p class="eyebrow">Docs</p>
+		<form class="search" action="/search" method="get" role="search">
+			<label class="visually-hidden" for="docs-q">Search the docs</label>
+			<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+				><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg
+			>
+			<input id="docs-q" name="q" type="search" placeholder="Search the docs" autocomplete="off" />
+			<button class="btn btn-small" type="submit">Search</button>
+		</form>
+	</div>
+
+	<div class="docs">
+		<aside class="side">
+			<nav aria-label="Docs">
+				{#each DOCS as g (g.title)}
+					<p class="group-title">{g.title}</p>
+					<ul>
+						{#each g.pages as p (p.href)}
+							<li>
+								<a href={p.href} aria-current={page.url.pathname === p.href ? 'page' : undefined}>{p.label}</a>
+							</li>
+						{/each}
+					</ul>
 				{/each}
-				<li><a class="top" href="/#support-nightport">Support Nightport</a></li>
-			</ul>
-		</nav>
-	</aside>
-	<article class="prose body">
-		{@render children()}
-	</article>
+			</nav>
+		</aside>
+
+		<article class="prose body">
+			{@render children()}
+		</article>
+
+		<aside class="toc">
+			{#if here?.parts.length}
+				<nav aria-label="On this page">
+					<p class="group-title">On this page</p>
+					<ul>
+						{#each here.parts as part (part.id)}
+							<li><a href={`#${part.id}`}>{part.label}</a></li>
+						{/each}
+					</ul>
+				</nav>
+			{/if}
+		</aside>
+	</div>
 </div>
 
 <style>
+	.docs-top {
+		position: relative;
+		isolation: isolate;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: clamp(40px, 6vw, 72px) 0 28px;
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	.docs-top::before {
+		content: '';
+		position: absolute;
+		inset: -40px 0 auto;
+		height: 300px;
+		z-index: -1;
+		background: radial-gradient(45% 60% at 20% 30%, rgb(123 131 255 / 0.12), transparent 70%);
+		pointer-events: none;
+	}
+	.docs-top .eyebrow {
+		margin: 0;
+	}
+	.search {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex: 0 1 460px;
+		padding: 4px 4px 4px 12px;
+		border: 1px solid var(--color-border-control);
+		border-radius: var(--radius-sm);
+		background: var(--color-chrome);
+		color: var(--color-text-3);
+	}
+	.search:focus-within {
+		border-color: var(--color-brand);
+	}
+	.search input {
+		flex: 1;
+		min-width: 0;
+		min-height: 36px;
+		border: 0;
+		background: transparent;
+		color: var(--color-text);
+		font: inherit;
+		outline: none;
+	}
+
 	.docs {
 		display: grid;
-		grid-template-columns: 220px minmax(0, 1fr);
-		gap: 56px;
-		padding-top: 64px;
+		grid-template-columns: 210px minmax(0, 1fr) 200px;
+		gap: clamp(28px, 4vw, 56px);
+		padding-top: 40px;
 	}
-	.side nav {
+	.side nav,
+	.toc nav {
 		position: sticky;
 		top: 88px;
 	}
-	.side ul {
+	.group-title {
+		margin: 18px 0 6px 10px;
+		color: var(--color-text-3);
+		font-size: 12.5px;
+		font-weight: 600;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+	}
+	.side .group-title:first-child,
+	.toc .group-title {
+		margin-top: 0;
+	}
+	.side ul,
+	.toc ul {
 		list-style: none;
 		margin: 0;
 		padding: 0;
@@ -68,7 +140,7 @@
 	.side a {
 		display: block;
 		padding: 7px 10px;
-		border-radius: var(--radius-sm);
+		border-radius: 8px;
 		color: var(--color-text-2);
 		text-decoration: none;
 		font-size: 15px;
@@ -79,38 +151,81 @@
 	}
 	.side a[aria-current='page'] {
 		color: var(--color-text);
-		background: var(--color-hover);
+		background: var(--color-brand-soft);
+		box-shadow: inset 2px 0 0 var(--color-brand);
 		font-weight: 550;
 	}
-	.parts {
-		margin: 4px 0 8px 10px !important;
-		padding-left: 10px !important;
+	.toc ul {
 		border-left: 1px solid var(--color-border-subtle);
 	}
-	.parts a {
-		font-size: 14px;
-		padding: 5px 10px;
+	.toc a {
+		display: block;
+		padding: 5px 0 5px 12px;
+		margin-left: -1px;
+		border-left: 1px solid transparent;
 		color: var(--color-text-3);
+		text-decoration: none;
+		font-size: 14px;
 	}
-	@media (max-width: 860px) {
+	.toc a:hover {
+		color: var(--color-text);
+		border-left-color: var(--color-brand);
+	}
+
+	/* The reading column: periwinkle links and small pills for code and keys. */
+	.body :global(h1.title) {
+		font-size: clamp(2.2rem, 1.6rem + 2.4vw, 3.25rem);
+		letter-spacing: -0.04em;
+		line-height: 1.05;
+		margin-bottom: 14px;
+	}
+	.body :global(h2) {
+		scroll-margin-top: 88px;
+	}
+	.body :global(a) {
+		color: var(--color-brand-text);
+	}
+	.body :global(code),
+	.body :global(kbd) {
+		padding: 0.12em 0.45em;
+		border: 1px solid var(--color-border);
+		border-radius: 6px;
+		background: var(--color-raised);
+		font-size: 0.86em;
+	}
+	.body :global(kbd) {
+		border-bottom-width: 2px;
+		font-family: var(--font-ui);
+		font-weight: 550;
+	}
+
+	@media (max-width: 1100px) {
+		.docs {
+			grid-template-columns: 200px minmax(0, 1fr);
+		}
+		.toc {
+			display: none;
+		}
+	}
+	@media (max-width: 820px) {
 		.docs {
 			grid-template-columns: 1fr;
-			gap: 32px;
-			padding-top: 40px;
+			gap: 24px;
+			padding-top: 24px;
 		}
 		.side nav {
 			position: static;
 		}
-		.parts {
-			display: none !important;
-		}
-		.side > nav > ul {
+		.side ul {
 			display: flex;
 			flex-wrap: wrap;
 			gap: 6px;
 		}
-		.side a.top {
+		.side a {
 			border: 1px solid var(--color-border-subtle);
+		}
+		.search {
+			flex-basis: 100%;
 		}
 	}
 </style>

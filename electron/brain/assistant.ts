@@ -2,10 +2,12 @@
 // me?", "where did Skylark get to?") and it answers from a live status snapshot of Nightport, on my
 // Claude API key: Claude Haiku 5.5 by default for speed, Claude Sonnet 5.5 when I pick it. The
 // answer is short enough to be spoken. It reads; it never acts. No Electron imports.
+import { defuse } from '../chat/fence';
 import Anthropic from '@anthropic-ai/sdk';
 import type { DatabaseSync } from 'node:sqlite';
-import { apiCost } from '../providers/claude-api';
+import { anthropicOnly, apiCost } from '../providers/claude-api';
 import { fromSqlUtc } from '../vault/markdown';
+import { orderOf } from '../store/chat-order';
 import { redactText } from '../store/redact';
 import { PROVIDER_NAMES, type ProviderId } from '../shared/types';
 
@@ -44,9 +46,9 @@ export interface AssistantClient {
   }): Promise<Anthropic.Message | Anthropic.Beta.BetaMessage>;
 }
 
-/** The real client: the official SDK, the key passed explicitly (never read from the environment). */
+/** The real client. */
 export function assistantClient(apiKey: string): AssistantClient {
-  const client = new Anthropic({ apiKey, authToken: null, maxRetries: 2 });
+  const client = anthropicOnly(apiKey);
   return {
     create: ({ model, system, messages, sonnet }) =>
       sonnet
@@ -91,9 +93,7 @@ export function statusSnapshot(db: DatabaseSync, live: LiveState, now = Date.now
   const chats = db
     .prepare(
       `SELECT c.id, c.title, c.provider, c.running_at, p.name AS project, f.name AS folder,
-              (SELECT MAX(created_at) FROM messages WHERE chat_id = c.id) AS last_at,
-              (SELECT text FROM messages WHERE chat_id = c.id AND author NOT IN ('affluent', 'app') AND kind = 'text'
-                ORDER BY COALESCE(ord, id) DESC, id DESC LIMIT 1) AS last_reply
+              (SELECT created_at FROM messages WHERE chat_id = c.id ORDER BY id DESC LIMIT 1) AS last_at
          FROM chats c JOIN projects p ON p.id = c.project_id
          LEFT JOIN project_folders f ON f.id = c.list_folder_id
         WHERE c.archived_at IS NULL AND c.temp = 0 AND p.archived_at IS NULL`,
@@ -106,7 +106,6 @@ export function statusSnapshot(db: DatabaseSync, live: LiveState, now = Date.now
     project: string;
     folder: string | null;
     last_at: string | null;
-    last_reply: string | null;
   }[];
   const name = (c: (typeof chats)[number]) =>
     `"${c.title}" (${PROVIDER_NAMES[c.provider] ?? c.provider}, project ${c.project}${c.folder ? `, folder ${c.folder}` : ''})`;
@@ -151,13 +150,22 @@ export function statusSnapshot(db: DatabaseSync, live: LiveState, now = Date.now
     .filter((c) => c.last_at)
     .sort((a, b) => at(b.last_at) - at(a.last_at))
     .slice(0, 14);
+  const lastReply = (chatId: number) =>
+    (
+      db
+        .prepare(
+          `SELECT text FROM messages WHERE chat_id = ? AND author NOT IN ('affluent', 'app') AND kind = 'text'
+            ORDER BY ${orderOf(db, chatId)} DESC, id DESC LIMIT 1`,
+        )
+        .get(chatId) as { text: string } | undefined
+    )?.text;
   lines.push(
     '',
     'Most recent chats, newest first, with the start of their last reply:',
-    ...recent.map(
-      (c) =>
-        `- ${name(c)}, last active ${ago(now - at(c.last_at))}${c.last_reply ? `: "${clip(redactText(c.last_reply).value, 220)}"` : ''}`,
-    ),
+    ...recent.map((c) => {
+      const reply = lastReply(c.id);
+      return `- ${name(c)}, last active ${ago(now - at(c.last_at))}${reply ? `: "${clip(redactText(reply).value, 220)}"` : ''}`;
+    }),
   );
   const map = live.graphMap();
   if (map) lines.push('', 'The knowledge graph (projects, their docs and most-changed files):', clip(map, 3500));
@@ -199,13 +207,13 @@ export async function ask(o: {
   const status = statusSnapshot(o.db, o.live);
   // Locked to one project: its card index goes along as data, and nothing from another project.
   const cards = o.cards
-    ? `<project_cards>\n${o.cards.replace(/<\/project_cards>/gi, '').slice(0, 14_000)}\n</project_cards>\n\n`
+    ? `<project_cards>\n${defuse(o.cards, 'project_cards').slice(0, 14_000)}\n</project_cards>\n\n`
     : '';
   const messages: Anthropic.MessageParam[] = [
     ...o.history.slice(-8).map((t) => ({ role: t.role, content: t.text })),
     {
       role: 'user',
-      content: `<nightport_status>\n${status.replace(/<\/nightport_status>/gi, '')}\n</nightport_status>\n\n${cards}${o.question}`,
+      content: `<nightport_status>\n${defuse(status, 'nightport_status')}\n</nightport_status>\n\n${cards}${o.question}`,
     },
   ];
   let res: Anthropic.Message | Anthropic.Beta.BetaMessage;

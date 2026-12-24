@@ -7,12 +7,18 @@ import path from 'node:path';
 import { UserError } from './store/repo';
 
 // link: the Desktop link certificate's private key (never settable from the page).
+// link-identity: this PC's identity key for the link (X25519, the private half; never settable
+// from the page, and never sent anywhere).
+// account: the Nightport account's tokens (electron/account/account.ts; never settable or readable
+// from the page).
 export const SECRET_NAMES = [
   'tier2',
   'router',
   'lab',
   'gemini',
   'link',
+  'link-identity',
+  'account',
   'browser',
   'meshy',
   'tripo3d',
@@ -35,10 +41,48 @@ export interface Cipher {
 }
 
 export class Secrets {
+  /**
+   * What was read, by file; null when there is no such file. Reading and decrypting blocks the main
+   * process, and the same few values are asked for at every tool step, so each file is read once.
+   * This is the only place that writes them. Kept in the main process, never sent anywhere.
+   */
+  private readonly known = new Map<string, string | null>();
+
   constructor(
     private readonly dir: string,
     private readonly cipher: Cipher,
   ) {}
+
+  /** The file's text, or null when there is none. A failed read or decrypt throws and is asked again. */
+  private read(file: string): string | null {
+    const had = this.known.get(file);
+    if (had !== undefined) return had;
+    let data: Buffer;
+    try {
+      data = readFileSync(file);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+      this.known.set(file, null);
+      return null;
+    }
+    const text = this.cipher.decrypt(data);
+    this.known.set(file, text);
+    return text;
+  }
+
+  /** Forgotten before the change and known again after it: a change that failed asks the disk again. */
+  private write(file: string, text: string): void {
+    const data = this.cipher.encrypt(text);
+    this.known.delete(file);
+    this.writeAtomic(file, data);
+    this.known.set(file, text);
+  }
+
+  private drop(file: string): void {
+    this.known.delete(file);
+    rmSync(file, { force: true });
+    this.known.set(file, null);
+  }
 
   private file(name: SecretName): string {
     return path.join(this.dir, `${name}.key`);
@@ -47,18 +91,17 @@ export class Secrets {
   /** Stores a key, or removes it with null. */
   set(name: SecretName, value: string | null): void {
     if (value === null) {
-      rmSync(this.file(name), { force: true });
+      this.drop(this.file(name));
       return;
     }
     if (!this.cipher.available()) throw new UserError(UNAVAILABLE);
-    mkdirSync(this.dir, { recursive: true });
-    writeFileSync(this.file(name), this.cipher.encrypt(value.trim()));
+    this.write(this.file(name), value.trim());
   }
 
-  /** The key, or null. Read only when a request needs it; never cached in a place the page can reach. */
+  /** The key, or null. Read when first needed; never kept in a place the page can reach. */
   get(name: SecretName): string | null {
     try {
-      return this.cipher.decrypt(readFileSync(this.file(name))) || null;
+      return this.read(this.file(name)) || null;
     } catch {
       return null;
     }
@@ -78,18 +121,17 @@ export class Secrets {
   setConnection(id: string, value: string | null): void {
     const file = this.connectionFile(id);
     if (value === null || !value.trim()) {
-      rmSync(file, { force: true });
+      this.drop(file);
       return;
     }
     if (!this.cipher.available()) throw new UserError(UNAVAILABLE);
-    mkdirSync(this.dir, { recursive: true });
-    writeFileSync(file, this.cipher.encrypt(value.trim()));
+    this.write(file, value.trim());
   }
 
-  /** The connection's key, read only when a request needs it. */
+  /** The connection's key, read when first needed. */
   getConnection(id: string): string | null {
     try {
-      return this.cipher.decrypt(readFileSync(this.connectionFile(id))) || null;
+      return this.read(this.connectionFile(id)) || null;
     } catch {
       return null;
     }
@@ -104,6 +146,7 @@ export class Secrets {
     return path.join(this.dir, `mcp-${server}.key`);
   }
 
+  /** All of it or none: a crash mid-write must not leave half a key where a whole one was. */
   private writeAtomic(file: string, data: Buffer): void {
     mkdirSync(this.dir, { recursive: true });
     const tmp = `${file}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
@@ -113,22 +156,23 @@ export class Secrets {
 
   /**
    * An MCP server's environment variables or headers, as one encrypted file; null or nothing removes
-   * it. The values are decrypted only to connect to that server.
+   * it. The values are used only to connect to that server.
    */
   setMcp(server: string, values: Record<string, string> | null): void {
     const file = this.mcpFile(server);
     if (!values || Object.keys(values).length === 0) {
-      rmSync(file, { force: true });
+      this.drop(file);
       return;
     }
     if (!this.cipher.available())
       throw new UserError("Windows can't encrypt the server's keys for this account, so Nightport won't store them.");
-    this.writeAtomic(file, this.cipher.encrypt(JSON.stringify(values)));
+    this.write(file, JSON.stringify(values));
   }
 
+  /** Parsed anew each time, so a caller that changes its answer changes nobody else's. */
   getMcp(server: string): Record<string, string> {
     try {
-      const parsed = JSON.parse(this.cipher.decrypt(readFileSync(this.mcpFile(server)))) as unknown;
+      const parsed = JSON.parse(this.read(this.mcpFile(server)) ?? 'null') as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
       return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === 'string'));
     } catch {
@@ -149,17 +193,17 @@ export class Secrets {
   setMcpOAuth(server: string, value: Record<string, unknown> | null): void {
     const file = this.mcpOAuthFile(server);
     if (!value) {
-      rmSync(file, { force: true });
+      this.drop(file);
       return;
     }
     if (!this.cipher.available())
       throw new UserError("Windows can't encrypt the sign-in for this account, so Nightport won't store it.");
-    this.writeAtomic(file, this.cipher.encrypt(JSON.stringify(value)));
+    this.write(file, JSON.stringify(value));
   }
 
   getMcpOAuth(server: string): Record<string, unknown> | null {
     try {
-      const parsed = JSON.parse(this.cipher.decrypt(readFileSync(this.mcpOAuthFile(server)))) as unknown;
+      const parsed = JSON.parse(this.read(this.mcpOAuthFile(server)) ?? 'null') as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
       return parsed as Record<string, unknown>;
     } catch {
@@ -171,7 +215,9 @@ export class Secrets {
     const data = this.getMcpOAuth(server);
     if (!data) return false;
     const tokens = data.tokens;
-    return Boolean(tokens && typeof tokens === 'object' && typeof (tokens as { access_token?: unknown }).access_token === 'string');
+    return Boolean(
+      tokens && typeof tokens === 'object' && typeof (tokens as { access_token?: unknown }).access_token === 'string',
+    );
   }
 }
 

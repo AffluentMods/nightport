@@ -6,6 +6,8 @@ import {
   type ParsedMcpServer,
 } from '../../electron/shared/mcp';
 import { api, unwrap } from '../api';
+import { useProfilesStore } from '../public-ui/profilesStore';
+import { useRedactor } from '../recording';
 import { SettingNote, SettingsGroup } from './SettingsKit';
 import { confirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
@@ -34,6 +36,8 @@ import {
   type McpRegistryEntry,
 } from './toolServerExamples';
 import './toolservers.css';
+import { LoadFailed } from './LoadFailed';
+import { useLoadingPhase } from './loadingPhase';
 
 // Settings, Tool servers (MCP servers): what a tool server is in a sentence, the ones I have (each
 // a row: what it is, whether it works, Edit, an on and off switch), ready-made examples, and one
@@ -92,7 +96,11 @@ function Status({ test, enabled, testId }: { test: Test | undefined; enabled: bo
 }
 
 export function McpSettings({ onError }: { onError(message: string): void }) {
+  const rec = useRedactor();
+  const { edition } = useProfilesStore();
   const [state, setState] = useState<McpState | null>(null);
+  const [failed, setFailed] = useState(false);
+  const statePhase = useLoadingPhase(state === null && !failed);
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
   /** The dialog, when it's open. `n` remounts it for the next server from the same setup text. */
   const [dialog, setDialog] = useState<{ n: number; draft: ToolServerDraft } | null>(null);
@@ -110,7 +118,16 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
   }>({ loading: false, query: '', items: [], error: null });
   const [labTools, setLabTools] = useState<LabTools | null>(null);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
-  const load = () => unwrap(api.mcp.list()).then(setState).catch(report);
+  const load = () =>
+    unwrap(api.mcp.list())
+      .then((s) => {
+        setState(s);
+        setFailed(false);
+      })
+      .catch((e: unknown) => {
+        setFailed(true);
+        report(e);
+      });
   useEffect(() => {
     void load();
     unwrap(api.projects.list())
@@ -252,7 +269,11 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
 
   const who = (s: McpServerView) => {
     if (s.projectIds === null) return 'All chats';
-    const names = s.projectIds.map((id) => projects.find((p) => p.id === id)?.name).filter(Boolean);
+    // Only shown: the projects' stand-ins while recording mode is on.
+    const names = s.projectIds
+      .map((id) => projects.find((p) => p.id === id)?.name)
+      .filter(Boolean)
+      .map((n) => rec.name(n));
     if (names.length === 0) return 'No project it was for is left';
     return names.length <= 2 ? `Only ${names.join(' and ')}` : `Only ${names.length} projects`;
   };
@@ -271,7 +292,7 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
         description="A tool server gives your chats something new they can do, like making a 3D model or looking things up in a service you use. Each one comes from its maker (their pages call it an MCP server). Normal chats don't need any."
         bare
       >
-        {state ? (
+        {state && statePhase === 'ready' ? (
           <div className="set-card ts-list" data-testid="mcp-servers">
             {state.servers.length === 0 && (
               <SettingNote testId="mcp-none">None yet. Add one below, or start from an example.</SettingNote>
@@ -291,9 +312,27 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
                       <Status test={tests[s.name]} enabled={s.enabled} testId={`mcp-status-${s.name}`} />
                       <span>{s.transport === 'stdio' ? 'A program on this PC' : 'A web address'}</span>
                       <span>{who(s)}</span>
-                      {s.oauthSignedIn && <span>Signed in (OAuth)</span>}
+                      {s.oauthSignedIn && (
+                        <span className={s.oauthExpired ? 'mcp-oauth-expired' : undefined}>
+                          {s.oauthExpired ? 'Session expired' : 'Signed in (OAuth)'}
+                        </span>
+                      )}
                       {s.secretNames.length > 0 && <span>{plural(s.secretNames.length, 'key')} kept encrypted</span>}
                     </span>
+                    {s.oauthExpired && s.transport !== 'stdio' && !(done && !done.ok && done.needsAuth) && (
+                      <div>
+                        <button
+                          type="button"
+                          className="small"
+                          disabled={oauthRunning === s.name}
+                          onClick={() => void signInServer(s)}
+                          data-testid={`mcp-row-oauth-${s.name}`}
+                        >
+                          <Icon name="external" size={13} />
+                          {oauthRunning === s.name ? 'Waiting for browser...' : 'Sign in again'}
+                        </button>
+                      </div>
+                    )}
                     {done && !done.ok && (
                       <>
                         <pre className="mcp-error" role="alert" data-testid={`mcp-test-result-${s.name}`}>
@@ -457,9 +496,11 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
               </div>
             </div>
           </div>
-        ) : (
-          <p className="muted">Loading...</p>
-        )}
+        ) : failed ? (
+          <LoadFailed what="your tool servers" onRetry={() => void load()} />
+        ) : statePhase === 'loader' ? (
+          <p className="muted">Loading…</p>
+        ) : null}
       </SettingsGroup>
 
       {state && (availableCount > 0 || dirCategory === 'registry') && (
@@ -625,7 +666,7 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
         </SettingsGroup>
       )}
 
-      {state && (
+      {state && edition === 'private' && (
         <SettingsGroup
           title="Your homelab"
           description="Built in: the homelab's own read-only tools. Separate from the servers above."

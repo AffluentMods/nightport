@@ -13,6 +13,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { ResourceLockManager, ResourceLockSnapshot } from '../chat/resource-lock';
 import type { Logger } from '../log';
 import type { ResolvedMcpServer } from '../mcp/servers';
+import { CHECK_MS, isThere, MISS_MS } from '../providers/find';
 import {
   ANDROID_ACT_TOOLS,
   ANDROID_KEYCODES,
@@ -46,6 +47,10 @@ import {
 
 export const ANDROID_BRIDGE_KEY = 'androidBridgeEnabled';
 
+/** Between two pictures of the screen without scrcpy: this at least, and as long as the last one took. */
+const SCREENCAP_REST_MS = 220;
+const SCREENCAP_REST_MAX_MS = 10_000;
+
 export interface AndroidDeviceInfo extends ParsedAdbDevice {
   avdName: string | null;
   managed: boolean;
@@ -72,8 +77,8 @@ export type AndroidGate =
       kind: 'card';
       description: string;
       decide(allow: boolean): void;
-      /** A phone on USB: off Auto it asks at every step; on Auto once per chat (manager.ts). */
-      everyTime?: boolean;
+      /** The phone on USB this is about: off Auto it asks at every step; on Auto once per chat (manager.ts). */
+      phone?: string;
     }
   | { kind: 'refuse'; reason: string };
 
@@ -93,7 +98,7 @@ export interface AndroidServiceOptions {
   /** Injectable runners for unit tests. */
   execText?: (exe: string, args: string[], timeoutMs?: number) => Promise<ExecTextResult>;
   execBuf?: (exe: string, args: string[], timeoutMs?: number) => Promise<ExecBufferResult>;
-  findTools?: () => AndroidToolchain;
+  findTools?: () => AndroidToolchain | Promise<AndroidToolchain>;
   now?: () => number;
 }
 
@@ -279,6 +284,12 @@ const TOOL_SPECS: Record<string, { description: string; inputSchema: Record<stri
 
 export class AndroidService {
   private toolchain: AndroidToolchain;
+  /** When the tools were last looked for, and when the found ones' files were last asked for. */
+  private lookedAt = 0;
+  private checkedAt = 0;
+  private looking: Promise<void> | null = null;
+  /** The first look, begun as Nightport starts. */
+  private readonly firstLook: Promise<void>;
   private versionProbed = false;
   private cachedScrcpyVersion: string | null = null;
   private avds: string[] = [];
@@ -290,6 +301,8 @@ export class AndroidService {
   private screencapTimer: ReturnType<typeof setTimeout> | null = null;
   private screencapStopped = true;
   private streamingSerial: string | null = null;
+  /** Counts streams started and stopped: a fallback only goes on for the stream it belongs to. */
+  private streamRun = 0;
   private streamMode: 'scrcpy' | 'screencap' | null = null;
   private httpServer: http.Server | null = null;
   private port = 0;
@@ -297,7 +310,7 @@ export class AndroidService {
   private armed: ArmedCall[] = [];
   private readonly execText: (exe: string, args: string[], timeoutMs?: number) => Promise<ExecTextResult>;
   private readonly execBuf: (exe: string, args: string[], timeoutMs?: number) => Promise<ExecBufferResult>;
-  private readonly findToolsFn: () => AndroidToolchain;
+  private readonly findToolsFn: () => AndroidToolchain | Promise<AndroidToolchain>;
   private readonly now: () => number;
 
   // Fake-mode state (for E2E/unit tests without booting real AVDs).
@@ -324,7 +337,8 @@ export class AndroidService {
           scrcpyServer: 'fake-scrcpy-server',
           scrcpyVersion: '5.0.1',
         }
-      : this.findToolsFn();
+      : { sdkRoot: null, adb: null, emulator: null, scrcpy: null, scrcpyServer: null, scrcpyVersion: null };
+    this.firstLook = this.o.fake ? Promise.resolve() : this.look().catch(() => undefined);
     if (this.o.fake) {
       this.avds = ['nightport_phone', 'Pixel_3a_API_36'];
       this.fakeLogs = [
@@ -340,6 +354,12 @@ export class AndroidService {
           message: 'Shader cache warmed in 12ms',
           raw: '12-09 08:00:01.000  2048  2048 W GameEngine: Shader cache warmed in 12ms',
         },
+        {
+          level: 'E',
+          tag: 'GameEngine',
+          message: 'Touch handler missing for the pause button',
+          raw: '12-09 08:00:02.000  2048  2048 E GameEngine: Touch handler missing for the pause button',
+        },
       ];
     }
   }
@@ -348,9 +368,33 @@ export class AndroidService {
     return this.d.getSetting<boolean>(ANDROID_BRIDGE_KEY, false) === true;
   }
 
-  private async ensureTools(): Promise<AndroidToolchain> {
+  /** Looks for the tools; asked twice at the same time, it looks once. */
+  private look(): Promise<void> {
+    this.looking ??= (async () => {
+      const found = await this.findToolsFn();
+      this.toolchain = { ...found, scrcpyVersion: this.cachedScrcpyVersion };
+      this.lookedAt = this.checkedAt = Date.now();
+    })().finally(() => (this.looking = null));
+    return this.looking;
+  }
+
+  /** Whether what was found can no longer be used as it is: a file is gone, or a missing tool may be there now. */
+  private async outdated(): Promise<boolean> {
+    const { sdkRoot, adb, emulator, scrcpyServer } = this.toolchain;
+    const needed = [sdkRoot, adb, emulator, scrcpyServer];
+    if (needed.includes(null) && Date.now() - this.lookedAt >= MISS_MS) return true;
+    if (Date.now() - this.checkedAt < CHECK_MS) return false;
+    this.checkedAt = Date.now();
+    for (const f of needed) if (f && !(await isThere(f))) return true;
+    return false;
+  }
+
+  /** The tools, remembered: this is asked at every step a chat takes on a device. */
+  private async ensureTools(lookAgain = false): Promise<AndroidToolchain> {
     if (this.o.fake) return this.toolchain;
-    this.toolchain = this.findToolsFn();
+    // One already under way may have passed the place where something was just installed.
+    if (lookAgain) await this.looking;
+    if (lookAgain || (await this.outdated())) await this.look();
     if (!this.versionProbed && this.toolchain.scrcpy) {
       this.versionProbed = true;
       this.cachedScrcpyVersion = await detectScrcpyVersion(this.toolchain.scrcpy);
@@ -375,6 +419,17 @@ export class AndroidService {
 
   // ---- Status, AVDs, devices ----
 
+  /** The status, once the first look for the tools has ended. */
+  async firstStatus(): Promise<AndroidStatus> {
+    await this.firstLook;
+    return this.status();
+  }
+
+  /** The Device pane, opened or told to look again: a tool installed a moment ago counts. */
+  lookAgain(): Promise<AndroidStatus> {
+    return this.refresh(false, true);
+  }
+
   status(): AndroidStatus {
     return {
       sdkFound: Boolean(this.toolchain.sdkRoot),
@@ -392,7 +447,11 @@ export class AndroidService {
     };
   }
 
-  async refresh(): Promise<AndroidStatus> {
+  /**
+   * Lists the emulators and devices. `quick` asks adb alone: what is plugged in and running is as fresh,
+   * while the emulators that could be started stay as last listed, and a running one keeps its name.
+   */
+  async refresh(quick = false, lookAgain = false): Promise<AndroidStatus> {
     if (this.o.fake) {
       this.devices = [
         ...[...this.fakeRunning.values()].map((f) => ({
@@ -418,9 +477,9 @@ export class AndroidService {
       return this.status();
     }
     try {
-      const tools = await this.ensureTools();
+      const tools = await this.ensureTools(lookAgain);
       const [avdRes, devRes] = await Promise.all([
-        tools.emulator ? this.execText(tools.emulator, ['-list-avds'], 10_000) : Promise.resolve(null),
+        tools.emulator && !quick ? this.execText(tools.emulator, ['-list-avds'], 10_000) : Promise.resolve(null),
         tools.adb ? this.execText(tools.adb, ['devices', '-l'], 10_000) : Promise.resolve(null),
       ]);
       if (avdRes?.ok) {
@@ -429,12 +488,16 @@ export class AndroidService {
           .map((l) => l.trim())
           .filter((l) => Boolean(l) && isValidAvdName(l));
       }
+      // It didn't even start: it may be gone from there.
+      if (devRes && devRes.code === null) this.checkedAt = 0;
       if (devRes?.ok) {
         const parsed = parseAdbDevices(devRes.stdout);
         const enriched: AndroidDeviceInfo[] = [];
         for (const dev of parsed) {
-          let avdName: string | null = null;
-          if (dev.isEmulator && dev.state === 'device' && tools.adb) {
+          const running = dev.isEmulator && dev.state === 'device';
+          const known = quick && running ? this.devices.find((d) => d.serial === dev.serial)?.avdName : null;
+          let avdName: string | null = known ?? null;
+          if (running && !avdName && tools.adb) {
             const nameRes = await this.execText(tools.adb, ['-s', dev.serial, 'emu', 'avd', 'name'], 4_000);
             if (nameRes.ok) {
               const first = nameRes.stdout
@@ -473,11 +536,12 @@ export class AndroidService {
 
   /**
    * The device a chat's tool is about: the one it names, else a running emulator, else a phone on
-   * USB. A phone holds my real apps and data, so every step on one, looking included, asks on its
-   * own card (gate), in every mode.
+   * USB. A phone holds my real apps and data, so every step on one, looking included, goes through its
+   * own card (gate); on Auto the chat's first yes for that phone answers the later ones (manager.ts).
+   * What is plugged in is looked up again for each step.
    */
-  private async targetDevice(given: unknown): Promise<{ serial: string; phone: boolean; label: string }> {
-    await this.refresh();
+  private async targetDevice(given: unknown, quick = true): Promise<{ serial: string; phone: boolean; label: string }> {
+    await this.refresh(quick);
     const describe = (serial: string) => {
       const d = this.devices.find((x) => x.serial === serial);
       const phone = d ? !d.isEmulator : !serial.startsWith('emulator-');
@@ -486,6 +550,10 @@ export class AndroidService {
     if (typeof given === 'string' && given.trim()) {
       const s = given.trim();
       if (!isValidSerial(s)) throw new Error(`Invalid device serial: ${s}`);
+      // adb also takes a description (model:Pixel_9) where a serial goes. Only a serial is sure to be the
+      // one device the card names, and the one a yes on Auto was for.
+      if (!this.devices.some((d) => d.serial === s))
+        throw new Error(`No device with the serial ${s} is connected. list_devices shows them.`);
       return describe(s);
     }
     const online = this.devices.filter((d) => d.state === 'device');
@@ -522,7 +590,8 @@ export class AndroidService {
       return { serial, avd, status: st };
     }
 
-    await this.ensureTools();
+    // One that wasn't there a moment ago may be installed by now.
+    await this.ensureTools(!this.toolchain.emulator);
     const emu = this.requireEmulator();
     const adb = this.requireAdb();
     await this.refresh();
@@ -539,12 +608,21 @@ export class AndroidService {
     child.once('exit', () => {
       if (this.managedEmulators.get(avd) === child) this.managedEmulators.delete(avd);
     });
+    let startError: string | null = null;
+    child.once('error', (e) => {
+      startError = `The emulator couldn't start: ${e.message}`;
+      if (this.managedEmulators.get(avd) === child) this.managedEmulators.delete(avd);
+    });
     this.d.log.info('android_emulator_started', { avd, visible: Boolean(input.visible) });
 
     // Wait up to 35s for the emulator to appear in ADB and report sys.boot_completed=1.
     let foundSerial: string | null = null;
     const deadline = Date.now() + 35_000;
     while (Date.now() < deadline) {
+      if (startError !== null) {
+        this.lastError = startError;
+        break;
+      }
       if (child.exitCode !== null) {
         this.lastError = `Emulator exited early (code ${child.exitCode}).`;
         break;
@@ -598,6 +676,7 @@ export class AndroidService {
       return this.status();
     }
     this.stopStream();
+    const run = ++this.streamRun;
     this.streamingSerial = serial;
     this.d.onFrame?.({ serial, kind: 'status', state: 'connecting' });
 
@@ -611,6 +690,8 @@ export class AndroidService {
     }
 
     const tools = await this.ensureTools();
+    // Stopped, or another stream started, while the tools were looked up.
+    if (run !== this.streamRun) return this.status();
     const adb = this.requireAdb();
 
     if (tools.scrcpyServer && tools.scrcpyVersion) {
@@ -636,6 +717,10 @@ export class AndroidService {
         });
         this.scrcpySession = session;
         await session.start();
+        if (run !== this.streamRun) {
+          session.stop();
+          return this.status();
+        }
         this.streamMode = 'scrcpy';
         this.d.onFrame?.({ serial, kind: 'status', state: 'streaming', mode: 'scrcpy' });
         this.d.log.info('android_stream_started', { serial, mode: 'scrcpy' });
@@ -647,10 +732,13 @@ export class AndroidService {
         });
         this.scrcpySession?.stop();
         this.scrcpySession = null;
+        // Stopped, or another stream started, while this one was still trying.
+        if (run !== this.streamRun) return this.status();
       }
     }
 
-    // Fallback: ADB PNG screencap polling.
+    // Fallback: ADB PNG screencap polling. The failed session cleared the serial as it ended.
+    this.streamingSerial = serial;
     this.streamMode = 'screencap';
     this.screencapStopped = false;
     this.d.onFrame?.({ serial, kind: 'status', state: 'streaming', mode: 'screencap' });
@@ -662,6 +750,7 @@ export class AndroidService {
   private async pollScreencap(serial: string): Promise<void> {
     let sentMeta = false;
     while (!this.screencapStopped && this.streamingSerial === serial) {
+      const from = this.now();
       try {
         const adb = this.requireAdb();
         const r = await this.execBuf(adb, ['-s', serial, 'exec-out', 'screencap', '-p'], 8_000);
@@ -678,13 +767,15 @@ export class AndroidService {
         // Keep polling gently if one frame fails.
       }
       if (this.screencapStopped || this.streamingSerial !== serial) break;
+      const rest = Math.min(Math.max(SCREENCAP_REST_MS, this.now() - from), SCREENCAP_REST_MAX_MS);
       await new Promise<void>((resolve) => {
-        this.screencapTimer = setTimeout(resolve, 220);
+        this.screencapTimer = setTimeout(resolve, rest);
       });
     }
   }
 
   stopStream(): void {
+    this.streamRun++;
     const prev = this.streamingSerial;
     this.streamingSerial = null;
     this.streamMode = null;
@@ -1147,7 +1238,8 @@ export class AndroidService {
     let device: { serial: string; phone: boolean; label: string } | null = null;
     if (name !== 'start_emulator') {
       try {
-        device = await this.targetDevice(args.serial);
+        // Stopping an emulator ends the program started under its name, so that is read again.
+        device = await this.targetDevice(args.serial, name !== 'stop_emulator');
       } catch (e) {
         return { kind: 'refuse', reason: `${e instanceof Error ? e.message : String(e)} Nothing ran.` };
       }
@@ -1221,7 +1313,7 @@ export class AndroidService {
         ? `On your real phone, ${device.label}: ${describeAndroidCard(name, args).replace('Android steps that act ask each time unless the chat is on Auto.', 'A phone on USB asks at every step, looking included, unless the chat is on Auto.')}`
         : describeAndroidCard(name, args),
       decide,
-      ...(device?.phone ? { everyTime: true } : {}),
+      ...(device?.phone ? { phone: device.serial } : {}),
     };
   }
 
@@ -1365,22 +1457,32 @@ export class AndroidService {
   /** Stops streaming, shuts down the MCP server, and kills any emulators Nightport started. */
   async dispose(): Promise<void> {
     this.stopStream();
-    await this.stopServer();
-    if (!this.o.fake && this.toolchain.adb) {
-      for (const serial of this.managedSerials) {
-        await this.execText(this.toolchain.adb, ['-s', serial, 'emu', 'kill'], 3_000).catch(() => undefined);
-      }
+    // Nothing waits for this on the way out, so the emulators are told first, by programs of their
+    // own that finish after Nightport is gone.
+    if (!this.o.fake) {
+      for (const serial of this.managedSerials) this.tellToQuit(this.toolchain.adb, ['-s', serial, 'emu', 'kill']);
+      // One still starting has no serial to tell yet: its whole process tree goes.
+      if (this.managedSerials.size < this.managedEmulators.size)
+        for (const [avd, child] of this.managedEmulators) {
+          const known = this.devices.some((d) => d.avdName === avd && this.managedSerials.has(d.serial));
+          if (known || child.exitCode !== null || child.pid === undefined) continue;
+          if (process.platform === 'win32') this.tellToQuit('taskkill', ['/PID', String(child.pid), '/T', '/F']);
+          else child.kill();
+        }
     }
     this.managedSerials.clear();
-    for (const child of this.managedEmulators.values()) {
-      if (child.exitCode === null) {
-        try {
-          child.kill();
-        } catch {
-          // ignore
-        }
-      }
-    }
     this.managedEmulators.clear();
+    await this.stopServer();
+  }
+
+  private tellToQuit(command: string | null | undefined, args: string[]): void {
+    if (!command) return;
+    try {
+      const c = spawn(command, args, { windowsHide: true, detached: true, stdio: 'ignore' });
+      c.once('error', () => undefined);
+      c.unref();
+    } catch {
+      // It goes on running; there is nobody left to tell.
+    }
   }
 }

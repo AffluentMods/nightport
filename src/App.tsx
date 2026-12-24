@@ -1,5 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScheduleDialog } from './components/ScheduleDialog';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
+import { ScheduleDialog, type SchedulePreset } from './components/ScheduleDialog';
 import { RemindersPane } from './components/RemindersPane';
 import { HuddleRoom } from './components/HuddleRoom';
 import type {
@@ -15,19 +15,35 @@ import type {
   HuddleSummary,
   ClaudeAccount,
 } from '../electron/shared/types';
+import { buildChatCandidates, type ChatCandidate } from '../electron/shared/chat-resolver';
+import type { BroadcastSnapshot } from '../electron/shared/broadcast';
+import { BroadcastModal } from './components/BroadcastModal';
+import { BroadcastStrip, applyBroadcastRevision } from './components/BroadcastStrip';
+import { useToastTimer } from './components/toastTimer';
+import { ChatPeekDrawer } from './components/ChatHotlink';
+import { AppLinks } from './components/FileLinks';
 import { api, unwrap } from './api';
+import { useRecording, useRecordingNames } from './recording';
 import type { Crew, ModelProfile } from '../electron/shared/profiles';
 import { FirstRunOnboarding } from './components/FirstRunOnboarding';
+import { GetStartedPane } from './components/GetStartedPane';
+import { SETUP_APPLIED_EVENT } from './components/SetupProposals';
 import { useProfilesStore } from './public-ui/profilesStore';
 import { isRemote } from './remote/bridge';
 import { Sidebar, type ChatAction, type ChatActivity, type SidebarPage } from './components/Sidebar';
 import { ConfirmHost, confirmDialog } from './components/ConfirmDialog';
+import { chatDraftKey, hasStoredDraft } from './components/useDraft';
 import { TasksPanel } from './components/TasksPanel';
 import { UsagePane } from './components/UsagePane';
 import { ArchivedPane } from './components/ArchivedPane';
 import { SkillsPane } from './components/SkillsPane';
 import { AssetsHubPane } from './components/AssetsHubPane';
-import { HivemindDialog } from './components/HivemindDialog';
+import { CrewPane } from './components/CrewPane';
+import { ProjectOverviewPane } from './components/ProjectOverviewPane';
+import { ShipPane } from './components/ShipPane';
+import { ProjectSwitcher } from './components/ProjectSwitcher';
+import { PROJECT_PROFILES, type ProjectProfileId } from '../electron/shared/project-profiles';
+import { HivemindDialog, type HivemindKind } from './components/HivemindDialog';
 import { AssistantBar } from './components/AssistantBar';
 import { DistillDialog } from './brain/DistillDialog';
 import { ConnectAIsModal } from './components/ConnectAIsPanel';
@@ -37,21 +53,25 @@ import { ConnectAIsModal } from './components/ConnectAIsPanel';
 const CityPage = lazy(() => import('./components/CityPage'));
 import { ChatPane } from './components/ChatPane';
 import { SettingsPane } from './components/SettingsPane';
-import { SearchPane } from './components/SearchPane';
+import { SearchPane, sameWordsEverywhere } from './components/SearchPane';
 import { NotesPane } from './components/NotesPane';
 import { HandoffReview, HandoffsPane } from './components/Handoffs';
 import { NeedsYouPane } from './components/NeedsYouPane';
 import { OrchestratorPane } from './components/OrchestratorPane';
 import { NotePane } from './components/NotePane';
 import { CommandPalette, type Command } from './components/CommandPalette';
-import { SidebarTop, TopBar, type Location } from './components/TitleBar';
+import { WindowBar, TopBar, type Location } from './components/TitleBar';
 import { isNarrow, useNarrow } from './remote/useNarrow';
-import { SidebarStatus, UsageLine } from './components/StatusBar';
+import { AppStatusBar, SidebarStatus, TodayTokens, UsageLine } from './components/StatusBar';
 import { Icon, MODEL_NAMES } from './components/Icon';
 import HomePane from './components/HomePane';
+import { MovedFromPrivateBanner } from './components/MovedFromPrivate';
 import { roomKey } from './rooms';
 import { TextMenu } from './components/TextMenu';
 import { AccountUsageDialog } from './components/AccountUsage';
+
+/** Where project mode is remembered on this PC. */
+const SCOPE_KEY = 'nightport.scopeProject';
 
 type View =
   | { kind: 'home' }
@@ -59,11 +79,15 @@ type View =
   | { kind: 'create' }
   | { kind: 'chat'; chatId: number; focusMessageId?: number }
   | { kind: 'settings' }
-  | { kind: 'search' }
+  // With chatId: only that chat's messages (Ctrl+F while reading it).
+  | { kind: 'search'; chatId?: number }
   | { kind: 'notes' }
-  | { kind: 'note'; path: string; edit?: boolean }
+  // edit: opened to be edited; each time (a new number) opens the editor, on the note already showing too.
+  | { kind: 'note'; path: string; edit?: number }
   | { kind: 'needs' }
   | { kind: 'orchestrator' }
+  /** Get Started: what I have, a recommended setup, and the prompt to hand setup to another AI. */
+  | { kind: 'getStarted' }
   | { kind: 'handoffs' }
   | { kind: 'handoff'; id: number }
   | { kind: 'usage' }
@@ -71,6 +95,9 @@ type View =
   | { kind: 'skills' }
   | { kind: 'archived' }
   | { kind: 'city' }
+  /** Project mode: the project's chats as a crew, and its Ship / Store checklist. */
+  | { kind: 'crew' }
+  | { kind: 'ship' }
   // folderId 0 with chatId: a huddle on that one chat (its right-click Huddle).
   | { kind: 'huddle'; folderId: number; chatId?: number; huddleId?: number };
 
@@ -81,19 +108,82 @@ const sameView = (a: View, b: View) =>
 /** How long the error banner at the top stays before it goes by itself. */
 export const ERROR_SHOWN_MS = 6000;
 
+/**
+ * Questions from the main process (close while chats work, a spend cap, a paid job, linking another
+ * app's tools), in Nightport's own dialog. It says the question is on screen, then sends the answer.
+ */
+function MainProcessAsks() {
+  useEffect(
+    () =>
+      api.asks.onAsk((q) => {
+        void api.asks.seen({ id: q.id });
+        void confirmDialog({
+          title: q.title,
+          body: q.body,
+          confirm: q.confirm,
+          cancel: q.cancel,
+          danger: q.danger,
+        }).then((ok) => api.asks.answer({ id: q.id, ok }));
+      }),
+    [],
+  );
+  return null;
+}
+
 export function App() {
   const profilesStore = useProfilesStore();
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   // Once shown, first-run setup stays open until it's finished or dismissed, even after its connection
   // is saved (so a failed profile step can be retried). Never on the phone: it can't add connections.
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const needsOnboarding =
+  // The public edition asks for a key only when no subscription CLI (Claude Code, Codex, agy) is
+  // installed and signed in: with one, chats work without a key.
+  const noKeys =
     !isRemote && profilesStore.edition === 'public' && profilesStore.loaded && profilesStore.connections.length === 0;
+  const [cliReady, setCliReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!noKeys) return;
+    unwrap(api.providers.status())
+      .then((all) => setCliReady(all.some((s) => s.ok && (s.id === 'claude' || s.id === 'codex' || s.id === 'gemini'))))
+      .catch(() => setCliReady(false));
+  }, [noKeys]);
+  const needsOnboarding = noKeys && cliReady === false;
   useEffect(() => {
     if (needsOnboarding) setOnboardingOpen(true);
   }, [needsOnboarding]);
   const [settingsAnchor, setSettingsAnchor] = useState<{ id: string; nonce: number } | null>(null);
-  const [hivemindModal, setHivemindModal] = useState<{ folder?: ProjectFolder } | null>(null);
+  const [hivemindModal, setHivemindModal] = useState<{
+    folder?: ProjectFolder;
+    kind?: HivemindKind;
+    projectId?: number;
+  } | null>(null);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [broadcastSnap, setBroadcastSnap] = useState<BroadcastSnapshot | null>(null);
+
+  useEffect(() => {
+    if (isRemote) return;
+    let alive = true;
+    void unwrap(api.broadcast.list())
+      .then((list) => {
+        if (!alive || !list.length) return;
+        const latest = list[list.length - 1]!;
+        const hasPendingOrInterrupted = latest.rows.some(
+          (r) =>
+            r.phase === 'queued' ||
+            r.phase === 'streaming' ||
+            (r.phase === 'failed' && r.reason?.includes('Nightport closed')),
+        );
+        if (hasPendingOrInterrupted) setBroadcastSnap((cur) => applyBroadcastRevision(cur, latest));
+      })
+      .catch(() => undefined);
+    const off = api.broadcast.onChanged((snap) => {
+      setBroadcastSnap((cur) => applyBroadcastRevision(cur, snap));
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
   // "Distill to a card" from a chat's menu: the dialog, with the places a card may go.
   const [distill, setDistill] = useState<{
     chat: Chat;
@@ -133,7 +223,10 @@ export function App() {
       .then((list) =>
         setHuddleList((cur) =>
           cur.length === list.length &&
-          cur.every((h, i) => h.status === list[i]!.status && h.paused === list[i]!.paused)
+          cur.every((h, i) => {
+            const n = list[i]!;
+            return h.id === n.id && h.status === n.status && h.paused === n.paused && h.ready === n.ready;
+          })
             ? cur
             : list,
         ),
@@ -162,7 +255,9 @@ export function App() {
   };
   useEffect(() => {
     loadHuddles();
-    const t = setInterval(loadHuddles, 4000);
+    const t = setInterval(() => {
+      if (!document.hidden) loadHuddles();
+    }, 4000);
     return () => clearInterval(t);
   }, [loadHuddles]);
   // Schedules, by their chat: the sidebar marks those chats, and the chat shows its schedule.
@@ -171,6 +266,7 @@ export function App() {
     folderId: number | null;
     projectId: number | null;
     editing?: Schedule;
+    preset?: SchedulePreset;
   } | null>(null);
   const loadSchedules = useCallback(() => {
     void unwrap(api.schedules.list())
@@ -179,13 +275,21 @@ export function App() {
   }, []);
   useEffect(() => {
     loadSchedules();
-    // After a run (its chat starts working) the next run time moves: read them again.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const loadSoon = () => {
+      timer ??= setTimeout(() => {
+        timer = null;
+        loadSchedules();
+      }, 250);
+    };
+    // After a run (its chat starts working) the next run time moves: read them again (debounced across bursts).
     const off = api.chats.onEvent(({ event }) => {
-      if (event.kind === 'busy') loadSchedules();
+      if (event.kind === 'busy') loadSoon();
     });
     window.addEventListener('focus', loadSchedules);
     return () => {
       off();
+      if (timer) clearTimeout(timer);
       window.removeEventListener('focus', loadSchedules);
     };
   }, [loadSchedules]);
@@ -204,7 +308,36 @@ export function App() {
   const [pinned, setPinned] = useState<{ starred: Chat[]; recent: Chat[] }>({ starred: [], recent: [] });
   const [chats, setChats] = useState<Record<number, Chat[]>>({});
   // Nightport opens on the Brain, its neural core: what's going on, at a glance.
-  const [view, setView] = useState<View>({ kind: 'city' });
+  const [view, showView] = useState<View>({ kind: 'city' });
+  /** How many times a page was asked for. */
+  const asked = useRef(0);
+  const setView = useCallback((next: SetStateAction<View>) => {
+    if (typeof next !== 'function') asked.current++;
+    showView(next);
+  }, []);
+  /**
+   * For a page with something to load first: called when it is asked for, it gives the way there,
+   * which does nothing if I asked for another page meanwhile. A new chat that took a while must not
+   * take me off the chat I went to.
+   */
+  const opening = useCallback(() => {
+    const mine = ++asked.current;
+    return (next: View) => {
+      if (asked.current === mine) showView(next);
+    };
+  }, []);
+  // Settings opens over the page I was on, which stays under it, dimmed: that page is pageView.
+  const lastPage = useRef<View>({ kind: 'home' });
+  if (view.kind !== 'settings') lastPage.current = view;
+  const pageView: View = view.kind === 'settings' ? lastPage.current : view;
+  const closeSettings = useCallback(() => setView(lastPage.current), [setView]);
+  // A page Get started sent me to: it shows a bar back there until I leave it or put the bar away.
+  const [backToGetStarted, setBackToGetStarted] = useState<'artwork' | 'create' | 'notes' | 'orchestrator' | null>(
+    null,
+  );
+  useEffect(() => {
+    if (backToGetStarted && pageView.kind !== backToGetStarted) setBackToGetStarted(null);
+  }, [pageView.kind]); // eslint-disable-line react-hooks/exhaustive-deps
   // Back and forward through the pages and chats I opened, as in Claude's app (and a browser).
   const history = useRef<{ back: View[]; forward: View[]; moving: boolean; last: View }>({
     back: [],
@@ -228,17 +361,26 @@ export function App() {
     h.last = view;
     setHistoryTick((t) => t + 1);
   }, [view]);
-  const [error, setError] = useState<string | null>(null);
-  // The banner goes by itself after a few seconds; not while the pointer or focus is on it.
-  const [errorHeld, setErrorHeld] = useState(false);
-  useEffect(() => {
-    if (!error || errorHeld) return;
-    const t = setTimeout(() => setError(null), ERROR_SHOWN_MS);
-    return () => clearTimeout(t);
-  }, [error, errorHeld]);
-  useEffect(() => {
-    if (!error) setErrorHeld(false);
-  }, [error]);
+  const [errorState, setErrorState] = useState<{ text: string; seq: number; at: number } | null>(null);
+  const error = errorState?.text ?? null;
+  const setError = useCallback((msg: string | null) => {
+    setErrorState((prev) => (msg ? { text: msg, seq: (prev?.seq ?? 0) + 1, at: Date.now() } : null));
+  }, []);
+  /** An error I have had time to read goes once I've moved on: another page, or a message that went through. */
+  const errorRead = useCallback(
+    () => setErrorState((cur) => (cur && Date.now() - cur.at > ERROR_SHOWN_MS ? null : cur)),
+    [],
+  );
+  useEffect(errorRead, [errorRead, view]);
+  // Error toasts never time out while I stay where they came up: they go when dismissed, replaced, or left behind.
+  const errorToastHandlers = useToastTimer({
+    active: Boolean(errorState),
+    resetKey: errorState?.seq ?? 0,
+    hasUndo: false,
+    isError: true,
+    durationMs: ERROR_SHOWN_MS,
+    onExpire: () => setErrorState(null),
+  });
   const [activity, setActivity] = useState<Record<number, ChatActivity>>({});
   const [tasksOpen, setTasksOpen] = useState(false);
   const [tasks, setTasks] = useState<TasksSnapshot>({ turns: [], tasks: [], finished: [] });
@@ -259,14 +401,30 @@ export function App() {
   );
   useEffect(() => {
     void loadSummary();
-    return api.chats.onEvent(({ event }) => {
-      if ((event.kind === 'busy' && !event.busy) || event.kind === 'plan') void loadSummary();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const loadSoon = () => {
+      timer ??= setTimeout(() => {
+        timer = null;
+        void loadSummary();
+      }, 250);
+    };
+    const off = api.chats.onEvent(({ event }) => {
+      if ((event.kind === 'busy' && !event.busy) || event.kind === 'plan') loadSoon();
     });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
   }, [loadSummary]);
   // Account & Usage, for one Claude account (undefined: closed).
   const [usageFor, setUsageFor] = useState<string | null | undefined>(undefined);
   /** The usage window opens on Codex's or Gemini's tab when the line showed that model's plan. */
   const [usageTab, setUsageTab] = useState<'codex' | 'gemini' | null>(null);
+  /** The usage window, on Claude's page unless another's is named: never on the one I looked at last. */
+  const showUsage = (account: string | null, tab: 'codex' | 'gemini' | null) => {
+    setUsageTab(tab);
+    setUsageFor(account);
+  };
   const [palette, setPalette] = useState<Command[] | null>(null);
   // On a phone-width screen the sidebar is a drawer: closed at first, and closed again on each move.
   const narrow = useNarrow();
@@ -275,11 +433,16 @@ export function App() {
     if (narrow) setSidebarOpen(false);
   }, [narrow, view]);
   const [handoffsWaiting, setHandoffsWaiting] = useState(0);
+  // Their projects too, so Needs you can say how many projects are waiting on me.
+  const [handoffProjectIds, setHandoffProjectIds] = useState<number[]>([]);
 
   // Drafts waiting for me, for the sidebar count: on start, and whenever one is proposed or decided.
   const loadHandoffs = useCallback(() => {
     unwrap(api.handoffs.list({ status: 'draft' }))
-      .then((l) => setHandoffsWaiting(l.length))
+      .then((l) => {
+        setHandoffsWaiting(l.length);
+        setHandoffProjectIds(l.map((h) => h.projectId));
+      })
       .catch(() => undefined);
   }, []);
   useEffect(() => {
@@ -314,19 +477,34 @@ export function App() {
           const now = new Map(list.map((a) => [a.chatId, a]));
           setActivity((prev) => {
             const next: Record<number, ChatActivity> = {};
+            let changed = false;
             for (const [id, cur] of Object.entries(prev)) {
-              const a = now.get(Number(id));
-              next[Number(id)] = a
+              const cid = Number(id);
+              const a = now.get(cid);
+              const updated: ChatActivity = a
                 ? { ...cur, busy: a.busy, waiting: a.waiting }
                 : {
                     ...cur,
                     busy: false,
                     waiting: 0,
-                    unseen: cur.unseen || (cur.busy && openChatRef.current !== Number(id)),
+                    unseen: cur.unseen || (cur.busy && openChatRef.current !== cid),
                   };
+              if (
+                updated.busy !== cur.busy ||
+                updated.waiting !== cur.waiting ||
+                Boolean(updated.unseen) !== Boolean(cur.unseen)
+              ) {
+                changed = true;
+              }
+              next[cid] = updated;
             }
-            for (const a of list) if (!next[a.chatId]) next[a.chatId] = { busy: a.busy, waiting: a.waiting };
-            return next;
+            for (const a of list) {
+              if (!next[a.chatId]) {
+                next[a.chatId] = { busy: a.busy, waiting: a.waiting };
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
           });
         })
         .catch(() => undefined);
@@ -344,6 +522,7 @@ export function App() {
     () =>
       api.chats.onEvent(({ chatId, event }) => {
         if (event.kind !== 'busy' && event.kind !== 'permission' && event.kind !== 'permission-resolved') return;
+        if (event.kind === 'busy' && event.busy && chatId === openChatRef.current) errorRead();
         setActivity((prev) => {
           const cur = prev[chatId] ?? { busy: false, waiting: 0 };
           const next: ChatActivity =
@@ -357,14 +536,15 @@ export function App() {
           return { ...prev, [chatId]: next };
         });
       }),
-    [],
+    [errorRead],
   );
 
   // Tasks: loaded at start, then again shortly after any chat's turn or tasks change (a burst of tool
   // calls makes one load, not one per call).
   const loadTasks = useCallback(() => {
     unwrap(api.tasks.list())
-      .then(setTasks)
+      // Every step of every chat asks: the same answer must not redraw the window.
+      .then((next) => setTasks((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next)))
       .catch(() => undefined);
   }, []);
   useEffect(() => {
@@ -411,6 +591,16 @@ export function App() {
       .catch(() => undefined);
   }, [loadProjects, loadChats]);
 
+  // A setup proposal approved on Needs you made projects, profiles or a crew: show them.
+  useEffect(() => {
+    const onApplied = () => {
+      reloadSidebar();
+      void profilesStore.refresh();
+    };
+    window.addEventListener(SETUP_APPLIED_EVENT, onApplied);
+    return () => window.removeEventListener(SETUP_APPLIED_EVENT, onApplied);
+  }, [reloadSidebar, profilesStore]);
+
   const loadPinned = useCallback(async () => {
     setPinned(await unwrap(api.chats.pinned()));
   }, []);
@@ -425,16 +615,34 @@ export function App() {
   }, [run, loadProjects, loadPinned, loadChats]);
 
   const allChats = useMemo(() => Object.values(chats).flat(), [chats]);
+  const chatsById = useMemo(() => new Map(allChats.map((c) => [c.id, c])), [allChats]);
+  // Recording mode: every name the window may show, so each gets one stand-in everywhere.
+  const recording = useRecording();
+  useRecordingNames(
+    useMemo(
+      () => [
+        ...projects.map((p) => p.name),
+        ...folders.map((f) => f.name),
+        ...allChats.map((c) => c.title),
+        ...claudeAccounts.map((a) => a.name),
+      ],
+      [projects, folders, allChats, claudeAccounts],
+    ),
+  );
   const chatProject = useMemo(() => Object.fromEntries(allChats.map((c) => [c.id, c.projectId])), [allChats]);
   const chatsKey = allChats.map((c) => `${c.id}:${c.title}`).join('|');
   const chatProjectRef = useRef(chatProject);
   chatProjectRef.current = chatProject;
+  const unlistedIds = useRef(new Set<number>());
   useEffect(
     () =>
       api.chats.onEvent(({ chatId, event }) => {
         const projectId = chatProjectRef.current[chatId];
         // A chat made elsewhere (a /helper starting, say): the sidebar picks it up.
         if (projectId === undefined && event.kind === 'busy') {
+          // Once each: a huddle's own chats never show in the list, and start a turn every few seconds.
+          if (unlistedIds.current.has(chatId)) return;
+          unlistedIds.current.add(chatId);
           void loadProjects().then((list) => Promise.all(list.map((p) => loadChats(p.id))));
           return;
         }
@@ -455,7 +663,7 @@ export function App() {
   }, [loadProjects, loadChats, loadPinned]);
 
   // Recents: opening a chat is noted, and the list follows.
-  const openedChatId = view.kind === 'chat' ? view.chatId : null;
+  const openedChatId = pageView.kind === 'chat' ? pageView.chatId : null;
   openChatRef.current = openedChatId;
   useEffect(() => {
     if (openedChatId === null) return;
@@ -465,18 +673,98 @@ export function App() {
     );
     void api.chats.markOpened({ id: openedChatId }).catch(() => undefined);
   }, [openedChatId, loadPinned]);
-  // A chat I leave with nothing sent in it (New chat, then away) goes, as if never made.
+  // A chat I leave with nothing sent in it (New chat, then away) goes, as if never made. Searching
+  // inside a chat isn't leaving it.
+  const insideChatId = pageView.kind === 'search' ? (pageView.chatId ?? null) : openedChatId;
   const leftChat = useRef<number | null>(null);
   useEffect(() => {
     const left = leftChat.current;
-    leftChat.current = openedChatId;
-    if (left === null || left === openedChatId) return;
+    leftChat.current = insideChatId;
+    if (left === null || left === insideChatId) return;
+    // Something half-written in it is worth keeping, and it's found again in the sidebar.
+    if (hasStoredDraft(chatDraftKey(left))) return;
     void unwrap(api.chats.discardIfEmpty({ id: left }))
       .then((projectId) => (projectId === null ? undefined : Promise.all([loadChats(projectId), loadPinned()])))
       .catch(() => undefined);
-  }, [openedChatId, loadChats, loadPinned]);
-  const currentChat = view.kind === 'chat' ? allChats.find((c) => c.id === view.chatId) : undefined;
+  }, [insideChatId, loadChats, loadPinned]);
+  // One in no list (a huddle's own chat, opened from its room) is shown from what opening it read.
+  const [unlisted, setUnlisted] = useState<Chat | null>(null);
+  const currentChat =
+    pageView.kind === 'chat'
+      ? (allChats.find((c) => c.id === pageView.chatId) ?? (unlisted?.id === pageView.chatId ? unlisted : undefined))
+      : undefined;
   const currentProject = currentChat ? projects.find((p) => p.id === currentChat.projectId) : undefined;
+  /** The one chat a search is in (Ctrl+F while reading it). */
+  const searchedId = pageView.kind === 'search' ? pageView.chatId : undefined;
+  const searchedChat =
+    searchedId === undefined
+      ? null
+      : (chatsById.get(searchedId) ??
+        (unlisted?.id === searchedId ? unlisted : { id: searchedId, title: `chat ${searchedId}` }));
+  const searchEverywhere = () => {
+    if (pageView.kind === 'search' && pageView.chatId !== undefined) sameWordsEverywhere();
+    setView({ kind: 'search' });
+  };
+
+  // Project mode: the sidebar on one project. Remembered on this PC; a project that's gone leaves it.
+  const [scopeId, setScopeId] = useState<number | null>(() => {
+    const raw = Number(localStorage.getItem(SCOPE_KEY));
+    return Number.isInteger(raw) && raw > 0 ? raw : null;
+  });
+  const scopeProject = scopeId === null ? null : (projects.find((p) => p.id === scopeId) ?? null);
+  const setScope = useCallback((id: number | null) => {
+    setScopeId(id);
+    if (id === null) localStorage.removeItem(SCOPE_KEY);
+    else localStorage.setItem(SCOPE_KEY, String(id));
+  }, []);
+  // Each project's workspace profile (Mobile app, Game / Steam, ...), from Settings.
+  const [projectProfiles, setProjectProfiles] = useState<Record<string, ProjectProfileId>>({});
+  useEffect(() => {
+    void unwrap(api.settings.get())
+      .then((s) => setProjectProfiles(s.projectProfiles ?? {}))
+      .catch(() => undefined);
+  }, [view.kind]);
+  const profileOf = (projectId: number): ProjectProfileId | null => projectProfiles[String(projectId)] ?? null;
+  const profileTitle = (projectId: number): string | null => {
+    const id = profileOf(projectId);
+    return id ? (PROJECT_PROFILES.find((d) => d.id === id)?.title ?? null) : null;
+  };
+  const scopeShips = (id: number) => {
+    const prof = profileOf(id);
+    return prof === 'mobile' || prof === 'game';
+  };
+  useEffect(() => {
+    if (scopeId !== null && projects.length > 0 && !projects.some((p) => p.id === scopeId)) setScope(null);
+  }, [projects, scopeId, setScope]);
+  useEffect(() => {
+    if (scopeId !== null) void loadChats(scopeId).catch(() => undefined);
+  }, [scopeId, loadChats]);
+  const [peekingChat, setPeekingChat] = useState<ChatCandidate | null>(null);
+  const allChatCandidates = useMemo(() => {
+    // Each with what tells same-named chats apart in Broadcast: its account or profile, branch and state.
+    const byId = new Map(
+      Object.values(chats)
+        .flat()
+        .map((c) => [c.id, c]),
+    );
+    const accountName = (id: string | null) =>
+      claudeAccounts.length > 1 ? (claudeAccounts.find((a) => (id ? a.id === id : a.isDefault))?.name ?? null) : null;
+    return buildChatCandidates(projects, folders, chats, profilesStore.profiles).map((cand) => {
+      const c = byId.get(cand.chatId);
+      const at = c?.activeAt ?? c?.createdAt ?? null;
+      return {
+        ...cand,
+        account: cand.profileName ?? (c?.provider === 'claude' ? accountName(c.claudeAccount) : null),
+        branch: c?.branch ?? null,
+        busy: Boolean(activity[cand.chatId]?.busy),
+        lastAt: at ? Date.parse(/[TZ]/.test(at) ? at : `${at.replace(' ', 'T')}Z`) : null,
+      };
+    });
+  }, [projects, folders, chats, profilesStore.profiles, claudeAccounts, activity]);
+  const currentChatFolderName = useMemo(() => {
+    if (!currentChat || currentChat.listFolderId === null) return null;
+    return folders.find((f) => f.id === currentChat.listFolderId)?.name ?? null;
+  }, [currentChat, folders]);
   // The usage line follows the open chat's account; one with no reading yet is asked once.
   const usageAccount = currentChat?.provider === 'claude' ? (currentChat.claudeAccount ?? null) : null;
   usageAccountRef.current = usageAccount;
@@ -629,6 +917,7 @@ export function App() {
     });
   const addCrewToFolder = (folder: ProjectFolder, crew: Crew) =>
     run(async () => {
+      const show = opening();
       const inside = Object.values(chats)
         .flat()
         .filter((c) => c.listFolderId === folder.id);
@@ -654,10 +943,11 @@ export function App() {
         await unwrap(api.projectFolders.setCollapsed({ id: folder.id, collapsed: false }));
       }
       const open = leadChat ?? made[0];
-      if (open) setView({ kind: 'chat', chatId: open.id });
+      if (open) show({ kind: 'chat', chatId: open.id });
     });
   const newProfileChat = (projectId: number | null, profileId: string, title?: string, folderId?: number | null) =>
     run(async () => {
+      const show = opening();
       const pid = projectId ?? (await unwrap(api.projects.general())).id;
       if (projectId === null) await loadProjects();
       const chat = await unwrap(
@@ -669,10 +959,27 @@ export function App() {
       );
       if (folderId) await unwrap(api.chats.setListFolder({ chatId: chat.id, folderId }));
       await loadChats(pid);
-      setView({ kind: 'chat', chatId: chat.id });
+      show({ kind: 'chat', chatId: chat.id });
     });
   const deleteFolder = (folder: ProjectFolder) =>
     run(async () => {
+      const inside = Object.values(chats)
+        .flat()
+        .filter((c) => c.listFolderId === folder.id).length;
+      if (
+        inside > 0 &&
+        !(await confirmDialog({
+          title: `Delete the folder "${recording.redactor.name(folder.name)}"?`,
+          body: `Its ${inside === 1 ? 'chat stays' : `${inside} chats stay`}, out of any folder. The folder's name, color and order can't be brought back.`,
+          confirm: 'Delete folder',
+          danger: true,
+        }))
+      )
+        return;
+      // Its huddle room has no folder to show any more.
+      setView((v) =>
+        v.kind === 'huddle' && v.chatId === undefined && v.folderId === folder.id ? { kind: 'home' } : v,
+      );
       await unwrap(api.projectFolders.remove({ id: folder.id }));
       await loadProjects();
     });
@@ -700,15 +1007,23 @@ export function App() {
   const newChat = (
     projectId: number | null,
     worktree: boolean,
-    provider: ProviderId,
+    /** null: no choice made, so the first model profile (public edition) or Claude. */
+    wanted: ProviderId | null,
     claudeAccount?: string,
     title?: string,
     folderId?: number | null,
+    /** Like another chat: its model profile, or its Codex account. */
+    like?: { profileId?: string | null; codexAccount?: string | null },
   ) => {
-    if (profilesStore.edition === 'public' && profilesStore.profiles.length > 0) {
+    if (like?.profileId && !worktree) return newProfileChat(projectId, like.profileId, title, folderId);
+    // A worktree, or a model named from another chat's menu, is what I asked for: never swapped.
+    const unsaid = wanted === null || wanted === 'api';
+    const provider: ProviderId = unsaid ? 'claude' : wanted;
+    if (unsaid && !worktree && profilesStore.edition === 'public' && profilesStore.profiles.length > 0) {
       return newProfileChat(projectId, profilesStore.profiles[0]!.id, title, folderId);
     }
     return run(async () => {
+      const show = opening();
       const pid = projectId ?? (await unwrap(api.projects.general())).id;
       if (projectId === null) await loadProjects();
       const chat = await unwrap(
@@ -717,12 +1032,13 @@ export function App() {
           worktree,
           provider,
           ...(claudeAccount ? { claudeAccount } : {}),
+          ...(provider === 'codex' && like?.codexAccount ? { codexAccount: like.codexAccount } : {}),
           ...(title ? { title } : {}),
         }),
       );
       if (folderId) await unwrap(api.chats.setListFolder({ chatId: chat.id, folderId }));
       await loadChats(pid);
-      setView({ kind: 'chat', chatId: chat.id });
+      show({ kind: 'chat', chatId: chat.id });
     });
   };
 
@@ -767,13 +1083,29 @@ export function App() {
         ].filter((l) => l.items.length > 0)
       : [];
 
-  // Archived just now, with Undo for a few seconds.
+  // Archived just now: Undo toast stays until Undo is clicked, Dismissed, replaced, or Escape is pressed (never auto-hides).
   const [undo, setUndo] = useState<Chat | null>(null);
   useEffect(() => {
-    if (!undo) return;
-    const t = setTimeout(() => setUndo(null), 8000);
-    return () => clearTimeout(t);
-  }, [undo]);
+    if (!undo && !errorState) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (distill || hivemindModal || broadcastOpen || peekingChat || showConnectAIs || onboardingOpen) return;
+      // Settings is a dialog too, but an error over it takes Escape first (SettingsPane leaves it).
+      if (
+        document.querySelector(
+          '[role="dialog"]:not([data-testid="settings-pane"]), [role="menu"], [role="listbox"], dialog[open]',
+        )
+      )
+        return;
+      if (undo) {
+        setUndo(null);
+      } else if (errorState) {
+        setErrorState(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo, errorState, distill, hivemindModal, broadcastOpen, peekingChat, showConnectAIs, onboardingOpen]);
 
   /**
    * Archives at once: it can be restored. Only a worktree chat with work that would go with its
@@ -803,10 +1135,11 @@ export function App() {
 
   const undoArchive = (chat: Chat) =>
     run(async () => {
+      const show = opening();
       setUndo(null);
       await unwrap(api.chats.restore({ id: chat.id }));
       await Promise.all([loadChats(chat.projectId), loadPinned()]);
-      setView({ kind: 'chat', chatId: chat.id });
+      show({ kind: 'chat', chatId: chat.id });
     });
 
   /** Deletes for good, after asking: its messages leave Nightport, its folder goes to the Recycle Bin. */
@@ -831,123 +1164,192 @@ export function App() {
       await Promise.all([loadChats(chat.projectId), loadPinned()]);
     });
 
-  const openPalette = () =>
-    void run(async () => {
-      // Fetched now, not taken from what has loaded so far: Ctrl+K right after start would miss them.
-      const projects = await unwrap(api.projects.list());
-      const folderList = await unwrap(api.projectFolders.list());
-      const all = (
-        await Promise.all(projects.map(async (p) => ({ p, list: await unwrap(api.chats.list({ projectId: p.id })) })))
-      ).flatMap(({ p, list }) => list.map((c) => ({ p, c })));
-      const commands: Command[] = [
-        ...projects.map((p) => ({
-          id: `new-${p.id}`,
-          label: `New chat in ${p.name}`,
-          hint: 'Ctrl+N',
-          run: () => void newChat(p.id, false, 'claude'),
-        })),
-        ...projects.map((p) => ({
-          id: `newwt-${p.id}`,
-          label: `New worktree chat in ${p.name}`,
-          run: () => void newChat(p.id, true, 'claude'),
-        })),
-        ...folderList.map((f) => {
-          const count = projects.filter((p) => p.folderId === f.id).length;
-          return {
-            id: `folder-${f.id}`,
-            label: `${f.name} (folder)`,
-            hint: count === 1 ? '1 project' : `${count} projects`,
-            run: () => void showFolder(f),
-          };
-        }),
-        { id: 'search', label: 'Search all chats', hint: 'Ctrl+F', run: () => setView({ kind: 'search' }) },
-        { id: 'notes', label: 'Notes', run: () => setView({ kind: 'notes' }) },
-        { id: 'folder', label: 'Open the Nightport folder', run: () => void api.app.openFolder() },
-        {
-          id: 'about-me',
-          label: 'Edit about me (every model reads it)',
-          run: () => void run(() => unwrap(api.vault.editMemory({ file: 'about-me' })).then(() => undefined)),
-        },
-        {
-          id: 'rules',
-          label: 'Edit my rules (every model reads them)',
-          run: () => void run(() => unwrap(api.vault.editMemory({ file: 'rules' })).then(() => undefined)),
-        },
-        { id: 'settings', label: 'Settings', hint: 'Ctrl+,', run: () => setView({ kind: 'settings' }) },
-        ...(profilesStore.edition === 'private'
-          ? [
-              {
-                id: 'mcp',
-                label: 'Tool servers, also called MCP servers (add, test, manage)',
-                run: () => openSettingsAt('mcp-servers'),
-              },
-            ]
-          : []),
-        { id: 'account-usage', label: 'Account & Usage (your Claude plan)', run: () => setUsageFor(usageAccount) },
-        { id: 'usage-page', label: 'Usage: tokens and cost by model', run: () => setView({ kind: 'usage' }) },
-        ...(profilesStore.edition === 'private'
-          ? [
-              {
-                id: 'lab-claude',
-                label: 'Lab AI in Claude chats (turn on or off)',
-                run: () => openSettingsAt('lab-for-claude'),
-              },
-            ]
-          : []),
-        {
-          id: 'sidebar',
-          label: sidebarOpen ? 'Hide the sidebar' : 'Show the sidebar',
-          hint: 'Ctrl+B',
-          run: () => setSidebarOpen((open) => !open),
-        },
-        ...(currentChat
-          ? [
-              {
-                id: 'chat-folder',
-                label: "Open this chat's folder",
-                run: () => void unwrap(api.chatFiles.reveal({ chatId: currentChat.id })).catch(() => undefined),
-              },
-              {
-                id: 'stop',
-                label: 'Stop the current chat',
-                hint: 'Esc',
-                run: () => void api.chats.interrupt({ chatId: currentChat.id }),
-              },
-            ]
-          : []),
-        ...all.map(({ p, c }) => ({
-          id: `chat-${c.id}`,
-          label: c.title,
-          hint: `${p.name}, ${MODEL_NAMES[c.provider]}`,
-          provider: c.provider,
-          run: () =>
-            void run(async () => {
-              await loadChats(p.id);
-              setView({ kind: 'chat', chatId: c.id });
-            }),
-        })),
-      ];
-      setPalette(commands);
-    });
+  /** The next chat waiting for my answer, else one that finished while I was elsewhere. */
+  const nextForMe = () => {
+    const at = (id: number) => chatsById.get(id)?.activeAt ?? '';
+    const of = (pick: (a: ChatActivity) => boolean) =>
+      Object.entries(activity)
+        .filter(([id, a]) => pick(a) && Number(id) !== openedChatId && chatsById.has(Number(id)))
+        .map(([id]) => Number(id))
+        .sort((x, y) => at(x).localeCompare(at(y)));
+    const next = of((a) => a.waiting > 0)[0] ?? of((a) => Boolean(a.unseen) && !a.busy)[0];
+    if (next !== undefined) openChat(next);
+  };
 
-  // Keyboard shortcuts. Ctrl+K palette, Ctrl+N new chat, Ctrl+F search, Ctrl+, settings,
-  // Ctrl+B sidebar.
+  const openPalette = () => {
+    // What is loaded shows at once; then the same read fresh, so nothing made a moment ago is missing.
+    setPalette(paletteCommands(projects, folders, chats));
+    void run(async () => {
+      const [list, folderList] = await Promise.all([unwrap(api.projects.list()), unwrap(api.projectFolders.list())]);
+      const fresh = await Promise.all(
+        list.map(async (p) => [p.id, await unwrap(api.chats.list({ projectId: p.id }))] as const),
+      );
+      setPalette((cur) => cur && paletteCommands(list, folderList, Object.fromEntries(fresh)));
+    });
+  };
+
+  /** Ctrl+K's rows: my chats, the last used first, then what I do most, then the rest. */
+  const paletteCommands = (
+    projects: Project[],
+    folderList: ProjectFolder[],
+    chatsOf: Record<number, Chat[]>,
+  ): Command[] => {
+    const lastUsed = (c: Chat) =>
+      [c.openedAt, c.activeAt, c.createdAt].reduce<string>((m, x) => (x && x > m ? x : m), '');
+    const all = projects
+      .flatMap((p) => (chatsOf[p.id] ?? []).map((c) => ({ p, c })))
+      .sort((x, y) => lastUsed(y.c).localeCompare(lastUsed(x.c)));
+    const chatRow = ({ p, c }: (typeof all)[number]): Command => ({
+      id: `chat-${c.id}`,
+      label: c.title,
+      hint: `${p.name}, ${MODEL_NAMES[c.provider]}`,
+      provider: c.provider,
+      run: () =>
+        void run(async () => {
+          const show = opening();
+          await loadChats(p.id);
+          show({ kind: 'chat', chatId: c.id });
+        }),
+    });
+    const newIn = (p: Project): Command => ({
+      id: `new-${p.id}`,
+      label: `New chat in ${p.name}`,
+      run: () => void newChat(p.id, false, null),
+    });
+    const elsewhere = all.filter(({ c }) => c.id !== currentChat?.id);
+    return [
+      ...elsewhere.slice(0, 5).map(chatRow),
+      {
+        id: 'next-for-me',
+        label: 'Next chat waiting for you, or finished',
+        hint: 'Ctrl+Shift+A',
+        run: nextForMe,
+      },
+      ...(currentChat
+        ? projects.filter((p) => p.id === currentChat.projectId).map((p) => ({ ...newIn(p), hint: 'Ctrl+N' }))
+        : []),
+      { id: 'search', label: 'Search all chats', hint: 'Ctrl+Shift+F', run: () => setView({ kind: 'search' }) },
+      { id: 'notes', label: 'Notes', run: () => setView({ kind: 'notes' }) },
+      { id: 'skills', label: 'Skills: make or edit how a model does a task', run: () => setView({ kind: 'skills' }) },
+      { id: 'folder', label: 'Open the Nightport folder', run: () => void api.app.openFolder() },
+      {
+        id: 'about-me',
+        label: 'Edit about me (every model reads it)',
+        run: () => void run(() => unwrap(api.vault.editMemory({ file: 'about-me' })).then(() => undefined)),
+      },
+      {
+        id: 'rules',
+        label: 'Edit my rules (every model reads them)',
+        run: () => void run(() => unwrap(api.vault.editMemory({ file: 'rules' })).then(() => undefined)),
+      },
+      { id: 'settings', label: 'Settings', hint: 'Ctrl+,', run: () => setView({ kind: 'settings' }) },
+      {
+        id: 'recording',
+        label: recording.state.on
+          ? 'Recording mode: turn off (show real names again)'
+          : 'Recording mode: turn on (hide names, paths and accounts for a screenshot or video)',
+        run: () => void recording.set({ on: !recording.state.on }).catch((e) => setError(String(e))),
+      },
+      ...(isRemote
+        ? []
+        : [
+            {
+              id: 'broadcast',
+              label: 'Broadcast: send one message to several chats',
+              run: () => setBroadcastOpen(true),
+            },
+          ]),
+      {
+        id: 'get-started',
+        label: 'Get started: what you have, and who does what',
+        run: () => setView({ kind: 'getStarted' }),
+      },
+      {
+        id: 'mcp',
+        label: 'Tool servers, also called MCP servers (add, test, manage)',
+        run: () => openSettingsAt('mcp-servers'),
+      },
+      { id: 'account-usage', label: 'Account & Usage (your Claude plan)', run: () => showUsage(usageAccount, null) },
+      { id: 'usage-page', label: 'Usage: tokens and cost by model', run: () => setView({ kind: 'usage' }) },
+      ...(profilesStore.edition === 'private'
+        ? [
+            {
+              id: 'lab-claude',
+              label: 'Lab AI in Claude chats (turn on or off)',
+              run: () => openSettingsAt('lab-for-claude'),
+            },
+          ]
+        : []),
+      {
+        id: 'sidebar',
+        label: sidebarOpen ? 'Hide the sidebar' : 'Show the sidebar',
+        hint: 'Ctrl+B',
+        run: () => setSidebarOpen((open) => !open),
+      },
+      ...(currentChat
+        ? [
+            {
+              id: 'chat-folder',
+              label: "Open this chat's folder",
+              run: () => void unwrap(api.chatFiles.reveal({ chatId: currentChat.id })).catch(() => undefined),
+            },
+            {
+              id: 'stop',
+              label: 'Stop the current chat',
+              hint: 'Esc',
+              run: () => void api.chats.interrupt({ chatId: currentChat.id }),
+            },
+          ]
+        : []),
+      ...projects.filter((p) => p.id !== currentChat?.projectId).map(newIn),
+      ...folderList.map((f) => {
+        const count = all.filter(({ c }) => c.listFolderId === f.id).length;
+        return {
+          id: `folder-${f.id}`,
+          label: `${f.name} (folder)`,
+          hint: count === 1 ? '1 chat' : `${count} chats`,
+          run: () => void showFolder(f),
+        };
+      }),
+      ...projects.map((p) => ({
+        id: `newwt-${p.id}`,
+        label: `New worktree chat in ${p.name}`,
+        run: () => void newChat(p.id, true, 'claude'),
+      })),
+      ...elsewhere.slice(5).map(chatRow),
+      ...all.filter(({ c }) => c.id === currentChat?.id).map(chatRow),
+    ];
+  };
+
+  // Keyboard shortcuts. Ctrl+K palette, Ctrl+N new chat, Ctrl+F search this chat (Ctrl+Shift+F all), Ctrl+, settings,
+  // Ctrl+B sidebar, Ctrl+Shift+A the next chat waiting for me.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
-      if (document.querySelector('[data-testid="confirm-dialog"]')) return;
       const k = e.key.toLowerCase();
+      if (k === 'k' && palette) {
+        e.preventDefault();
+        setPalette(null);
+        return;
+      }
+      // Not from under an open dialog (Settings is a page of its own, over the last one).
+      if (document.querySelector('dialog:modal, [aria-modal="true"]:not([data-testid="settings-pane"])')) return;
       if (k === 'k') {
         e.preventDefault();
         openPalette();
+      } else if (k === 'a' && e.shiftKey) {
+        e.preventDefault();
+        nextForMe();
       } else if (k === 'n' && !e.shiftKey) {
         e.preventDefault();
-        void newChat(currentChat?.projectId ?? null, false, 'claude');
+        void newChat(currentChat?.projectId ?? null, false, null);
       } else if (k === 'f') {
-        // Ctrl+F (and the older Ctrl+Shift+F) opens Search. Settings has its own search box for Ctrl+F.
+        // Ctrl+F searches the chat I'm reading (all of them, from any other page, and pressed again);
+        // Ctrl+Shift+F always searches all of them. Settings has its own search box for Ctrl+F.
         if (view.kind === 'settings' && !e.shiftKey) return;
         e.preventDefault();
-        setView({ kind: 'search' });
+        if (!e.shiftKey && view.kind === 'chat' && currentChat) setView({ kind: 'search', chatId: currentChat.id });
+        else searchEverywhere();
       } else if (k === ',') {
         e.preventDefault();
         setView({ kind: 'settings' });
@@ -963,30 +1365,39 @@ export function App() {
   // An open chat fills the top bar itself (its project, title and actions), and every other page
   // has its own heading, so the top bar names only the City.
   const location: Location | null =
-    view.kind === 'city'
-      ? { icon: 'city', label: 'Brain' }
-      : view.kind === 'huddle'
-        ? { icon: 'opinion', label: 'Huddle' }
-        : null;
+    pageView.kind === 'home'
+      ? { icon: 'home', label: scopeProject ? `${recording.redactor.name(scopeProject.name)} · Overview` : 'Home' }
+      : pageView.kind === 'city'
+        ? { icon: 'city', label: 'Brain' }
+        : pageView.kind === 'huddle'
+          ? { icon: 'opinion', label: 'Huddle' }
+          : pageView.kind === 'crew'
+            ? { icon: 'users', label: 'Crew' }
+            : pageView.kind === 'ship'
+              ? { icon: 'shield', label: 'Ship / Store' }
+              : null;
 
   const openChat = (chatId: number) =>
     void run(async () => {
+      const show = opening();
       const chat = allChats.find((c) => c.id === chatId);
       if (chat) {
         await loadChats(chat.projectId);
       } else {
-        const snap = await unwrap(api.chats.snapshot({ chatId }));
+        const snap = await unwrap(api.chats.snapshot({ chatId, tail: 1 }));
         await loadProjects();
         await loadChats(snap.chat.projectId);
+        setUnlisted(snap.chat);
       }
-      setView({ kind: 'chat', chatId });
+      show({ kind: 'chat', chatId });
     });
 
   /** Opens a chat in a project, loading that project's chats first (from a card, a route, a handoff). */
   const openChatIn = (projectId: number, chatId: number, messageId?: number) =>
     void run(async () => {
+      const show = opening();
       await loadChats(projectId);
-      setView({ kind: 'chat', chatId, focusMessageId: messageId });
+      show({ kind: 'chat', chatId, focusMessageId: messageId });
     });
 
   // New chat goes to the project I'm in; anywhere else, to Chats.
@@ -1016,13 +1427,22 @@ export function App() {
   const waitingChatIds = useMemo(() => (waitingKey ? waitingKey.split(',').map(Number) : []), [waitingKey]);
   // Needs you: every chat's waiting cards plus the deliverables waiting for my review.
   const cardsWaiting = Object.values(activity).reduce((n, a) => n + a.waiting, 0);
-  const needsYou = cardsWaiting + reviewsWaiting;
+  // Huddles whose rounds are over wait for me too: end them, or keep talking.
+  const huddlesWaiting = useMemo(() => huddleList.filter((h) => h.ready), [huddleList]);
+  const needsYou = cardsWaiting + reviewsWaiting + huddlesWaiting.length;
+  const openHuddle = (h: HuddleSummary) =>
+    setView(
+      h.chatId !== null
+        ? { kind: 'huddle', folderId: 0, chatId: h.chatId, huddleId: h.id }
+        : { kind: 'huddle', folderId: h.folderId, huddleId: h.id },
+    );
   const openApprovals = () => {
     // Handoffs first, then Needs you (cards and reviews), then notes waiting.
     const asking = Object.entries(activity).find(([, a]) => a.waiting > 0);
     if (handoffsWaiting > 0) setView({ kind: 'needs' });
     else if (reviewsWaiting > 0) setView({ kind: 'needs' });
     else if (asking) openChat(Number(asking[0]));
+    else if (huddlesWaiting.length > 0) setView({ kind: 'needs' });
     else setView({ kind: 'notes' });
   };
 
@@ -1030,6 +1450,8 @@ export function App() {
   const openAssistantPage = (page: string) => {
     if (page === 'home') setView({ kind: 'home' });
     else if (page === 'needs') setView({ kind: 'needs' });
+    else if (page === 'notes') setView({ kind: 'notes' });
+    else if (page === 'skills') setView({ kind: 'skills' });
     else if (page === 'assets') setView({ kind: 'artwork' });
     else if (page === 'brain') setView({ kind: 'city' });
     else if (page === 'usage') setView({ kind: 'usage' });
@@ -1079,22 +1501,621 @@ export function App() {
     onForward: () => go('forward'),
   };
 
+  const chatHotlinkMap = useMemo(() => new Map(allChatCandidates.map((c) => [c.chatId, c])), [allChatCandidates]);
+  const chatHotlinkCtx = useMemo(
+    () => ({
+      lookup: (id: number) => chatHotlinkMap.get(id) ?? null,
+      open: (target: ChatCandidate) => {
+        setPeekingChat(null);
+        openChatIn(target.projectId, target.chatId);
+      },
+      peek: (target: ChatCandidate) => setPeekingChat(target),
+    }),
+    [chatHotlinkMap, openChatIn],
+  );
+
   return (
-    <div
-      className={`app ${sidebarOpen ? '' : 'sidebar-hidden'} ${tasksOpen ? 'tasks-open' : ''} ${narrow ? 'narrow' : ''}`}
-    >
-      {narrow && sidebarOpen && (
-        <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} data-testid="sidebar-backdrop" />
-      )}
-      <ConfirmHost />
-      <TextMenu />
-      {usageFor !== undefined && (
-        <AccountUsageDialog accountId={usageFor} tab={usageTab} onClose={() => setUsageFor(undefined)} />
-      )}
-      {palette && <CommandPalette commands={palette} onClose={() => setPalette(null)} />}
-      <div className="layout">
-        <Sidebar
-          top={<SidebarTop {...nav} onOpenPalette={openPalette} />}
+    <AppLinks hotlinks={chatHotlinkCtx} onError={setError}>
+      <div
+        className={`app ${sidebarOpen ? '' : 'sidebar-hidden'} ${tasksOpen ? 'tasks-open' : ''} ${narrow ? 'narrow' : ''}`}
+      >
+        {narrow && sidebarOpen && (
+          <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} data-testid="sidebar-backdrop" />
+        )}
+        <ConfirmHost />
+        <MainProcessAsks />
+        <TextMenu />
+        {usageFor !== undefined && (
+          <AccountUsageDialog accountId={usageFor} tab={usageTab} onClose={() => setUsageFor(undefined)} />
+        )}
+        {palette && <CommandPalette commands={palette} onClose={() => setPalette(null)} />}
+        <WindowBar
+          {...nav}
+          onOpenPalette={openPalette}
+          onBeforeControl={view.kind === 'settings' ? closeSettings : undefined}
+          lead={
+            <ProjectSwitcher
+              projects={projects}
+              scope={scopeProject}
+              profileTitle={profileTitle}
+              onScope={(id) => {
+                setScope(id);
+                if (id !== null) setView({ kind: 'crew' });
+                else if (view.kind === 'crew' || view.kind === 'ship') setView({ kind: 'home' });
+              }}
+            />
+          }
+          center={
+            !isRemote && (
+              <AssistantBar
+                edition={profilesStore.edition}
+                profiles={profilesStore.profiles}
+                onOpenChat={openChatIn}
+                onOpenPage={openAssistantPage}
+                onChanged={reloadSidebar}
+                onError={setError}
+              />
+            )
+          }
+          end={
+            <>
+              {!recording.state.on && !isRemote && (
+                <button
+                  type="button"
+                  className="small rec-toggle"
+                  aria-label="Turn on recording mode: hide names, paths and accounts"
+                  onClick={() => void recording.set({ on: true }).catch((e) => setError(String(e)))}
+                  title="Recording mode: hides names, paths and accounts while you record or share your screen"
+                  data-testid="recording-toggle"
+                >
+                  <span className="recording-dot" aria-hidden="true" />
+                  <span className="btn-label">Rec</span>
+                </button>
+              )}
+              {recording.state.on && (
+                <button
+                  type="button"
+                  className="recording-pill"
+                  aria-label="Recording mode is on: names, paths and accounts are hidden. Turn it off."
+                  onClick={() => void recording.set({ on: false }).catch((e) => setError(String(e)))}
+                  title="Names, paths and accounts are hidden. Click to show them again."
+                  data-testid="recording-pill"
+                >
+                  <span className="recording-dot" aria-hidden="true" />
+                  <span className="btn-label">Recording mode</span>
+                </button>
+              )}
+              {!isRemote && (
+                <button
+                  type="button"
+                  className={`ghost small tasks-top broadcast-top ${broadcastOpen ? 'active' : ''}`}
+                  aria-label="Broadcast: send one message to several chats"
+                  onClick={() => setBroadcastOpen(true)}
+                  title="Broadcast: send one message to several chats"
+                  data-testid="broadcast-button"
+                >
+                  <Icon name="send" size={14} />
+                  <span className="btn-label">Broadcast</span>
+                </button>
+              )}
+              {/* Tasks, at the top right: what's running in every chat, its subagents, and today's finished work. */}
+              <button
+                type="button"
+                className={`ghost small tasks-top ${tasksOpen ? 'active' : ''}`}
+                aria-pressed={tasksOpen}
+                onClick={() => setTasksOpen((open) => !open)}
+                title="What's running in every chat (and its subagents), and what finished today"
+                data-testid="tasks-button"
+              >
+                <Icon name="activity" size={15} />
+                <span className="btn-label">Tasks</span>
+                {tasks.turns.length + tasks.tasks.length > 0 && (
+                  <>
+                    <span className="tasks-count" data-testid="tasks-button-count">
+                      {tasks.turns.length + tasks.tasks.length}
+                    </span>
+                    <span className="visually-hidden"> running</span>
+                  </>
+                )}
+              </button>
+            </>
+          }
+        />
+        <div className="layout">
+          <Sidebar
+            top={null}
+            status={null}
+            usage={<TodayTokens usage={usageSummary} />}
+            projects={projects}
+            folders={folders}
+            chats={chats}
+            pinned={pinned}
+            selectedChatId={pageView.kind === 'chat' ? pageView.chatId : null}
+            settingsOpen={view.kind === 'settings'}
+            pages={sidebarPages}
+            newChatProject={newChatProject}
+            onNewChat={newChat}
+            activity={sidebarActivity}
+            onOpenChat={(chatId) => setView({ kind: 'chat', chatId })}
+            onOpenPinned={(chat) => openChatIn(chat.projectId, chat.id)}
+            onOpenSettings={() => setView({ kind: 'settings' })}
+            onOpenGetStarted={isRemote ? undefined : () => setView({ kind: 'getStarted' })}
+            getStartedOpen={view.kind === 'getStarted'}
+            onOpenPage={openPage}
+            onCreateFolder={createFolder}
+            onRenameFolder={renameFolder}
+            onColorFolder={colorFolder}
+            onAddTrio={addTrio}
+            onNewHivemind={(folder) => setHivemindModal({ folder })}
+            onNewTeam={
+              isRemote ? undefined : (folder, projectId) => setHivemindModal({ folder, projectId, kind: 'team' })
+            }
+            onAddCrew={addCrewToFolder}
+            onHuddle={(folder) => setView({ kind: 'huddle', folderId: folder.id })}
+            huddles={huddleList}
+            claudeAccounts={claudeAccounts}
+            selectedHuddleId={pageView.kind === 'huddle' ? (pageView.huddleId ?? null) : null}
+            onOpenHuddle={openHuddle}
+            onHuddleChat={(c) => setView({ kind: 'huddle', folderId: 0, chatId: c.id })}
+            onDistillChat={(c) => void openDistill(c)}
+            onDeleteHuddle={(h) => void deleteHuddle(h)}
+            schedules={scheduleByChat}
+            onNewSchedule={(folder, inside) => {
+              // The repo the folder's chats work in most, else the project I'm in.
+              const votes = new Map<number, number>();
+              for (const c of inside) votes.set(c.projectId, (votes.get(c.projectId) ?? 0) + 1);
+              const top = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
+              setScheduleForm({
+                folderId: folder?.id ?? null,
+                projectId: top ?? currentProject?.id ?? projects[0]?.id ?? null,
+              });
+            }}
+            onDeleteFolder={deleteFolder}
+            onToggleFolder={toggleFolder}
+            onMoveChat={moveChat}
+            onPlaceChat={placeChat}
+            onMoveFolder={moveFolder}
+            onChatAction={chatAction}
+            onOpenArchived={() => setView({ kind: 'archived' })}
+            current={pageView.kind}
+            scope={
+              scopeProject
+                ? {
+                    project: scopeProject,
+                    profileTitle: profileTitle(scopeProject.id),
+                    ship: scopeShips(scopeProject.id),
+                  }
+                : null
+            }
+            onLeaveScope={() => {
+              setScope(null);
+              if (view.kind === 'crew' || view.kind === 'ship') setView({ kind: 'home' });
+            }}
+            onFocusProject={(id) => {
+              setScope(id);
+              setView({ kind: 'crew' });
+            }}
+            onOpenCrew={() => setView({ kind: 'crew' })}
+            onOpenShip={() => setView({ kind: 'ship' })}
+          />
+          <main className="main">
+            <TopBar location={location} />
+            <MovedFromPrivateBanner />
+            {backToGetStarted && pageView.kind === backToGetStarted && (
+              <div className="back-bar" data-testid="back-to-get-started">
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => {
+                    setBackToGetStarted(null);
+                    setView({ kind: 'getStarted' });
+                  }}
+                  data-testid="back-to-get-started-open"
+                >
+                  <Icon name="chevronLeft" size={14} />
+                  Back to Get started
+                </button>
+                <button
+                  type="button"
+                  className="ghost small icon-only"
+                  aria-label="Hide this bar"
+                  title="Hide this bar"
+                  onClick={() => setBackToGetStarted(null)}
+                  data-testid="back-to-get-started-dismiss"
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
+            )}
+            {error && (
+              <div className="banner" role="alert" data-testid="error-banner" {...errorToastHandlers}>
+                <Icon name="alert" />
+                <span className="spacer">{error}</span>
+                <button type="button" className="ghost small" onClick={() => setError(null)}>
+                  Dismiss
+                </button>
+              </div>
+            )}
+            {onboardingOpen && !onboardingDismissed && view.kind !== 'settings' ? (
+              <section className="settings settings-onboarding-host">
+                <FirstRunOnboarding
+                  store={profilesStore}
+                  onDismiss={() => {
+                    setOnboardingDismissed(true);
+                    setOnboardingOpen(false);
+                  }}
+                  onComplete={({ profile }: { profile: ModelProfile }) => {
+                    setOnboardingDismissed(true);
+                    setOnboardingOpen(false);
+                    void newProfileChat(newChatProject?.id ?? null, profile.id);
+                  }}
+                />
+              </section>
+            ) : (
+              <>
+                {pageView.kind === 'search' && (
+                  <SearchPane
+                    key={pageView.chatId ?? 'all'}
+                    projects={projects}
+                    inChat={searchedChat}
+                    onAllChats={searchEverywhere}
+                    onBackToChat={() => searchedChat && openChat(searchedChat.id)}
+                    onError={setError}
+                    onOpen={(hit) =>
+                      void run(async () => {
+                        const show = opening();
+                        await loadChats(hit.projectId);
+                        show({ kind: 'chat', chatId: hit.chatId, focusMessageId: hit.messageId });
+                      })
+                    }
+                    onOpenNote={(path) => setView({ kind: 'note', path })}
+                  />
+                )}
+                {pageView.kind === 'notes' && <NotesPane projects={projects} onError={setError} />}
+                {pageView.kind === 'usage' && <UsagePane onError={setError} />}
+                {pageView.kind === 'reminders' && (
+                  <RemindersPane
+                    schedules={schedules}
+                    chats={allChats.map((c) => ({ id: c.id, title: c.title }))}
+                    chatTitle={(id) => allChats.find((c) => c.id === id)?.title ?? `chat ${id}`}
+                    onChanged={loadSchedules}
+                    onNewSchedule={(preset) =>
+                      setScheduleForm({
+                        folderId: null,
+                        projectId: currentProject?.id ?? projects[0]?.id ?? null,
+                        preset,
+                      })
+                    }
+                    onEditSchedule={(s) => {
+                      const chat = allChats.find((c) => c.id === s.chatId);
+                      setScheduleForm({
+                        folderId: chat?.listFolderId ?? null,
+                        projectId: chat?.projectId ?? null,
+                        editing: s,
+                      });
+                    }}
+                    onOpenChat={openChat}
+                    onError={setError}
+                  />
+                )}
+                {pageView.kind === 'archived' && (
+                  <ArchivedPane
+                    onRestored={(projectId, chatId) =>
+                      void run(async () => {
+                        const show = opening();
+                        await loadChats(projectId);
+                        show({ kind: 'chat', chatId });
+                      })
+                    }
+                    onError={setError}
+                  />
+                )}
+                {scheduleForm && (
+                  <ScheduleDialog
+                    projects={projects}
+                    folders={folders}
+                    folderId={scheduleForm.folderId}
+                    projectId={scheduleForm.projectId}
+                    editing={scheduleForm.editing ?? null}
+                    preset={scheduleForm.preset ?? null}
+                    onClose={() => setScheduleForm(null)}
+                    onError={setError}
+                    onDone={(made) => {
+                      setScheduleForm(null);
+                      loadSchedules();
+                      void run(async () => {
+                        const show = opening();
+                        const chat = await unwrap(api.chats.snapshot({ chatId: made.chatId, tail: 1 }));
+                        await loadChats(chat.chat.projectId);
+                        await loadPinned();
+                        show({ kind: 'chat', chatId: made.chatId });
+                      });
+                    }}
+                  />
+                )}
+                {pageView.kind === 'huddle' &&
+                  pageView.chatId !== undefined &&
+                  (() => {
+                    const chat = allChats.find((c) => c.id === pageView.chatId);
+                    return chat ? (
+                      <HuddleRoom
+                        key={`c${chat.id}:${pageView.huddleId ?? 'new'}`}
+                        chat={chat}
+                        huddleId={pageView.huddleId ?? null}
+                        onStarted={(id) => {
+                          loadHuddles();
+                          setView({ kind: 'huddle', folderId: 0, chatId: chat.id, huddleId: id });
+                        }}
+                        onChanged={loadHuddles}
+                        onNew={() => setView({ kind: 'huddle', folderId: 0, chatId: chat.id })}
+                        onOpenChat={openChat}
+                        onError={setError}
+                      />
+                    ) : null;
+                  })()}
+                {pageView.kind === 'huddle' &&
+                  pageView.chatId === undefined &&
+                  (() => {
+                    const folder = folders.find((f) => f.id === pageView.folderId);
+                    return folder ? (
+                      <HuddleRoom
+                        key={`${folder.id}:${pageView.huddleId ?? 'new'}`}
+                        folder={folder}
+                        huddleId={pageView.huddleId ?? null}
+                        onStarted={(id) => {
+                          loadHuddles();
+                          setView({ kind: 'huddle', folderId: folder.id, huddleId: id });
+                        }}
+                        onChanged={loadHuddles}
+                        onNew={() => setView({ kind: 'huddle', folderId: folder.id })}
+                        onOpenChat={openChat}
+                        onError={setError}
+                      />
+                    ) : null;
+                  })()}
+                {pageView.kind === 'city' && (
+                  <Suspense fallback={<section className="city-pane" data-testid="city-loading" aria-busy="true" />}>
+                    <CityPage
+                      foldersKey={folders.map((f) => `${f.id}:${f.name}:${f.color}`).join('|')}
+                      busyChatIds={busyChatIds}
+                      waitingChatIds={waitingChatIds}
+                      onOpenChat={openChat}
+                      onOpenNote={(path) => setView({ kind: 'note', path })}
+                      onOpenApprovals={openApprovals}
+                      onError={setError}
+                    />
+                  </Suspense>
+                )}
+                {pageView.kind === 'skills' && (
+                  <SkillsPane
+                    projects={projects}
+                    onOpenNote={(path) => setView({ kind: 'note', path })}
+                    onOpenChat={openChat}
+                    onError={setError}
+                  />
+                )}
+                {pageView.kind === 'needs' && (
+                  <NeedsYouPane
+                    onOpenChat={openChatIn}
+                    onChanged={loadReviews}
+                    onError={setError}
+                    onOpenHandoff={(id) => setView({ kind: 'handoff', id })}
+                    handoffsWaiting={handoffsWaiting}
+                    handoffProjectIds={handoffProjectIds}
+                    huddles={huddlesWaiting}
+                    onOpenHuddle={openHuddle}
+                  />
+                )}
+                {pageView.kind === 'orchestrator' && (
+                  <OrchestratorPane settingsOpen={view.kind === 'settings'} onError={setError} />
+                )}
+                {pageView.kind === 'getStarted' && (
+                  <GetStartedPane
+                    settingsOpen={view.kind === 'settings'}
+                    onOpenSettingsAt={openSettingsAt}
+                    onOpenPage={(page) => {
+                      setBackToGetStarted(page);
+                      setView({ kind: page });
+                    }}
+                    onDone={() => setView({ kind: 'home' })}
+                    onError={setError}
+                  />
+                )}
+                {pageView.kind === 'crew' &&
+                  (scopeProject ? (
+                    <CrewPane
+                      project={scopeProject}
+                      chats={(chats[scopeProject.id] ?? [])
+                        .slice()
+                        .sort((a, b) => (b.activeAt ?? b.createdAt).localeCompare(a.activeAt ?? a.createdAt))}
+                      activity={activity}
+                      onOpenChat={(id) => openChatIn(scopeProject.id, id)}
+                      onBroadcast={() => setBroadcastOpen(true)}
+                      onNewTeam={
+                        isRemote ? undefined : () => setHivemindModal({ kind: 'team', projectId: scopeProject.id })
+                      }
+                      claudeAccounts={claudeAccounts}
+                      onChanged={reloadSidebar}
+                    />
+                  ) : (
+                    <p className="studio-empty">Pick a project in the switcher at the top to see its crew.</p>
+                  ))}
+                {pageView.kind === 'ship' &&
+                  (scopeProject && scopeShips(scopeProject.id) ? (
+                    <ShipPane project={scopeProject} profile={profileOf(scopeProject.id)!} />
+                  ) : (
+                    <p className="studio-empty">
+                      Ship / Store is for a project set up as a Mobile app or Game / Steam, in Settings, Project
+                      profiles.
+                    </p>
+                  ))}
+                {pageView.kind === 'artwork' && (
+                  <AssetsHubPane initialTab="all" projectId={scopeProject?.id ?? null} onError={setError} />
+                )}
+                {pageView.kind === 'create' && (
+                  <AssetsHubPane initialTab="create" projectId={scopeProject?.id ?? null} onError={setError} />
+                )}
+                {pageView.kind === 'handoffs' && (
+                  <HandoffsPane onOpen={(id) => setView({ kind: 'handoff', id })} onError={setError} />
+                )}
+                {pageView.kind === 'handoff' && (
+                  <HandoffReview
+                    key={pageView.id}
+                    id={pageView.id}
+                    onChanged={loadHandoffs}
+                    onError={setError}
+                    onOpenChat={openChatIn}
+                  />
+                )}
+                {pageView.kind === 'note' && (
+                  <NotePane
+                    key={`${pageView.path}:${pageView.edit ?? ''}`}
+                    path={pageView.path}
+                    edit={pageView.edit !== undefined}
+                    onError={setError}
+                    onOpenChat={(chatId) =>
+                      void run(async () => {
+                        const show = opening();
+                        const chat = await unwrap(api.chats.snapshot({ chatId, tail: 1 })).then((s) => s.chat);
+                        await loadChats(chat.projectId);
+                        show({ kind: 'chat', chatId });
+                      })
+                    }
+                  />
+                )}
+                {pageView.kind === 'chat' && currentChat && currentProject && (
+                  <ChatPane
+                    key={currentChat.id}
+                    chatId={currentChat.id}
+                    roomMates={roomOf(currentChat)}
+                    schedule={scheduleByChat.get(currentChat.id) ?? null}
+                    onEditSchedule={(s) => setScheduleForm({ folderId: null, projectId: null, editing: s })}
+                    onSchedulesChanged={loadSchedules}
+                    focusMessageId={pageView.kind === 'chat' ? pageView.focusMessageId : undefined}
+                    project={currentProject}
+                    allChats={allChatCandidates}
+                    chatsById={chatsById}
+                    currentFolderName={currentChatFolderName}
+                    onRename={renameChat}
+                    onStarred={(chat) =>
+                      void run(() => Promise.all([loadChats(chat.projectId), loadPinned()]).then(() => undefined))
+                    }
+                    onArchive={archiveChat}
+                    onDelete={deleteChat}
+                    // A new chat may have moved to another folder (before its first message): all lists follow.
+                    onChanged={() =>
+                      void run(async () => {
+                        const list = await loadProjects();
+                        await Promise.all(list.map((p) => loadChats(p.id)));
+                      })
+                    }
+                    onOpenNote={(path) => setView({ kind: 'note', path })}
+                    onOpenHandoff={(id) => setView({ kind: 'handoff', id })}
+                    onOpenChat={openChatIn}
+                    tasks={tasks.tasks.filter((t) => t.chatId === currentChat.id)}
+                    onOpenUsage={(accountId) => showUsage(accountId, null)}
+                    onOpenTasks={() => setTasksOpen(true)}
+                    huddle={huddleList.find((h) => h.chatId === currentChat.id && h.ready) ?? null}
+                    onOpenHuddle={(h) =>
+                      setView({ kind: 'huddle', folderId: 0, chatId: currentChat.id, huddleId: h.id })
+                    }
+                    onHuddleEnded={loadHuddles}
+                    tasksOpen={tasksOpen}
+                    tasksCount={tasks.turns.length + tasks.tasks.length}
+                    onToggleTasks={() => setTasksOpen((open) => !open)}
+                    onOpenPage={(page, at) =>
+                      page === 'settings' && at ? openSettingsAt(at) : setView({ kind: page })
+                    }
+                    onError={setError}
+                  />
+                )}
+                {pageView.kind === 'home' && scopeProject && (
+                  <ProjectOverviewPane
+                    project={scopeProject}
+                    profile={profileOf(scopeProject.id)}
+                    chats={chats[scopeProject.id] ?? []}
+                    folderNames={folders.map((f) => f.name)}
+                    activity={activity}
+                    onOpenChat={(id) => openChatIn(scopeProject.id, id)}
+                    onOpenShip={() => setView({ kind: 'ship' })}
+                    onOpenAssets={() => setView({ kind: 'artwork' })}
+                    onOpenNeeds={() => setView({ kind: 'needs' })}
+                    onNewChat={() => void newChat(scopeProject.id, false, null)}
+                    onError={setError}
+                  />
+                )}
+                {((pageView.kind === 'home' && !scopeProject) || (pageView.kind === 'chat' && !currentChat)) && (
+                  <HomePane
+                    projects={projects}
+                    newChatProject={newChatProject}
+                    chatsKey={chatsKey}
+                    todayTokens={usageSummary ? usageSummary.today.inputTokens + usageSummary.today.outputTokens : null}
+                    usage={shownUsage}
+                    onOpenUsage={() => {
+                      setUsageTab(shownUsage === usageSummary ? null : usageOther);
+                      setUsageFor(usageAccount);
+                    }}
+                    busyChatIds={busyChatIds}
+                    waitingChatIds={waitingChatIds}
+                    onNewHivemind={() => setHivemindModal({})}
+                    onOpenConnectAIs={() => setShowConnectAIs(true)}
+                    onOpenGetStarted={isRemote ? undefined : () => setView({ kind: 'getStarted' })}
+                    onAddProject={addProject}
+                    onSearch={() => setView({ kind: 'search' })}
+                    onOpenChat={openChat}
+                    onOpenNotes={() => setView({ kind: 'notes' })}
+                    onOpenApprovals={openApprovals}
+                    huddles={huddlesWaiting}
+                    onOpenHuddle={openHuddle}
+                    onError={setError}
+                  />
+                )}
+              </>
+            )}
+            {!isRemote && broadcastSnap && (
+              <BroadcastStrip
+                snapshot={broadcastSnap}
+                onJump={(projectId, chatId) => openChatIn(projectId, chatId)}
+                onStopAll={(dispatchId) => {
+                  void unwrap(api.broadcast.stop({ dispatchId }))
+                    .then((snap) => setBroadcastSnap((cur) => applyBroadcastRevision(cur, snap)))
+                    .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+                }}
+                onRetry={(dispatchId, chatId, attempt) => {
+                  void unwrap(api.broadcast.retry({ dispatchId, chatId, attempt }))
+                    .then((snap) => setBroadcastSnap((cur) => applyBroadcastRevision(cur, snap)))
+                    .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+                }}
+                onDismiss={() => setBroadcastSnap(null)}
+              />
+            )}
+          </main>
+          {tasksOpen && (
+            <TasksPanel
+              snapshot={tasks}
+              chats={allChats}
+              projects={projects}
+              onOpenChat={(chat) => openChatIn(chat.projectId, chat.id)}
+              onClose={() => {
+                setTasksOpen(false);
+                document.querySelector<HTMLElement>('[data-testid="tasks-button"]')?.focus();
+              }}
+              onChanged={loadTasks}
+              onError={setError}
+            />
+          )}
+        </div>
+        {view.kind === 'settings' && (
+          <SettingsPane
+            onClose={closeSettings}
+            onError={setError}
+            onEditNote={(path) => setView({ kind: 'note', path, edit: Date.now() })}
+            onStartProfileChat={(profile) => void newProfileChat(newChatProject?.id ?? null, profile.id)}
+            focusAnchor={settingsAnchor}
+            onOpenPage={(page) => setView({ kind: page })}
+          />
+        )}
+        <AppStatusBar
           status={
             <SidebarStatus
               activity={activity}
@@ -1104,6 +2125,11 @@ export function App() {
               onOpenTasks={() => setTasksOpen(true)}
             />
           }
+          branch={currentChat?.branch || null}
+          profile={(() => {
+            const id = currentProject?.id ?? scopeProject?.id;
+            return id === undefined ? null : profileTitle(id);
+          })()}
           usage={
             <UsageLine
               usage={shownUsage}
@@ -1113,443 +2139,106 @@ export function App() {
               }}
             />
           }
-          projects={projects}
-          folders={folders}
-          chats={chats}
-          pinned={pinned}
-          selectedChatId={view.kind === 'chat' ? view.chatId : null}
-          settingsOpen={view.kind === 'settings'}
-          pages={sidebarPages}
-          newChatProject={newChatProject}
-          onNewChat={newChat}
-          activity={sidebarActivity}
-          onOpenChat={(chatId) => setView({ kind: 'chat', chatId })}
-          onOpenPinned={(chat) => openChatIn(chat.projectId, chat.id)}
-          onOpenSettings={() => setView({ kind: 'settings' })}
-          onOpenPage={openPage}
-          onCreateFolder={createFolder}
-          onRenameFolder={renameFolder}
-          onColorFolder={colorFolder}
-          onAddTrio={addTrio}
-          onNewHivemind={(folder) => setHivemindModal({ folder })}
-          onAddCrew={addCrewToFolder}
-          onHuddle={(folder) => setView({ kind: 'huddle', folderId: folder.id })}
-          huddles={huddleList}
-          claudeAccounts={claudeAccounts}
-          selectedHuddleId={view.kind === 'huddle' ? (view.huddleId ?? null) : null}
-          onOpenHuddle={(h) =>
-            setView(
-              h.chatId !== null
-                ? { kind: 'huddle', folderId: 0, chatId: h.chatId, huddleId: h.id }
-                : { kind: 'huddle', folderId: h.folderId, huddleId: h.id },
-            )
-          }
-          onHuddleChat={(c) => setView({ kind: 'huddle', folderId: 0, chatId: c.id })}
-          onDistillChat={(c) => void openDistill(c)}
-          onDeleteHuddle={(h) => void deleteHuddle(h)}
-          schedules={scheduleByChat}
-          onNewSchedule={(folder, inside) => {
-            // The repo the folder's chats work in most, else the project I'm in.
-            const votes = new Map<number, number>();
-            for (const c of inside) votes.set(c.projectId, (votes.get(c.projectId) ?? 0) + 1);
-            const top = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
-            setScheduleForm({
-              folderId: folder?.id ?? null,
-              projectId: top ?? currentProject?.id ?? projects[0]?.id ?? null,
-            });
-          }}
-          onDeleteFolder={deleteFolder}
-          onToggleFolder={toggleFolder}
-          onMoveChat={moveChat}
-          onPlaceChat={placeChat}
-          onMoveFolder={moveFolder}
-          onChatAction={chatAction}
-          onOpenArchived={() => setView({ kind: 'archived' })}
-          current={view.kind}
         />
-        <main className="main">
-          <TopBar
-            {...nav}
-            location={location}
-            // The assistant: ask for something to be set up, on the model I pick. The PC's alone.
-            center={
-              !isRemote && (
-                <AssistantBar
-                  edition={profilesStore.edition}
-                  profiles={profilesStore.profiles}
-                  onOpenChat={openChatIn}
-                  onOpenPage={openAssistantPage}
-                  onChanged={reloadSidebar}
-                  onError={setError}
-                />
-              )
-            }
-            end={
-              <>
-                {/* Tasks, at the top right: what's running in every chat, its subagents, and today's finished work. */}
-                <button
-                  type="button"
-                  className={`ghost small tasks-top ${tasksOpen ? 'active' : ''}`}
-                  aria-pressed={tasksOpen}
-                  onClick={() => setTasksOpen((open) => !open)}
-                  title="What's running in every chat (and its subagents), and what finished today"
-                  data-testid="tasks-button"
-                >
-                  <Icon name="activity" size={15} />
-                  <span className="btn-label">Tasks</span>
-                  {tasks.turns.length + tasks.tasks.length > 0 && (
-                    <>
-                      <span className="tasks-count" data-testid="tasks-button-count">
-                        {tasks.turns.length + tasks.tasks.length}
-                      </span>
-                      <span className="visually-hidden"> running</span>
-                    </>
-                  )}
-                </button>
-              </>
-            }
+        {distill && (
+          <DistillDialog
+            mode="distill"
+            chatId={distill.chat.id}
+            chatTitle={distill.chat.title}
+            scopes={distill.scopes}
+            domains={distill.domains}
+            initialScope={distill.scope}
+            onCreated={() => setDistill(null)}
+            onClose={() => setDistill(null)}
           />
-          {error && (
-            <div
-              className="banner"
-              role="alert"
-              data-testid="error-banner"
-              onMouseEnter={() => setErrorHeld(true)}
-              onMouseLeave={() => setErrorHeld(false)}
-              onFocus={() => setErrorHeld(true)}
-              onBlur={() => setErrorHeld(false)}
-            >
-              <Icon name="alert" />
-              <span className="spacer">{error}</span>
-              <button type="button" className="ghost small" onClick={() => setError(null)}>
-                Dismiss
-              </button>
-            </div>
-          )}
-          {onboardingOpen && !onboardingDismissed && view.kind !== 'settings' ? (
-            <section className="settings settings-onboarding-host">
-              <FirstRunOnboarding
-                store={profilesStore}
-                onDismiss={() => {
-                  setOnboardingDismissed(true);
-                  setOnboardingOpen(false);
-                }}
-                onComplete={({ profile }: { profile: ModelProfile }) => {
-                  setOnboardingDismissed(true);
-                  setOnboardingOpen(false);
-                  void newProfileChat(newChatProject?.id ?? null, profile.id);
-                }}
-              />
-            </section>
-          ) : (
-            <>
-              {view.kind === 'settings' && (
-                <SettingsPane
-                  onError={setError}
-                  onEditNote={(path) => setView({ kind: 'note', path, edit: true })}
-                  onStartProfileChat={(profile) => void newProfileChat(newChatProject?.id ?? null, profile.id)}
-                  focusAnchor={settingsAnchor}
-                  onOpenPage={(page) => setView({ kind: page })}
-                />
-              )}
-              {view.kind === 'search' && (
-                <SearchPane
-                  projects={projects}
-                  onError={setError}
-                  onOpen={(hit) =>
-                    void run(async () => {
-                      await loadChats(hit.projectId);
-                      setView({ kind: 'chat', chatId: hit.chatId, focusMessageId: hit.messageId });
-                    })
-                  }
-                  onOpenNote={(path) => setView({ kind: 'note', path })}
-                />
-              )}
-              {view.kind === 'notes' && <NotesPane projects={projects} onError={setError} />}
-              {view.kind === 'usage' && <UsagePane onError={setError} />}
-              {view.kind === 'reminders' && (
-                <RemindersPane
-                  schedules={schedules}
-                  chats={allChats.map((c) => ({ id: c.id, title: c.title }))}
-                  chatTitle={(id) => allChats.find((c) => c.id === id)?.title ?? `chat ${id}`}
-                  onChanged={loadSchedules}
-                  onNewSchedule={() =>
-                    setScheduleForm({ folderId: null, projectId: currentProject?.id ?? projects[0]?.id ?? null })
-                  }
-                  onEditSchedule={(s) => {
-                    const chat = allChats.find((c) => c.id === s.chatId);
-                    setScheduleForm({
-                      folderId: chat?.listFolderId ?? null,
-                      projectId: chat?.projectId ?? null,
-                      editing: s,
-                    });
-                  }}
-                  onOpenChat={openChat}
-                  onError={setError}
-                />
-              )}
-              {view.kind === 'archived' && (
-                <ArchivedPane
-                  onRestored={(projectId, chatId) =>
-                    void run(async () => {
-                      await loadChats(projectId);
-                      setView({ kind: 'chat', chatId });
-                    })
-                  }
-                  onError={setError}
-                />
-              )}
-              {scheduleForm && (
-                <ScheduleDialog
-                  projects={projects}
-                  folders={folders}
-                  folderId={scheduleForm.folderId}
-                  projectId={scheduleForm.projectId}
-                  editing={scheduleForm.editing ?? null}
-                  onClose={() => setScheduleForm(null)}
-                  onError={setError}
-                  onDone={(made) => {
-                    setScheduleForm(null);
-                    loadSchedules();
-                    void run(async () => {
-                      const chat = await unwrap(api.chats.snapshot({ chatId: made.chatId }));
-                      await loadChats(chat.chat.projectId);
-                      await loadPinned();
-                      setView({ kind: 'chat', chatId: made.chatId });
-                    });
-                  }}
-                />
-              )}
-              {view.kind === 'huddle' &&
-                view.chatId !== undefined &&
-                (() => {
-                  const chat = allChats.find((c) => c.id === view.chatId);
-                  return chat ? (
-                    <HuddleRoom
-                      key={`c${chat.id}:${view.huddleId ?? 'new'}`}
-                      chat={chat}
-                      huddleId={view.huddleId ?? null}
-                      onStarted={(id) => {
-                        loadHuddles();
-                        setView({ kind: 'huddle', folderId: 0, chatId: chat.id, huddleId: id });
-                      }}
-                      onNew={() => setView({ kind: 'huddle', folderId: 0, chatId: chat.id })}
-                      onOpenChat={openChat}
-                      onError={setError}
-                    />
-                  ) : null;
-                })()}
-              {view.kind === 'huddle' &&
-                view.chatId === undefined &&
-                (() => {
-                  const folder = folders.find((f) => f.id === view.folderId);
-                  return folder ? (
-                    <HuddleRoom
-                      key={`${folder.id}:${view.huddleId ?? 'new'}`}
-                      folder={folder}
-                      huddleId={view.huddleId ?? null}
-                      onStarted={(id) => {
-                        loadHuddles();
-                        setView({ kind: 'huddle', folderId: folder.id, huddleId: id });
-                      }}
-                      onNew={() => setView({ kind: 'huddle', folderId: folder.id })}
-                      onOpenChat={openChat}
-                      onError={setError}
-                    />
-                  ) : null;
-                })()}
-              {view.kind === 'city' && (
-                <Suspense fallback={<section className="city-pane" data-testid="city-loading" aria-busy="true" />}>
-                  <CityPage
-                    foldersKey={folders.map((f) => `${f.id}:${f.name}:${f.color}`).join('|')}
-                    busyChatIds={busyChatIds}
-                    waitingChatIds={waitingChatIds}
-                    onOpenChat={openChat}
-                    onOpenNote={(path) => setView({ kind: 'note', path })}
-                    onOpenApprovals={openApprovals}
-                    onError={setError}
-                  />
-                </Suspense>
-              )}
-              {view.kind === 'skills' && (
-                <SkillsPane
-                  projects={projects}
-                  onOpenNote={(path) => setView({ kind: 'note', path })}
-                  onOpenChat={openChat}
-                  onError={setError}
-                />
-              )}
-              {view.kind === 'needs' && (
-                <NeedsYouPane
-                  onOpenChat={openChatIn}
-                  onChanged={loadReviews}
-                  onError={setError}
-                  onOpenHandoff={(id) => setView({ kind: 'handoff', id })}
-                  handoffsWaiting={handoffsWaiting}
-                />
-              )}
-              {view.kind === 'orchestrator' && <OrchestratorPane onError={setError} />}
-              {view.kind === 'artwork' && <AssetsHubPane initialTab="all" onError={setError} />}
-              {view.kind === 'create' && <AssetsHubPane initialTab="create" onError={setError} />}
-              {view.kind === 'handoffs' && (
-                <HandoffsPane onOpen={(id) => setView({ kind: 'handoff', id })} onError={setError} />
-              )}
-              {view.kind === 'handoff' && (
-                <HandoffReview
-                  key={view.id}
-                  id={view.id}
-                  onChanged={loadHandoffs}
-                  onError={setError}
-                  onOpenChat={openChatIn}
-                />
-              )}
-              {view.kind === 'note' && (
-                <NotePane
-                  key={`${view.path}:${view.edit ? 'e' : ''}`}
-                  path={view.path}
-                  edit={view.edit}
-                  onError={setError}
-                  onOpenChat={(chatId) =>
-                    void run(async () => {
-                      const chat = await unwrap(api.chats.snapshot({ chatId })).then((s) => s.chat);
-                      await loadChats(chat.projectId);
-                      setView({ kind: 'chat', chatId });
-                    })
-                  }
-                />
-              )}
-              {view.kind === 'chat' && currentChat && currentProject && (
-                <ChatPane
-                  key={currentChat.id}
-                  chatId={currentChat.id}
-                  roomMates={roomOf(currentChat)}
-                  schedule={scheduleByChat.get(currentChat.id) ?? null}
-                  onEditSchedule={(s) => setScheduleForm({ folderId: null, projectId: null, editing: s })}
-                  onSchedulesChanged={loadSchedules}
-                  focusMessageId={view.kind === 'chat' ? view.focusMessageId : undefined}
-                  project={currentProject}
-                  onRename={renameChat}
-                  onStarred={(chat) =>
-                    void run(() => Promise.all([loadChats(chat.projectId), loadPinned()]).then(() => undefined))
-                  }
-                  onArchive={archiveChat}
-                  onDelete={deleteChat}
-                  // A new chat may have moved to another folder (before its first message): all lists follow.
-                  onChanged={() =>
-                    void run(async () => {
-                      const list = await loadProjects();
-                      await Promise.all(list.map((p) => loadChats(p.id)));
-                    })
-                  }
-                  onOpenNote={(path) => setView({ kind: 'note', path })}
-                  onOpenHandoff={(id) => setView({ kind: 'handoff', id })}
-                  onOpenChat={openChatIn}
-                  tasks={tasks.tasks.filter((t) => t.chatId === currentChat.id)}
-                  onOpenUsage={(accountId) => setUsageFor(accountId)}
-                  onOpenTasks={() => setTasksOpen(true)}
-                  onOpenPage={(page, at) => (page === 'settings' && at ? openSettingsAt(at) : setView({ kind: page }))}
-                  onError={setError}
-                />
-              )}
-              {(view.kind === 'home' || (view.kind === 'chat' && !currentChat)) && (
-                <HomePane
-                  projects={projects}
-                  newChatProject={newChatProject}
-                  chatsKey={chatsKey}
-                  todayTokens={usageSummary ? usageSummary.today.inputTokens + usageSummary.today.outputTokens : null}
-                  busyChatIds={busyChatIds}
-                  waitingChatIds={waitingChatIds}
-                  onNewChat={(projectId) => void newChat(projectId, false, 'claude')}
-                  onNewHivemind={() => setHivemindModal({})}
-                  onOpenConnectAIs={() => setShowConnectAIs(true)}
-                  onAddProject={addProject}
-                  onSearch={() => setView({ kind: 'search' })}
-                  onOpenChat={openChat}
-                  onOpenNotes={() => setView({ kind: 'notes' })}
-                  onOpenApprovals={openApprovals}
-                  onError={setError}
-                />
-              )}
-            </>
-          )}
-        </main>
-        {tasksOpen && (
-          <TasksPanel
-            snapshot={tasks}
-            chats={allChats}
+        )}
+        {hivemindModal && (
+          <HivemindDialog
             projects={projects}
-            onOpenChat={(chat) => openChatIn(chat.projectId, chat.id)}
-            onClose={() => {
-              setTasksOpen(false);
-              document.querySelector<HTMLElement>('[data-testid="tasks-button"]')?.focus();
+            initialProjectId={hivemindModal.projectId ?? newChatProject?.id ?? projects[0]?.id ?? null}
+            targetFolder={hivemindModal.folder ?? null}
+            initialKind={hivemindModal.kind}
+            isGame={(id) => profileOf(id) === 'game'}
+            claudeAccounts={claudeAccounts}
+            onProjectAdded={(added) => {
+              setProjects((cur) => (cur.some((p) => p.id === added.id) ? cur : [...cur, added]));
             }}
-            onChanged={loadTasks}
+            onCreated={({ chats: created }) => {
+              void run(async () => {
+                const show = opening();
+                const list = await loadProjects();
+                await Promise.all(list.map((p) => loadChats(p.id)));
+                await loadPinned();
+                if (created[0]) show({ kind: 'chat', chatId: created[0].id });
+              });
+            }}
+            onClose={() => setHivemindModal(null)}
+          />
+        )}
+        {broadcastOpen && (
+          <BroadcastModal
+            candidates={allChatCandidates}
+            currentFolderId={currentChat?.listFolderId ?? null}
+            currentFolderName={currentChatFolderName}
+            currentProjectId={scopeProject?.id ?? currentProject?.id ?? newChatProject?.id ?? projects[0]?.id ?? 0}
+            currentProjectName={
+              scopeProject?.name ?? currentProject?.name ?? newChatProject?.name ?? projects[0]?.name ?? null
+            }
+            onStarted={(snap) => setBroadcastSnap((cur) => applyBroadcastRevision(cur, snap))}
+            onClose={() => setBroadcastOpen(false)}
             onError={setError}
           />
         )}
-      </div>
-      {distill && (
-        <DistillDialog
-          mode="distill"
-          chatId={distill.chat.id}
-          chatTitle={distill.chat.title}
-          scopes={distill.scopes}
-          domains={distill.domains}
-          initialScope={distill.scope}
-          onCreated={() => setDistill(null)}
-          onClose={() => setDistill(null)}
-        />
-      )}
-      {hivemindModal && (
-        <HivemindDialog
-          projects={projects}
-          initialProjectId={newChatProject?.id ?? projects[0]?.id ?? null}
-          targetFolder={hivemindModal.folder ?? null}
-          claudeAccounts={claudeAccounts}
-          onProjectAdded={(added) => {
-            setProjects((cur) => (cur.some((p) => p.id === added.id) ? cur : [...cur, added]));
-          }}
-          onCreated={({ chats: created }) => {
-            void run(async () => {
-              const list = await loadProjects();
-              await Promise.all(list.map((p) => loadChats(p.id)));
-              await loadPinned();
-              if (created[0]) setView({ kind: 'chat', chatId: created[0].id });
-            });
-          }}
-          onClose={() => setHivemindModal(null)}
-          onError={setError}
-        />
-      )}
-      {showConnectAIs && (
-        <ConnectAIsModal
-          onDone={() => setShowConnectAIs(false)}
-          onOpenConnections={() => {
-            setShowConnectAIs(false);
-            setView({ kind: 'settings' });
-          }}
-          onError={setError}
-        />
-      )}
-      {undo && (
-        <div className="undo-toast" role="status" data-testid="undo-toast">
-          <Icon name="archive" size={15} />
-          <span className="undo-text">
-            Archived <strong>{undo.title}</strong>
-          </span>
-          <button
-            type="button"
-            className="ghost small"
-            onClick={() => void undoArchive(undo)}
-            data-testid="undo-archive"
-          >
-            Undo
-          </button>
-          <button type="button" className="ghost small icon-only" aria-label="Dismiss" onClick={() => setUndo(null)}>
-            <Icon name="x" size={14} />
-          </button>
+        {showConnectAIs && (
+          <ConnectAIsModal
+            onDone={() => setShowConnectAIs(false)}
+            onOpenConnections={() => {
+              setShowConnectAIs(false);
+              setView({ kind: 'settings' });
+            }}
+            onError={setError}
+          />
+        )}
+        {/* Always there, so a screen reader hears the toast the moment it appears. */}
+        <div className="visually-hidden" role="status" aria-live="polite" data-testid="toast-live">
+          {undo ? `Archived ${recording.redactor.name(undo.title)}. Undo is available.` : ''}
         </div>
-      )}
-    </div>
+        {undo && (
+          <div className="undo-toast" data-testid="undo-toast">
+            <Icon name="archive" size={15} />
+            <span className="undo-text">
+              Archived <strong>{recording.redactor.name(undo.title)}</strong>
+            </span>
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => void undoArchive(undo)}
+              data-testid="undo-archive"
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              className="ghost small icon-only"
+              aria-label="Dismiss"
+              onClick={() => setUndo(null)}
+              data-testid="undo-dismiss"
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        )}
+        {peekingChat && (
+          <ChatPeekDrawer
+            chat={peekingChat}
+            onOpen={(target) => {
+              setPeekingChat(null);
+              openChatIn(target.projectId, target.chatId);
+            }}
+            onClose={() => setPeekingChat(null)}
+          />
+        )}
+      </div>
+    </AppLinks>
   );
 }

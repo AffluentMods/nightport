@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   MigrationError,
+  backupBeforeMigrating,
   bundledMigrations,
   migrate,
   migrationChecksum,
@@ -185,6 +186,78 @@ describe('025: chats on a model profile', () => {
     expect(idx.map((r) => (r as { name: string }).name)).toEqual(
       expect.arrayContaining(['chats_group_idx', 'chats_opened_idx', 'chats_project_idx']),
     );
+    db.close();
+  });
+});
+
+describe('a copy of the database before an update changes it', () => {
+  const backups = () => {
+    try {
+      return readdirSync(path.join(dir, 'backups')).sort();
+    } catch {
+      return [];
+    }
+  };
+  const all = bundledMigrations();
+  const older = all.slice(0, all.length - 2);
+
+  it('makes none for a new database, or one already up to date', () => {
+    openDatabase(file).close();
+    openDatabase(file).close();
+    expect(backups()).toEqual([]);
+  });
+
+  it('copies everything first when a newer build has migrations to run, and the copy opens as it was', () => {
+    const before = openDatabase(file, older);
+    before.prepare("INSERT INTO projects (name, path) VALUES ('harbor-game', 'C:/code/harbor-game')").run();
+    before.close();
+
+    const db = openDatabase(file);
+    expect((db.prepare('SELECT count(*) AS n FROM schema_migrations').get() as { n: number }).n).toBe(all.length);
+    expect((db.prepare('SELECT name FROM projects').get() as { name: string }).name).toBe('harbor-game');
+    db.close();
+
+    const made = backups();
+    expect(made).toHaveLength(1);
+    const first = String(all[all.length - 2]!.version).padStart(3, '0');
+    expect(made[0]).toMatch(new RegExp(`^before-update-${first}-[0-9]{8}-[0-9]{6}[.]db$`));
+    const copy = new DatabaseSync(path.join(dir, 'backups', made[0]!));
+    expect((copy.prepare('SELECT count(*) AS n FROM schema_migrations').get() as { n: number }).n).toBe(older.length);
+    expect((copy.prepare('SELECT name FROM projects').get() as { name: string }).name).toBe('harbor-game');
+    copy.close();
+    // The older build opens the copy as its own.
+    openDatabase(path.join(dir, 'backups', made[0]!), older).close();
+  });
+
+  it('changes nothing when the copy cannot be made', () => {
+    openDatabase(file, older).close();
+    // A file where the backups folder would go.
+    writeFileSync(path.join(dir, 'backups'), 'in the way');
+    expect(() => openDatabase(file)).toThrow(MigrationError);
+    expect(() => openDatabase(file)).toThrow(/changed nothing/);
+    const db = new DatabaseSync(file);
+    expect((db.prepare('SELECT count(*) AS n FROM schema_migrations').get() as { n: number }).n).toBe(older.length);
+    db.close();
+  });
+
+  it('keeps the newest five copies', () => {
+    mkdirSync(path.join(dir, 'backups'));
+    for (let n = 1; n <= 7; n++)
+      writeFileSync(path.join(dir, 'backups', `before-update-00${n}-2026010${n}-000000.db`), 'old');
+    writeFileSync(path.join(dir, 'backups', 'my-own-copy.db'), 'mine');
+    openDatabase(file, older).close();
+    openDatabase(file).close();
+    const left = backups();
+    expect(left).toContain('my-own-copy.db');
+    expect(left.filter((n) => n.startsWith('before-update-'))).toHaveLength(5);
+    expect(left).not.toContain('before-update-001-20260101-000000.db');
+    expect(left).not.toContain('before-update-003-20260103-000000.db');
+  });
+
+  it('makes none for a database in memory', () => {
+    const db = new DatabaseSync(':memory:');
+    migrate(db, older);
+    expect(backupBeforeMigrating(db, ':memory:', all)).toBeNull();
     db.close();
   });
 });

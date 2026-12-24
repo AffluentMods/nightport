@@ -2,11 +2,12 @@
 // The key is read from the OS's encrypted storage at the start of a session and goes no further
 // than the session's own requests.
 import type { ApiTarget } from '../providers/api-chat';
+import type { Chat } from '../shared/types';
 import type { Profiles } from '../store/profiles';
 import { UserError } from '../store/repo';
 
 export function apiTargetFor(
-  profiles: Pick<Profiles, 'getProfile' | 'getConnection'>,
+  profiles: Pick<Profiles, 'getProfile' | 'bareConnection'>,
   keys: { getConnection(id: string): string | null },
   profileId: string | null,
 ): ApiTarget {
@@ -17,7 +18,7 @@ export function apiTargetFor(
   } catch {
     throw new UserError("This chat's model profile was removed. Pick another one for it.");
   }
-  const conn = profiles.getConnection(profile.connectionId);
+  const conn = profiles.bareConnection(profile.connectionId);
   const key = keys.getConnection(conn.id);
   if (!key && conn.kind !== 'ollama' && conn.kind !== 'openai-compatible')
     throw new UserError(`The connection "${conn.label}" has no API key. Add one in Settings, Connections.`);
@@ -29,4 +30,15 @@ export function apiTargetFor(
     effort: profile.effort,
     label: profile.name,
   };
+}
+
+/** Whether a chat answers through this connection. */
+export function answersThrough(profiles: Profiles, connectionId: string): (chat: Chat) => boolean {
+  const on = new Set(
+    profiles
+      .listProfiles()
+      .filter((p) => p.connectionId === connectionId)
+      .map((p) => p.id),
+  );
+  return (chat) => chat.profileId !== null && on.has(chat.profileId);
 }

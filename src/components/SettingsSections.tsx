@@ -1,81 +1,37 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { AppInfo, ProviderStatus, Result, UpdateStatus } from '../../electron/shared/types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AppInfo, Result, UpdateStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { updateNote } from '../updateNote';
+import { useRedactor } from '../recording';
 import { COPYRIGHT_LINE } from '../public-ui/catalog';
 import { hasDesktopBridge, type ProfilesStoreValue } from '../public-ui/profilesStore';
-import { ClaudeAccountsSettings } from './ClaudeAccountsSettings';
+import { AccountsSettings } from './AccountsSettings';
+import { buildSanitizedDebugBundle } from './debugBundle';
+import { AccountSettings } from './AccountSettings';
 import { DesktopLinkSettings } from './DesktopLinkSettings';
 import { BrowserSettings } from './BrowserSettings';
-import { Icon, ModelTag } from './Icon';
+import { Icon } from './Icon';
+import { useLoadingPhase } from './loadingPhase';
 import { ImageSettings } from './ImageSettings';
 import { McpSettings } from './McpSettings';
 import { PhoneSettings } from './PhoneSettings';
+import { ProjectProfilesSettings } from './ProjectProfilesSettings';
 import { ProfileSettings } from './ProfileSettings';
 import { QuickAskSettings } from './QuickAskSettings';
 import { SettingsEditors } from './SettingsEditors';
 import { AlwaysOn, SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { ExcludedFolders, VaultSettings } from './VaultSettings';
+import { WhatsNewDialog } from './WhatsNewDialog';
 
 export function SubscriptionsSection({ onError }: { onError(message: string): void }) {
-  const [statuses, setStatuses] = useState<ProviderStatus[] | null>(null);
   const desktop = hasDesktopBridge();
-
-  const loadStatuses = useCallback(() => {
-    if (!desktop) return;
-    setStatuses(null);
-    unwrap(api.providers.status())
-      .then(setStatuses)
-      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
-  }, [desktop, onError]);
-
-  useEffect(() => {
-    loadStatuses();
-  }, [loadStatuses]);
-
   return (
     <div className="pub-stack" data-testid="subscriptions-section">
-      <SettingsGroup
-        title="Plans you sign in to"
-        id="settings-models"
-        description="The model apps on this computer that run on a plan you already pay for, and whether each is ready."
-        actions={
-          <button type="button" className="secondary small" onClick={loadStatuses}>
-            <Icon name="refresh" size={14} />
-            Check again
-          </button>
-        }
-      >
-        {statuses ? (
-          <div data-testid="provider-status">
-            {statuses
-              .filter((s) => !s.unused)
-              .map((s) => (
-                <SettingRow
-                  key={s.id}
-                  label={<ModelTag provider={s.id} />}
-                  hint={
-                    <>
-                      {!s.ok && s.signIn && <div>{s.signIn}</div>}
-                      {s.path && <div className="mono">{s.path}</div>}
-                    </>
-                  }
-                >
-                  <span className="set-status">
-                    <span
-                      className={`status-dot ${s.ok ? 'ok' : 'bad'}`}
-                      aria-label={s.ok ? 'Ready' : 'Needs attention'}
-                    />
-                    {s.detail}
-                  </span>
-                </SettingRow>
-              ))}
-          </div>
-        ) : (
-          <SettingNote>Checking each model...</SettingNote>
-        )}
-      </SettingsGroup>
-
-      <ClaudeAccountsSettings onError={onError} />
+      {desktop ? (
+        <AccountsSettings onError={onError} />
+      ) : (
+        <SettingNote>Accounts are set up on the computer.</SettingNote>
+      )}
     </div>
   );
 }
@@ -137,7 +93,16 @@ export function SafetySection({ onError }: { onError(message: string): void }) {
 export function ToolsSection({ onError }: { onError(message: string): void }) {
   return (
     <div className="pub-stack" data-testid="tools-section">
+      <ProjectProfilesSettings onError={onError} />
       <McpSettings onError={onError} />
+    </div>
+  );
+}
+
+/** Chats in my browser: the Nightport extension, its setup and its sites. */
+export function BrowserSection({ onError }: { onError(message: string): void }) {
+  return (
+    <div className="pub-stack" data-testid="browser-section">
       <BrowserSettings onError={onError} />
     </div>
   );
@@ -176,6 +141,7 @@ export function PhoneSection({ store, onError }: { store: ProfilesStoreValue; on
         <>
           {store.edition === 'private' && <PhoneSettings onError={onError} />}
           <DesktopLinkSettings onError={onError} />
+          <AccountSettings onError={onError} />
         </>
       ) : (
         <SettingsGroup
@@ -192,6 +158,7 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const working = status?.state === 'checking' || status?.state === 'downloading';
 
   const run = useCallback((call: () => Promise<Result<UpdateStatus>>) => {
@@ -290,8 +257,8 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
             )}
           </SettingRow>
 
-          {status?.available && offer && status.state !== 'up-to-date' && offer.notes && (
-            <SettingNote testId="update-notes">{offer.notes}</SettingNote>
+          {status?.available && updateNote(status) && (
+            <SettingNote testId="update-notes">{updateNote(status)}</SettingNote>
           )}
           {status?.available && status.state === 'ready' && (
             <SettingNote>
@@ -305,7 +272,21 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
           {status?.available && status.error && <SettingNote tone="bad">{status.error}</SettingNote>}
           {error && <SettingNote tone="bad">{error}</SettingNote>}
         </div>
+
+        <SettingRow label="What's new" hint={`See what changed in Nightport ${version ?? ''} and earlier releases.`}>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setWhatsNewOpen(true)}
+            data-testid="open-whats-new"
+          >
+            <Icon name="sparkle" size={14} />
+            Release notes
+          </button>
+        </SettingRow>
       </SettingsGroup>
+
+      <WhatsNewDialog open={whatsNewOpen} currentVersion={version} onClose={() => setWhatsNewOpen(false)} />
     </div>
   );
 }
@@ -324,6 +305,43 @@ export function AboutSection({
   onBackup(): void;
 }) {
   const desktop = hasDesktopBridge();
+  const infoPhase = useLoadingPhase(!info);
+  const r = useRedactor();
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  const copyDebugBundle = async () => {
+    const bundle = buildSanitizedDebugBundle({
+      edition: store.edition,
+      info,
+      platform: typeof navigator !== 'undefined' ? navigator.platform : undefined,
+      viewport: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : undefined,
+      reducedMotion:
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          : undefined,
+      connectionsCount: store.connections.length,
+      profilesCount: store.profiles.length,
+      crewsCount: store.crews.length,
+    });
+    try {
+      await navigator.clipboard.writeText(bundle);
+      setCopyState('copied');
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 1800);
+    } catch {
+      setCopyState('failed');
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 2400);
+    }
+  };
 
   return (
     <div className="pub-stack" data-testid="about-section">
@@ -337,11 +355,21 @@ export function AboutSection({
           )}
           <div>
             <dt>Version</dt>
-            <dd>{info ? info.version : 'Loading...'}</dd>
+            <dd aria-busy={!info || undefined}>{info ? info.version : infoPhase === 'loader' ? 'Loading...' : ''}</dd>
           </div>
           <div>
             <dt>Build</dt>
-            <dd>{info ? (info.packaged ? 'Installed' : 'Development (separate data folder)') : 'Loading...'}</dd>
+            <dd aria-busy={!info || undefined}>
+              {info
+                ? info.packaged
+                  ? info.officialBuild
+                    ? 'Official release'
+                    : 'Installed (source build)'
+                  : 'Development (separate data folder)'
+                : infoPhase === 'loader'
+                  ? 'Loading...'
+                  : ''}
+            </dd>
           </div>
           <div>
             <dt>License</dt>
@@ -360,7 +388,7 @@ export function AboutSection({
 
       {info && (
         <SettingsGroup title="Your data">
-          <SettingRow label="Data folder" hint={<span className="mono">{info.userData}</span>}>
+          <SettingRow label="Data folder" hint={<span className="mono">{r.path(info.userData)}</span>}>
             {desktop && (
               <button type="button" className="secondary" onClick={onOpenDataFolder} data-testid="open-data-folder">
                 <Icon name="folder" size={14} />
@@ -372,8 +400,8 @@ export function AboutSection({
             label="Database"
             hint={
               <>
-                <span className="mono">{info.database}</span>
-                {backup && <div data-testid="backup-path">Saved a copy to {backup}</div>}
+                <span className="mono">{r.path(info.database)}</span>
+                {backup && <div data-testid="backup-path">Saved a copy to {r.path(backup)}</div>}
               </>
             }
           >
@@ -385,6 +413,23 @@ export function AboutSection({
           </SettingRow>
         </SettingsGroup>
       )}
+
+      <SettingsGroup title="Diagnostics">
+        <SettingRow
+          label="Debug bundle"
+          hint="Copies version, runtime, and sanitized paths for bug reports. Chat text, API keys, and user names are omitted."
+        >
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void copyDebugBundle()}
+            data-testid="copy-debug-bundle"
+          >
+            <Icon name={copyState === 'copied' ? 'check' : 'copy'} size={14} />
+            {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy debug bundle'}
+          </button>
+        </SettingRow>
+      </SettingsGroup>
 
       <p className="pub-copyright">{COPYRIGHT_LINE}</p>
     </div>

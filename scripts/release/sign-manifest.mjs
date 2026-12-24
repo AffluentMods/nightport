@@ -3,7 +3,7 @@
  * Builds and signs Nightport's update manifest (latest.json) from the built release files.
  *
  *   node scripts/release/sign-manifest.mjs --version 1.3.0 --build 14 --notes "One or two lines." \
- *     [--critical] [--windows <Setup.exe>] [--macos <file.dmg>] [--linux <file.AppImage>] [--out latest.json]
+ *     [--critical] [--windows <Setup.exe>] [--macos <file.dmg>] [--linux <file.AppImage>] [--linux-deb <file.deb>] [--out latest.json]
  *       builds latest.json: each file's size and SHA-256, its address under
  *       https://nightport.affluentlabs.dev/downloads/, and the release key's signature.
  *   node scripts/release/sign-manifest.mjs --check <latest.json>
@@ -18,8 +18,8 @@
  * The private key (PKCS#8 PEM, Ed25519) is read from the file NIGHTPORT_UPDATE_KEY names. It is
  * never printed, copied or written anywhere, and must never be put in a repository.
  *
- * What is signed (the app, electron/update/manifest.ts, checks exactly this; the format is
- * Skylark's): the UTF-8 bytes of "Nightport update manifest v1\n" followed by the manifest's
+ * What is signed (the app, electron/update/manifest.ts, checks exactly
+ * this): the UTF-8 bytes of "Nightport update manifest v1\n" followed by the manifest's
  * canonical JSON: every key but "signature", object keys sorted by UTF-16 code units at every
  * level, no white space, strings as JSON.stringify writes them, whole numbers only. The signature
  * is Ed25519, base64, in the manifest's "signature" field.
@@ -34,7 +34,51 @@ import { pathToFileURL } from 'node:url';
 export const SIGNATURE_PREFIX = 'Nightport update manifest v1\n';
 export const DOWNLOAD_BASE = 'https://nightport.affluentlabs.dev/downloads/';
 export const RELEASE_PAGE = 'https://nightport.affluentlabs.dev/download';
-const FILE_KIND = { windows: /\.exe$/, macos: /\.dmg$/, linux: /\.AppImage$/ };
+export const MANIFEST_NOTES_MAX = 2000;
+export const DEFAULT_NOTES_FILE = resolve(import.meta.dirname, '..', '..', 'release', 'notes.json');
+// linux-deb is for the download page only: the app updates from the AppImage and skips this key.
+const FILE_KIND = { windows: /\.exe$/, macos: /\.dmg$/, linux: /\.AppImage$/, 'linux-deb': /\.deb$/ };
+
+/**
+ * Formats release note items into plain lines that fit within the manifest's 2000-character limit
+ * (electron/update/manifest.ts).
+ */
+export function formatReleaseNotes(items, maxLen = MANIFEST_NOTES_MAX) {
+  if (!Array.isArray(items)) return '';
+  const clean = items
+    .filter((s) => typeof s === 'string')
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (clean.length === 0) return '';
+  let out = '';
+  for (const item of clean) {
+    const line = `- ${item}`;
+    const candidate = out ? `${out}\n${line}` : line;
+    if (candidate.length <= maxLen) {
+      out = candidate;
+    } else {
+      if (!out) return line.slice(0, Math.max(0, maxLen - 3)).trimEnd() + '...';
+      break;
+    }
+  }
+  return out;
+}
+
+/** Reads the formatted manifest notes for [version] from release/notes.json (or [notesFile]). */
+export function loadReleaseNotesForVersion(version, notesFile = DEFAULT_NOTES_FILE) {
+  if (!existsSync(notesFile)) {
+    throw new Error(`Release notes file not found at ${notesFile}.`);
+  }
+  const parsed = JSON.parse(readFileSync(notesFile, 'utf8'));
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Release notes file ${notesFile} must be a JSON array.`);
+  }
+  const entry = parsed.find((e) => e && typeof e === 'object' && e.version === version);
+  if (!entry || !Array.isArray(entry.items) || entry.items.length === 0) {
+    throw new Error(`No release notes found for version ${version} in ${notesFile}.`);
+  }
+  return formatReleaseNotes(entry.items, MANIFEST_NOTES_MAX);
+}
 
 /** The manifest's canonical JSON (see the header). Throws on what the app would not take. */
 export function canonicalJson(value) {
@@ -94,9 +138,13 @@ export async function describeFile(file) {
 }
 
 /** The unsigned manifest for these release files. */
-export async function buildManifest({ version, build, notes, critical, files }) {
+export async function buildManifest({ version, build, notes, notesFile, critical, files }) {
   if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version ?? '')) throw new Error('--version must be like 1.3.0.');
   if (!Number.isSafeInteger(build) || build < 0) throw new Error('--build must be a whole number.');
+  const resolvedNotes = notes !== undefined ? notes : loadReleaseNotesForVersion(version, notesFile);
+  if (typeof resolvedNotes !== 'string' || resolvedNotes.length > MANIFEST_NOTES_MAX) {
+    throw new Error(`Manifest notes must be a string of at most ${MANIFEST_NOTES_MAX} characters.`);
+  }
   const platforms = {};
   for (const [platform, file] of Object.entries(files)) {
     if (!file) continue;
@@ -108,7 +156,7 @@ export async function buildManifest({ version, build, notes, critical, files }) 
     platforms[platform] = { url: DOWNLOAD_BASE + name, sha256, size };
   }
   if (Object.keys(platforms).length === 0) throw new Error('Name at least one release file.');
-  return { version, build, url: RELEASE_PAGE, notes: notes ?? '', critical: Boolean(critical), platforms };
+  return { version, build, url: RELEASE_PAGE, notes: resolvedNotes, critical: Boolean(critical), platforms };
 }
 
 async function main() {
@@ -117,10 +165,12 @@ async function main() {
       version: { type: 'string' },
       build: { type: 'string' },
       notes: { type: 'string' },
+      'notes-file': { type: 'string' },
       critical: { type: 'boolean' },
       windows: { type: 'string' },
       macos: { type: 'string' },
       linux: { type: 'string' },
+      'linux-deb': { type: 'string' },
       out: { type: 'string' },
       check: { type: 'string' },
       public: { type: 'boolean' },
@@ -154,8 +204,9 @@ async function main() {
     version: values.version,
     build: Number(values.build),
     notes: values.notes,
+    notesFile: values['notes-file'] ? resolve(values['notes-file']) : undefined,
     critical: values.critical,
-    files: { windows: values.windows, macos: values.macos, linux: values.linux },
+    files: { windows: values.windows, macos: values.macos, linux: values.linux, 'linux-deb': values['linux-deb'] },
   });
   const out = resolve(values.out ?? 'latest.json');
   writeFileSync(out, JSON.stringify(signManifest(manifest), null, 2) + '\n');

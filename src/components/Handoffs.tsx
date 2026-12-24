@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Chat, Handoff, ProviderId, TierEntry } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { lineDiff } from '../diff';
 import { formatWhen } from '../format';
+import { confirmDiscard } from './ConfirmDialog';
 import { Icon, MODEL_NAMES, ModelTag, type ModelId } from './Icon';
 
 // Approved handoffs (Phase 10.4): a model proposes, and only I send, as my own message.
@@ -10,13 +12,22 @@ import { Icon, MODEL_NAMES, ModelTag, type ModelId } from './Icon';
 const report = (onError: (m: string) => void) => (e: unknown) => onError(e instanceof Error ? e.message : String(e));
 
 /** The editor's state: what I'll send, and whether I've vouched for the model's lines. */
-export function useReview(draft: string) {
-  const [text, setText] = useState(draft);
+/** What I changed in a draft I haven't sent yet, kept while I look at another page. */
+const rewritten = new Map<string, string>();
+
+export function useReview(draft: string, key?: string) {
+  const [text, setTextNow] = useState(() => (key && rewritten.get(key)) || draft);
   const [confirmed, setConfirmed] = useState(false);
   useEffect(() => {
-    setText(draft);
+    setTextNow((key && rewritten.get(key)) || draft);
     setConfirmed(false);
-  }, [draft]);
+  }, [draft, key]);
+  const setText = (next: string) => {
+    setTextNow(next);
+    if (!key) return;
+    if (next.trim() && next !== draft) rewritten.set(key, next);
+    else rewritten.delete(key);
+  };
   const edited = text.trim() !== draft.trim();
   return { text, setText, confirmed, setConfirmed, edited, ready: Boolean(text.trim()) && (edited || confirmed) };
 }
@@ -126,6 +137,14 @@ export function HandoffsSection({ onOpen, onError }: { onOpen(id: number): void;
       if (event.kind === 'handoffs') load();
     });
   }, [load]);
+  // Project names for the cards' badges.
+  const [projects, setProjects] = useState<Map<number, string>>(new Map());
+  useEffect(() => {
+    unwrap(api.projects.list())
+      .then((l) => setProjects(new Map(l.map((p) => [p.id, p.name]))))
+      .catch(() => undefined);
+  }, []);
+  const dismiss = (id: number) => void unwrap(api.handoffs.reject({ id })).then(load).catch(report(onError));
   const waiting = list.filter((h) => h.status === 'draft');
   const decided = list.filter((h) => h.status !== 'draft').slice(0, 30);
   if (!waiting.length && !decided.length) return null;
@@ -141,7 +160,7 @@ export function HandoffsSection({ onOpen, onError }: { onOpen(id: number): void;
       <ul className="notes needs-list" data-testid="handoffs-waiting">
         {waiting.length === 0 && <li className="muted">Nothing is waiting to be passed on.</li>}
         {waiting.map((h) => (
-          <HandoffRow key={h.id} h={h} onOpen={onOpen} />
+          <HandoffRow key={h.id} h={h} project={projects.get(h.projectId)} onOpen={onOpen} onDismiss={dismiss} />
         ))}
       </ul>
       {decided.length > 0 && (
@@ -151,7 +170,7 @@ export function HandoffsSection({ onOpen, onError }: { onOpen(id: number): void;
           </summary>
           <ul className="notes needs-list" data-testid="handoffs-decided">
             {decided.map((h) => (
-              <HandoffRow key={h.id} h={h} onOpen={onOpen} />
+              <HandoffRow key={h.id} h={h} project={projects.get(h.projectId)} onOpen={onOpen} onDismiss={dismiss} />
             ))}
           </ul>
         </details>
@@ -179,28 +198,60 @@ const STATUS: Record<Handoff['status'], string> = {
   expired: 'Expired',
 };
 
-function HandoffRow({ h, onOpen }: { h: Handoff; onOpen(id: number): void }) {
+function HandoffRow({
+  h,
+  project,
+  onOpen,
+  onDismiss,
+}: {
+  h: Handoff;
+  project?: string;
+  onOpen(id: number): void;
+  onDismiss?(id: number): void;
+}) {
+  const rec = useRedactor();
   const to = h.targetProvider ? MODEL_NAMES[h.targetProvider] : 'a stronger model';
   return (
-    <li data-testid={`handoff-${h.id}`}>
+    <li className="handoff-card" data-testid={`handoff-${h.id}`}>
+      {/* Who passes it to whom, where, and when, at a glance. */}
+      <div className="handoff-route">
+        <span className="handoff-pill" data-testid={`handoff-route-${h.id}`}>
+          {MODEL_NAMES[h.proposer]} <span aria-label="to">&rarr;</span>{' '}
+          {h.targetProvider ? MODEL_NAMES[h.targetProvider] : 'Stronger model'}
+        </span>
+        {project && <span className="handoff-project">{rec.name(project)}</span>}
+        <time className="handoff-when">{formatWhen(h.createdAt)}</time>
+      </div>
       <div className="handoff-head">
         <strong className="handoff-summary">{h.summary}</strong>
         {/* A waiting one is under "waiting" already: only an earlier one says how it ended. */}
         {h.status !== 'draft' && <span className={`badge handoff-status ${h.status}`}>{STATUS[h.status]}</span>}
       </div>
       <div className="small-label handoff-meta">
-        <ModelTag provider={h.proposer} /> in "{h.chatTitle}" wants {to} to take this,{' '}
+        <ModelTag provider={h.proposer} /> in "{rec.name(h.chatTitle)}" wants {to} to take this,{' '}
         {formatWhen(h.createdAt).toLowerCase()}
       </div>
       <div className="row-actions">
+        {/* Sending goes through the review: the text goes out as my own message, so I read and vouch for
+            it there (and can edit it). Dismiss turns it down here. */}
         <button
           type="button"
           className={h.status === 'draft' ? '' : 'secondary'}
           onClick={() => onOpen(h.id)}
           data-testid={`review-handoff-${h.id}`}
         >
-          {h.status === 'draft' ? 'Read and decide' : 'Open'}
+          {h.status === 'draft' ? 'Review and send' : 'Open'}
         </button>
+        {h.status === 'draft' && onDismiss && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => onDismiss(h.id)}
+            data-testid={`dismiss-handoff-${h.id}`}
+          >
+            Dismiss
+          </button>
+        )}
       </div>
     </li>
   );
@@ -223,6 +274,7 @@ export function HandoffReview({
   const [target, setTarget] = useState('');
   const [sending, setSending] = useState(false);
   const fail = report(onError);
+  const rec = useRedactor();
   useEffect(() => {
     unwrap(api.handoffs.get({ id }))
       .then((d) => {
@@ -232,14 +284,14 @@ export function HandoffReview({
       .catch(fail);
     unwrap(api.tiers.list()).then(setTierMap).catch(fail);
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const review = useReview(data?.handoff.draft ?? '');
+  const review = useReview(data?.handoff.draft ?? '', data ? `handoff:${id}` : undefined);
   if (!data) return null;
   const h = data.handoff;
   const newModels = tierMap.filter((t) => t.tier === h.targetTier && t.enabled).map((t) => t.provider as ProviderId);
   const targetLabel = target.startsWith('chat:')
     ? (() => {
         const c = data.targets.find((t) => `chat:${t.id}` === target);
-        return c ? `${MODEL_NAMES[c.provider]} in "${c.title}"` : null;
+        return c ? `${MODEL_NAMES[c.provider]} in "${rec.name(c.title)}"` : null;
       })()
     : target.startsWith('new:')
       ? `a new ${MODEL_NAMES[target.slice(4) as ProviderId]} chat`
@@ -252,6 +304,7 @@ export function HandoffReview({
       : { newChatProvider: target.slice(4) as ProviderId };
     unwrap(api.handoffs.send({ id, text: review.text, confirmed: review.confirmed, ...where }))
       .then((r) => {
+        rewritten.delete(`handoff:${id}`);
         onChanged();
         onOpenChat(h.projectId, r.chatId);
       })
@@ -271,8 +324,8 @@ export function HandoffReview({
       <div className="page">
         <h1>{h.summary}</h1>
         <p className="page-intro">
-          <ModelTag provider={h.proposer} /> proposed this in "{h.chatTitle}", {formatWhen(h.createdAt).toLowerCase()},
-          for Tier {h.targetTier}
+          <ModelTag provider={h.proposer} /> proposed this in "{rec.name(h.chatTitle)}",{' '}
+          {formatWhen(h.createdAt).toLowerCase()}, for Tier {h.targetTier}
           {h.targetProvider ? ` (${MODEL_NAMES[h.targetProvider]})` : ''}.{' '}
           <button
             type="button"
@@ -314,7 +367,7 @@ export function HandoffReview({
               <select value={target} onChange={(e) => setTarget(e.target.value)} data-testid="handoff-target">
                 {data.targets.map((c) => (
                   <option key={c.id} value={`chat:${c.id}`}>
-                    {MODEL_NAMES[c.provider]}: {c.title}
+                    {MODEL_NAMES[c.provider]}: {rec.name(c.title)}
                   </option>
                 ))}
                 {newModels.map((p) => (
@@ -417,8 +470,13 @@ export function SecondOpinionReview({
 }) {
   const review = useReview(draft);
   const [sending, setSending] = useState(false);
+  const leave = () => {
+    if (sending) return;
+    if (!review.edited) onClose();
+    else void confirmDiscard('your changes').then((ok) => ok && onClose());
+  };
   return (
-    <div className="palette-backdrop" onMouseDown={onClose}>
+    <div className="palette-backdrop" onMouseDown={leave}>
       <div
         className="palette review-dialog"
         role="dialog"

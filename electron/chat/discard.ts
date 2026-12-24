@@ -38,10 +38,14 @@ export function discardIfEmpty(d: DiscardDeps, id: number): number | null {
   return chat.projectId;
 }
 
+/** New chats with something written and not sent, by id (the text itself stays in the window's storage). */
+export const DRAFTED_KEY = 'chats.drafted';
+
 /** Every chat left empty. Returns the projects that lost one, for their index notes. */
-export function discardAllEmpty(d: DiscardDeps): number[] {
+export function discardAllEmpty(d: DiscardDeps, drafted: readonly number[] = []): number[] {
   const projects = new Set<number>();
   for (const c of d.store.emptyChats()) {
+    if (drafted.includes(c.id)) continue;
     const p = discardIfEmpty(d, c.id);
     if (p !== null) projects.add(p);
   }

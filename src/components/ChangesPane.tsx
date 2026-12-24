@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, FileDiff, GitFile, GitStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
+import { Rested } from '../rested';
+import { useDraft } from './useDraft';
 import { DiffView } from './DiffView';
 import { Icon } from './Icon';
 import { confirmDialog } from './ConfirmDialog';
+import { LoadFailed } from './LoadFailed';
 
 interface Props {
   chat: Chat;
@@ -13,6 +17,9 @@ interface Props {
   onAskChat(text: string): void;
   onError(message: string): void;
 }
+
+/** The list is read again at most this often beside a working chat, and less often where that takes long. */
+const REST_MS = 2500;
 
 const LABELS: Record<string, string> = {
   M: 'Modified',
@@ -32,37 +39,103 @@ function fileLabel(f: GitFile): string {
 const isStaged = (f: GitFile) => !f.untracked && f.index !== ' ' && f.index !== '?';
 
 export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Props) {
+  const rec = useRedactor();
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
-  const [message, setMessage] = useState('');
+  // The commit message I was writing, through closing the panel or opening another chat (useDraft.ts).
+  const [message, setMessage] = useDraft(`nightport:draft:commit:${chat.id}`);
   const [all, setAll] = useState(true);
   const [working, setWorking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  /** What I had written before a draft took its place. */
+  const [mine, setMine] = useState('');
+  const messageNow = useRef(message);
+  messageNow.current = message;
+  const selectedNow = useRef(selected);
+  selectedNow.current = selected;
+  const chatNow = useRef<number | null>(chat.id);
+  chatNow.current = chat.id;
+  /** Closed, no chat is shown here: git may fail because its folder went with the chat. */
+  useEffect(() => {
+    chatNow.current = chat.id;
+    return () => {
+      chatNow.current = null;
+    };
+  }, [chat.id]);
+  const busyNow = useRef(busy);
+  busyNow.current = busy;
+  /** The last error said, and of which chat: while git goes on failing the same way, it is said once. */
+  const said = useRef('');
   const report = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
 
-  const load = useCallback(async () => {
-    try {
-      const s = await unwrap(api.git.status({ chatId: chat.id }));
-      setStatus(s);
-      if (selected && !s.files.some((f) => f.path === selected)) {
-        setSelected(null);
-        setDiff(null);
-      }
-    } catch (e) {
-      report(e);
-    }
-  }, [chat.id, selected, report]);
+  /** The list: one reading at a time, so an answer never covers a newer one. */
+  const list = useMemo(
+    () =>
+      new Rested(async () => {
+        try {
+          const s = await unwrap(api.git.status({ chatId: chat.id }));
+          if (chatNow.current !== chat.id) return;
+          said.current = '';
+          setStatus(s);
+          setFailed(false);
+          const at = selectedNow.current;
+          if (at && !s.files.some((f) => f.path === at)) {
+            setSelected(null);
+            setDiff(null);
+          }
+        } catch (e) {
+          if (chatNow.current !== chat.id) return;
+          setFailed(true);
+          const what = `${chat.id}: ${String(e)}`;
+          if (said.current === what) return;
+          said.current = what;
+          report(e);
+        }
+      }, REST_MS),
+    [chat.id, report],
+  );
+  /** Asked for by me: an error is said again. */
+  const load = () => {
+    said.current = '';
+    return list.now();
+  };
 
+  // While the chat works, with a rest between two readings; what its turn left shows at once.
   useEffect(() => {
-    void load();
-  }, [load, refreshKey]);
+    if (busyNow.current) list.soon();
+    else void list.now();
+    return () => list.stop();
+  }, [list, refreshKey]);
 
+  /** The picked file's lines, read again with each list, one reading at a time too. */
+  const lines = useMemo(
+    () =>
+      selected === null
+        ? null
+        : new Rested(async () => {
+            const here = () => chatNow.current === chat.id && selectedNow.current === selected;
+            try {
+              const d = await unwrap(api.git.diff({ chatId: chat.id, path: selected }));
+              if (here()) setDiff(d);
+            } catch (e) {
+              if (here()) report(e);
+            }
+          }, 0),
+    [chat.id, selected, report],
+  );
   useEffect(() => {
-    if (!selected) return;
-    unwrap(api.git.diff({ chatId: chat.id, path: selected }))
-      .then(setDiff)
-      .catch(report);
-  }, [chat.id, selected, refreshKey, status, report]);
+    if (busyNow.current) lines?.soon();
+    else void lines?.now();
+    return () => lines?.stop();
+  }, [lines, status]);
+
+  const select = (path: string) => {
+    if (path === selected) return;
+    setSelected(path);
+    // Never the last file's lines under this one's name.
+    setDiff(null);
+  };
 
   const act = async (fn: () => Promise<unknown>) => {
     setWorking(true);
@@ -90,11 +163,21 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
     act(async () => {
       await unwrap(api.git.commit({ chatId: chat.id, message, all }));
       setMessage('');
+      setMine('');
     });
 
   const draft = () =>
     act(async () => {
-      setMessage(await unwrap(api.git.draftMessage({ chatId: chat.id })));
+      const drafted = await unwrap(api.git.draftMessage({ chatId: chat.id }));
+      if (messageNow.current.trim()) setMine(messageNow.current);
+      setMessage(drafted);
+    });
+
+  // Picking files one by one means the commit is those files, not everything.
+  const stage = (f: GitFile) =>
+    act(async () => {
+      await unwrap(api.git.stage({ chatId: chat.id, paths: [f.path], stage: !isStaged(f) }));
+      setAll(false);
     });
 
   const merge = async () => {
@@ -108,7 +191,14 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
     if (ok) void act(() => unwrap(api.git.mergeBack({ chatId: chat.id })));
   };
 
-  if (!status) return <aside className="changes" data-testid="changes-pane" />;
+  if (!status)
+    return (
+      <aside className="changes" data-testid="changes-pane">
+        {failed && <LoadFailed what="the changes" onRetry={() => void load()} />}
+      </aside>
+    );
+  const nothingStaged = !all && !status.files.some(isStaged);
+  const whileBusy = 'Wait until the chat has finished its turn';
 
   return (
     <aside className="changes" data-testid="changes-pane">
@@ -116,7 +206,7 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
         <div>
           <div className="branch-name">
             <Icon name="branch" size={14} />
-            <span className="label mono">{status.branch}</span>
+            <span className="label mono">{rec.name(status.branch)}</span>
           </div>
           {status.base && (
             <div className="muted small-label" data-testid="branch-info">
@@ -154,7 +244,7 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
             <button
               type="button"
               className="row-main"
-              onClick={() => setSelected(f.path)}
+              onClick={() => select(f.path)}
               title={f.origPath ? `${f.origPath} -> ${f.path}` : f.path}
             >
               <span className={`file-status s-${f.untracked ? 'new' : f.index !== ' ' ? f.index : f.worktree}`}>
@@ -176,17 +266,16 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
                 </span>
               ) : null}
             </button>
-            <button
-              type="button"
-              className="ghost small"
-              disabled={working}
-              onClick={() =>
-                void act(() => unwrap(api.git.stage({ chatId: chat.id, paths: [f.path], stage: !isStaged(f) })))
-              }
-            >
+            <button type="button" className="ghost small" disabled={working} onClick={() => void stage(f)}>
               {isStaged(f) ? 'Unstage' : 'Stage'}
             </button>
-            <button type="button" className="ghost small danger" disabled={working || busy} onClick={() => discard(f)}>
+            <button
+              type="button"
+              className="ghost small danger"
+              disabled={working || busy}
+              title={busy ? whileBusy : undefined}
+              onClick={() => discard(f)}
+            >
               Discard
             </button>
           </li>
@@ -214,14 +303,37 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
               type="button"
               className="secondary"
               disabled={working || busy}
+              title={busy ? whileBusy : undefined}
               onClick={() => void draft()}
               data-testid="draft-message"
             >
               Draft with Claude
             </button>
+            {mine && mine !== message && (
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => {
+                  setMessage(mine);
+                  setMine('');
+                }}
+                data-testid="draft-undo"
+              >
+                Put back what I wrote
+              </button>
+            )}
             <button
               type="button"
-              disabled={working || busy || !message.trim()}
+              disabled={working || busy || !message.trim() || nothingStaged}
+              title={
+                busy
+                  ? whileBusy
+                  : nothingStaged
+                    ? 'Stage a file first, or tick Stage everything first'
+                    : !message.trim()
+                      ? 'Write a commit message first'
+                      : undefined
+              }
               onClick={() => void commit()}
               data-testid="commit"
             >
@@ -250,6 +362,7 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
           <button
             type="button"
             disabled={working || busy || status.commits.length === 0}
+            title={busy ? whileBusy : status.commits.length === 0 ? 'Commit something here first' : undefined}
             onClick={merge}
             data-testid="merge-back"
           >

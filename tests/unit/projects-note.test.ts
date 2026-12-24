@@ -16,7 +16,7 @@ const project = (id: number, name: string, path: string): Project => ({
 const PROJECTS = [
   project(1, 'Chats', 'C:\\Users\\me\\Nightport\\.workspace'),
   project(2, 'Skylark', 'C:\\Users\\me\\StudioProjects\\Skylark'),
-  project(3, 'Nightport', 'C:\\Users\\me\\StudioProjects\\SwitchBoard'),
+  project(3, 'Nightport', 'C:\\Users\\me\\StudioProjects\\nightport-app'),
 ];
 
 describe('my projects, for every model', () => {
@@ -24,7 +24,7 @@ describe('my projects, for every model', () => {
     const note = projectsNote(PROJECTS, 3, [1]);
     expect(note).toContain("the user's other projects on this PC");
     expect(note).toContain('- Skylark: C:\\Users\\me\\StudioProjects\\Skylark');
-    expect(note).not.toContain('SwitchBoard');
+    expect(note).not.toContain('nightport-app');
     expect(note).not.toContain('.workspace');
     expect(note).toContain("don't change anything there unless the user asks");
   });
@@ -36,7 +36,7 @@ describe('my projects, for every model', () => {
   it('gives a chat in Chats every project of mine to read', () => {
     expect(otherProjectFolders(PROJECTS, 1, [1])).toEqual([
       'C:\\Users\\me\\StudioProjects\\Skylark',
-      'C:\\Users\\me\\StudioProjects\\SwitchBoard',
+      'C:\\Users\\me\\StudioProjects\\nightport-app',
     ]);
   });
 

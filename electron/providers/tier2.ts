@@ -108,7 +108,7 @@ export interface Tier2ToolDeps {
   /** make_image, bound to this chat: saves into the chat's artifacts folder and returns what to say. */
   image?(args: { prompt: string; aspect?: string; with?: 'gemini' | 'local' }): Promise<string>;
   /** project_brief from the knowledge graph: a project's docs, chats and files in one read. */
-  brief?(args: { project: string }): string;
+  brief?(args: { project: string }): string | Promise<string>;
 }
 
 export const BRIEF_TOOL = 'project_brief';
@@ -239,7 +239,7 @@ export async function runTier2Tool(
         text: `Bad input for ${BRIEF_TOOL}: ${parsed.error.issues.map((i) => i.message).join('; ')}`,
       };
     try {
-      return { ok: true, text: deps.brief(parsed.data) };
+      return { ok: true, text: await deps.brief(parsed.data) };
     } catch (e) {
       return { ok: false, text: e instanceof Error ? e.message : String(e) };
     }

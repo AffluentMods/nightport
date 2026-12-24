@@ -1,12 +1,14 @@
-// _status.json at the vault root (Phase 10.6), for Skyline's HUD: models by tier, paused chats,
+// _status.json at the vault root (Phase 10.6), for a status display to read: models by tier, paused chats,
 // what's waiting for me, budget ratios and rule denials. Counts and ids only: no secrets, no message
 // text, no chat titles or handoff summaries (those can come from a model). Rewritten a couple of
-// seconds after a change, atomically, so a reader never sees half a file. No Electron imports.
+// seconds after a change, atomically, so a reader never sees half a file, and only when it says
+// something new. It is worked out after every step of every chat, so each of its queries has an index
+// (migration 043; status-cost.test.ts holds that). No Electron imports.
 import type { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { PROVIDER_NAMES, type ProviderId, type Tier } from '../shared/types';
 import type { Tiers } from '../store/tiers';
-import { writeAtomic } from './markdown';
+import { type SmallFiles, writtenHere } from '../small-files';
 
 export const STATUS_FILE = '_status.json';
 export const STATUS_SCHEMA = 1;
@@ -22,6 +24,8 @@ export interface StatusDeps {
   waitingPermissions(): number;
   tier2: { spent(): number; cap(): number | null };
   now?(): Date;
+  /** Names its work to the freeze recorder (perf-monitor.ts); the answer ends it. */
+  op?(name: string): () => void;
 }
 
 export interface VaultStatus {
@@ -97,12 +101,15 @@ export function vaultStatus(d: StatusDeps): VaultStatus {
 export class StatusWriter {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly refresh: ReturnType<typeof setInterval>;
+  /** What the file says now, but for its time. */
+  private written = '';
 
   constructor(
     private readonly root: string,
     private readonly deps: StatusDeps,
     private readonly delayMs = 2000,
     private readonly onError: (e: unknown) => void = () => undefined,
+    private readonly files: SmallFiles = writtenHere,
   ) {
     this.refresh = setInterval(() => this.flush(), 5 * 60_000);
     this.refresh.unref?.();
@@ -113,16 +120,28 @@ export class StatusWriter {
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.flush();
+      this.flush(true);
     }, this.delayMs);
     this.timer.unref?.();
   }
 
-  flush(): void {
+  /** Writes it now; `ifChanged`: only when more than its time would change (the slow timer keeps that fresh). */
+  flush(ifChanged = false): void {
+    const done = this.deps.op?.('background:status');
     try {
-      writeAtomic(path.join(this.root, STATUS_FILE), `${JSON.stringify(vaultStatus(this.deps), null, 2)}\n`);
+      const status = vaultStatus(this.deps);
+      const says = JSON.stringify({ ...status, generated_at: '' });
+      if (ifChanged && says === this.written) return;
+      this.written = says;
+      this.files.replace(path.join(this.root, STATUS_FILE), `${JSON.stringify(status, null, 2)}\n`, (error) => {
+        // The next change writes it again, whatever it says.
+        this.written = '';
+        this.onError(error);
+      });
     } catch (e) {
       this.onError(e);
+    } finally {
+      done?.();
     }
   }
 

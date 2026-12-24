@@ -6,7 +6,7 @@ import https from 'node:https';
 import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
 import type { NightportApi } from '../../electron/shared/types';
-import { launch, readLog, tempDir } from './helpers';
+import { launch, readLog, tempDir, NO_KEYRING } from './helpers';
 
 declare global {
   interface Window {
@@ -70,6 +70,8 @@ function call(method: string, p: string, body?: unknown, auth = true): Promise<R
     req.end(raw);
   });
 }
+
+test.skip(NO_KEYRING, 'Playwright starts the app without a keyring on Linux');
 
 test.beforeAll(async () => {
   userData = tempDir('np-link-data-');

@@ -55,6 +55,15 @@ export function isTranscriptRel(rel: string): boolean {
 
 export const isMarkdownRel = (rel: string) => /\.(md|markdown)$/i.test(rel);
 
+/**
+ * A chat's working files: what I attach (files/) and what it makes (artifacts/). Often a handoff,
+ * a brief or a one-off paste, so they stay out of what other chats are shown (search_vault, the
+ * graph, the Brain) and can't rot their context. The chat itself still reads
+ * them in its folder, read_note still opens one by its path, and my own search in the app still
+ * finds them. One worth keeping goes to the library (Files panel, Move to library).
+ */
+export const isWorkingKind = (kind: string) => kind === 'attachment' || kind === 'artifact';
+
 /** What kind of note a vault path is, and the chat it belongs to when the path says so. */
 export function classify(rel: string): { kind: NoteKind; chatId: number | null } {
   const parts = rel.split('/');

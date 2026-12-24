@@ -12,6 +12,7 @@ import {
   splitCommandLine,
 } from '../../electron/shared/mcp';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { Icon } from './Icon';
 import { EXAMPLES_CHECKED, authLabel, type McpRegistryEntry, type ToolServerExample } from './toolServerExamples';
 
@@ -179,6 +180,7 @@ export function ToolServerDialog({
   onClose(): void;
 }) {
   const id = useId();
+  const rec = useRedactor();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [d, setD] = useState(start);
   const [pasteError, setPasteError] = useState<string | null>(null);
@@ -782,7 +784,7 @@ export function ToolServerDialog({
                     }
                     data-testid={`mcp-project-${p.id}`}
                   />
-                  {p.name}
+                  {rec.name(p.name)}
                 </label>
               ))}
             </div>

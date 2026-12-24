@@ -14,9 +14,12 @@ import {
   type SubOrchestrator,
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { Icon } from './Icon';
 import { SettingsGroup } from './SettingsKit';
 import './limits.css';
+import { useLoadingPhase } from './loadingPhase';
+import { createBusyDebouncer } from './needsYouLogic';
 
 const PLAN_SIZE_LABEL: Record<BudgetTierId, string> = {
   tier_20: 'About $20 a month',
@@ -230,7 +233,9 @@ function PlanRow({
         >
           {(Object.keys(PLAN_SIZE_LABEL) as BudgetTierId[]).map((id) => (
             <option key={id} value={id}>
-              {id === plan.tierId && reportedName ? `${reportedName} (${PLAN_SIZE_LABEL[id]})` : PLAN_SIZE_LABEL[id]}
+              {id === plan.tierId && reportedName
+                ? `${reportedName[0]!.toUpperCase()}${reportedName.slice(1)} plan, counted as ${PLAN_SIZE_LABEL[id].toLowerCase()}`
+                : PLAN_SIZE_LABEL[id]}
             </option>
           ))}
         </select>
@@ -251,6 +256,7 @@ function LimitDialog({
   onSaved(): void;
   onClose(): void;
 }) {
+  const rec = useRedactor();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const idPrefix = useId();
   const b = project.budget;
@@ -356,7 +362,7 @@ function LimitDialog({
       <form className="modal-card ul-dialog-card" noValidate onSubmit={(e) => void handleSave(e)}>
         <header className="modal-head">
           <div>
-            <h2 id={`${idPrefix}-title`}>Limit for {project.gameName}</h2>
+            <h2 id={`${idPrefix}-title`}>Limit for {rec.name(project.gameName)}</h2>
             <p className="muted">Leave blank if you do not want a combined cap.</p>
           </div>
           <button
@@ -510,7 +516,49 @@ function LimitDialog({
   );
 }
 
-export function UsageLimitsPane({ onError }: { onError(message: string): void }) {
+/**
+ * What the page shows. Who is signed in is read only when asked for (null: not asked, or no answer):
+ * that starts each AI's own program, and the rest starts none. Those can take seconds, so the numbers are
+ * read after them: read before, they would put back what a turn that ended meanwhile had already changed.
+ */
+export async function readLimits(signIns: boolean) {
+  const statuses = signIns ? await api.providers.status().catch(() => null) : null;
+  const [plans, state, settings, connections] = await Promise.all([
+    unwrap(api.budgets.tiers()),
+    unwrap(api.orchestrator.state()),
+    api.settings.get().catch(() => null),
+    api.connections.list().catch(() => null),
+  ]);
+  return {
+    plans,
+    state,
+    hasClaudeApiKey: settings?.ok ? Boolean(settings.data.apiKeys.tier2) : null,
+    hasApiKeyConnection: connections?.ok ? connections.data.some((c) => c.hasKey && c.kind !== 'ollama') : null,
+    statuses: statuses?.ok ? statuses.data : null,
+  };
+}
+
+/** Calls `reload` after a chat's turn ends, once for turns that end together, until stopped. */
+export function onTurnsEnded(reload: () => void): () => void {
+  const soon = createBusyDebouncer(reload);
+  const off = api.chats.onEvent(({ event }) => {
+    if (event.kind === 'busy' && !event.busy) soon.trigger();
+  });
+  return () => {
+    off();
+    soon.cancel();
+  };
+}
+
+export function UsageLimitsPane({
+  settingsOpen = false,
+  onError,
+}: {
+  /** Settings is open over this page: sign-ins changed there show once it closes. */
+  settingsOpen?: boolean;
+  onError(message: string): void;
+}) {
+  const rec = useRedactor();
   const [claudePlan, setClaudePlan] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -531,36 +579,31 @@ export function UsageLimitsPane({ onError }: { onError(message: string): void })
   const [hasApiKeyConnection, setHasApiKeyConnection] = useState(false);
 
   const [loading, setLoading] = useState(true);
+
+  const loadingPhase = useLoadingPhase(loading);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [resumingId, setResumingId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const load = useCallback(
-    async (showSpinner = false) => {
+    async (showSpinner = false, signIns = showSpinner) => {
       if (showSpinner) setLoading(true);
       setLoadError(null);
       try {
-        const [planRows, orchState, settingsRes, connRes, statusRes] = await Promise.all([
-          unwrap(api.budgets.tiers()),
-          unwrap(api.orchestrator.state()),
-          api.settings.get().catch(() => ({ ok: false as const, error: '' })),
-          api.connections.list().catch(() => ({ ok: false as const, error: '' })),
-          api.providers.status().catch(() => ({ ok: false as const, error: '' })),
-        ]);
-        setPlans(planRows);
-        setState(orchState);
-        if (settingsRes.ok) setHasClaudeApiKey(Boolean(settingsRes.data.apiKeys.tier2));
-        if (connRes.ok) {
-          setHasApiKeyConnection(connRes.data.some((c) => c.hasKey && c.kind !== 'ollama'));
-        }
-        if (statusRes.ok) setStatuses(statusRes.data);
+        const now = await readLimits(signIns);
+        setPlans(now.plans);
+        setState(now.state);
+        if (now.hasClaudeApiKey !== null) setHasClaudeApiKey(now.hasClaudeApiKey);
+        if (now.hasApiKeyConnection !== null) setHasApiKeyConnection(now.hasApiKeyConnection);
+        if (now.statuses) setStatuses(now.statuses);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         setLoadError(msg);
         onError(msg);
       } finally {
-        setLoading(false);
+        // A turn that ends during the first load doesn't show the page before that load is done.
+        if (showSpinner) setLoading(false);
       }
     },
     [onError],
@@ -568,10 +611,14 @@ export function UsageLimitsPane({ onError }: { onError(message: string): void })
 
   useEffect(() => {
     void load(true);
-    return api.chats.onEvent(({ event }) => {
-      if (event.kind === 'busy' && !event.busy) void load(false);
-    });
+    return onTurnsEnded(() => void load());
   }, [load]);
+
+  const wasOpen = useRef(settingsOpen);
+  useEffect(() => {
+    if (wasOpen.current && !settingsOpen) void load(false, true);
+    wasOpen.current = settingsOpen;
+  }, [load, settingsOpen]);
 
   const shownPlans = useMemo(
     () =>
@@ -604,7 +651,7 @@ export function UsageLimitsPane({ onError }: { onError(message: string): void })
     try {
       const refreshed = await unwrap(api.budgets.recheck({}));
       setPlans(refreshed);
-      await load(false);
+      await load(false, true);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -633,13 +680,13 @@ export function UsageLimitsPane({ onError }: { onError(message: string): void })
           of your plans.
         </p>
 
-        {loading && (
+        {loadingPhase === 'loader' && (
           <div className="set-card ul-state-card" data-testid="usage-limits-loading">
             <p className="muted">Loading your plans and project limits...</p>
           </div>
         )}
 
-        {!loading && loadError && (
+        {loadingPhase === 'ready' && loadError && (
           <div className="set-card ul-state-card" role="alert" data-testid="usage-limits-error">
             <p className="ul-error-text">{loadError}</p>
             <div>
@@ -650,7 +697,7 @@ export function UsageLimitsPane({ onError }: { onError(message: string): void })
           </div>
         )}
 
-        {!loading && !loadError && (
+        {loadingPhase === 'ready' && !loadError && (
           <>
             <SettingsGroup
               title="Your plans"
@@ -711,7 +758,7 @@ export function UsageLimitsPane({ onError }: { onError(message: string): void })
                     >
                       <div className="set-row-text">
                         <div className="ul-project-head">
-                          <span className="set-row-label">{proj.gameName}</span>
+                          <span className="set-row-label">{rec.name(proj.gameName)}</span>
                           {paused && (
                             <span className="badge ul-badge-paused" data-testid={`limit-paused-badge-${proj.gameId}`}>
                               Paused

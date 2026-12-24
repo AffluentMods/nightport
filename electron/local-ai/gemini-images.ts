@@ -2,6 +2,7 @@
 // The key comes from Google AI Studio and needs billing on: image models have no free tier. It is
 // read from the safeStorage store only for a request and sent only to generativelanguage.googleapis.com,
 // in the x-goog-api-key header (never in a URL), with redirects refused. No Electron imports.
+import { providerDetail } from '../store/redact';
 import { UserError } from '../store/repo';
 
 export const GEMINI_API = 'https://generativelanguage.googleapis.com';
@@ -64,7 +65,7 @@ export class GeminiImages {
    */
   async models(): Promise<string[]> {
     const r = await this.call('/v1beta/models?pageSize=1000');
-    if (!r.ok) throw await refusal(r);
+    if (!r.ok) throw await refusal(r, this.deps.key());
     const body = (await r.json()) as { models?: { name?: string; supportedGenerationMethods?: string[] }[] };
     return (body.models ?? [])
       .filter(
@@ -95,7 +96,7 @@ export class GeminiImages {
     let r = await this.call(route('v1'), { method: 'POST', body, signal: o.signal });
     // Some models are only on v1beta.
     if (r.status === 404) r = await this.call(route('v1beta'), { method: 'POST', body, signal: o.signal });
-    if (!r.ok) throw await refusal(r);
+    if (!r.ok) throw await refusal(r, this.deps.key());
     const reply = (await r.json()) as Reply;
     const parts = reply.candidates?.[0]?.content?.parts ?? [];
     // Thinking models can send draft images marked as thoughts first; the answer is the last real one.
@@ -114,12 +115,13 @@ export class GeminiImages {
   }
 }
 
-/** An error in words, without anything from the request (the key is in a header, never echoed). */
-async function refusal(r: Response): Promise<UserError> {
+/** An error in words, without the key, should the answer hold it. */
+async function refusal(r: Response, key: string | null): Promise<UserError> {
   let detail = '';
   try {
     const body = (await r.json()) as Reply;
-    detail = (body.error?.message ?? '').replace(/\s+/g, ' ').slice(0, 200);
+    const said = body.error?.message;
+    if (typeof said === 'string') detail = providerDetail(said, key);
   } catch {
     // not JSON
   }

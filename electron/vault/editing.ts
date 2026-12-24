@@ -7,7 +7,7 @@ import path from 'node:path';
 import { MEMORY_FILES, VAULT, absOf, classify, cleanRel } from './layout';
 import { ensureMemoryFiles } from './memory';
 import { parseFrontMatter, writeAtomic } from './markdown';
-import { SKILL_NAME, createSkill } from './skills';
+import { SKILL_NAME, createSkill, skillsHeard } from './skills';
 
 const MAX = 200_000;
 
@@ -61,6 +61,7 @@ export function saveNote(root: string, rel: string, text: string): string {
   }
   mkdirSync(path.dirname(abs), { recursive: true });
   writeAtomic(abs, text);
+  if (/^skills\//i.test(r)) skillsHeard(root, r);
   return r;
 }
 

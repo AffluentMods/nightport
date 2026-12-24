@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useRedactor } from '../recording';
 import type { VaultNote } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { confirmDiscard } from './ConfirmDialog';
 import { formatWhen } from '../format';
 import { KIND_LABELS, bodyForView, isoForFormat } from '../vault';
 import { Icon } from './Icon';
+import { LoadFailed } from './LoadFailed';
 import { Markdown } from './Markdown';
+import { LinkFromContext } from './snippetContext';
 
 interface Props {
   path: string;
@@ -15,27 +19,47 @@ interface Props {
 }
 
 /**
+ * Notes I was editing when I went to another page, by path: what I had written, and the note as it
+ * was when I started. Kept while Nightport runs, never written to disk until I save.
+ */
+const unfinished = new Map<string, { text: string; from: string }>();
+
+/**
  * A note from the Nightport folder. My own (memory, skills, library) I edit here; Nightport's own
  * (transcripts, indexes) are read-only.
  */
 export function NotePane({ path, edit = false, onOpenChat, onError }: Props) {
+  const rec = useRedactor();
   const [note, setNote] = useState<VaultNote | null>(null);
   const [editable, setEditable] = useState(false);
+  /** The text as the editor opened it: Escape asks only when it was changed. */
+  const opened = useRef('');
   const [draft, setDraft] = useState<string | null>(null);
+  /** Someone else (a chat, another app) changed the note while my edit of it was open. */
+  const [changedSince, setChangedSince] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
 
   const load = (openEditor: boolean) => {
     let live = true;
+    setFailed(false);
     unwrap(api.vault.read({ path }))
       .then((n) => live && setNote(n))
-      .catch(report);
+      .catch((e: unknown) => {
+        if (!live) return;
+        setFailed(true);
+        report(e);
+      });
     unwrap(api.vault.source({ path }))
       .then((s) => {
         if (!live) return;
         setEditable(s.editable);
-        setDraft(openEditor && s.editable ? s.text : null);
+        const kept = s.editable ? unfinished.get(path) : undefined;
+        opened.current = kept?.from ?? s.text;
+        setChangedSince(kept !== undefined && kept.from !== s.text);
+        setDraft(kept?.text ?? (openEditor && s.editable ? s.text : null));
       })
       .catch(() => setEditable(false));
     return () => {
@@ -49,13 +73,30 @@ export function NotePane({ path, edit = false, onOpenChat, onError }: Props) {
     return load(edit);
   }, [path, edit]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const write = (text: string) => {
+    setDraft(text);
+    if (text === opened.current) unfinished.delete(path);
+    else unfinished.set(path, { text, from: opened.current });
+  };
+
+  const close = () => {
+    unfinished.delete(path);
+    setChangedSince(false);
+    setDraft(null);
+  };
+
+  const cancel = () => {
+    if (draft === null || draft === opened.current) close();
+    else void confirmDiscard('your changes').then((ok) => ok && close());
+  };
+
   const save = async () => {
     if (draft === null) return;
     setSaving(true);
     try {
       await unwrap(api.vault.save({ path, text: draft }));
       setSavedAt(Date.now());
-      setDraft(null);
+      close();
       load(false);
     } catch (e) {
       report(e);
@@ -64,7 +105,12 @@ export function NotePane({ path, edit = false, onOpenChat, onError }: Props) {
     }
   };
 
-  if (!note) return <section className="settings note-view" data-testid="note-pane" />;
+  if (!note)
+    return (
+      <section className="settings note-view" data-testid="note-pane">
+        {failed && <LoadFailed what="this note" onRetry={() => void load(edit)} />}
+      </section>
+    );
   const sources = Array.isArray(note.props.sources) ? note.props.sources : [];
 
   return (
@@ -72,8 +118,8 @@ export function NotePane({ path, edit = false, onOpenChat, onError }: Props) {
       <div className="page">
         <div className="note-kind">
           <span className="badge">{KIND_LABELS[note.kind]}</span>
-          <span className="small-label mono label" title={note.path}>
-            {note.path}
+          <span className="small-label mono label" title={rec.path(note.path)}>
+            {rec.path(note.path)}
           </span>
         </div>
         <h1 data-testid="note-title">{note.title}</h1>
@@ -84,7 +130,10 @@ export function NotePane({ path, edit = false, onOpenChat, onError }: Props) {
               className="secondary"
               onClick={() =>
                 void unwrap(api.vault.source({ path }))
-                  .then((s) => setDraft(s.text))
+                  .then((s) => {
+                    opened.current = s.text;
+                    setDraft(s.text);
+                  })
                   .catch(report)
               }
               data-testid="note-edit"
@@ -142,15 +191,24 @@ export function NotePane({ path, edit = false, onOpenChat, onError }: Props) {
         </p>
         {draft !== null ? (
           <div className="note-editor" data-testid="note-editor">
+            {changedSince && (
+              <p className="small-label" role="status" data-testid="note-changed-since">
+                This note changed after you started editing. Saving puts yours in its place; the other one is kept in
+                .history.
+              </p>
+            )}
             <textarea
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => write(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey)) {
                   e.preventDefault();
                   void save();
                 }
-                if (e.key === 'Escape') setDraft(null);
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancel();
+                }
               }}
               spellCheck
               autoFocus
@@ -161,7 +219,7 @@ export function NotePane({ path, edit = false, onOpenChat, onError }: Props) {
               <button type="button" onClick={() => void save()} disabled={saving} data-testid="note-save">
                 {saving ? 'Saving...' : 'Save'}
               </button>
-              <button type="button" className="secondary" onClick={() => setDraft(null)}>
+              <button type="button" className="secondary" onClick={cancel}>
                 Cancel
               </button>
               <span className="small-label">Ctrl+S saves, Esc cancels.</span>
@@ -169,7 +227,9 @@ export function NotePane({ path, edit = false, onOpenChat, onError }: Props) {
           </div>
         ) : (
           <div className="note-body" data-testid="note-body">
-            <Markdown text={bodyForView(note.body, note.title)} />
+            <LinkFromContext.Provider value={note.path}>
+              <Markdown text={bodyForView(note.body, note.title)} />
+            </LinkFromContext.Provider>
           </div>
         )}
         {sources.length > 0 && (

@@ -9,6 +9,7 @@ import type {
   TasksSnapshot,
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { Icon, MODEL_NAMES, type IconName } from './Icon';
 import { activityWords, formatDuration, toolWords } from '../words';
 
@@ -25,14 +26,13 @@ const OUTCOME: Record<TaskOutcome, { words: string; icon: IconName }> = {
   error: { words: 'Ended with an error', icon: 'alert' },
 };
 
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format;
+
 /** "12 tool uses, 203.2K tokens": a subagent's work so far. */
 export function progressWords(t: RunningTask): string {
   const parts: string[] = [];
   if (t.toolUses) parts.push(`${t.toolUses} tool use${t.toolUses === 1 ? '' : 's'}`);
-  if (t.tokens)
-    parts.push(
-      `${new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(t.tokens)} tokens`,
-    );
+  if (t.tokens) parts.push(`${compact(t.tokens)} tokens`);
   return parts.join(', ');
 }
 
@@ -48,6 +48,7 @@ interface Props {
 
 /** What's running, everywhere (11.3): every working chat and Claude Code task, and today's finished work. */
 export function TasksPanel({ snapshot, chats, projects, onOpenChat, onClose, onChanged, onError }: Props) {
+  const r = useRedactor();
   const [now, setNow] = useState(Date.now());
   const [stopping, setStopping] = useState<Set<string>>(new Set());
   const heading = useRef<HTMLHeadingElement>(null);
@@ -64,8 +65,15 @@ export function TasksPanel({ snapshot, chats, projects, onOpenChat, onClose, onC
   useEffect(() => heading.current?.focus(), []);
 
   const chatOf = (id: number) => chats.find((c) => c.id === id);
-  const titleOf = (id: number) => chatOf(id)?.title ?? 'A chat';
-  const projectOf = (id: number) => projects.find((p) => p.id === chatOf(id)?.projectId)?.name;
+  // Both are only ever shown, so they hand back the stand-in while recording mode is on.
+  const titleOf = (id: number) => {
+    const title = chatOf(id)?.title;
+    return title ? r.name(title) : 'A chat';
+  };
+  const projectOf = (id: number) => {
+    const name = projects.find((p) => p.id === chatOf(id)?.projectId)?.name;
+    return name ? r.name(name) : undefined;
+  };
 
   const stop = (key: string, chatId: number, taskId?: string) => {
     setStopping((prev) => new Set(prev).add(key));
@@ -109,7 +117,7 @@ export function TasksPanel({ snapshot, chats, projects, onOpenChat, onClose, onC
         <div className="task-main">
           {chat ? (
             <button type="button" className="task-title link-button" onClick={() => onOpenChat(chat)}>
-              {chat.title}
+              {r.name(chat.title)}
             </button>
           ) : (
             <span className="task-title">{titleOf(t.chatId)}</span>
@@ -154,7 +162,7 @@ export function TasksPanel({ snapshot, chats, projects, onOpenChat, onClose, onC
           <Icon name={kind.icon} size={14} />
         </span>
         <div className="task-main">
-          <span className={`task-title ${t.kind === 'shell' ? 'mono' : ''}`}>{t.description}</span>
+          <span className={`task-title ${t.kind === 'shell' ? 'mono' : ''}`}>{r.text(t.description)}</span>
           <div className="task-status">{detail}</div>
           {work && (
             <div className="task-meta" data-testid={`task-work-${t.taskId}`}>
@@ -162,7 +170,7 @@ export function TasksPanel({ snapshot, chats, projects, onOpenChat, onClose, onC
             </div>
           )}
           {(t.summary || t.lastTool) && (
-            <div className="task-meta">{t.summary ?? `Now: ${toolWords(t.lastTool!)}`}</div>
+            <div className="task-meta">{t.summary ? r.text(t.summary) : `Now: ${toolWords(t.lastTool!)}`}</div>
           )}
         </div>
         <button
@@ -170,7 +178,7 @@ export function TasksPanel({ snapshot, chats, projects, onOpenChat, onClose, onC
           className="secondary small"
           onClick={() => stop(key, t.chatId, t.taskId)}
           disabled={stopping.has(key)}
-          aria-label={`Stop ${t.description}`}
+          aria-label={`Stop ${r.text(t.description)}`}
           data-testid={`stop-task-${t.taskId}`}
         >
           <Icon name="stop" size={12} />
@@ -183,7 +191,7 @@ export function TasksPanel({ snapshot, chats, projects, onOpenChat, onClose, onC
   const finishedRow = (f: FinishedTask) => {
     const o = OUTCOME[f.outcome];
     const chat = chatOf(f.chatId);
-    const title = f.kind === 'turn' ? titleOf(f.chatId) : f.description;
+    const title = f.kind === 'turn' ? titleOf(f.chatId) : r.text(f.description);
     const at = new Date(f.endedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     const what = f.kind === 'turn' ? MODEL_NAMES[f.provider] : `${TASK_KIND[f.kind].words} from ${titleOf(f.chatId)}`;
     return (

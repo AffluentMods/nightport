@@ -1,0 +1,394 @@
+/* A team: setting one up, the strip in its chats, and its board on the Crew page. */
+
+/* ---- New Hivemind: a team, or one chat per AI ---- */
+.hivemind-card {
+  max-height: min(92vh, 860px);
+}
+
+.hivemind-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  /* Room for the focus rings at its edges. */
+  margin: 0 -8px;
+  padding: 3px 8px;
+  overflow-y: auto;
+}
+
+.hivemind-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+}
+
+.hivemind-kind {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  background: var(--color-raised);
+  cursor: pointer;
+}
+
+.hivemind-kind.on {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+
+.hivemind-kind input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--color-brand);
+}
+
+.hivemind-kind .hivemind-model-meta small {
+  white-space: normal;
+}
+
+.team-seats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-seats li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.team-seat {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.team-seat-icon {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 18px;
+}
+
+.team-seat-select {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A long chat name or path is cut inside the box, short of the arrow, instead of running out of it. */
+@supports (appearance: base-select) {
+  .team-seat-select,
+  .hivemind-folder-row select {
+    position: relative;
+    display: block;
+    align-content: center;
+    padding-right: 30px;
+    overflow: hidden;
+    text-align: left;
+  }
+
+  .team-seat-select::picker-icon,
+  .hivemind-folder-row select::picker-icon {
+    position: absolute;
+    inset: 0 0 0 auto;
+    align-content: center;
+    width: 28px;
+    background: inherit;
+    text-align: center;
+  }
+}
+
+.team-ideas {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+}
+
+.team-ideas > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.team-ideas strong {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* ---- The strip over the message box ---- */
+.team-strip {
+  margin: 0 auto 8px;
+  width: calc(100% - 48px);
+  max-width: var(--reading-w);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  background: var(--color-raised);
+  font-size: var(--text-sm);
+}
+
+.team-strip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 3px 6px 3px 12px;
+  color: var(--color-text-2);
+}
+
+.team-strip-head > .icon {
+  flex: none;
+}
+
+.team-strip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-strip-text strong {
+  margin-right: 6px;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.team-paused {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px 8px 12px;
+  background: var(--color-warn-soft);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.team-strip .team-paused {
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0 0 8px 8px;
+}
+
+.team-paused button {
+  flex: none;
+}
+
+.team-strip-body {
+  max-height: min(38vh, 340px);
+  padding: 4px 6px 8px;
+  border-top: 1px solid var(--color-border-subtle);
+  overflow-y: auto;
+}
+
+.team-crew-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+/* ---- The work list ---- */
+.team-tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-task + .team-task {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.team-task-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 132px);
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 6px;
+}
+
+button.team-task-main {
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-weight: 400;
+  text-align: left;
+}
+
+button.team-task-main:hover .team-task-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.team-task-n {
+  flex: none;
+  min-width: 18px;
+  color: var(--color-text-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.team-task-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-task-state {
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+}
+
+.team-task.is-doing .team-task-state {
+  color: var(--color-brand-text);
+}
+
+.team-task.is-stuck .team-task-state {
+  color: var(--color-warn);
+}
+
+.team-task.is-done .team-task-title {
+  color: var(--color-text-2);
+}
+
+button.team-task-who,
+.team-task-who {
+  justify-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-task-more {
+  padding: 2px 6px 10px 34px;
+  color: var(--color-text-2);
+}
+
+.team-task-more p {
+  max-width: 72ch;
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.team-files {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* ---- On the Crew page ---- */
+.team-board {
+  max-width: 920px;
+  margin-bottom: 32px;
+}
+
+.team-board-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.team-board-head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.team-board-count {
+  flex: 1;
+  min-width: 160px;
+  margin-left: 4px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.team-board > .team-paused {
+  margin-bottom: 10px;
+  border-radius: 8px;
+}
+
+.team-adding {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 520px;
+  margin-bottom: 10px;
+}
+
+.team-people {
+  margin: 0 0 14px;
+  padding: 0 0 2px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  list-style: none;
+}
+
+.team-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 8px 0 14px;
+  font-size: var(--text-sm);
+}
+
+.team-person + .team-person {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.team-person > .muted {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.team-person-name {
+  min-width: 96px;
+  max-width: 40%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-weight: 600;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+button.team-person-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.team-no-lead {
+  color: var(--color-warn);
+}
+
+.team-board > .team-tasks {
+  margin-bottom: 14px;
+}

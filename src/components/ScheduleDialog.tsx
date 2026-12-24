@@ -1,8 +1,10 @@
 // Making or changing a schedule: what to do, which AI and repo, how often. A schedule is a chat
 // that gets these instructions on its cadence, so each run sees the ones before.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { confirmDiscard } from './ConfirmDialog';
 import type { ClaudeAccount, Project, ProjectFolder, Schedule, ScheduleCadence } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { Icon, ModelIcon } from './Icon';
 
 type Provider = 'claude' | 'codex' | 'gemini';
@@ -21,25 +23,53 @@ interface Props {
   projectId: number | null;
   /** Changing one: its schedule. */
   editing?: Schedule | null;
+  /** A new one started from a quick-start: its name, instructions and timing to edit before saving. */
+  preset?: SchedulePreset | null;
   onDone(s: Schedule): void;
   onClose(): void;
   onError(message: string): void;
 }
 
+export interface SchedulePreset {
+  name: string;
+  prompt: string;
+  cadence: ScheduleCadence;
+}
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
-export function ScheduleDialog({ projects, folders, folderId, projectId, editing, onDone, onClose, onError }: Props) {
-  const [name, setName] = useState(editing?.name ?? '');
-  const [prompt, setPrompt] = useState(editing?.prompt ?? '');
+export function ScheduleDialog({
+  projects,
+  folders,
+  folderId,
+  projectId,
+  editing,
+  preset,
+  onDone,
+  onClose,
+  onError,
+}: Props) {
+  const rec = useRedactor();
+  const [name, setName] = useState(editing?.name ?? preset?.name ?? '');
+  const [prompt, setPrompt] = useState(editing?.prompt ?? preset?.prompt ?? '');
   const [provider, setProvider] = useState<Provider>('claude');
   const [accounts, setAccounts] = useState<ClaudeAccount[]>([]);
   const [account, setAccount] = useState<string | null>(null);
   const [project, setProject] = useState<number | null>(projectId ?? projects[0]?.id ?? null);
   const [folder, setFolder] = useState<number | null>(folderId);
   const [cadence, setCadence] = useState<ScheduleCadence>(
-    editing?.cadence ?? { every: 'month', hour: 9, minute: 0, day: 1, weekday: 1 },
+    editing?.cadence ?? preset?.cadence ?? { every: 'month', hour: 9, minute: 0, day: 1, weekday: 1 },
   );
   const [saving, setSaving] = useState(false);
+  // A schedule's name is its chat's title: while recording mode is on the box shows a stand-in and is locked.
+  const lockedName = rec.on && Boolean(editing);
+
+  /** Escape or a click outside: asks first when the instructions were changed. */
+  const written = useRef(prompt);
+  const leave = () => {
+    if (prompt.trim() === written.current.trim()) onClose();
+    else void confirmDiscard('this schedule').then((ok) => ok && onClose());
+  };
 
   useEffect(() => {
     if (editing) return;
@@ -49,10 +79,14 @@ export function ScheduleDialog({ projects, folders, folderId, projectId, editing
   }, [editing]);
 
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || document.querySelector('[data-testid="confirm-dialog"]')) return;
+      e.preventDefault();
+      leave();
+    };
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
-  }, [onClose]);
+  });
 
   const save = async () => {
     if (!name.trim() || !prompt.trim() || (!editing && project === null)) return;
@@ -80,7 +114,7 @@ export function ScheduleDialog({ projects, folders, folderId, projectId, editing
   };
 
   return (
-    <div className="dialog-scrim" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="dialog-scrim" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && leave()}>
       <section
         className="schedule-dialog"
         role="dialog"
@@ -104,8 +138,12 @@ export function ScheduleDialog({ projects, folders, folderId, projectId, editing
         <label className="field">
           <span>Name</span>
           <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
+            value={lockedName ? rec.name(name) : name}
+            readOnly={lockedName}
+            title={lockedName ? 'Turn off recording mode to rename' : undefined}
+            onChange={(e) => {
+              if (!lockedName) setName(e.target.value);
+            }}
             placeholder="Fork check"
             autoFocus
             data-testid="schedule-name"
@@ -148,7 +186,7 @@ export function ScheduleDialog({ projects, folders, folderId, projectId, editing
                 <select value={account ?? ''} onChange={(e) => setAccount(e.target.value || null)}>
                   {accounts.map((a) => (
                     <option key={a.id} value={a.isDefault ? '' : a.id}>
-                      {a.name}
+                      {rec.name(a.name)}
                     </option>
                   ))}
                 </select>
@@ -174,7 +212,7 @@ export function ScheduleDialog({ projects, folders, folderId, projectId, editing
               >
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}
+                    {rec.name(p.name)}
                   </option>
                 ))}
               </select>
@@ -185,7 +223,7 @@ export function ScheduleDialog({ projects, folders, folderId, projectId, editing
                 <option value="">None</option>
                 {folders.map((f) => (
                   <option key={f.id} value={f.id}>
-                    {f.name}
+                    {rec.name(f.name)}
                   </option>
                 ))}
               </select>

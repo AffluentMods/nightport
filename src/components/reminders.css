@@ -58,6 +58,7 @@
   font-size: var(--text-base);
   font-weight: 500;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .rem-row.off .rem-text > strong {
@@ -152,4 +153,50 @@
   .rem-form-row {
     grid-template-columns: 1fr;
   }
+}
+
+/* Schedules and reminders side by side on a wide window. */
+.reminders > .page {
+  max-width: 1120px;
+}
+.rem-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px 28px;
+  align-items: start;
+}
+@container settings (min-width: 980px) {
+  .rem-cols {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.rem-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+/* Quick starts in an empty list: one click opens it filled in, to change before saving. */
+.rem-quick {
+  display: grid;
+  gap: 10px;
+}
+.rem-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rem-pill {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-button);
+  border-radius: 999px;
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.rem-pill:hover:not(:disabled) {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
 }

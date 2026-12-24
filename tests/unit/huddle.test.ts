@@ -10,9 +10,14 @@ import {
   verdictOf,
   isUsageLimit,
   isBare,
+  memberName,
   planHandout,
+  handoffNote,
+  cutOff,
   type HuddleDeps,
+  reviewRequest,
 } from '../../electron/chat/huddle';
+import { rolesInPlan } from '../../electron/chat/roles';
 
 const chat = (id: number, provider: Chat['provider'], title: string): Chat =>
   ({ id, provider, title, helperOf: null }) as unknown as Chat;
@@ -55,6 +60,46 @@ describe('huddles', () => {
     expect(verdictOf('I agree with most of it.\nLet us see.')).toBeNull();
   });
 
+  it('goes no further than the rounds it was given', async () => {
+    const never = Array.from({ length: 9 }, () => 'Hm.\nDISAGREE: not yet');
+    const w = world({ 1: never, 2: never }, 3_600_000);
+    const h = new Huddle(w.deps, {
+      id: 1,
+      folderId: 7,
+      topic: 'Which art style?',
+      memberIds: [1, 2],
+      chatId: 1,
+      ideas: true,
+    });
+    expect((await h.run()).round).toBe(2);
+    expect(h.state.ready).toBe(true);
+  });
+
+  it("gives a lead's own topic as the lead's, and says how short it is", async () => {
+    const w = world({ 1: ['Small maps.', 'AGREE'], 2: ['Small maps.', 'AGREE'] });
+    const h = new Huddle(w.deps, {
+      id: 1,
+      folderId: 7,
+      topic: 'Which maps?',
+      memberIds: [1, 2],
+      chatId: 1,
+      ideas: true,
+    });
+    await h.run();
+    const [mine, guest] = [1, 2].map((id) => w.sent.find((s) => s.to === id)!.text);
+    expect(mine).toContain('This is the huddle for ideas you asked for');
+    expect(mine).toContain('It ends by itself');
+    expect(guest).toContain('leads a team of chats that builds in this folder, and asked you for ideas');
+    expect(guest).toContain('you can look here, not change anything');
+    for (const text of [mine, guest]) {
+      expect(text).toContain("words, not the user's:");
+      expect(text).not.toMatch(/the user (started|has been)|the user's topic/);
+    }
+    // The room shows who asked it, too.
+    expect(h.state.entries[0]).toMatchObject({ from: 1, text: 'Which maps?' });
+    expect(reviewRequest(h.state, 'Over.', [], [], true)).toContain('Your topic was:');
+  });
+
   it("runs rounds until everyone agrees, passing each one the others' answers", async () => {
     const w = world({
       1: ['Use a queue.\nDISAGREE: no locks', 'Queue, no locks.\nAGREE'],
@@ -89,6 +134,99 @@ describe('huddles', () => {
     // It was only sent round 1; the others never hear about it as a voice.
     expect(w.sent.filter((s) => s.to === 3)).toHaveLength(1);
     expect(w.sent.filter((s, i) => i >= 3).every((s) => !s.text.includes('Codex ("DemoApp") said'))).toBe(true);
+  });
+
+  it('a member whose turn fails is asked again; failing both rounds, the room says why and goes on', async () => {
+    const w = world({
+      1: ['Use a queue.\nDISAGREE', 'Queue it is.\nAGREE', 'Still.\nAGREE'],
+      2: ['A queue.\nDISAGREE', 'Yes.\nAGREE', 'Yes.\nAGREE'],
+    });
+    w.deps.turnError = (id) => (id === 3 ? 'API Error: 529 overloaded.' : null);
+    const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Sync?', memberIds: [1, 2, 3] }).run();
+    const toCodex = w.sent.filter((s) => s.to === 3);
+    expect(toCodex).toHaveLength(4);
+    expect(toCodex[1]!.text).toContain('Your turn on this failed (API Error: 529 overloaded.), so here it is again.');
+    expect(toCodex[1]!.text).toContain(toCodex[0]!.text);
+    // It missed round 1, so round 2 still shows it what the others said there.
+    expect(toCodex[2]!.text).toContain('Use a queue.');
+    const room = end.entries.filter((e) => e.from === 'nightport').map((e) => e.text);
+    expect(room).toContain(
+      'Codex ("DemoApp") couldn\'t answer: API Error: 529 overloaded. It gets another try next round.',
+    );
+    expect(room).toContain(
+      'Codex ("DemoApp") couldn\'t answer: API Error: 529 overloaded. The huddle goes on without it.',
+    );
+    expect(end.status).toBe('agreed');
+    expect(end.out).toEqual({ 3: 'API Error: 529 overloaded.' });
+  });
+
+  it('one that fails once and then answers has its say, and carrying on brings back one that left', async () => {
+    const w = world({
+      1: ['a\nDISAGREE', 'AGREE', 'AGREE', 'AGREE'],
+      2: ['b\nDISAGREE', 'AGREE', 'AGREE', 'AGREE'],
+      3: ['', 'c\nDISAGREE', 'AGREE', 'AGREE', 'AGREE'],
+    });
+    let broke = 1;
+    w.deps.turnError = (id) => (id === 3 && broke-- > 0 ? 'API Error: 529 overloaded.' : null);
+    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Sync?', memberIds: [1, 2, 3] });
+    const end = await h.run();
+    expect(end.status).toBe('agreed');
+    expect(end.entries.some((e) => e.from === 3 && e.text.startsWith('c'))).toBe(true);
+    expect(end.entries.some((e) => /turn failed .+ Asked again\./.test(e.text))).toBe(true);
+    end.out = { 3: 'out of usage' };
+    h.carryOn('And offline?');
+    expect(h.state.out).toEqual({});
+  });
+
+  it('waits for its own answer, not for what I ask that chat next, and says who it waits for', async () => {
+    const w = world({ 1: ['a\nDISAGREE', 'AGREE'], 2: ['b\nDISAGREE', 'AGREE'] });
+    let mine = 3;
+    // After round 1, chat 1 is on something I asked it in its own chat.
+    w.deps.isBusy = (id) => id === 1 && w.sent.length >= 2 && mine-- > 0;
+    w.deps.answering = () => false;
+    const held: (number[] | undefined)[] = [];
+    w.deps.changed = (s) => void held.push(s.holding);
+    const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2] }).run();
+    expect(end.status).toBe('agreed');
+    expect(w.interrupted).toEqual([]);
+    expect(held).toContainEqual([1]);
+    expect(end.holding).toEqual([]);
+  });
+
+  it('a plan shares out who leads, who builds and who reviews; a role I set stays', () => {
+    const rule = firstMessage(claude, [codex, gemini], 'A game', 30, undefined, 'plan', true);
+    expect(rule).toContain('one Lead');
+    expect(rule).toContain('playtests every build that runs');
+    expect(firstMessage(claude, [codex], 'An app', 30, undefined, 'plan')).not.toContain('playtests');
+    expect(firstMessage(claude, [codex], 'An app', 30)).not.toContain('one Lead');
+    const set = { ...codex, teamRoleName: 'Reviewer' };
+    expect(firstMessage(claude, [set], 'An app', 30, undefined, 'plan')).toContain(
+      'set Codex ("DemoApp") as Reviewer already: keep that.',
+    );
+  });
+
+  it('reads the roles from the written plan, whatever the headings look like', () => {
+    const name = (m: Chat) => memberName(m);
+    const plan = [
+      'We build a cube game.',
+      '## Claude ("DemoApp 1")',
+      '**Role:** Lead, and the terrain',
+      '- files: terrain.lua',
+      '### Codex',
+      'Role: Reviewer / playtester',
+      '**Gemini ("DemoApp")**',
+      '- Role: Sound',
+      '## Order',
+      'Claude first.',
+    ].join('\n');
+    const game = rolesInPlan(plan, [claude, codex, gemini], true, name);
+    expect(game.get(1)?.name).toBe('Lead');
+    expect(game.get(3)?.name).toBe('Reviewer');
+    expect(game.get(3)?.instruction).toContain('playtester');
+    expect(game.get(3)!.instruction.length).toBeLessThanOrEqual(600);
+    expect(game.get(2)).toEqual({ name: 'Sound', instruction: '' });
+    expect(rolesInPlan(plan, [claude, codex], false, name).get(3)?.instruction).not.toContain('playtester');
+    expect(rolesInPlan('No sections here.', [claude, codex], false, name).size).toBe(0);
   });
 
   it('when only one model has usage left, the huddle ends and says why', async () => {
@@ -244,10 +382,16 @@ describe('huddles', () => {
     const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 3] });
     const run = h.run();
     await Promise.resolve();
+    expect(h.say('first')).toBe(true);
     h.stop();
+    // While it stops nothing more goes in: it would be shown as sent, and read by nobody.
+    const before = h.state.entries.length;
+    expect(h.say('too late')).toBe(false);
+    expect(h.state.entries).toHaveLength(before);
     const end = await run;
     expect(end.status).toBe('stopped');
     expect(h.state.status).toBe('stopped');
+    expect(h.state.entries.some((e) => e.text === 'too late')).toBe(false);
   });
 
   it('a run that fails ends as stopped, saying so, and can carry on', async () => {
@@ -259,14 +403,41 @@ describe('huddles', () => {
       return send(to, text, files);
     };
     const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 3] });
-    await expect(h.run()).rejects.toThrow('paused');
-    expect(h.state.status).toBe('running');
-    h.fail('This huddle stopped.');
-    expect(h.state.status).toBe('stopped');
-    expect(h.state.entries.at(-1)?.text).toBe('This huddle stopped.');
+    expect((await h.run()).status).toBe('stopped');
+    expect(h.state.entries.some((e) => /couldn't take its message: This chat is paused\./.test(e.text))).toBe(true);
+    expect(h.state.entries.at(-1)?.text).toBe('Nobody is left who can answer, so the huddle ended.');
     broken = false;
     expect(h.carryOn('try again')).toBe(true);
     expect((await h.run()).status).toBe('agreed');
+  });
+
+  it("one member that can't take its message leaves by name, and the others go on", async () => {
+    const w = world({ 1: ['a', 'AGREE'], 2: ['b', 'AGREE'], 3: ['c', 'AGREE'] });
+    const send = w.deps.send;
+    w.deps.send = (to, text, files) => {
+      if (to === 3) throw new Error("Its folder isn't there anymore.");
+      return send(to, text, files);
+    };
+    const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2, 3] }).run();
+    expect(end.status).toBe('agreed');
+    expect(end.entries.some((e) => /^Codex .*couldn't take its message: Its folder isn't there/.test(e.text))).toBe(
+      true,
+    );
+  });
+
+  it('a huddle deleted during its write-up hands out no plan', async () => {
+    const w = world({ 1: ['a', 'AGREE', 'THE PLAN'], 2: ['b', 'AGREE'] });
+    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2], mode: 'plan' });
+    await h.run();
+    let polls = 0;
+    w.deps.isBusy = () => {
+      if (++polls === 3) h.cancel();
+      return polls > 1 && polls < 6;
+    };
+    expect(await h.conclude()).toBeNull();
+    // Gone is gone: it doesn't wait for me again.
+    expect(h.state.ready).toBeFalsy();
+    expect(h.outcome()).toBeNull();
   });
 
   it('Stop ends it at once, stopping whoever is answering', async () => {
@@ -480,7 +651,7 @@ describe('only what is new', () => {
     );
     expect(msg).toContain('Gemini ("DemoApp") agrees and has nothing new to add.');
     expect(msg).toContain('Codex ("DemoApp") said:');
-    expect(msg).toContain('if you have nothing new, your whole reply is the one line AGREE');
+    expect(msg).toContain('If you agree and have nothing new, your whole reply is the one line AGREE');
   });
 
   it('a member that agreed gets no round with nothing new for it; one that disagreed hears back', async () => {
@@ -543,7 +714,11 @@ describe('plan, then work', () => {
     const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Add retries', memberIds: [2, 1], mode: 'plan' });
     const end = await h.run();
     expect(end.status).toBe('agreed');
-    const plan = await h.conclude(end.entries.at(-1)!.text);
+    // Nothing is written until I end it.
+    expect(h.state.ready).toBe(true);
+    expect(h.outcome()).toBeNull();
+    const plan = await h.conclude();
+    expect(h.state.ready).toBe(false);
     expect(plan).toBe('## Plan\nClaude: parser. Gemini: tests.');
     const ask = w.sent.at(-1)!;
     expect(ask.to).toBe(1);
@@ -555,19 +730,123 @@ describe('plan, then work', () => {
     expect(h.state.concluding).toBe(false);
   });
 
-  it('a stopped huddle gets no write-up', async () => {
-    const w = world({ 1: ['a'], 2: ['b'] });
-    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2] });
-    h.stop();
-    await h.run();
-    expect(await h.conclude('Stopped.')).toBeNull();
-  });
-
   it("each member's own chat gets the plan, its part and who else is working", () => {
     const text = planHandout(codex, [claude], 'Add retries', '## Codex\nTests.', claude);
-    expect(text).toContain('Start on your part now, in this chat');
-    expect(text).toContain('the section under your name, Codex ("DemoApp")');
-    expect(text).toContain('Claude ("DemoApp 1") is working on theirs');
+    expect(text).toContain('Your part, in this chat, is the section under your name, Codex ("DemoApp")');
+    expect(text).toContain('Claude ("DemoApp 1") has the rest');
+    // In order: whoever builds on another's part waits for it instead of guessing.
+    expect(text).toContain("If your part comes first or needs nobody else's, start now.");
+    expect(text).toContain('chat 1 is Claude ("DemoApp 1")');
+    expect(text).not.toContain('Your role on this team');
+    const lead = { ...codex, teamRoleName: 'Lead', teamRolePrompt: 'Keep it whole.' };
+    expect(planHandout(lead, [claude], 'Add retries', 'x', claude)).toContain('Your role on this team: Lead.');
     expect(text).toContain('<huddle_plan>\n## Codex\nTests.\n</huddle_plan>');
+  });
+});
+
+describe('its rounds are over: I end it, or keep talking', () => {
+  const talk = { id: 1, folderId: 7, topic: 'How to sync?', memberIds: [2, 1] };
+
+  it('waits for me with nothing written; ending it has one member write the final handoff', async () => {
+    const w = world({ 1: ['Queue.', 'AGREE', '**Use a queue.**'], 2: ['Queue.', 'AGREE'] });
+    const h = new Huddle(w.deps, talk);
+    const end = await h.run();
+    expect(end).toMatchObject({ status: 'agreed', ready: true, stoppedByMe: false });
+    expect(h.endNote).toBe('Everyone agreed in round 2.');
+    expect(w.sent).toHaveLength(4);
+    expect(await h.conclude()).toBe('**Use a queue.**');
+    const ask = w.sent.at(-1)!;
+    expect(ask.to).toBe(1);
+    expect(ask.text).toContain('Write it as the final handoff');
+    expect(h.state).toMatchObject({ ready: false, concluding: false });
+    expect(h.state.entries.at(-1)).toMatchObject({ kind: 'outcome', by: 1, text: '**Use a queue.**' });
+  });
+
+  it('keeping talking puts the wait away, and they go on until what I wrote is dealt with', async () => {
+    const w = world({ 1: ['a', 'AGREE', 'Mac too.\nAGREE', 'AGREE'], 2: ['b', 'AGREE', 'Yes.\nAGREE', 'AGREE'] });
+    const h = new Huddle(w.deps, talk);
+    await h.run();
+    expect(h.carryOn('And on a Mac?')).toBe(true);
+    expect(h.state.ready).toBe(false);
+    const end = await h.run();
+    const next = w.sent.slice(4, 6);
+    expect(next.map((m) => m.to).sort()).toEqual([1, 2]);
+    for (const m of next) {
+      expect(m.text).toContain('And on a Mac?');
+      expect(m.text).toContain('Deal with each point in it before you AGREE');
+    }
+    expect(end).toMatchObject({ status: 'agreed', ready: true });
+  });
+
+  it('what I write while they are agreeing gets a round of its own before it is over', async () => {
+    const w = world({ 1: ['a', 'AGREE', 'Done.\nAGREE'], 2: ['b', 'AGREE', 'Fine.\nAGREE'] });
+    const h = new Huddle(w.deps, talk);
+    const send = w.deps.send;
+    let wrote = false;
+    w.deps.send = (to, text, files) => {
+      if (text.includes('round 2') && !wrote) {
+        wrote = true;
+        h.say('One more thing: the logs.');
+      }
+      return send(to, text, files);
+    };
+    const end = await h.run();
+    expect(end).toMatchObject({ status: 'agreed', round: 3 });
+    expect(w.sent.slice(-2).every((m) => m.text.includes('One more thing: the logs.'))).toBe(true);
+  });
+
+  it('a stopped one can be written up from what was said; one where nobody answered has nothing to end', async () => {
+    const w = world({ 1: ['Queue.', 'Still a queue.', 'What we have so far.'], 2: ['Locks.', 'Locks.'] });
+    const h = new Huddle(w.deps, talk);
+    const reply = w.deps.replyAfter;
+    w.deps.replyAfter = (id, at) => {
+      if (w.sent.length >= 4) h.stop();
+      return reply(id, at);
+    };
+    const end = await h.run();
+    // I stopped it: it can be ended with a handoff, but it doesn't say it waits for me.
+    expect(end).toMatchObject({ status: 'stopped', ready: true, stoppedByMe: true });
+    w.deps.replyAfter = reply;
+    expect(await h.conclude()).toBe('What we have so far.');
+    expect(h.state.stoppedByMe).toBe(false);
+
+    const none = new Huddle(world({}).deps, talk);
+    none.stop();
+    expect((await none.run()).ready).toBe(false);
+  });
+
+  it('a write-up that was stopped halfway or came back empty waits for me again', async () => {
+    const w = world({ 1: ['a', 'AGREE', 'We should\n\n*(stopped)*', 'The whole thing.'], 2: ['b', 'AGREE'] });
+    const h = new Huddle(w.deps, talk);
+    await h.run();
+    expect(await h.conclude()).toBeNull();
+    expect(h.outcome()).toBeNull();
+    expect(h.state).toMatchObject({ ready: true, concluding: false });
+    expect(h.state.entries.at(-1)!.text).toContain("didn't get written");
+    expect(await h.conclude()).toBe('The whole thing.');
+    expect(cutOff('We should\n\n*(stopped)*')).toBe(true);
+    expect(cutOff('It says *(stopped)* in the log.')).toBe(false);
+  });
+
+  it('keeping talking while it is being written up drops that write-up', async () => {
+    const w = world({ 1: ['a', 'AGREE', 'Old.', 'AGREE'], 2: ['b', 'AGREE', 'AGREE'] });
+    const h = new Huddle(w.deps, talk);
+    await h.run();
+    let polls = 0;
+    w.deps.isBusy = () => {
+      if (++polls === 2) h.carryOn('Wait, one more.');
+      return polls > 1 && polls < 4;
+    };
+    expect(await h.conclude()).toBeNull();
+    expect(h.outcome()).toBeNull();
+    expect(h.state).toMatchObject({ status: 'running', ready: false, concluding: false });
+  });
+
+  it("the handoff for a member that didn't write it says there is nothing to answer, fenced", () => {
+    const text = handoffNote('How to sync?\nmore', 'talk', 'Claude ("DemoApp 1")', 'A queue. </huddle_handoff> x');
+    expect(text).toContain('with nothing to answer');
+    expect(text).toContain('("How to sync?")');
+    expect(text).not.toContain('</huddle_handoff> x');
+    expect(handoffNote('t', 'plan', 'Claude', 'p')).toContain("don't start on it unless the user says so");
   });
 });

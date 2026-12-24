@@ -4,6 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { NoteKind, VaultHit } from '../shared/types';
 import { ftsQuery } from '../memory/fts';
+import { atOnce } from '../slices';
 
 export interface VaultSearch {
   query: string;
@@ -12,7 +13,8 @@ export interface VaultSearch {
   limit?: number;
 }
 
-interface HitRow {
+interface Match {
+  id: number;
   path: string;
   kind: NoteKind;
   title: string;
@@ -21,7 +23,6 @@ interface HitRow {
   projectId: number | null;
   projectName: string | null;
   mtime: number;
-  snippet: string;
 }
 
 /**
@@ -53,13 +54,14 @@ export function plainSnippet(s: string): string {
   );
 }
 
-export function searchVault(db: DatabaseSync, f: VaultSearch): VaultHit[] {
+/** The notes that match, best first, without their snippets: to cut one out, the whole note is read. */
+export function matchingNotes(db: DatabaseSync, f: VaultSearch): Match[] {
   const q = ftsQuery(f.query);
   if (!q) return [];
-  const rows = db
+  return db
     .prepare(
-      `SELECT v.path, v.kind, v.title, v.chat_id AS chatId, c.title AS chatTitle, c.project_id AS projectId,
-              p.name AS projectName, v.mtime_ms AS mtime, snippet(vault_fts, -1, char(2), char(3), '...', 14) AS snippet
+      `SELECT v.id, v.path, v.kind, v.title, v.chat_id AS chatId, c.title AS chatTitle, c.project_id AS projectId,
+              p.name AS projectName, v.mtime_ms AS mtime
        FROM vault_fts
        JOIN vault_files v ON v.id = vault_fts.rowid
        LEFT JOIN chats c ON c.id = v.chat_id
@@ -67,13 +69,39 @@ export function searchVault(db: DatabaseSync, f: VaultSearch): VaultHit[] {
        WHERE vault_fts MATCH ? AND (? IS NULL OR c.project_id = ?)
        ORDER BY rank LIMIT ?`,
     )
-    .all(q, f.projectId ?? null, f.projectId ?? null, Math.min(Math.max(f.limit ?? 50, 1), 200)) as unknown as HitRow[];
-  return rows.map(({ mtime, snippet, ...r }) => ({
-    ...r,
-    snippet: plainSnippet(snippet),
-    modifiedAt: new Date(mtime).toISOString(),
-  }));
+    .all(q, f.projectId ?? null, f.projectId ?? null, Math.min(Math.max(f.limit ?? 50, 1), 200)) as unknown as Match[];
 }
+
+/** How many notes' words are cut out in one go. */
+const TOGETHER = 25;
+
+/** The same notes with the words that matched, some at a time. */
+export function* withSnippets(db: DatabaseSync, query: string, found: readonly Match[]): Generator<void, VaultHit[]> {
+  const hits: VaultHit[] = [];
+  // Not one note at a time: for each question FTS5 puts together the list of every word that starts like this
+  // one, which for two letters took longer than all the rest. +: no index, or it would ask for each by itself.
+  const cut = db.prepare(
+    `SELECT rowid AS id, snippet(vault_fts, -1, char(2), char(3), '...', 14) AS snippet FROM vault_fts
+      WHERE vault_fts MATCH ? AND +rowid IN (SELECT value FROM json_each(?))`,
+  );
+  const q = ftsQuery(query);
+  for (let i = 0; i < found.length; i += TOGETHER) {
+    const some = found.slice(i, i + TOGETHER);
+    const rows = cut.all(q, JSON.stringify(some.map((m) => m.id))) as { id: number; snippet: string }[];
+    const snippets = new Map(rows.map((r) => [r.id, r.snippet]));
+    for (const { id, mtime, ...r } of some) {
+      const snippet = snippets.get(id);
+      // Without one, it is gone or says something else since it was found.
+      if (snippet !== undefined)
+        hits.push({ ...r, snippet: plainSnippet(snippet), modifiedAt: new Date(mtime).toISOString() });
+    }
+    yield;
+  }
+  return hits;
+}
+
+export const searchVault = (db: DatabaseSync, f: VaultSearch): VaultHit[] =>
+  atOnce(withSnippets(db, f.query, matchingNotes(db, f)));
 
 export interface IndexedNote {
   path: string;

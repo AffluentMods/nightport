@@ -1,9 +1,8 @@
 # Contracts: the shapes Nightport's parts share
 
-The desktop's main process, its page and the Flutter apps all build against this. **Owner:
-NightPort 1 (chat 23).** Others propose changes, they don't make them. The TypeScript source is
-`electron/shared/profiles.ts`, and Dart mirrors it in `phone/`. Each section has a version, and a
-change a reader must know about bumps it.
+The desktop's main process, its page and the phone app all build against this. The TypeScript source
+is `electron/shared/profiles.ts`; the phone app has a mirror of it in Dart. Each section has a version,
+and a change a reader must know about bumps it.
 
 Status: **Profiles v1 frozen** (build against it; the address and empty-crew rules were made exact on 3 Dec, with no change to any shape). **Stream events v1 frozen.** **Desktop link (pairing) v1 frozen.**
 
@@ -23,7 +22,7 @@ A way to reach models: a provider plus its credential.
 | `check` | `{ ok, detail, at }` \| null | The last test of the connection |
 | `createdAt` | number | ms since epoch |
 
-The key is stored in the OS's encrypted storage under `connection:<id>`: Electron `safeStorage` on
+The key is stored in the OS's encrypted storage, one entry for each connection: Electron `safeStorage` on
 desktop, Keychain or Keystore on the phone. It is never sent to the page, never logged, and never
 synced between devices.
 
@@ -56,6 +55,8 @@ with.
 | `id` | string |
 | `name` | string, 1 to 40 characters |
 | `profileIds` | string[], ordered, no repeats, 1 to 8. A crew is never empty: removing its last profile removes the crew |
+| `roles?` | an object: a profile's id to `{ name (up to 40), instruction (up to 600) }`, that member's job |
+| `leadProfileId?` | string \| null, one of `profileIds` |
 | `createdAt` | number |
 
 ### Desktop calls (preload `window.switchboard`)
@@ -64,7 +65,7 @@ All of these return `Result<T>` like every other call.
 
 | Call | Input | Returns |
 |---|---|---|
-| `app.edition()` | none | `'public' \| 'private'` |
+| `edition()` | none | `'public' \| 'private'` |
 | `connections.list()` | none | `Connection[]` |
 | `connections.add(input)` | `ConnectionInput` | `Connection` |
 | `connections.update({ id, ...ConnectionInput })` | `key: undefined` keeps the stored key, `null` removes it | `Connection` |
@@ -80,8 +81,8 @@ All of these return `Result<T>` like every other call.
 | `crews.save(crew)` | Without `id`, makes a new one | `Crew` |
 | `crews.remove({ id })` | | `null` |
 
-A chat gets a `profileId: string | null`. In the private edition, chats on a subscription keep
-working through their subscription connection.
+A chat gets a `profileId: string | null`. Chats on a subscription (Claude Code, Codex, Antigravity)
+have none and work through their own program.
 
 Chats on a profile (live on `main`):
 
@@ -94,12 +95,11 @@ Chats on a profile (live on `main`):
 A profile chat's replies are stored with the author of its connection kind (`authorOfKind`:
 anthropic is `claude`, gemini is `gemini`, ollama is `ollama`, the rest `codex`), so show the
 chat's profile name and color, not the author, in its bubbles. Folder huddles take profile chats
-in the folder like any other member. A profile chat can read its project's files (list, read,
-search) and nothing more: no edits, no commands.
+in the folder like any other member. Once project access is turned on for a profile chat, it can
+read its project's files (list, read, search) and nothing more: no edits, no commands.
 
 These calls are **live on `main`**. `connections.models` returns `{ id, name, contextMax? }[]`.
-A paired phone may list and check connections, but can't add, change or remove one: keys are
-typed on the PC.
+A paired phone may list connections, but can't add, change or remove one: keys are typed on the PC.
 
 ## 2. Stream events (v1, frozen)
 
@@ -113,6 +113,7 @@ subset when it runs its own API chats, and when it follows a desktop chat over p
 - `{ kind: 'tool-start', toolUseId, tool, input }` and `{ kind: 'tool-end', toolUseId, ok, output }`
 - `{ kind: 'permission', request }` and `{ kind: 'permission-resolved', requestId, toolUseId, allowed }`
 - `{ kind: 'usage', model?, inputTokens, outputTokens, costUsd, contextUsed?, contextMax? }`
+- `{ kind: 'queue', queue }`: the messages waiting in the chat, whenever they change.
 - `{ kind: 'done', reason, isError }` and `{ kind: 'error', message }`
 
 Readers ignore event kinds they don't know. That is how new kinds get added without a version bump.
@@ -121,16 +122,16 @@ Readers ignore event kinds they don't know. That is how new kinds get added with
 
 The phone app's free "Desktop link": pair once with a QR code, then follow and drive the
 desktop's chats and huddles, send images from the phone, and take the desktop's profiles and
-crews. Build against this. The desktop's implementation lands on `main` after this section; until
-then the phone tests against a fake server that follows it.
+crews. Build against this. The desktop's side is `electron/link/`.
 
-the user's own browser phone access (`electron/remote/`, `/api/call`) stays as it is, behind his
-reverse proxy. It is not this API and the phone app never uses it.
+The browser phone access (`electron/remote/`, `/api/call`) is a separate thing. It is not this API and
+the phone app never uses it.
 
 ### Principles
 
-- **We run no servers.** The phone talks straight to the desktop, on the LAN or over the user's
-  own Tailscale. There is no purchase or licence check anywhere in the link.
+- **No server in between.** The phone talks straight to the desktop, on the LAN or over the user's
+  own Tailscale. There is no purchase or licence check anywhere in the link. (The optional relay for
+  Pro, below, carries the same calls sealed end to end.)
 - **Always TLS, pinned.** The desktop serves the link over HTTPS with its own self-signed
   certificate (ECDSA P-256, made once and kept in the OS's encrypted storage). The QR code carries
   the certificate's SHA-256 fingerprint, and the phone accepts that certificate and nothing else.
@@ -150,7 +151,7 @@ nightport://pair?v=1&h=<hosts>&p=<port>&fp=<fingerprint>&t=<token>&n=<pc name>
 | Field | Meaning |
 |---|---|
 | `v` | `1`, this section's version. The phone refuses a higher one and says to update the app |
-| `h` | Comma-separated addresses to try in order: LAN IPv4 first, then the Tailscale address. IPv6 in `[...]` |
+| `h` | The address the desktop listens on. With "All networks" picked, every address, separated by commas, to try in order: LAN IPv4 first, then Tailscale. IPv6 in `[...]` |
 | `p` | TCP port (default 47821) |
 | `fp` | SHA-256 of the certificate's DER bytes, base64url without padding (43 characters) |
 | `t` | One-time pairing token: 32 random bytes, base64url. Good for 10 minutes and one use |
@@ -176,7 +177,7 @@ The desktop also shows the same values as text, for a phone that can't scan.
 - Wrong device keys are counted the same way: after 10 within a minute from one address, calls
   from it without a valid key get 429 for a minute. A paired phone's own calls from that address
   still work.
-- The desktop shows "Pixel 9 paired" and lists it under Settings, Phone, where it can be removed.
+- The desktop shows "Pixel 9 paired" and lists it under Settings, Devices and phone, where it can be removed.
   A removed phone gets 401 on its next call, and its open event stream is closed.
 
 ### Every other call
@@ -185,8 +186,9 @@ The desktop also shows the same values as text, for a phone that can't scan.
 - Bodies are JSON (`content-type: application/json`) except uploads.
 - Success is `{ "ok": true, "data": ... }`. A failure is `{ "ok": false, "error": "<one plain sentence to show>", "code": "<code>" }`. The codes:
   - `unpaired` (401)
-  - `refused` (403)
-  - `not_found` (404)
+  - `forbidden` (403)
+  - `not_found` and `unknown_file` (404)
+  - `timeout` (408)
   - `too_large` (413)
   - `invalid` (400)
   - `busy` (409)
@@ -197,17 +199,19 @@ The desktop also shows the same values as text, for a phone that can't scan.
 
 | Call | Input | Returns (`data`) |
 |---|---|---|
-| `GET /api/v1/hello` | none | `{ pcName, pcId, appVersion, edition, contracts: { profiles: 1, events: 1, pairing: 1 } }` |
+| `GET /api/v1/hello` | none | `{ pcName, pcId, appVersion, edition, contracts: { profiles: 1, events: 1, pairing: 1 }, sendOnce? }`. `sendOnce: true` (from 1.2.88): this PC takes a send with the same `clientId` once |
 | `GET /api/v1/projects` | none | `Project[]` |
 | `GET /api/v1/chats?projectId=` | `projectId` optional | `ChatSummary[]`, most recent first |
-| `GET /api/v1/chats/:id/messages?before=&limit=` | `before` a message id, `limit` 1 to 100 (default 50) | `{ messages: Message[], more: boolean }`, oldest first |
-| `POST /api/v1/chats/:id/send` | `{ text, attachmentIds? }`, text 1 to 20,000 characters, at most 10 attachments | `{ chatId, queued }`. `chatId` is where it went (a message can be routed to another chat, as on the desktop), and `queued` is true if that chat was working, so it waits its turn. My message itself comes back on the event stream |
+| `GET /api/v1/chats/:id/messages?before=&limit=` | `before` a message id, `limit` 1 to 100 (default 50) | `{ messages: Message[], more: boolean, queue, waiting?, draft? }`, oldest first. `queue` is what `GET .../queue` gives. Without `before` (from 1.2.88) also what is open now: `waiting`, the permission requests not answered yet (each as a `permission` event's `request`), and `draft`, the reply so far. A phone that just started, or got a `reset`, has no other way to know them |
+| `POST /api/v1/chats/:id/send` | `{ text, attachmentIds?, clientId? }`, text 1 to 20,000 characters, at most 10 attachments, `clientId` the phone's own id for the message (8 to 64 letters, digits, `-` or `_`): asked again with the same one, the first answer comes back and nothing is sent twice | `{ chatId, queued }`. `chatId` is where it went (a message can be routed to another chat, as on the desktop), and `queued` is true if that chat was working, so it waits its turn. My message itself comes back on the event stream |
+| `GET /api/v1/chats/:id/queue` | none | the messages waiting in the chat, in the order they go: `{ id, text, attachments, held, createdAt }[]`. One another chat left (from 1.2.89) also has `from: { title, provider }`, `priority` (`now`, `normal` or `later`), and `topic` and `editedAt` when it has them |
 | `POST /api/v1/chats/:id/stop` | none | `null` |
 | `POST /api/v1/chats/:id/permission` | `{ requestId, allow }` | `null` |
 | `POST /api/v1/chats` | `{ projectId, title? }` with `profileId` or `provider` (`claude`, `codex` or `gemini`), one of the two | `ChatSummary`, a new chat on the desktop: a model-profile chat, or one of its own |
-| `POST /api/v1/attachments?chatId=&name=` | raw bytes, `content-type` one of `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf`, `text/plain`, `text/markdown`; at most 20 MB. The bytes must be that type (checked by their first bytes, or UTF-8 for text). `name` gets the type's extension if it has another (`photo.heic` sent as PNG is stored as `photo.heic.png`); Windows device names and a trailing dot or space are refused | `{ attachmentId, name, mime, bytes }`, `name` as stored |
+| `POST /api/v1/attachments?chatId=&name=` | raw bytes, `content-type` one of `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf`, `text/plain`, `text/markdown`, `application/json`, `text/csv`; at most 20 MB. The bytes must be that type (checked by their first bytes, or UTF-8 for text). `name` gets the type's extension if it has another (`photo.heic` sent as PNG is stored as `photo.heic.png`); Windows device names and a trailing dot or space are refused | `{ attachmentId, name, mime, bytes }`, `name` as stored |
 | `GET /api/v1/huddles` | none | `HuddleSummary[]` |
-| `POST /api/v1/huddles/:id/say` | `{ text }` | `null` |
+| `POST /api/v1/huddles/:id/say` | `{ text }` | `null`. From 1.2.90 it also keeps a huddle going whose rounds are over |
+| `POST /api/v1/huddles/:id/finish` (from 1.2.90) | none | `null`. Ends a huddle that waits for me (`ending` is set): its final handoff is written, or the plan they agreed on starts |
 | `POST /api/v1/chats/:id/huddle` | `{ topic, profileIds }` (1 to 7) | `HuddleSummary` |
 | `GET /api/v1/profiles` | none | `{ connections: Connection[], profiles: ModelProfile[], crews: Crew[] }` from section 1, so `hasKey` but never a key |
 | `GET /api/v1/brain` | none | `{ nodes: GraphNode[], edges: GraphEdge[], generatedAt, activity: { [projectId]: number[14] }, assistant: { hasKey, spent, cap } }`: the knowledge graph capped at 600 nodes (every project and folder, then the best linked), and only the edges between those |
@@ -223,16 +227,21 @@ The phone converts a photo to JPEG or PNG before uploading it: HEIC is never sen
 Project      { id, name }
 ChatSummary  { id, projectId, title, kind: 'profile' | 'subscription' | 'local',
                profileId: string | null, provider: string, busy: boolean,
-               waitingOnMe: boolean, updatedAt: number }
+               waitingOnMe: boolean, updatedAt: number,
+               model: string | null, effort: string | null, permissionMode: string | null,
+               listFolderId: string | null, starred: boolean, queueCount: number }
 Message      { id, chatId, author: 'me' | 'model' | 'app', name: string, profileId: string | null,
                text: string, attachments: { id, name, mime }[], at: number }
 HuddleSummary{ id, topic, status: 'running' | 'paused' | 'ended', chatIds: string[], round: number,
-               startedAt: number }
+               startedAt: number,
+               ending?: 'handoff' | 'work' | 'plan' | null,  // its rounds are over and it waits for me: what ending it does
+               writing?: boolean,                            // I ended it and the handoff is being written
+               stopped?: boolean }                           // I stopped it: `ending` still works, nothing waits for me
 ```
 
 `name` is who to show: the profile's name for a profile chat, or "Claude", "Codex" or "Gemini"
-for the user's subscription chats. `kind: 'subscription'` chats exist only in the private
-edition; the phone shows them like the others and never needs to know more.
+for the others. `kind: 'subscription'` chats run on the person's own Claude Code, Codex or
+Antigravity; the phone shows them like the others and never needs to know more.
 
 ### Events
 
@@ -242,7 +251,18 @@ edition; the phone shows them like the others and never needs to know more.
 { "seq": 1042, "chatId": "17", "event": { "kind": "text-delta", "text": "Hel" } }
 ```
 
-- `event` is a section 2 stream event, unchanged.
+- `event` is a section 2 stream event, with what leaves the PC filtered:
+  - `tool-start`'s `input` and `permission`'s `request.input` are cut to what a permission card
+    shows: an absolute path on the PC becomes its folder and name (`src/app.ts`), a value under a
+    name like `token`, `key` or `env` and any text that looks like a key becomes `[hidden]`, one
+    string is at most 2,000 characters, and the whole input at most 4,000 as JSON (beyond that it
+    is `{ "summary": "..." }`).
+  - `tool-end`'s `output` is filtered the same way and is at most 4,000 characters.
+  - `permission`'s `request.file`, `title` and `description` never carry an absolute path.
+  - `permission-resolved` always carries `toolUseId` and `allowed`. A request that ended without
+    an answer (its session stopped) has `allowed: false`.
+- Events are published, and kept for reconnects, whenever the link is on, whether or not the
+  desktop can listen on an address at that moment.
 - Besides those, the stream carries:
   - `{ "kind": "chat", "chat": ChatSummary }` when a chat is made or changes.
   - `{ "kind": "message", ... }` as in section 2, with `message: Message` added. The same
@@ -262,6 +282,81 @@ edition; the phone shows them like the others and never needs to know more.
 - An event over 256 KB is sent (and kept) as `{ "kind": "reload" }` for its chat instead.
 - Readers ignore kinds they don't know.
 
+### Version 2 (added calls; everything in v1 stands)
+
+`hello` says which a PC speaks: `contracts: { profiles: 1, events: 1, pairing: 1, relay: 1, link: 3 }`
+(3 since the calls of version 3, below).
+It also carries `recording: true | false`: whether the desktop's Recording mode is on, so the phone
+masks names the same way. The salt the masking is made with is never sent.
+
+- `POST /api/v1/pair` may carry `identityKey`: the phone's public X25519 key, 32 bytes as base64url
+  (43 characters). The PC keeps it with the phone. A phone paired without one cannot use the relay.
+  The answer carries `pcIdentityKey`: the PC's public X25519 key in the same form. The phone keeps
+  it with the PC and uses it as the PC's side of the sealed session over the relay, so a relay (or
+  anyone on the way) cannot stand in for the PC. The PC makes its key once and keeps the private
+  half in the OS's encrypted storage; where there is none, the answer has no `pcIdentityKey` and
+  the relay cannot be used.
+- `GET /api/v1/attachments/:id` is a file a chat on this PC owns, whole. `:id` is a message
+  attachment's `id` (one the phone was given in `messages` or a `message` event this run), or
+  `c<chatId>.<base64url of the file's path in that chat's folder>` for a file under `files/` or
+  `artifacts/`. A message attachment id the PC doesn't know (it restarted since) is 404 with the
+  code `unknown_file`: read that chat's messages again and ask once more. 404 `not_found` means
+  the file is gone, or, for a preview, that this kind of file has none. Nothing outside the chat's own folder
+  and, from version 3, its project folder is reachable, and a file that may hold a key, a sign-in or `.env` is refused as the desktop's
+  Files panel refuses it.
+  - On the home network the answer is the bytes themselves, with `content-type` and the name in
+    `content-disposition`. There is no cap beyond the PC's own.
+  - Over the relay the answer is `{ name, mime, bytes }` and then the bytes in pieces. A file over
+    10 MB is 413 `too_large`. A picture is 400 `invalid`: over the relay it comes only as its preview.
+- `GET /api/v1/attachments/:id/preview` is a picture scaled to at most 1,600 px on its longest side,
+  as JPEG, at most 2 MB (413 beyond that); or the start of a text file as `text/plain`. Other kinds
+  have no preview (404).
+- `GET /api/v1/chats/:id/files` lists the chat's own files: what was attached to it and what it
+  made in its folder. **200** is a list, newest first, of at most 200
+  `{ "id", "name", "mime", "bytes", "at" }`, where `id` is the `c<chatId>.<...>` form to fetch it
+  by, `mime` is told from the name, and `at` is when it last changed (ms). A file the desktop's
+  Files panel refuses to show is not listed, and no entry carries a path on the PC.
+- `POST /api/v1/broadcast` `{ "chatIds": ["7", "9"], "text": "..." }` sends one message to 1 to 12
+  chats through the desktop's own broadcast. **200** is a list with one entry per chat:
+  `{ "chatId", "status": "sent" | "failed", "error"? }`, where `error` is one plain sentence. Each
+  chat's reply then arrives on the event stream as usual.
+- `POST /api/v1/chats/:id/permission` over the relay with `allow: true` is 403 `forbidden` when
+  that phone's "May approve from outside my network" is off on the PC. `allow: false` is always
+  taken, and on the home network the switch changes nothing.
+
+### Version 3 (added calls; everything before stands)
+
+- `GET /api/v1/chats/:id/files?scope=workspace&dir=&q=` lists or searches the chat's project folder.
+  Its files have ids of the form `w<chatId>.<base64url of the path in that folder>`, taken by
+  `GET /api/v1/attachments/:id` and its preview. A file that may hold a key, a sign-in or `.env` is
+  neither listed nor opened.
+- `GET /api/v1/folders` and `GET /api/v1/models`: the sidebar's folders, and the models each kind of
+  chat can use. `GET /api/v1/chats/:id/commands`: the slash commands of a chat.
+- `POST /api/v1/chats/:id/options`: the chat's model, effort or profile. How much it may do without
+  asking is changed only on the PC.
+- `POST /api/v1/chats/:id/organize`: its sidebar folder and its star.
+- `POST /api/v1/chats/:id/queue/:qid/edit`, `/delete`, `/send-now`, `/hold` and `/move`, and
+  `POST /api/v1/chats/:id/queue/send-next`: the messages waiting in a chat.
+
+The shapes are in `electron/link/service.ts`.
+
+### The same calls over the relay (protocol 1)
+
+Over the relay a phone has a sealed lane to its PC (Noise KK; the relay passes bytes it cannot
+read). The first sealed message is `{ "deviceKey" }`. After `{ "ok": true }`, inner messages are:
+
+| From | Message | Meaning |
+|---|---|---|
+| phone | `{ "id", "method", "path", "query"?, "body"?, "type"? }` | One call. `id` is the phone's own number for it. `type` is the file's kind when the call is an upload. |
+| phone | bytes `(id, last, data)` | An upload's bytes, in pieces, after its call. Counted as they arrive: 20 MB a file and the phone's 500 MB an hour, as on the home network. |
+| phone | `{ "since": n \| null }` | Opens the event stream on this lane, from `since`. |
+| PC | `{ "id", "status", "body" }` | The answer to call `id`: the same status and `{ ok, data }` or `{ ok, error, code }` as HTTPS. |
+| PC | bytes `(id, last, data)` | A download's bytes, after its answer. |
+| PC | `{ "event": line }` | One line of the event stream, exactly as `GET /api/v1/events` sends it. |
+
+Every limit that is per phone is the same phone's on both transports. A call over the relay counts
+as from outside the home network.
+
 ### What sync means in v1
 
 - **Profiles and crews:** the phone can copy the desktop's profiles and crews. It then asks for
@@ -274,12 +369,22 @@ edition; the phone shows them like the others and never needs to know more.
 ### Limits
 
 - **Message size:** request bodies are at most 64 KB, except uploads.
-- **Rate limit:** 120 calls a minute per device, then 429.
+- **Rate limit:** 120 calls a minute per device, then 429. At most 16 of one phone's calls are in
+  progress at once (429 beyond that).
+- **Counted per phone:** calls, uploads and streams are counted against the phone, not the address
+  it comes from. Only what happens before a phone is known is counted per address: pairing tries,
+  wrong device keys, and connections.
 - **Uploads:** 2 at a time per phone and 4 in all (409 `busy` beyond that), and 500 MB an hour per
   phone (429). A body far over its limit isn't read to the end: the 413 closes the connection.
 - **Connections:** at most 64 at once, 16 from one address. TLS must finish within 10 seconds.
 - **Errors:** the `error` sentence is plain words. A desktop error that names a path, an address
   or a key is replaced by a general sentence.
-- **Phones:** at most 10 paired. A pairing that was never used is dropped after 10 minutes.
-- **Listening:** the desktop listens only when "Desktop link" is on in Settings, Phone. Then it
+- **Phones:** at most 10 paired. A pairing that was never used is dropped after 10 minutes. A
+  phone's key that goes 90 days unused stops working (401 `unpaired`): pair again.
+- **A new certificate:** if the desktop has to make its certificate again, the paired phones stay
+  paired, but each must scan a new code before it trusts the PC on the home network again.
+- **Approving from afar:** each paired phone has a switch on the PC, "May approve from outside my
+  network", on by default. It is stored and shown in v1; it is enforced once a phone can reach the
+  PC from outside the home network.
+- **Listening:** the desktop listens only when "Desktop link" is on in Settings, Devices and phone. Then it
   listens on the addresses it shows, never on `0.0.0.0` unless the user picks "All networks".

@@ -4,6 +4,7 @@
 // No Electron imports.
 import type { Chat, ChatUsage, HistoryItem, PlanUsage, PlanWindow, UsagePeriod } from '../shared/types';
 import { PROVIDER_NAMES } from '../shared/types';
+import { isUsageLimit } from './huddle';
 
 /** "in 2 hours 10 minutes", "in 4 days", "in 5 minutes". */
 export function inWords(ms: number): string {
@@ -34,8 +35,29 @@ export const lapsed = (w: PlanWindow, now = Date.now()): boolean => {
   return Number.isFinite(t) && t <= now;
 };
 
+/** The model family a window is limited to ("fable", "opus"), or null for a window on all models. */
+function windowFamily(w: PlanWindow): string | null {
+  const m = /^(?:seven_day_|model_)(.+)$/.exec(w.id);
+  return m ? m[1]!.toLowerCase() : null;
+}
+
+/**
+ * The plan as it bears on a chat with this model: a window limited to one model (Weekly, Fable)
+ * counts only for a chat on that model. A chat on the account's default model (null) is judged by
+ * the windows on all models, as which model the default is isn't known here.
+ */
+export function planForModel(plan: PlanUsage | null, model: string | null): PlanUsage | null {
+  if (!plan) return plan;
+  const mine = model?.toLowerCase() ?? '';
+  const windows = plan.windows.filter((w) => {
+    const family = windowFamily(w);
+    return family === null || (mine !== '' && mine.includes(family));
+  });
+  return windows.length === plan.windows.length ? plan : { ...plan, windows };
+}
+
 /** "5 minutes ago", "2 hours ago". */
-const agoWords = (ms: number) => inWords(ms).replace(/^in (.*)$/, '$1 ago');
+export const agoWords = (ms: number) => inWords(ms).replace(/^in (.*)$/, '$1 ago');
 
 /** A plan's windows in one line: "5-hour window 42% (resets in 3 hours), Weekly, all models 12% (...)". */
 export function planLine(plan: PlanUsage | null, now = Date.now()): string | null {
@@ -86,12 +108,32 @@ export const modelName = (c: Chat, accountName: (id: string | null) => string) =
 
 const RELAY_HEAD = /^From the .{1,80} chat ".*" \(chat (\d+)\), sent on its own[^\n]*\n+/;
 
+/** My go-ahead at the head of a relayed message (go-ahead.ts): the task comes after it. */
+const GO_AHEAD_BLOCK =
+  /^\[[^\]\n]* go-ahead, checked by Nightport: [^\]\n]*\]\n[\s\S]*?\n\[end of [^\]\n]* go-ahead\]\s*/;
+
+/** Which chats a turn's text came from, when it's several messages read together. */
+export function batchSenders(text: string): number[] | null {
+  const m = /^\d+ messages from other chats waited here [^\n]*? marked \[([0-9a-f]{6})\]/.exec(text);
+  if (!m) return null;
+  const heads = text.matchAll(
+    new RegExp(`^\\[${m[1]}\\] Message \\d+ of \\d+\\. From the .*?\\(chat (\\d+)\\), sent `, 'gm'),
+  );
+  return [...new Set([...heads].map((h) => Number(h[1])))];
+}
+
 /** One line on what a busy chat is working on: the start of the last message it was given. */
 export function workingOn(items: HistoryItem[]): string | null {
   const last = items.filter((i) => i.type === 'message' && i.author === 'affluent' && !i.held).at(-1);
   if (!last || last.type !== 'message') return null;
+  const several = batchSenders(last.text);
+  if (several?.length)
+    return several.length === 1 ? `messages from chat ${several[0]}` : `messages from chats ${several.join(', ')}`;
   const relay = RELAY_HEAD.exec(last.text);
-  const body = (relay ? last.text.slice(relay[0].length) : last.text).replace(/\s+/g, ' ').trim();
+  if (relay && /^[^\n]*, its answer to you/.test(last.text)) return `an answer from chat ${relay[1]}`;
+  const body = (relay ? last.text.slice(relay[0].length).replace(GO_AHEAD_BLOCK, '') : last.text)
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!body) return null;
   const line = body.length > 140 ? `${body.slice(0, 137)}...` : body;
   return relay ? `a message from chat ${relay[1]}: "${line}"` : `"${line}"`;
@@ -107,18 +149,19 @@ export function busyText(target: Chat, model: string, doing: string | null, plan
   );
 }
 
-/** message_chat's answer when the other chat's model is out of usage: nothing was sent. */
-export function unavailableText(
-  target: Chat,
-  model: string,
-  why: { window: PlanWindow } | { error: string },
-  now = Date.now(),
-): string {
-  const reason =
-    'window' in why
-      ? `${model} usage is at 100% (${why.window.label}${resets(why.window, now).replace(' (', ', ').replace(/\)$/, '')})`
-      : `${model} is out of usage (${why.error.slice(0, 160)})`;
-  return `Chat ${target.id} ("${target.title}") is unavailable: ${reason}. Nothing was sent. Ask another model instead.`;
+/**
+ * message_chat's answer when the message went but the other chat's turn failed. A usage reading is
+ * never a reason not to send: plans have several limits (per model, weekly, 5-hour) and a reading
+ * can be about another one, so the message is always tried and only a real failure is reported.
+ */
+export function failedText(target: Chat, model: string, error: string): string {
+  const why = error.replace(/\s+/g, ' ').trim().slice(0, 200);
+  return (
+    `Sent to chat ${target.id} ("${target.title}"), but ${model} couldn't answer: ${why}` +
+    (isUsageLimit(error)
+      ? ' Its plan limit is reached for now: ask another model, or try this one again after it resets.'
+      : '')
+  );
 }
 
 const n = (x: number) => Math.round(x).toLocaleString('en-US');

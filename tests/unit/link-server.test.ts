@@ -40,6 +40,7 @@ const api: LinkApi = {
   upload: async (chatId, name, mime, data) => ({ attachmentId: '3', name, mime, bytes: data.length, chatId }),
   huddles: async () => [],
   huddleSay: async () => null,
+  huddleFinish: async () => null,
   startHuddle: async () => {
     throw new Error('internal detail /secret/path');
   },
@@ -47,6 +48,9 @@ const api: LinkApi = {
   brain: async () => ({ nodes: [], edges: [] }),
   brainNode: async (id) => ({ id }),
   brainAsk: async () => ({ text: '' }),
+  file: async (id) => ({ name: `${id}.txt`, mime: 'text/plain', data: Buffer.from('demo') }),
+  broadcast: async (body) => body,
+  files: async (chatId) => [{ chatId }],
 };
 
 beforeEach(async () => {

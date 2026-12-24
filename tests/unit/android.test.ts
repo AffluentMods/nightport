@@ -30,10 +30,11 @@ import {
   parseScrcpyPacketHeader,
   resolveAndroidKeycode,
 } from '../../electron/android/policy';
-import { findAndroidTools } from '../../electron/android/tools';
+import { type AndroidToolchain, findAndroidTools } from '../../electron/android/tools';
 import { ANDROID_BRIDGE_KEY, AndroidService, type AndroidServiceDeps } from '../../electron/android/service';
 import { ResourceLockManager } from '../../electron/chat/resource-lock';
 import { ChatManager } from '../../electron/chat/manager';
+import { CHECK_MS, MISS_MS } from '../../electron/providers/find';
 import { FakeProvider } from '../../electron/providers/fake';
 import { denyRules } from '../../electron/settings';
 import { openDatabase } from '../../electron/store/db';
@@ -176,7 +177,7 @@ describe('Android policy, ADB parsers, and scrcpy binary framing', () => {
     expect(describeAndroidCard('tap', { x: 100, y: 200 })).toContain('Tap on the Android screen (tap)');
   });
 
-  it('discovers Android SDK and WinGet scrcpy tools cleanly without hardcoded user paths', () => {
+  it('discovers Android SDK and WinGet scrcpy tools cleanly without hardcoded user paths', async () => {
     const sdk = path.join('C:', 'Sdk', 'Android');
     const wingetScrcpy = path.join(
       'C:',
@@ -195,7 +196,7 @@ describe('Android policy, ADB parsers, and scrcpy binary framing', () => {
       path.join(wingetScrcpy, 'scrcpy.exe'),
       path.join(wingetScrcpy, 'scrcpy-server'),
     ]);
-    const found = findAndroidTools({
+    const found = await findAndroidTools({
       platform: 'win32',
       env: { ANDROID_SDK_ROOT: sdk, LOCALAPPDATA: path.join('C:', 'Local'), PATH: '' },
       exists: (p) => files.has(p),
@@ -405,6 +406,35 @@ describe('AndroidService: emulator lifecycle, gated MCP bridge, and ChatManager 
       );
       expect(waiting()).toHaveLength(0);
 
+      // That yes is for that phone alone: another one asks on its own card, named or not, and a yes to
+      // the first phone's cards never answers the second's.
+      const other = 'R58M999ZZZZ';
+      android.addFakePhone(other, 'Other Phone');
+      step('p-o1', 'mcp__android_device__tap', { serial: other, x: 3, y: 4 });
+      await vi.waitFor(() => expect(waiting().map((p) => p.requestId)).toEqual(['p-o1']));
+      expect(waiting()[0]!.description).toContain(`Other Phone (${other})`);
+      expect((await android.dispatch('tap', { serial: other, x: 3, y: 4 })).isError).toBe(true);
+      const third = 'R58M777YYYY';
+      android.addFakePhone(third, 'Third Phone');
+      step('p-t1', 'mcp__android_device__screenshot', { serial: third });
+      step('p-o2', 'mcp__android_device__screenshot', { serial: other });
+      await vi.waitFor(() => expect(waiting()).toHaveLength(3));
+      manager.answerPermission(id, 'p-o1', { allow: true });
+      expect(waiting().map((p) => p.requestId)).toEqual(['p-t1']);
+      manager.answerPermission(id, 'p-t1', { allow: false });
+      step('p-4', 'mcp__android_device__tap', { serial: phone, x: 8, y: 8 });
+      await vi.waitFor(async () =>
+        expect((await android.dispatch('tap', { serial: phone, x: 8, y: 8 })).isError).toBeFalsy(),
+      );
+      expect(waiting()).toHaveLength(0);
+
+      // Off Auto takes the yes back, also when no step came in between.
+      await manager.setOptions(id, { permissionMode: 'default' });
+      await manager.setOptions(id, { permissionMode: 'auto' });
+      step('p-5', 'mcp__android_device__tap', { serial: phone, x: 9, y: 9 });
+      await vi.waitFor(() => expect(waiting().map((p) => p.requestId)).toEqual(['p-5']));
+      manager.answerPermission(id, 'p-5', { allow: true });
+
       // Off Auto the phone asks at every step again, and so does the emulator.
       await manager.setOptions(id, { permissionMode: 'default' });
       step('p-3', 'mcp__android_device__screenshot', { serial: phone });
@@ -433,7 +463,7 @@ describe('AndroidService: emulator lifecycle, gated MCP bridge, and ChatManager 
     const look = await android.act(1, 'mcp__android_device__screenshot', { serial: phone });
     expect(look).toMatchObject({
       kind: 'card',
-      everyTime: true,
+      phone,
       description: expect.stringContaining(`On your real phone, Demo Phone (${phone})`),
     });
     expect((await android.dispatch('screenshot', { serial: phone })).isError).toBe(true);
@@ -444,27 +474,284 @@ describe('AndroidService: emulator lifecycle, gated MCP bridge, and ChatManager 
     expect(again.isError).toBe(true);
     expect(JSON.stringify(again.content)).toContain('every step on a phone');
 
+    // adb takes a description where a serial goes, and that could be another phone each time: not a serial.
+    for (const serial of ['model:Demo_Phone', 'usb:1-1', 'R58M999ZZZZ']) {
+      for (const tool of ['screenshot', 'tap'])
+        expect(await android.act(1, `mcp__android_device__${tool}`, { serial, x: 1, y: 1 })).toMatchObject({
+          kind: 'refuse',
+          reason: expect.stringContaining(`No device with the serial ${serial}`),
+        });
+      expect((await android.dispatch('screenshot', { serial })).isError).toBe(true);
+    }
+
     // A no runs nothing and frees the device.
     const tap = await android.act(1, 'mcp__android_device__tap', { serial: phone, x: 1, y: 1 });
-    expect(tap).toMatchObject({ kind: 'card', everyTime: true });
+    expect(tap).toMatchObject({ kind: 'card', phone });
     if (tap?.kind === 'card') tap.decide(false);
     expect((await android.dispatch('tap', { serial: phone, x: 1, y: 1 })).isError).toBe(true);
     expect(locks.get(ANDROID_LOCK).state).toBe('free');
 
-    // A phone is not an emulator to stop; an emulator tap is not marked every-time.
+    // A phone is not an emulator to stop; an emulator's card names no phone.
     expect(await android.act(1, 'mcp__android_device__stop_emulator', { serial: phone })).toMatchObject({
       kind: 'refuse',
       reason: expect.stringContaining('is a phone, not an emulator'),
     });
     const emuTap = await android.act(1, 'mcp__android_device__tap', { x: 1, y: 1 });
     expect(emuTap).toMatchObject({ kind: 'card' });
-    expect(emuTap && 'everyTime' in emuTap && emuTap.everyTime).toBeFalsy();
+    expect(emuTap && 'phone' in emuTap && emuTap.phone).toBeFalsy();
     if (emuTap?.kind === 'card') emuTap.decide(false);
 
     // The list a chat gets shows both, so it can name the phone.
     const listed = JSON.stringify((await android.dispatch('list_devices', {})).content);
     expect(listed).toContain(phone);
     expect(listed).toContain('emulator-');
+  });
+
+  describe('programs started for a step', () => {
+    const phone = 'R58M123ABCD';
+    const emulator = 'emulator-5554';
+    let lines: string[];
+    let avd: string;
+    let ran: string[];
+    let real: AndroidService;
+    let looks: number;
+    let started: boolean;
+    let shotMs: number;
+    beforeEach(() => {
+      looks = 0;
+      started = true;
+      shotMs = 0;
+      lines = [`${emulator} device product:sdk model:sdk`];
+      avd = 'Pixel_A';
+      ran = [];
+      const ok = (stdout: string) => ({ ok: true, code: 0, stdout, stderr: '' });
+      const png = Buffer.alloc(24);
+      real = new AndroidService(
+        {
+          log,
+          version: 'test',
+          locks,
+          chatInfo: (id) => chats.get(id) ?? null,
+          getSetting: <T>(k: string, f: T) => (settings.has(k) ? (settings.get(k) as T) : f),
+          setSetting: (k, v) => void settings.set(k, v),
+        },
+        {
+          findTools: () => {
+            looks++;
+            return {
+              sdkRoot: 'sdk',
+              adb: 'adb',
+              emulator: 'emulator',
+              scrcpy: null,
+              scrcpyServer: null,
+              scrcpyVersion: null,
+            };
+          },
+          execText: async (_exe, args) => {
+            ran.push(args.join(' '));
+            if (!started) return { ok: false, code: null, stdout: '', stderr: '' };
+            if (args[0] === '-list-avds') return ok('Pixel_A\nPixel_B\n');
+            if (args[0] === 'devices') return ok(['List of devices attached', ...lines].join('\n'));
+            if (args.includes('avd')) return ok(`${avd}\nOK\n`);
+            return ok('');
+          },
+          now: () => Date.now(),
+          execBuf: async (_exe, args) => {
+            ran.push(args.join(' '));
+            if (shotMs) await new Promise((r) => setTimeout(r, shotMs));
+            return { ok: true, code: 0, stdout: png, stderr: '' };
+          },
+        },
+      );
+    });
+    afterEach(() => real.dispose());
+    const act = (tool: string, input: Record<string, unknown> = {}) =>
+      real.act(1, `mcp__android_device__${tool}`, input);
+    const since = async (step: () => Promise<unknown>) => {
+      ran = [];
+      await step();
+      return ran;
+    };
+
+    it("looks up what is plugged in at each step, and an emulator's name once while it runs", async () => {
+      const look = async () => {
+        expect(await act('screenshot')).toEqual({ kind: 'read' });
+        expect((await real.dispatch('screenshot', {})).isError).toBeFalsy();
+      };
+      const name = `-s ${emulator} emu avd name`;
+      const shot = `-s ${emulator} exec-out screencap -p`;
+      expect(await since(look)).toEqual(['devices -l', name, 'devices -l', shot]);
+      expect(await since(look)).toEqual(['devices -l', 'devices -l', shot]);
+      expect(real.status().devices).toMatchObject([{ serial: emulator, avdName: 'Pixel_A' }]);
+
+      // Another emulator on the same port, after the first was seen offline: its name is read again.
+      lines = [`${emulator} offline`];
+      expect(await act('screenshot')).toMatchObject({ kind: 'refuse' });
+      expect(real.status().devices).toMatchObject([{ state: 'offline', avdName: null }]);
+      lines = [`${emulator} device product:sdk model:sdk`];
+      avd = 'Pixel_B';
+      expect(await since(look)).toEqual(['devices -l', name, 'devices -l', shot]);
+      expect(real.status().devices).toMatchObject([{ avdName: 'Pixel_B' }]);
+
+      // A chat's own list, and stopping an emulator, read everything again.
+      avd = 'Pixel_A';
+      expect(await since(() => real.dispatch('list_devices', {}))).toEqual(['-list-avds', 'devices -l', name]);
+      expect(real.status()).toMatchObject({ avds: ['Pixel_A', 'Pixel_B'], devices: [{ avdName: 'Pixel_A' }] });
+      expect(await since(async () => act('stop_emulator'))).toContain(name);
+    });
+
+    it('looks for the tools once for many steps, and again after a while or when adb is gone', async () => {
+      const clock = vi.spyOn(Date, 'now');
+      try {
+        const start = Date.now();
+        clock.mockImplementation(() => start);
+        for (let i = 0; i < 5; i++) await act('screenshot');
+        // The one when the service was made.
+        expect(looks).toBe(1);
+        clock.mockImplementation(() => start + 31_000);
+        await act('screenshot');
+        await act('screenshot');
+        expect(looks).toBe(2);
+        started = false;
+        await act('screenshot');
+        started = true;
+        await act('screenshot');
+        expect(looks).toBe(3);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('rests between two pictures of the live view as long as the last one took', async () => {
+      await real.refresh();
+      vi.useFakeTimers();
+      try {
+        const shots = () => ran.filter((r) => r.includes('screencap')).length;
+        await real.startStream(emulator);
+        expect(shots()).toBe(1);
+        await vi.advanceTimersByTimeAsync(219);
+        expect(shots()).toBe(1);
+        shotMs = 3000;
+        await vi.advanceTimersByTimeAsync(1);
+        expect(shots()).toBe(2);
+        await vi.advanceTimersByTimeAsync(5990);
+        expect(shots()).toBe(2);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(shots()).toBe(3);
+        // A phone that hangs doesn't stop the view for longer than this.
+        shotMs = 60_000;
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(shots()).toBe(4);
+        await vi.advanceTimersByTimeAsync(70_000);
+        expect(shots()).toBe(5);
+        real.stopStream();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('still asks for a phone that took the place of the emulator between the look at the card and the step', async () => {
+      expect(await act('screenshot')).toEqual({ kind: 'read' });
+      lines = [`${phone} device product:p model:Demo_Phone`];
+      const swapped = await since(async () => {
+        const r = await real.dispatch('screenshot', {});
+        expect(r.isError).toBe(true);
+        expect(JSON.stringify(r.content)).toContain('every step on a phone');
+      });
+      expect(swapped).toEqual(['devices -l']);
+      // Every step on it asks, looking included, and a yes is for one look on that phone alone.
+      for (let i = 0; i < 2; i++) {
+        const card = await act('screenshot');
+        expect(card).toMatchObject({ kind: 'card', phone });
+        expect((await real.dispatch('screenshot', {})).isError).toBe(true);
+        if (card?.kind === 'card') card.decide(true);
+        expect((await real.dispatch('screenshot', {})).isError).toBeFalsy();
+        expect((await real.dispatch('screenshot', {})).isError).toBe(true);
+      }
+      const card = await act('screenshot');
+      if (card?.kind === 'card') card.decide(true);
+      lines = ['R58M999ZZZZ device product:p model:Other_Phone'];
+      const other = await real.dispatch('screenshot', {});
+      expect(other.isError).toBe(true);
+      expect(JSON.stringify(other.content)).toContain('The device changed');
+    });
+  });
+
+  describe('the Android tools on this PC', () => {
+    const NONE = { sdkRoot: null, adb: null, emulator: null, scrcpy: null, scrcpyServer: null, scrcpyVersion: null };
+    let looks: number;
+    let here: Partial<AndroidToolchain>;
+    let service: AndroidService;
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    const install = (name: string) => {
+      const file = path.join(tmp, name);
+      writeFileSync(file, '');
+      return file;
+    };
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      looks = 0;
+      here = { sdkRoot: tmp, adb: install('adb'), emulator: install('emulator'), scrcpyServer: install('server') };
+      service = new AndroidService(
+        {
+          log,
+          version: 'test',
+          locks,
+          chatInfo: () => null,
+          getSetting: <T>(_k: string, f: T) => f,
+          setSetting: () => undefined,
+        },
+        {
+          findTools: async () => {
+            looks++;
+            return { ...NONE, ...here };
+          },
+          execText: async () => ({ ok: true, code: 0, stdout: '', stderr: '' }),
+        },
+      );
+    });
+    afterEach(async () => {
+      vi.useRealTimers();
+      await service.dispose();
+    });
+
+    it('are looked for once, not at every step, and the first status waits for that look', async () => {
+      expect((await service.firstStatus()).adbFound).toBe(true);
+      for (let i = 0; i < 5; i++) {
+        await service.refresh(true);
+        later(CHECK_MS + 1);
+      }
+      expect(looks).toBe(1);
+      expect(service.status()).toMatchObject({ adbFound: true, emulatorFound: true, scrcpyFound: true });
+    });
+
+    it('are looked for again when one is gone', async () => {
+      await service.refresh();
+      rmSync(here.adb!);
+      here = { ...here, adb: install('adb-moved') };
+      later(CHECK_MS + 1);
+      await service.refresh(true);
+      expect(looks).toBe(2);
+      here = { ...here, adb: null };
+      rmSync(path.join(tmp, 'adb-moved'));
+      later(CHECK_MS + 1);
+      expect((await service.refresh(true)).adbFound).toBe(false);
+    });
+
+    it('a missing one is noticed soon after it is installed, and at once on "look again"', async () => {
+      const adb = here.adb;
+      here = { ...here, adb: null };
+      expect((await service.lookAgain()).adbFound).toBe(false);
+      here = { ...here, adb };
+      expect((await service.refresh()).adbFound).toBe(false);
+      expect(looks).toBe(2);
+      expect((await service.lookAgain()).adbFound).toBe(true);
+      here = { ...here, emulator: null };
+      expect((await service.lookAgain()).emulatorFound).toBe(false);
+      here = { ...here, emulator: adb };
+      later(MISS_MS + 1);
+      expect((await service.refresh()).emulatorFound).toBe(true);
+    });
   });
 
   it('uses no em dashes or en dashes in Android modules or DevicePane', () => {

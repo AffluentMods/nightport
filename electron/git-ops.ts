@@ -1,9 +1,11 @@
 // Git for the changes pane and worktree chats. Every call runs git directly (no shell) with settings
 // that stop a repository from making the app run code: no fsmonitor, no external diff or textconv
 // drivers, and no hooks on commits and merges the app makes. The app never pushes.
-import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
+import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { runGit } from './git';
+import { isThere } from './providers/find';
 import { UserError } from './store/repo';
 import type { FileDiff, GitCommit, GitFile, GitStatus } from './shared/types';
 
@@ -42,22 +44,19 @@ export class GitOps {
     'diff.external=',
   ];
 
-  run(cwd: string, args: string[], opts: { noHooks?: boolean; allowFail?: boolean } = {}): Promise<string> {
+  async run(cwd: string, args: string[], opts: { noHooks?: boolean; allowFail?: boolean } = {}): Promise<string> {
     const full = [...GitOps.SAFE, ...(opts.noHooks ? ['-c', `core.hooksPath=${this.hooksDir}`] : []), ...args];
-    return new Promise((resolve, reject) => {
-      execFile(
-        'git',
-        full,
-        { cwd, windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' },
-        (err, stdout, stderr) => {
-          if (err && !opts.allowFail) {
-            const code = typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : null;
-            const first = String(stderr).trim().split('\n').find(Boolean) ?? err.message;
-            reject(new GitError(`git ${args[0]} failed: ${first}`, String(stderr), code));
-          } else resolve(String(stdout));
-        },
-      );
+    const { error, stdout, stderr } = await runGit(full, {
+      cwd,
+      timeout: 60_000,
+      maxBuffer: 64 * 1024 * 1024,
     });
+    if (error && !opts.allowFail) {
+      const first = stderr.trim().split('\n').find(Boolean) ?? error.message;
+      const name = args.find((a) => !a.startsWith('-')) ?? args[0];
+      throw new GitError(`git ${name} failed: ${first}`, stderr, typeof error.code === 'number' ? error.code : null);
+    }
+    return stdout;
   }
 
   private async tryRun(cwd: string, args: string[]): Promise<string | null> {
@@ -72,7 +71,7 @@ export class GitOps {
     const b = await this.tryRun(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
     if (b && b !== 'HEAD') return b;
     const sha = await this.tryRun(cwd, ['rev-parse', 'HEAD']);
-    if (!sha) throw new UserError('This repository has no commits yet. Make a first commit, then try again.');
+    if (!sha) throw noCommitYet();
     return sha;
   }
 
@@ -81,14 +80,21 @@ export class GitOps {
   }
 
   async createWorktree(repo: string, dir: string, branch: string, base: string): Promise<void> {
-    mkdirSync(path.dirname(dir), { recursive: true });
+    await mkdir(path.dirname(dir), { recursive: true });
     await this.run(repo, ['worktree', 'add', '-b', branch, dir, base]);
   }
 
   async removeWorktree(repo: string, dir: string, branch: string | null): Promise<void> {
-    if (existsSync(dir)) await this.run(repo, ['worktree', 'remove', '--force', dir], { allowFail: true });
+    // Never git's own removal: on Windows it goes through a junction (node_modules linked to the real
+    // one, say) and empties the folder behind it. Node takes the link away and leaves what it points at.
+    try {
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (e) {
+      throw new UserError(
+        `Couldn't delete this chat's worktree folder, so it isn't archived yet: a program still has something in it open. Close it and try again. (${dir}: ${(e as NodeJS.ErrnoException).code ?? String(e)})`,
+      );
+    }
     await this.run(repo, ['worktree', 'prune'], { allowFail: true });
-    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
     if (branch) await this.run(repo, ['branch', '-D', branch], { allowFail: true });
   }
 
@@ -109,8 +115,13 @@ export class GitOps {
   }
 
   async log(cwd: string, range: string): Promise<GitCommit[]> {
+    return (await this.tryLog(cwd, range)) ?? [];
+  }
+
+  /** The commits in a range, or null when git couldn't say. */
+  private async tryLog(cwd: string, range: string): Promise<GitCommit[] | null> {
     const out = await this.tryRun(cwd, ['log', '--format=%H%x09%s', range]);
-    if (!out) return [];
+    if (out === null) return null;
     return out
       .split('\n')
       .filter(Boolean)
@@ -120,33 +131,75 @@ export class GitOps {
       });
   }
 
-  installHint(cwd: string): string | null {
-    const has = (f: string) => existsSync(path.join(cwd, f));
-    if (!has('package.json') || has('node_modules')) return null;
-    if (has('pnpm-lock.yaml')) return 'pnpm install';
-    if (has('yarn.lock')) return 'yarn install';
-    if (has('bun.lockb') || has('bun.lock')) return 'bun install';
-    if (has('package-lock.json')) return 'npm ci';
+  async installHint(cwd: string): Promise<string | null> {
+    const has = (f: string) => isThere(path.join(cwd, f));
+    if (!(await has('package.json')) || (await has('node_modules'))) return null;
+    if (await has('pnpm-lock.yaml')) return 'pnpm install';
+    if (await has('yarn.lock')) return 'yarn install';
+    if ((await has('bun.lockb')) || (await has('bun.lock'))) return 'bun install';
+    if (await has('package-lock.json')) return 'npm ci';
     return 'npm install';
   }
 
-  async status(cwd: string, base: string | null, isWorktree: boolean): Promise<GitStatus> {
-    const branch = await this.currentBranch(cwd);
-    const files = this.parseStatus(await this.run(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
-    await this.lineCounts(cwd, files);
-    let ahead = 0;
-    let behind = 0;
-    let commits: GitCommit[] = [];
-    if (base) {
-      const counts = await this.tryRun(cwd, ['rev-list', '--left-right', '--count', `${base}...HEAD`]);
-      if (counts) {
-        const [b, a] = counts.split(/\s+/).map(Number);
-        behind = b ?? 0;
-        ahead = a ?? 0;
-      }
-      commits = await this.log(cwd, `${base}..HEAD`);
+  /** The folders where the look beside git status failed the last time. */
+  private readonly statusWaits = new Set<string>();
+
+  /**
+   * What git status says, read beside another look at the same folder. It takes no lock: someone's own git add
+   * would fail on it. Where the other look failed (a folder with no commit yet), nobody waited for this one,
+   * and it went through every file there is: the next time it starts only once the other look went well.
+   */
+  private async besideStatus<T>(cwd: string, other: Promise<T>): Promise<[T, GitFile[]]> {
+    const read = () =>
+      this.run(cwd, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all']);
+    const beside = this.statusWaits.has(cwd) ? null : read();
+    // It can fail before the other look is over, whose error comes first; its own is thrown below.
+    beside?.catch(() => {});
+    let first: T;
+    try {
+      first = await other;
+    } catch (e) {
+      this.statusWaits.add(cwd);
+      throw e;
     }
-    return { cwd, branch, base, ahead, behind, files, commits, isWorktree, installHint: this.installHint(cwd) };
+    this.statusWaits.delete(cwd);
+    return [first, this.parseStatus(await (beside ?? read()))];
+  }
+
+  /**
+   * The Changes panel's reading, asked for again and again beside a working chat: two gits side by side, and a
+   * third for a worktree. git status names the branch along with the files.
+   */
+  async status(cwd: string, base: string | null, isWorktree: boolean): Promise<GitStatus> {
+    if (this.statusWaits.has(cwd) && !(await this.hasHead(cwd))) throw noCommitYet();
+    const v2 = ['--porcelain=v2', '--branch', '--no-ahead-behind', '-z', '--untracked-files=all'];
+    const [{ branch, files }, lines, work, installHint] = await Promise.all([
+      this.run(cwd, ['--no-optional-locks', 'status', ...v2]).then(parseStatusV2, async (e: unknown) => {
+        if (await this.hasHead(cwd)) throw e;
+        return { branch: null, files: [] };
+      }),
+      // None of these three fails: what git can't say is empty.
+      this.tryRun(cwd, ['diff', '--numstat', '-z', '--no-ext-diff', '--no-textconv', 'HEAD', '--']),
+      base ? this.sinceBase(cwd, base) : { ahead: 0, behind: 0, commits: [] },
+      this.installHint(cwd),
+    ]);
+    if (branch === null) {
+      this.statusWaits.add(cwd);
+      throw noCommitYet();
+    }
+    this.statusWaits.delete(cwd);
+    await this.lineCounts(cwd, files, lines ?? '');
+    return { cwd, branch, base, files, ...work, isWorktree, installHint };
+  }
+
+  /** The commits the branch has since its base, and how many the base has that the branch doesn't: one git for both. */
+  private async sinceBase(cwd: string, base: string): Promise<Pick<GitStatus, 'ahead' | 'behind' | 'commits'>> {
+    const out = await this.tryRun(cwd, ['log', '--left-right', '--format=%m%x09%H%x09%s', `${base}...HEAD`]);
+    const lines = (out ?? '').split('\n').map((l) => l.split('\t'));
+    const commits = lines
+      .filter(([side]) => side === '>')
+      .map(([, sha, ...rest]) => ({ sha: sha ?? '', subject: rest.join('\t') }));
+    return { ahead: commits.length, behind: lines.filter(([side]) => side === '<').length, commits };
   }
 
   /** Resolves a repo-relative path and refuses anything outside the working folder. */
@@ -165,29 +218,44 @@ export class GitOps {
   }
 
   async diff(cwd: string, rel: string): Promise<FileDiff> {
-    const full = this.inside(cwd, rel);
-    const tracked = (await this.tryRun(cwd, ['ls-files', '--error-unmatch', '--', rel])) !== null;
-    if (!tracked) {
-      if (!existsSync(full) || !statSync(full).isFile())
-        return { path: rel, diff: '', binary: false, tooLarge: false, untracked: true };
-      const size = statSync(full).size;
-      if (size > MAX_DIFF) return { path: rel, diff: '', binary: false, tooLarge: true, untracked: true };
-      const buf = readFileSync(full);
-      if (buf.includes(0)) return { path: rel, diff: '', binary: true, tooLarge: false, untracked: true };
-      const lines = buf.toString('utf8').replace(/\n$/, '').split('\n');
-      const body = lines.map((l) => `+${l}`).join('\n');
-      return {
-        path: rel,
-        diff: `@@ -0,0 +1,${lines.length} @@\n${body}`,
-        binary: false,
-        tooLarge: false,
-        untracked: true,
-      };
+    this.inside(cwd, rel);
+    const since = (commit: string) =>
+      this.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', commit, '--', rel]);
+    // Asked beside whether git has the file: nearly always it does, and there is a commit. Both are waited for,
+    // or a git would still be at work in the folder after the answer.
+    const [listed, ran] = await Promise.all([
+      this.tryRun(cwd, ['ls-files', '--error-unmatch', '--', rel]),
+      since('HEAD').catch((error: unknown) => ({ error })),
+    ]);
+    if (listed === null) return this.newFileDiff(cwd, rel);
+    let out = typeof ran === 'string' ? ran : '';
+    if (typeof ran !== 'string') {
+      if (await this.hasHead(cwd)) throw ran.error;
+      out = await since(EMPTY_TREE);
     }
-    const against = (await this.hasHead(cwd)) ? 'HEAD' : EMPTY_TREE;
-    const out = await this.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', against, '--', rel]);
     if (out.length > MAX_DIFF) return { path: rel, diff: '', binary: false, tooLarge: true, untracked: false };
     return { path: rel, diff: out, binary: /^Binary files /m.test(out), tooLarge: false, untracked: false };
+  }
+
+  /** A file git doesn't have yet, all of it added: read as it is, no git needed. */
+  private async newFileDiff(cwd: string, rel: string): Promise<FileDiff> {
+    const full = this.inside(cwd, rel);
+    const none = { path: rel, diff: '', binary: false, tooLarge: false, untracked: true };
+    const st = await stat(full).catch(() => null);
+    if (!st?.isFile()) return none;
+    if (st.size > MAX_DIFF) return { ...none, tooLarge: true };
+    let buf: Buffer;
+    try {
+      buf = await readFile(full);
+    } catch (e) {
+      // Deleted since the look before.
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return none;
+      throw e;
+    }
+    if (buf.includes(0)) return { ...none, binary: true };
+    const lines = buf.toString('utf8').replace(/\n$/, '').split('\n');
+    const body = lines.map((l) => `+${l}`).join('\n');
+    return { ...none, diff: `@@ -0,0 +1,${lines.length} @@\n${body}` };
   }
 
   async stage(cwd: string, paths: string[], stage: boolean): Promise<void> {
@@ -201,7 +269,7 @@ export class GitOps {
     const full = this.inside(cwd, rel);
     const tracked = (await this.tryRun(cwd, ['ls-files', '--error-unmatch', '--', rel])) !== null;
     if (!tracked) {
-      rmSync(full, { recursive: true, force: true });
+      await rm(full, { recursive: true, force: true });
       return;
     }
     if (!(await this.hasHead(cwd)))
@@ -232,10 +300,10 @@ export class GitOps {
       const mb = await this.tryRun(cwd, ['merge-base', base, 'HEAD']);
       if (mb) against = mb;
     }
-    let out = await this.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', against]);
-    const untracked = (await this.status(cwd, null, false)).files.filter((f) => f.untracked).map((f) => f.path);
-    for (const f of untracked.slice(0, 50)) {
-      const d = await this.diff(cwd, f);
+    const diff = this.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', against, '--']);
+    let [out, files] = await this.besideStatus(cwd, diff);
+    for (const { path: f } of files.filter((x) => x.untracked).slice(0, 50)) {
+      const d = await this.newFileDiff(cwd, f);
       if (!d.binary && !d.tooLarge) out += `\n--- /dev/null\n+++ b/${f}\n${d.diff}\n`;
     }
     return out.length > max ? `${out.slice(0, max)}\n[diff cut at ${max} characters]` : out;
@@ -243,8 +311,8 @@ export class GitOps {
 
   async stagedDiff(cwd: string, max = 40_000): Promise<string> {
     const against = (await this.hasHead(cwd)) ? 'HEAD' : EMPTY_TREE;
-    let out = await this.run(cwd, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', against]);
-    if (!out.trim()) out = await this.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', against]);
+    let out = await this.run(cwd, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', against, '--']);
+    if (!out.trim()) out = await this.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', against, '--']);
     return out.length > max ? `${out.slice(0, max)}\n[diff cut at ${max} characters]` : out;
   }
 
@@ -275,12 +343,11 @@ export class GitOps {
   }
 
   /**
-   * Each changed file's lines added and removed against HEAD (staged and not), from `git diff
-   * --numstat`; a new file counts all its lines. Binary files get null. A repo with no commit yet
-   * counts every file as new.
+   * Each changed file's lines added and removed against HEAD (staged and not), from what `git diff
+   * --numstat -z` said; a new file counts all its lines. Binary files get null. A file changed since git
+   * diff looked has no count until the next reading.
    */
-  private async lineCounts(cwd: string, files: GitFile[]): Promise<void> {
-    const out = (await this.tryRun(cwd, ['diff', '--numstat', '-z', '--no-ext-diff', '--no-textconv', 'HEAD'])) ?? '';
+  private async lineCounts(cwd: string, files: GitFile[], out: string): Promise<void> {
     const counts = new Map<string, [number | null, number | null]>();
     const parts = out.split('\0');
     for (let i = 0; i < parts.length; i++) {
@@ -297,21 +364,26 @@ export class GitOps {
       if (c) {
         f.added = c[0];
         f.removed = c[1];
-      } else if (f.untracked || !counts.size) {
-        const n = newFileLines(path.join(cwd, f.path));
+      } else if (f.untracked || f.index === 'A') {
+        const n = await newFileLines(path.join(cwd, f.path));
         f.added = n;
         f.removed = n === null ? null : 0;
       }
     }
   }
 
-  /** How big a worktree's change is against its base: committed and uncommitted, new files included. */
-  async diffStats(
-    cwd: string,
-    base: string,
-  ): Promise<{ files: number; insertions: number; deletions: number; commits: number }> {
-    const mb = (await this.tryRun(cwd, ['merge-base', base, 'HEAD'])) ?? 'HEAD';
-    const numstat = await this.run(cwd, ['diff', '--numstat', '--no-ext-diff', '--no-textconv', mb]);
+  /**
+   * How big a folder's change is against its base: committed and uncommitted, new files included. Asked for
+   * after every turn of every chat, and each git started costs a moment on a busy PC: against HEAD (any chat
+   * without a worktree) it takes two, side by side.
+   */
+  async diffStats(cwd: string, base: string): Promise<{ files: number; insertions: number; deletions: number }> {
+    const from = base === 'HEAD' ? base : ((await this.tryRun(cwd, ['merge-base', base, 'HEAD'])) ?? 'HEAD');
+    const [numstat, changed] = await this.besideStatus(
+      cwd,
+      // The -- ends the revisions: without it, git can't tell HEAD from a file or folder named head.
+      this.run(cwd, ['diff', '--numstat', '--no-ext-diff', '--no-textconv', from, '--']),
+    );
     let files = 0;
     let insertions = 0;
     let deletions = 0;
@@ -322,27 +394,112 @@ export class GitOps {
       insertions += m[1] === '-' ? 0 : Number(m[1]);
       deletions += m[2] === '-' ? 0 : Number(m[2]);
     }
-    for (const f of (await this.status(cwd, null, false)).files.filter((x) => x.untracked)) {
+    // A new file counts all its lines (none for a picture, or one that can't be read).
+    for (const f of changed.filter((x) => x.untracked)) {
       files++;
-      try {
-        const d = await this.diff(cwd, f.path);
-        insertions += d.diff.split('\n').filter((l) => l.startsWith('+')).length;
-      } catch {
-        // Unreadable new file: count it, skip its lines.
-      }
+      insertions += (await newFileLines(path.join(cwd, f.path))) ?? 0;
     }
-    const commits = (await this.log(cwd, `${base}..HEAD`)).length;
-    return { files, insertions, deletions, commits };
+    return { files, insertions, deletions };
   }
 
   async unmergedCommits(repo: string, branch: string, base: string): Promise<GitCommit[]> {
     return this.log(repo, `${base}..${branch}`);
   }
 
+  /** Each pair's commits as last read, with where the base and the branch were then. */
+  private readonly unmerged = new Map<string, { range: string; commits: GitCommit[] }>();
+
+  /**
+   * unmergedCommits for several branches, in the order asked. Asked for every few seconds while a chat with
+   * helpers is open: one git per repository says where the branches are, and only a pair that moved is read again.
+   */
+  async unmergedOf(pairs: { repo: string; branch: string | null; base: string | null }[]): Promise<GitCommit[][]> {
+    const repos = [...new Set(pairs.map((p) => p.repo))];
+    const tips = new Map(
+      await Promise.all(
+        repos.map(async (repo) => {
+          const names = pairs.flatMap((p) => (p.repo === repo && p.branch && p.base ? [p.branch, p.base] : []));
+          return [repo, await this.tips(repo, names)] as const;
+        }),
+      ),
+    );
+    return Promise.all(
+      pairs.map(async ({ repo, branch, base }) => {
+        const from = base && tips.get(repo)?.get(base);
+        const to = branch && tips.get(repo)?.get(branch);
+        // One of them is gone: nothing to show.
+        if (!from || !to) return [];
+        const key = `${repo}\n${base}\n${branch}`;
+        const range = `${from}..${to}`;
+        const known = this.unmerged.get(key);
+        if (known?.range === range) return known.commits;
+        const commits = await this.tryLog(repo, range);
+        // A git that failed is asked again next time.
+        if (commits) this.unmerged.set(key, { range, commits });
+        return commits ?? [];
+      }),
+    );
+  }
+
+  /** The commit each branch is at, by the name asked; one that's gone is left out. */
+  private async tips(repo: string, names: string[]): Promise<Map<string, string>> {
+    // A chat started off no branch has a commit for its base, which never moves.
+    const isCommit = (n: string) => /^[0-9a-f]{40,64}$/.test(n);
+    const tips = new Map(names.filter(isCommit).map((n) => [n, n]));
+    const branches = [...new Set(names)].filter((n) => !isCommit(n));
+    if (!branches.length) return tips;
+    // Where a tag has the same name, git's short name for the branch is heads/<name> (currentBranch).
+    const refs = branches.flatMap((n) => [`refs/heads/${n}`, `refs/${n}`]);
+    const out = (await this.tryRun(repo, ['for-each-ref', '--format=%(objectname) %(refname)', ...refs])) ?? '';
+    const at = new Map(out.split('\n').map((l) => [l.slice(l.indexOf(' ') + 1), l.slice(0, l.indexOf(' '))]));
+    for (const n of branches) {
+      const sha =
+        at.get(`refs/${n}`) ??
+        at.get(`refs/heads/${n}`) ??
+        // Windows and macOS let git check out main as Main: only git itself knows it by that name then.
+        (await this.tryRun(repo, ['rev-parse', '--verify', '-q', `refs/heads/${n}`]));
+      if (sha) tips.set(n, sha);
+    }
+    return tips;
+  }
+
   async listFiles(cwd: string, limit = 50_000): Promise<string[]> {
     const out = await this.run(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
     return out.split('\0').filter(Boolean).slice(0, limit);
   }
+}
+
+const noCommitYet = () => new UserError('This repository has no commits yet. Make a first commit, then try again.');
+
+/**
+ * What `git status --porcelain=v2 --branch -z` says: the branch (the commit when on none, null before the first
+ * commit), and the files in the order the older format has them.
+ */
+export function parseStatusV2(out: string): { branch: string | null; files: GitFile[] } {
+  let commit = '';
+  let head = '';
+  let conflicts = false;
+  const files: GitFile[] = [];
+  const news: GitFile[] = [];
+  const parts = out.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i]!;
+    if (entry.startsWith('# branch.oid ')) commit = entry.slice(13);
+    else if (entry.startsWith('# branch.head ')) head = entry.slice(14);
+    else if (entry.startsWith('? '))
+      news.push({ path: entry.slice(2), index: '?', worktree: '?', untracked: true, origPath: null });
+    // The kind, the two letters, then 6 (changed), 7 (renamed) or 8 (in conflict) more fields before the path.
+    const m = /^(?:1 (..) (?:\S+ ){6}|2 (..) (?:\S+ ){7}|u (..) (?:\S+ ){8})(.+)$/s.exec(entry);
+    if (!m) continue;
+    const [index, worktree] = (m[1] ?? m[2] ?? m[3])!.replaceAll('.', ' ');
+    conflicts ||= m[3] !== undefined;
+    const origPath = m[2] ? (parts[++i] ?? null) : null;
+    files.push({ path: m[4]!, index: index!, worktree: worktree!, untracked: false, origPath });
+  }
+  // This format puts conflicts last, the older one in their place.
+  if (conflicts) files.sort((a, b) => (a.path < b.path ? -1 : 1));
+  const branch = !commit || commit === '(initial)' ? null : head === '(detached)' ? commit : head;
+  return { branch, files: [...files, ...news] };
 }
 
 export function slug(text: string): string {
@@ -355,17 +512,42 @@ export function slug(text: string): string {
   );
 }
 
-/** A new file's line count; null for a binary file or one too big to read. */
-function newFileLines(file: string): number | null {
+/** The line counts of new files read before, while they stay the same: asked for after every turn. */
+const counted = new Map<string, { mtimeMs: number; size: number; lines: number | null }>();
+const MAX_COUNTED = 20_000;
+
+/**
+ * A new file's line count; null for a binary file or one too big to read. Off the main thread, and
+ * only the start of a binary file: a project can have hundreds of new pictures and models in it.
+ */
+async function newFileLines(file: string): Promise<number | null> {
   try {
-    if (statSync(file).size > 4 * 1024 * 1024) return null;
-    const buf = readFileSync(file);
-    if (buf.subarray(0, 8000).includes(0)) return null;
-    if (!buf.length) return 0;
-    let n = 0;
-    for (const b of buf) if (b === 10) n++;
-    return buf[buf.length - 1] === 10 ? n : n + 1;
+    const st = await stat(file);
+    if (!st.isFile() || st.size > 4 * 1024 * 1024) return null;
+    if (!st.size) return 0;
+    const known = counted.get(file);
+    if (known && known.mtimeMs === st.mtimeMs && known.size === st.size) return known.lines;
+    const lines = await countLines(file, st.size);
+    if (counted.size >= MAX_COUNTED) counted.clear();
+    counted.set(file, { mtimeMs: st.mtimeMs, size: st.size, lines });
+    return lines;
   } catch {
     return null;
+  }
+}
+
+async function countLines(file: string, size: number): Promise<number | null> {
+  const h = await open(file, 'r');
+  try {
+    const head = Buffer.alloc(Math.min(size, 8000));
+    const { bytesRead } = await h.read(head, 0, head.length, 0);
+    if (head.subarray(0, bytesRead).includes(0)) return null;
+    const buf = await h.readFile();
+    // A read at a position leaves the file's own place at the start: this is all of it.
+    let n = 0;
+    for (let at = buf.indexOf(10); at >= 0; at = buf.indexOf(10, at + 1)) n++;
+    return !buf.length || buf[buf.length - 1] === 10 ? n : n + 1;
+  } finally {
+    await h.close();
   }
 }

@@ -2,19 +2,30 @@
 // chats you were last in. Restrained and flat, using only the app's own tokens from src/styles.css.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
+  AppInfo,
+  UsageSummary,
   CityApprovals,
   CityWork,
   CityWorkChat,
   Deliverable,
   Handoff,
+  HuddleSummary,
   NoteItem,
   PendingCards,
   Project,
   ProviderId,
 } from '../../electron/shared/types';
+import { RELEASE_NOTES, whatsNewAfterUpdate } from '../../electron/shared/release-notes';
 import { api, unwrap } from '../api';
+import { atMostEvery } from '../atMostEvery';
+import { appendToDraft, chatDraftKey, useDraft } from './useDraft';
+import { isRemote } from '../remote/bridge';
+import { useRedactor } from '../recording';
 import { useProfilesStore } from '../public-ui/profilesStore';
+import { getStartedDone, markGetStartedDone } from './GetStartedPane';
+import { HomeSide } from './HomeSide';
 import { Icon } from './Icon';
+import { WhatsNewCard, WhatsNewDialog } from './WhatsNewDialog';
 import './home.css';
 
 interface Props {
@@ -25,17 +36,23 @@ interface Props {
   chatsKey: string;
   /** Tokens used today, in and out; null until known. */
   todayTokens: number | null;
+  /** The plan's windows for Usage and limits (the open chat's account), or null. */
+  usage?: UsageSummary | null;
+  onOpenUsage?(): void;
   busyChatIds: number[];
   waitingChatIds: number[];
-  /** null: in Chats, for a chat that is not about a project. */
-  onNewChat(projectId: number | null): void;
   onNewHivemind?(): void;
   onOpenConnectAIs?(): void;
+  /** Opens Get Started; Home offers it on a first launch, before any chat. */
+  onOpenGetStarted?(): void;
   onAddProject(): void;
   onSearch(): void;
   onOpenChat(id: number): void;
   onOpenNotes(): void;
   onOpenApprovals(): void;
+  /** The huddles waiting for me, and the way into one. */
+  huddles: readonly HuddleSummary[];
+  onOpenHuddle(h: HuddleSummary): void;
   onError(message: string): void;
 }
 
@@ -155,11 +172,16 @@ export function homeSummaryParts(input: {
 
 export interface HomeNeedItem {
   key: string;
-  provider: ProviderId;
+  /** Whose dot it shows; a huddle is several models'. */
+  provider: ProviderId | 'huddle';
   title: string;
   detail: string;
   sinceMs: number | null;
-  target: { kind: 'chat'; chatId: number } | { kind: 'approvals' } | { kind: 'notes' };
+  target:
+    | { kind: 'chat'; chatId: number }
+    | { kind: 'approvals' }
+    | { kind: 'notes' }
+    | { kind: 'huddle'; huddle: HuddleSummary };
 }
 
 export function buildHomeNeeds(input: {
@@ -167,11 +189,13 @@ export function buildHomeNeeds(input: {
   deliverables: readonly Deliverable[];
   handoffs: readonly Handoff[];
   notes: readonly NoteItem[];
+  /** Huddles waiting for me: their rounds are over. */
+  huddles?: readonly HuddleSummary[];
   waitingChatIds: ReadonlySet<number>;
   chatsById: ReadonlyMap<number, CityWorkChat>;
   projectName(id: number): string;
   maxItems?: number;
-}): { items: HomeNeedItem[]; total: number } {
+}): { items: HomeNeedItem[]; total: number; notes: number } {
   const items: HomeNeedItem[] = [];
   const cardChatIds = new Set<number>();
 
@@ -206,6 +230,17 @@ export function buildHomeNeeds(input: {
       detail: `in ${input.projectName(c.projectId)}`,
       sinceMs: c.lastAt,
       target: { kind: 'chat', chatId: c.id },
+    });
+  }
+
+  for (const h of input.huddles ?? []) {
+    items.push({
+      key: `huddle-${h.id}`,
+      provider: 'huddle',
+      title: 'A huddle is done talking',
+      detail: `${h.topic.replace(/\s+/g, ' ').trim().slice(0, 80)}. End it for the write-up, or keep talking`,
+      sinceMs: null,
+      target: { kind: 'huddle', huddle: h },
     });
   }
 
@@ -247,10 +282,14 @@ export function buildHomeNeeds(input: {
   }
 
   const max = input.maxItems ?? 4;
-  return { items: items.slice(0, max), total: items.length };
+  return {
+    items: items.slice(0, max),
+    total: items.length,
+    notes: items.filter((i) => i.target.kind === 'notes').length,
+  };
 }
 
-function dotClass(provider: ProviderId): string {
+function dotClass(provider: ProviderId | 'huddle'): string {
   return `hm-dot ${provider}`;
 }
 
@@ -259,28 +298,61 @@ export default function HomePane({
   newChatProject,
   chatsKey,
   todayTokens,
+  usage,
+  onOpenUsage,
   busyChatIds,
   waitingChatIds,
-  onNewChat,
   onAddProject,
   onOpenChat,
   onOpenNotes,
   onOpenApprovals,
+  huddles,
+  onOpenHuddle,
+  onOpenGetStarted,
   onError,
 }: Props) {
   const promptId = useId();
   const store = useProfilesStore();
+  const r = useRedactor();
   const [work, setWork] = useState<CityWork | null>(null);
   const [approvals, setApprovals] = useState<CityApprovals>({ handoffs: 0, permissions: 0, notes: 0 });
   const [cards, setCards] = useState<PendingCards[]>([]);
   const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
   const [handoffs, setHandoffs] = useState<Handoff[]>([]);
   const [notes, setNotes] = useState<NoteItem[]>([]);
-  const [prompt, setPrompt] = useState('');
+  // What I typed here and didn't send is still here when I come back (useDraft.ts).
+  const [prompt, setPrompt] = useDraft('nightport:draft:home');
+  const [getStartedHidden, setGetStartedHidden] = useState(getStartedDone);
   const [starting, setStarting] = useState(false);
   const [pickedProject, setPickedProject] = useState<string | null>(null);
   const [pickedModel, setPickedModel] = useState<string>('');
   const [pretend, setPretend] = useState<{ busy: number[]; waiting: number[] } | null>(null);
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [whatsNewDismissed, setWhatsNewDismissed] = useState(false);
+  const [whatsNewDialogOpen, setWhatsNewDialogOpen] = useState(false);
+
+  useEffect(() => {
+    if (isRemote) return;
+    let alive = true;
+    void unwrap(api.app.info())
+      .then((info) => {
+        if (alive) setAppInfo(info);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const whatsNewEntry = useMemo(
+    () => (whatsNewDismissed ? null : whatsNewAfterUpdate(appInfo?.lastSeenVersion, appInfo?.version, RELEASE_NOTES)),
+    [appInfo?.lastSeenVersion, appInfo?.version, whatsNewDismissed],
+  );
+
+  const dismissWhatsNew = useCallback(() => {
+    setWhatsNewDismissed(true);
+    void unwrap(api.app.markVersionSeen()).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     window.__nightcity = { setLive: (b, w) => setPretend({ busy: b, waiting: w }) };
@@ -307,8 +379,11 @@ export default function HomePane({
       .catch(() => undefined);
   }, [onError]);
 
+  const loads = useMemo(() => atMostEvery(2000, load), [load]);
+  useEffect(() => loads.stop, [loads]);
+
   const projectsKey = projects.map((p) => p.id).join(',');
-  useEffect(load, [load, projectsKey, chatsKey]);
+  useEffect(() => loads.ask(), [loads, projectsKey, chatsKey]);
 
   useEffect(() => {
     return api.chats.onEvent(({ event }) => {
@@ -318,19 +393,19 @@ export default function HomePane({
         event.kind === 'deliverables' ||
         event.kind === 'busy'
       ) {
-        load();
+        loads.ask();
       }
     });
-  }, [load]);
+  }, [loads]);
 
   const liveKey = `${busyChatIds.join(',')}|${waitingChatIds.join(',')}`;
   const lastLive = useRef(liveKey);
   useEffect(() => {
     if (lastLive.current === liveKey) return;
     lastLive.current = liveKey;
-    const t = window.setTimeout(load, 900);
+    const t = window.setTimeout(loads.ask, 900);
     return () => window.clearTimeout(t);
-  }, [liveKey, load]);
+  }, [liveKey, loads]);
 
   const chats = useMemo(() => work?.chats ?? [], [work]);
   const byId = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats]);
@@ -358,14 +433,16 @@ export default function HomePane({
         projectName,
         maxItems: 4,
       }),
-    [cards, deliverables, handoffs, notes, waiting, byId, projectName],
+    [cards, deliverables, handoffs, notes, huddles, waiting, byId, projectName],
   );
 
+  // What waits on me in Needs you, the same count as its sidebar badge: notes to approve are
+  // listed below too, but they are answered in Notes, so they aren't part of this number.
   const asking = Math.max(
-    needs.total,
+    needs.total - needs.notes,
     Math.max([...waiting].filter((id) => byId.has(id)).length, approvals.permissions) +
       approvals.handoffs +
-      approvals.notes,
+      huddles.length,
   );
 
   const defaultProject = projects.find((p) => p.id === recent[0]?.projectId) ?? newChatProject ?? projects[0] ?? null;
@@ -378,22 +455,19 @@ export default function HomePane({
   const activeProjectId = activeProjectValue ? Number(activeProjectValue) : null;
 
   const modelOptions = useMemo(() => {
-    const builtIn: { value: string; label: string; provider: ProviderId }[] =
-      store.edition === 'public'
-        ? [{ value: 'ollama', label: 'Ollama', provider: 'ollama' }]
-        : [
-            { value: 'claude', label: 'Claude', provider: 'claude' },
-            { value: 'codex', label: 'Codex', provider: 'codex' },
-            { value: 'gemini', label: 'Gemini', provider: 'gemini' },
-            { value: 'ollama', label: 'Ollama', provider: 'ollama' },
-          ];
+    const builtIn: { value: string; label: string; provider: ProviderId }[] = [
+      { value: 'claude', label: 'Claude', provider: 'claude' },
+      { value: 'codex', label: 'Codex', provider: 'codex' },
+      { value: 'gemini', label: 'Gemini', provider: 'gemini' },
+      { value: 'ollama', label: 'Ollama', provider: 'ollama' },
+    ];
     const profiles = store.profiles.map((p) => ({
       value: `profile:${p.id}`,
       label: p.name,
       provider: 'api' as ProviderId,
     }));
     return [...builtIn, ...profiles];
-  }, [store.edition, store.profiles]);
+  }, [store.profiles]);
 
   const activeModel = modelOptions.some((o) => o.value === pickedModel)
     ? pickedModel
@@ -409,22 +483,24 @@ export default function HomePane({
     projectCount: withChats,
   });
 
+  /** False once I've gone to another page: a chat still being made then doesn't take me off it. */
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+
   const startChat = async () => {
     if (starting) return;
     const text = prompt.trim();
-    // Blank prompt: open a fresh chat through App's standard path (also creates Chats if needed).
-    if (!text) {
-      onNewChat(activeProjectId);
-      return;
-    }
-    const targetProjectId = activeProjectId ?? projects.find((p) => p.name === 'Chats')?.id ?? null;
-    if (targetProjectId === null) {
-      // No project exists yet: let App create the default Chats workspace first.
-      onNewChat(null);
-      return;
-    }
     setStarting(true);
+    let made: number | null = null;
     try {
+      // Not about a project: the Chats one, made here the first time.
+      const targetProjectId =
+        activeProjectId ?? projects.find((p) => p.name === 'Chats')?.id ?? (await unwrap(api.projects.general())).id;
       const profileId = activeModel.startsWith('profile:') ? activeModel.slice(8) : undefined;
       const created = await unwrap(
         api.chats.create({
@@ -433,10 +509,13 @@ export default function HomePane({
           ...(profileId ? { profileId } : {}),
         }),
       );
+      made = created.id;
       setPrompt('');
-      onOpenChat(created.id);
-      await unwrap(api.chats.send({ chatId: created.id, text }));
+      if (here.current) onOpenChat(created.id);
+      if (text) await unwrap(api.chats.send({ chatId: created.id, text }));
     } catch (e) {
+      // Refused after the chat opened: what I wrote waits in its message box.
+      if (made !== null && text) appendToDraft(chatDraftKey(made), text);
       onError(e instanceof Error ? e.message : String(e));
     } finally {
       setStarting(false);
@@ -446,189 +525,240 @@ export default function HomePane({
   const openNeed = (item: HomeNeedItem) => {
     if (item.target.kind === 'chat') onOpenChat(item.target.chatId);
     else if (item.target.kind === 'notes') onOpenNotes();
+    else if (item.target.kind === 'huddle') onOpenHuddle(item.target.huddle);
     else onOpenApprovals();
   };
 
   return (
     <section className="hm-pane" data-testid="home" aria-label="Home">
-      <div className="hm-inner">
-        <header className="hm-head">
-          <h1>
-            {projects.length === 0 && chats.length === 0
-              ? 'Start a chat, or add a project'
-              : homeGreeting(new Date().getHours())}
-          </h1>
-          <p className="hm-lead" data-testid="home-summary">
-            {summary.needLink && (
-              <>
-                <button type="button" className="hm-lead-link" onClick={onOpenApprovals} data-testid="home-needs-link">
-                  {summary.needLink}
-                </button>{' '}
-              </>
-            )}
-            {summary.tail}
-          </p>
-        </header>
-
-        <div className="hm-start" data-testid="home-start">
-          <label htmlFor={promptId} className="visually-hidden">
-            What do you want to work on?
-          </label>
-          <textarea
-            id={promptId}
-            value={prompt}
-            placeholder="What do you want to work on?"
-            disabled={starting}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && prompt.trim()) {
-                e.preventDefault();
-                void startChat();
-              }
-            }}
-            data-testid="home-prompt"
-          />
-          <div className="hm-start-bar">
-            {projects.length > 0 ? (
-              <label className="hm-picker">
-                <Icon name="folder" size={14} />
-                <span className="visually-hidden">Project</span>
-                <select
-                  value={activeProjectValue}
-                  disabled={starting}
-                  onChange={(e) => setPickedProject(e.target.value)}
-                  data-testid="home-project-select"
-                >
-                  <option value="">No project</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={String(p.id)}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <button type="button" className="secondary small" onClick={onAddProject} data-testid="home-add-project">
-                <Icon name="folder" size={14} />
-                Add project
-              </button>
-            )}
-
-            {modelOptions.length > 0 && (
-              <label className="hm-picker">
-                <span className={dotClass(activeProvider)} aria-hidden="true" />
-                <span className="visually-hidden">Model</span>
-                <select
-                  value={activeModel}
-                  disabled={starting}
-                  onChange={(e) => setPickedModel(e.target.value)}
-                  data-testid="home-model-select"
-                >
-                  {modelOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <span className="hm-spacer" />
-
-            <button
-              type="button"
-              className="primary"
-              disabled={starting}
-              onClick={() => void startChat()}
-              data-testid="home-new-chat"
-            >
-              {starting ? 'Starting...' : 'Start chat'}
-            </button>
-          </div>
-        </div>
-
-        {needs.items.length > 0 && (
-          <section className="hm-section" aria-label="Needs you" data-testid="home-needs-you">
-            <div className="hm-section-head">
-              <h2>Needs you</h2>
-              <button type="button" className="hm-link" onClick={onOpenApprovals} data-testid="home-needs-all">
-                See all {asking}
-              </button>
-            </div>
-            <div className="hm-card">
-              <ul className="hm-list">
-                {needs.items.map((item) => (
-                  <li key={item.key}>
+      <div className="hm-inner hm-grid">
+        <div className="hm-main">
+          <div className="hm-hero">
+            <header className="hm-head">
+              <h1>
+                {projects.length === 0 && chats.length === 0
+                  ? 'Start a chat, or add a project'
+                  : homeGreeting(new Date().getHours())}
+              </h1>
+              <p className="hm-lead" data-testid="home-summary">
+                {summary.needLink && (
+                  <>
                     <button
                       type="button"
-                      className="hm-row"
-                      onClick={() => openNeed(item)}
-                      data-testid={`home-need-${item.key}`}
+                      className="hm-lead-link"
+                      onClick={onOpenApprovals}
+                      data-testid="home-needs-link"
                     >
-                      <span className={dotClass(item.provider)} aria-hidden="true" />
-                      <span className="hm-row-text">
-                        <span className="hm-row-title">
-                          <strong>{item.title}</strong>
-                        </span>
-                        <span className="hm-row-sub">{item.detail}</span>
-                      </span>
-                      <span className="hm-when need">{homeWaitingFor(item.sinceMs)}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </section>
-        )}
+                      {summary.needLink}
+                    </button>{' '}
+                  </>
+                )}
+                {summary.tail}
+              </p>
+            </header>
 
-        <section className="hm-section" aria-label="Pick up where you left off" data-testid="home-recent">
-          <div className="hm-section-head">
-            <h2>Pick up where you left off</h2>
-            {todayTokens !== null && (
-              <p className="hm-stat" data-testid="home-tokens">
-                {todayTokens.toLocaleString()} {todayTokens === 1 ? 'token' : 'tokens'} today
-              </p>
+            {onOpenGetStarted && work !== null && chats.length === 0 && !getStartedHidden && (
+              <div className="hm-getstarted" data-testid="home-get-started">
+                <Icon name="sparkle" size={16} />
+                <span className="hm-getstarted-text">
+                  <strong>New here? Get started in two minutes.</strong>
+                  <span>Tell Nightport what you already have, and it sets up who does what.</span>
+                </span>
+                <button type="button" className="small" onClick={onOpenGetStarted} data-testid="home-get-started-open">
+                  Get started
+                </button>
+                <button
+                  type="button"
+                  className="ghost icon-only"
+                  aria-label="Hide Get started"
+                  onClick={() => {
+                    markGetStartedDone();
+                    setGetStartedHidden(true);
+                  }}
+                  data-testid="home-get-started-hide"
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
             )}
+
+            {whatsNewEntry && (
+              <WhatsNewCard
+                entry={whatsNewEntry}
+                onShowAll={() => setWhatsNewDialogOpen(true)}
+                onDismiss={dismissWhatsNew}
+              />
+            )}
+
+            <div className="hm-start" data-testid="home-start">
+              <label htmlFor={promptId} className="visually-hidden">
+                What do you want to work on?
+              </label>
+              <textarea
+                id={promptId}
+                value={prompt}
+                placeholder="What do you want to work on?"
+                disabled={starting}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && prompt.trim()) {
+                    e.preventDefault();
+                    void startChat();
+                  }
+                }}
+                data-testid="home-prompt"
+              />
+              <div className="hm-start-bar">
+                {projects.length > 0 ? (
+                  <label className="hm-picker">
+                    <Icon name="folder" size={14} />
+                    <span className="visually-hidden">Project</span>
+                    <select
+                      value={activeProjectValue}
+                      disabled={starting}
+                      onChange={(e) => setPickedProject(e.target.value)}
+                      data-testid="home-project-select"
+                    >
+                      <option value="">No project</option>
+                      {projects.map((p) => (
+                        <option key={p.id} value={String(p.id)}>
+                          {r.name(p.name)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={onAddProject}
+                    data-testid="home-add-project"
+                  >
+                    <Icon name="folder" size={14} />
+                    Add project
+                  </button>
+                )}
+
+                {modelOptions.length > 0 && (
+                  <label className="hm-picker">
+                    <span className={dotClass(activeProvider)} aria-hidden="true" />
+                    <span className="visually-hidden">Model</span>
+                    <select
+                      value={activeModel}
+                      disabled={starting}
+                      onChange={(e) => setPickedModel(e.target.value)}
+                      data-testid="home-model-select"
+                    >
+                      {modelOptions.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <span className="hm-spacer" />
+
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={starting}
+                  onClick={() => void startChat()}
+                  data-testid="home-new-chat"
+                >
+                  {starting ? 'Starting...' : 'Start chat'}
+                </button>
+              </div>
+            </div>
           </div>
-          <div className="hm-card">
-            {recent.length === 0 ? (
-              <p className="hm-empty" data-testid="home-recent-empty">
-                No chats yet. Write what you want to work on above, or press Start chat.
-              </p>
-            ) : (
-              <ul className="hm-list">
-                {recent.map((c) => {
-                  const isBusy = busy.has(c.id);
-                  const isWaiting = waiting.has(c.id);
-                  return (
-                    <li key={c.id}>
+
+          {needs.items.length > 0 && (
+            <section className="hm-section" aria-label="Needs you" data-testid="home-needs-you">
+              <div className="hm-section-head">
+                <h2>Needs you</h2>
+                <button type="button" className="hm-link" onClick={onOpenApprovals} data-testid="home-needs-all">
+                  {asking > 0 ? `See all ${asking}` : 'See all'}
+                </button>
+              </div>
+              <div className="hm-card">
+                <ul className="hm-list">
+                  {needs.items.map((item) => (
+                    <li key={item.key}>
                       <button
                         type="button"
                         className="hm-row"
-                        onClick={() => onOpenChat(c.id)}
-                        data-testid={`home-recent-${c.id}`}
+                        onClick={() => openNeed(item)}
+                        data-testid={`home-need-${item.key}`}
                       >
-                        <span className={dotClass(c.provider)} aria-hidden="true" />
+                        <span className={dotClass(item.provider)} aria-hidden="true" />
                         <span className="hm-row-text">
                           <span className="hm-row-title">
-                            <strong>{c.title}</strong>
-                            {isBusy && <span className="hm-pill busy">Working</span>}
-                            {isWaiting && <span className="hm-pill waiting">Waiting</span>}
+                            <strong>{r.text(item.title)}</strong>
                           </span>
-                          <span className="hm-row-sub">
-                            {projectName(c.projectId)} · {MODEL_NAMES[c.provider]}
-                            {c.messages > 0 && ` · ${plural(c.messages, 'message')}`}
-                          </span>
+                          <span className="hm-row-sub">{r.text(item.detail)}</span>
                         </span>
-                        <span className="hm-when">{homeAgo(c.lastAt)}</span>
+                        <span className="hm-when need">{homeWaitingFor(item.sinceMs)}</span>
                       </button>
                     </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </section>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          )}
+
+          <section className="hm-section" aria-label="Pick up where you left off" data-testid="home-recent">
+            <div className="hm-section-head">
+              <h2>Pick up where you left off</h2>
+            </div>
+            <div className="hm-card">
+              {recent.length === 0 ? (
+                <p className="hm-empty" data-testid="home-recent-empty">
+                  No chats yet. Write what you want to work on above, or press Start chat.
+                </p>
+              ) : (
+                <ul className="hm-list">
+                  {recent.map((c) => {
+                    const isBusy = busy.has(c.id);
+                    const isWaiting = waiting.has(c.id);
+                    return (
+                      <li key={c.id}>
+                        <button
+                          type="button"
+                          className="hm-row"
+                          onClick={() => onOpenChat(c.id)}
+                          data-testid={`home-recent-${c.id}`}
+                        >
+                          <span className={dotClass(c.provider)} aria-hidden="true" />
+                          <span className="hm-row-text">
+                            <span className="hm-row-title">
+                              <strong>{r.name(c.title)}</strong>
+                              {isBusy && <span className="hm-pill busy">Working</span>}
+                              {isWaiting && <span className="hm-pill waiting">Waiting</span>}
+                            </span>
+                            <span className="hm-row-sub">
+                              {r.name(projectName(c.projectId))} · {MODEL_NAMES[c.provider]}
+                              {c.messages > 0 && ` · ${plural(c.messages, 'message')}`}
+                            </span>
+                          </span>
+                          <span className="hm-when">{homeAgo(c.lastAt)}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+        </div>
+        <HomeSide usage={usage ?? null} todayTokens={todayTokens} onOpenUsage={onOpenUsage} onError={onError} />
+        {whatsNewDialogOpen && (
+          <WhatsNewDialog
+            open={whatsNewDialogOpen}
+            currentVersion={appInfo?.version}
+            onClose={() => setWhatsNewDialogOpen(false)}
+          />
+        )}
       </div>
     </section>
   );

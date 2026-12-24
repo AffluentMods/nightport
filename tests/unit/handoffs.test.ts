@@ -17,7 +17,7 @@ import { handle, type ServerState } from '../../electron/memory/stdio-server';
 import type { Chat, ProviderId } from '../../electron/shared/types';
 import type { Logger } from '../../electron/log';
 
-// Phase 10.4: approved handoffs. A model proposes; only the user sends, as his own message.
+// Phase 10.4: approved handoffs. A model proposes; only the user sends, as their own message.
 
 const log: Logger = { file: '', info: () => undefined, warn: () => undefined, error: () => undefined };
 const FAKE_KEY = `sk-ant-api03-${'Zx9'.repeat(12)}`;

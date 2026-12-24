@@ -1,20 +1,46 @@
-// Which files no model may read, checked by Nightport itself for a model whose reads come to it for
-// an answer (Gemini through agy's ACP mode asks before every read). The rules are the Read deny
-// rules Claude gets, in Claude Code's form (`Read(//c/np/keys/**)`, `Read(**/.obsidian/**)`), plus
-// the other AIs' sign-ins in my home folder. No Electron imports.
+// Which files no model may read or change, checked by Nightport itself for a model whose steps come to
+// it for an answer (Gemini through agy's ACP mode asks before each one). The rules are the Read and Edit
+// deny rules Claude gets, in Claude Code's form (`Read(//c/np/keys/**)`, `Read(~/.ssh/**)`,
+// `Read(**/.obsidian/**)`), plus the other AIs' sign-ins in my home folder. No Electron imports.
 import { realpathSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 /** Other AIs' sign-ins in my home folder, which Gemini never reads. */
 export const OTHER_SIGN_INS = ['.claude/.credentials.json', '.claude.json', '.codex/auth.json'];
 
+const SECRET_NAME =
+  /^(?:\.env(?:\..+)?|\.envrc|id_(?:rsa|dsa|ecdsa|ed25519)|\.?credentials\.json|(?:.*[-_])?service[-_]?account.*\.json|.*firebase-adminsdk.*\.json|client_secret.*\.json|\.npmrc|[._]netrc|\.pypirc|\.pgpass|\.git-credentials|.*\.(?:pem|key|p8|p12|pfx|kdbx|jks|keystore|ppk))$/i;
+const SAMPLE_ENV = /^\.env\.(?:.+\.)?(?:example|sample|template)$/i;
+
+/** Whether a file usually holds keys or a sign-in, by its name alone (`.env.example` and its like don't). */
+export function holdsSecrets(file: string): boolean {
+  const name = file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+  return SECRET_NAME.test(name) && !SAMPLE_ENV.test(name);
+}
+
 const GLOB = /[*?[\]{}]/;
 
-/** A rule's pattern as a regular expression over a path in rule form (`//c/Users/me/x`), any case. */
-function patternRegex(pattern: string): RegExp {
-  let p = pattern.replace(/\\/g, '/');
-  // A pattern that isn't absolute matches at any depth, as `**/.env` does.
-  if (!p.startsWith('/') && !p.startsWith('**')) p = `**/${p}`;
+/**
+ * What the deny rules for `tool` cover, as patterns over paths in rule form: absolute ones start with `//`
+ * (`//c/Users/me/x`, `//home/me/x`), all others match at any depth, as `**\/.env` does. `~` is my home
+ * folder. A rule with no pattern (`Read`) covers everything.
+ */
+export function rulePatterns(rules: readonly string[], tool: 'Read' | 'Edit', home: string | null): string[] {
+  const homeRule = home ? ruleForm(path.resolve(home)) : null;
+  return rules.flatMap((rule) => {
+    const m = /^([A-Za-z]+)(?:\((.+)\))?$/.exec(rule.trim());
+    if (!m || (m[1] !== tool && !(tool === 'Edit' && m[1] === 'Write'))) return [];
+    const p = (m[2] ?? '**').trim().replace(/\\/g, '/');
+    if (/^~(?=$|\/)/.test(p)) return [`${homeRule ?? '**'}${p.slice(1)}`];
+    if (/^[A-Za-z]:\//.test(p)) return [`//${p[0]!.toLowerCase()}${p.slice(2)}`];
+    if (p.startsWith('//') || p.startsWith('**')) return [p];
+    return [`**/${p.replace(/^\.?\/+/, '')}`];
+  });
+}
+
+/** A pattern as a regular expression over a path in rule form, any case. */
+function patternRegex(p: string): RegExp {
   let out = '';
   for (let i = 0; i < p.length; i++) {
     const c = p[i]!;
@@ -30,9 +56,8 @@ function patternRegex(pattern: string): RegExp {
     else if (c === '?') out += '[^/]';
     else out += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   }
-  // `<folder>/**` also covers the folder itself.
-  out = out.replace(/\/\.\*$/, '(?:/.*)?');
-  return new RegExp(`^${out}$`, 'i');
+  // `<folder>/**` also covers the folder itself, and `<folder>` all that is in it.
+  return new RegExp(`^${out.replace(/\/\.\*$/, '')}(?:/.*)?$`, 'i');
 }
 
 /** The part of an absolute pattern before its first glob, as a folder: `//c/np/keys/**` gives `//c/np/keys/`. */
@@ -43,18 +68,25 @@ function fixedFolder(pattern: string): string | null {
   return head.slice(0, head.lastIndexOf('/') + 1).toLowerCase();
 }
 
+/**
+ * A path as Windows opens it: it drops the dots and spaces a name ends in, so `.env.` is `.env`. Node takes them
+ * as they are, and would say there is no such file.
+ */
+export const asOpened = (p: string): string =>
+  process.platform === 'win32' ? p.replace(/([^\\/:. ])[. ]+(?=[\\/]|$)/g, '$1') : p;
+
 /** Device and network paths (`\\?\`, `\\.\`, `\\server\share`): never vouched for. */
 const isOddPath = (p: string) => /^[\\/]{2}/.test(p.trim());
 
 /**
- * An absolute path in the rules' form (`C:\Users\me` is `//c/Users/me`), as rulePath gives it but
- * for any path, parentheses included (chat folders end in "(12)").
+ * An absolute path in the rules' form (`C:\Users\me` is `//c/Users/me`, `/home/me` is `//home/me`), as
+ * rulePath gives it but for any path, parentheses included (chat folders end in "(12)").
  */
 function ruleForm(abs: string): string | null {
   const drive = /^([A-Za-z]):[\\/]*(.*)$/.exec(abs);
   if (drive) return `//${drive[1]!.toLowerCase()}/${drive[2]!.replace(/\\/g, '/').replace(/\/+$/, '')}`;
   const posix = path.posix.normalize(abs.replace(/\\/g, '/'));
-  return posix.startsWith('/') && !posix.startsWith('//') ? posix.replace(/\/+$/, '') : null;
+  return posix.startsWith('/') && !posix.startsWith('//') ? `/${posix.replace(/\/+$/, '')}` : null;
 }
 
 /**
@@ -71,9 +103,27 @@ function realPath(abs: string): string {
   }
 }
 
+/** The same, asked off this thread. */
+async function realPathLater(abs: string): Promise<string> {
+  try {
+    return await realpath(abs);
+  } catch {
+    const dir = path.dirname(abs);
+    if (dir === abs) return abs;
+    return path.join(await realPathLater(dir), path.basename(abs));
+  }
+}
+
 export interface ReadGuard {
-  /** Whether no model may read this file (or anything in this folder, for `folder: true`). */
-  denied(file: string, o?: { cwd?: string; folder?: boolean }): boolean;
+  /**
+   * Whether the rules keep this file from models (or anything in this folder, for `folder: true`).
+   * `real: true`: the path is known to be the real one, links and all, so the disk isn't asked again.
+   */
+  denied(file: string, o?: { cwd?: string; folder?: boolean; real?: boolean }): boolean;
+  /** The same answer, with the disk asked off this thread. */
+  deniedLater(file: string, o?: { cwd?: string; folder?: boolean }): Promise<boolean>;
+  /** This guard, knowing where these files really are: asked off this thread now, for one step's answer only. */
+  knowing(files: readonly string[], cwd?: string): Promise<ReadGuard>;
 }
 
 /**
@@ -81,29 +131,60 @@ export interface ReadGuard {
  * folder (a search through their text): a folder that holds a denied path is refused whole.
  */
 export function readGuard(rules: readonly string[], home: string | null): ReadGuard {
-  const patterns: string[] = [];
-  for (const rule of rules) {
-    const m = /^Read\((.+)\)$/.exec(rule.trim());
-    if (m) patterns.push(m[1]!);
-  }
-  const homeRule = home ? ruleForm(path.resolve(home)) : null;
-  if (homeRule) for (const f of OTHER_SIGN_INS) patterns.push(`${homeRule}/${f}`);
+  const patterns = rulePatterns(rules, 'Read', home);
+  if (home)
+    patterns.push(
+      ...rulePatterns(
+        OTHER_SIGN_INS.map((f) => `Read(~/${f})`),
+        'Read',
+        home,
+      ),
+    );
+  return guardOf(patterns, home);
+}
+
+/** The same for the rules against changing a file (`Edit(...)`, which Claude Code applies to every tool that writes). */
+export function editGuard(rules: readonly string[], home: string | null): ReadGuard {
+  return guardOf(rulePatterns(rules, 'Edit', home), home);
+}
+
+function guardOf(patterns: readonly string[], home: string | null): ReadGuard {
   const regexes = patterns.map(patternRegex);
   const folders = patterns.map(fixedFolder).filter((f): f is string => f !== null);
-  return {
-    denied(file, o = {}) {
-      if (!file.trim() || isOddPath(file)) return true;
-      let abs = file.trim().replace(/^~(?=$|[\\/])/, home ?? '~');
-      // agy writes Windows paths as /C:/x in places.
-      if (/^\/[A-Za-z]:[\\/]/.test(abs)) abs = abs.slice(1);
-      abs = path.resolve(o.cwd ?? process.cwd(), abs);
-      for (const candidate of new Set([abs, realPath(abs)])) {
-        const r = ruleForm(candidate);
-        if (!r) return true;
-        if (regexes.some((x) => x.test(r))) return true;
-        if (o.folder && folders.some((f) => f.startsWith(`${r.toLowerCase().replace(/\/+$/, '')}/`))) return true;
-      }
-      return false;
-    },
+  /** The full path of a file, or null for one that is refused whatever the rules say. */
+  const placeOf = (file: string, cwd?: string): string | null => {
+    if (!file.trim() || isOddPath(file)) return null;
+    let abs = file.trim().replace(/^~(?=$|[\\/])/, home ?? '~');
+    // agy writes Windows paths as /C:/x in places.
+    if (/^\/[A-Za-z]:[\\/]/.test(abs)) abs = abs.slice(1);
+    return asOpened(path.resolve(cwd ?? process.cwd(), abs));
   };
+  const refused = (abs: string, folder?: boolean): boolean => {
+    const r = ruleForm(abs);
+    if (!r) return true;
+    if (regexes.some((x) => x.test(r))) return true;
+    return Boolean(folder) && folders.some((f) => f.startsWith(`${r.toLowerCase().replace(/\/+$/, '')}/`));
+  };
+  const guard = (real: (abs: string) => string): ReadGuard => {
+    const self: ReadGuard = {
+      denied(file, o = {}) {
+        const abs = placeOf(file, o.cwd);
+        // What its name alone refuses needs no look at the disk.
+        if (abs === null || refused(abs, o.folder)) return true;
+        const there = o.real ? abs : real(abs);
+        return there !== abs && refused(there, o.folder);
+      },
+      deniedLater: async (file, o = {}) => (await self.knowing([file], o.cwd)).denied(file, o),
+      async knowing(files, cwd) {
+        const known = new Map<string, string>();
+        for (const file of files) {
+          const abs = placeOf(file, cwd);
+          if (abs !== null && !known.has(abs) && !refused(abs)) known.set(abs, await realPathLater(abs));
+        }
+        return guard((abs) => known.get(abs) ?? real(abs));
+      },
+    };
+    return self;
+  };
+  return guard(realPath);
 }

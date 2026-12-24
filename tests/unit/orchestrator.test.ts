@@ -299,7 +299,7 @@ describe('the orchestrator service', () => {
     const roles = service.roles();
     expect(roles.map((r) => r.name)).toEqual([
       'Lead Architect',
-      'Luau Builder',
+      'Builder',
       'UI Designer',
       '3D Art Director',
       'Playtester',
@@ -354,6 +354,21 @@ describe('the orchestrator service', () => {
     expect(() => service.removeRole(made.id)).toThrow('no longer exists');
   });
 
+  it('moves an unedited Roblox-worded built-in role to the general wording, and keeps one the user changed', () => {
+    const old =
+      'You build the project in the repo from the approved design document. Validate inputs and keep state transitions safe. Keep modules small, run the formatter, linter and tests after each change, say which files changed, and hand each build in for review.';
+    db.prepare("UPDATE orchestrator_roles SET name = 'Luau Builder', instruction = ? WHERE id = 'luau-builder'").run(
+      old,
+    );
+    db.prepare(
+      "UPDATE orchestrator_roles SET name = 'UI Designer', instruction = 'My own words.' WHERE id = 'ui-designer'",
+    ).run();
+    const again = new OrchestratorService(db, pacer, { games: () => games, connected: () => connected });
+    const byId = new Map(again.roles().map((r) => [r.id, r]));
+    expect(byId.get('luau-builder')!.name).toBe('Builder');
+    expect(byId.get('ui-designer')!.instruction).toBe('My own words.');
+  });
+
   it('refuses a role with no name, a taken name, or an instruction past 1200 characters', () => {
     const base = {
       name: 'X',
@@ -366,7 +381,7 @@ describe('the orchestrator service', () => {
       fallbackChain: [],
     };
     expect(() => service.saveRole({ ...base, name: '  ' })).toThrow('name of 1 to 60');
-    expect(() => service.saveRole({ ...base, name: 'luau builder' })).toThrow('already a role called');
+    expect(() => service.saveRole({ ...base, name: 'builder' })).toThrow('already a role called');
     expect(() => service.saveRole({ ...base, instruction: 'x'.repeat(1201) })).toThrow('at most 1200');
     expect(() => service.saveRole({ ...base, taskDomain: 'marketing' as never })).toThrow('kind of task');
     expect(() => service.saveRole({ ...base, id: 'gone' })).toThrow('no longer exists');
@@ -502,7 +517,7 @@ describe('the orchestrator service', () => {
   it('the routing note names each role and says routing grants nothing', () => {
     const note = routingNote('Stack Market', service.preview('stack'));
     expect(note).toContain("The orchestrator routed Stack Market's team for this goal:");
-    expect(note).toContain('- Luau Builder: ');
+    expect(note).toContain('- Builder: ');
     expect(note).toContain('Routing grants nothing: every tool that asks still asks.');
   });
 });

@@ -15,6 +15,7 @@ import {
   isOwnBlobUrl,
   isOwnMicrophoneRequest,
   isPreviewSafeUrl,
+  mailLink,
   previewToken,
   resolveAppPath,
   withPreviewCsp,
@@ -182,7 +183,9 @@ export function installContentsGuards(log: Logger, devServerUrl?: string): void 
       log.warn('webview_blocked');
     });
     contents.setWindowOpenHandler(({ url }) => {
+      const mail = mailLink(url);
       if (isExternalWebUrl(url)) void openExternalWeb(url, log);
+      else if (mail) void openExternalWeb(mail, log);
       else log.warn('window_open_blocked', { url });
       return { action: 'deny' };
     });

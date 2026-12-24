@@ -1,7 +1,7 @@
 // The edge between a chat and its side panel (Files, Changes): drag it, or use the arrow keys, to
 // give the panel more or less of the width; double-click puts it back. Each panel remembers its own
 // share of the chat's width.
-import { useState, type RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 
 const MIN = 0.2;
 const MAX = 0.8;
@@ -38,12 +38,17 @@ export function SideResizer({
   onShare(f: number): void;
 }) {
   const [dragging, setDragging] = useState(false);
+  const self = useRef<HTMLDivElement>(null);
+  // The panel's width is a share of the row's; it ends where the panel does (the rail can sit past it).
   const shareAt = (x: number) => {
     const box = container.current?.getBoundingClientRect();
-    return box && box.width > 0 ? (box.right - x) / box.width : share;
+    const panel = self.current?.nextElementSibling?.getBoundingClientRect();
+    const right = panel && panel.width > 0 ? panel.right : box?.right;
+    return box && box.width > 0 && right !== undefined ? (right - x) / box.width : share;
   };
   return (
     <div
+      ref={self}
       role="separator"
       aria-orientation="vertical"
       aria-label={`Resize ${label}`}

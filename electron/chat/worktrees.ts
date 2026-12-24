@@ -11,7 +11,7 @@ export class Worktrees {
   constructor(
     private readonly store: Store,
     private readonly git: GitOps,
-    /** Where worktrees live: %LOCALAPPDATA%\Nightport\worktrees for the installed app. */
+    /** Where worktrees live: %LOCALAPPDATA%\Nightport Worktrees for the installed app (no installer owns it). */
     private readonly root: string,
     private readonly log: Logger,
   ) {}
@@ -24,7 +24,12 @@ export class Worktrees {
     projectId: number,
     title: string,
     provider: ProviderId,
-    extra: { claudeAccount?: string | null; helperOf?: number | null; teamRole?: CrewMemberRole | null } = {},
+    extra: {
+      claudeAccount?: string | null;
+      codexAccount?: string | null;
+      helperOf?: number | null;
+      teamRole?: CrewMemberRole | null;
+    } = {},
   ): Promise<Chat> {
     const project = this.store.getProject(projectId);
     const base = await this.git.currentBranch(project.path);

@@ -1,10 +1,14 @@
-// Types for BYO Create Studio (Meshy, Tripo3D, ElevenLabs, local ComfyUI) with spend caps and approval cards.
+// Types for Create (Tripo3D, Meshy and ElevenLabs with my own keys): spend caps and approval cards.
 
-export const CREATE_PROVIDERS = ['meshy', 'tripo3d', 'elevenlabs', 'comfyui'] as const;
+export const CREATE_PROVIDERS = ['tripo3d', 'meshy', 'elevenlabs'] as const;
 export type CreateProvider = (typeof CREATE_PROVIDERS)[number];
 
-export const CREATE_ASSET_KINDS = ['3d_model', '3d_kit', 'sfx', 'texture'] as const;
+/** Tripo and Meshy make a model from a description, ElevenLabs a sound effect. */
+export const CREATE_ASSET_KINDS = ['3d_model', 'sfx'] as const;
 export type CreateAssetKind = (typeof CREATE_ASSET_KINDS)[number];
+
+export const POLY_TIERS = ['low_poly', 'mid_poly', 'high_poly'] as const;
+export type PolyTier = (typeof POLY_TIERS)[number];
 
 export const CREATE_JOB_STATUSES = [
   'pending_approval',
@@ -20,9 +24,9 @@ export interface CreateProviderStatus {
   provider: CreateProvider;
   label: string;
   configured: boolean;
-  localFree: boolean;
-  endpointUrl?: string;
   licenseNote: string;
+  /** About what one job costs, in USD. */
+  estimateUsd: number;
 }
 
 export interface CreateSpendCap {
@@ -36,10 +40,11 @@ export interface CreateSpendCap {
 export interface CreateJobRecord {
   id: string;
   gameId: string | null;
+  /** Rows from before 1.2.88 can also say 'comfyui', and '3d_kit' or 'texture' below. */
   provider: CreateProvider;
   assetKind: CreateAssetKind;
   prompt: string;
-  polyTier: 'low_poly' | 'mid_poly' | 'high_poly' | 'rigged_character';
+  polyTier: PolyTier;
   estimatedUsd: number;
   actualUsd: number;
   status: CreateJobStatus;
@@ -56,7 +61,7 @@ export interface RequestCreateJobInput {
   provider: CreateProvider;
   assetKind: CreateAssetKind;
   prompt: string;
-  polyTier?: 'low_poly' | 'mid_poly' | 'high_poly' | 'rigged_character';
+  polyTier?: PolyTier;
 }
 
 export interface ProviderGenerationResult {

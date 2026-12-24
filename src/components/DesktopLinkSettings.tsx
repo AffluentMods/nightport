@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LinkPairing, LinkStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { confirmDialog } from './ConfirmDialog';
+import { LoadFailed } from './LoadFailed';
 import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { isRemote } from '../remote/bridge';
+import { useRedactor } from '../recording';
+import { useLoadingPhase } from './loadingPhase';
+
+/** What stands in for one of this PC's addresses while recording mode is on (a documentation address). */
+const STAND_IN_HOST = '192.0.2.10';
 
 const when = (t: number) =>
   new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -25,14 +32,32 @@ interface ActivePairing {
  */
 export function DesktopLinkSettings({ onError }: { onError(message: string): void }) {
   const [status, setStatus] = useState<LinkStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [again, setAgain] = useState(0);
+  const statusPhase = useLoadingPhase(status === null && !failed);
   const [pairing, setPairing] = useState<ActivePairing | null>(null);
   const [busyPair, setBusyPair] = useState(false);
   const [pairedNotice, setPairedNotice] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [copiedField, setCopiedField] = useState<'code' | 'fingerprint' | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const r = useRedactor();
+  // Shown only: the select's values and what is copied stay the real ones.
+  const host = (h: string) => (r.on ? STAND_IN_HOST : h);
+  const hostList = (hs: string[]) => (r.on ? (hs.length ? STAND_IN_HOST : '') : hs.join(', '));
 
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
+  const [hasAccount, setHasAccount] = useState(false);
+  useEffect(() => {
+    if (isRemote) return;
+    let live = true;
+    void unwrap(api.account.status())
+      .then((a) => live && setHasAccount(a.available))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -45,15 +70,19 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
     let live = true;
     const load = () =>
       void unwrap(api.link.status())
-        .then((s) => live && setStatus(s))
-        .catch(() => undefined);
+        .then((s) => {
+          if (!live) return;
+          setStatus(s);
+          setFailed(false);
+        })
+        .catch(() => live && setFailed(true));
     load();
     const timer = window.setInterval(load, 4000);
     return () => {
       live = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [again]);
 
   // Tick the pairing countdown every second while a code is shown.
   useEffect(() => {
@@ -129,7 +158,14 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
       .finally(() => setBusyPair(false));
   };
 
-  const revoke = (id: string) => {
+  const revoke = async (id: string, name: string) => {
+    const ok = await confirmDialog({
+      title: `Remove "${r.name(name)}"?`,
+      body: 'It is cut off at once and its keys stop working. To use it again, pair it again with a new code.',
+      confirm: 'Remove phone',
+      danger: true,
+    });
+    if (!ok) return;
     setPairedNotice(null);
     void unwrap(api.link.revoke({ id })).then(setStatus).catch(report);
   };
@@ -144,7 +180,7 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
         id="desktop-link"
         description="The app on your phone uses your chats on this PC, over your own network (Desktop link). Turn it on, then pair the phone with the code shown here. Off by default."
       >
-        {status ? (
+        {status && statusPhase === 'ready' ? (
           <>
             <SettingRow
               label="Let the Nightport phone app connect"
@@ -185,11 +221,11 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
                   {status.listen &&
                     status.listen !== 'all' &&
                     !status.addresses.some((a) => a.address === status.listen) && (
-                      <option value={status.listen}>{status.listen} (gone)</option>
+                      <option value={status.listen}>{host(status.listen)} (gone)</option>
                     )}
                   {status.addresses.map((a) => (
                     <option key={a.address} value={a.address}>
-                      {a.address} ({a.name}
+                      {host(a.address)} ({a.name}
                       {a.tailscale ? ', Tailscale' : ''})
                     </option>
                   ))}
@@ -207,14 +243,14 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
                     {status.hosts.length > 0 && (
                       <>
                         {' '}
-                        (<span className="mono">{status.hosts.join(', ')}</span>)
+                        (<span className="mono">{hostList(status.hosts)}</span>)
                       </>
                     )}
                   </>
                 ) : (
                   <>
                     Listening on{' '}
-                    <span className="mono">{`${status.hosts[0] ?? status.host ?? ''}:${status.port}`}</span>
+                    <span className="mono">{`${host(status.hosts[0] ?? status.host ?? '')}:${status.port}`}</span>
                   </>
                 )}
               </p>
@@ -230,14 +266,14 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
             {status.problem && (
               <p className="set-note link-problem" role="alert" data-testid="link-problem">
                 <span className="status-dot bad" aria-label="Problem" />
-                {status.problem}
+                {r.text(status.problem)}
               </p>
             )}
 
             {pairedNotice && (
               <p className="set-note link-notice" role="status" data-testid="link-paired-notice">
                 <span className="status-dot ok" aria-hidden="true" />
-                {pairedNotice}
+                {r.on ? 'Phone paired.' : pairedNotice}
               </p>
             )}
 
@@ -246,17 +282,36 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
                 {status.devices.map((d) => (
                   <div key={d.id} data-testid={`link-device-${d.id}`}>
                     <SettingRow
-                      label={d.name}
+                      label={r.name(d.name)}
                       hint={d.lastSeen ? `Last used ${when(d.lastSeen)}` : `Paired ${when(d.created)}`}
                     >
                       <button
                         type="button"
                         className="ghost small"
-                        onClick={() => revoke(d.id)}
+                        onClick={() => void revoke(d.id, d.name)}
                         data-testid={`link-revoke-${d.id}`}
                       >
                         Remove
                       </button>
+                    </SettingRow>
+                    <SettingRow
+                      label="May approve from outside my network"
+                      hint="When this phone is away from home, whether it may say yes to a chat's request on this PC. It can always say no."
+                      htmlFor={`link-approve-${d.id}`}
+                    >
+                      <input
+                        id={`link-approve-${d.id}`}
+                        type="checkbox"
+                        role="switch"
+                        className="switch"
+                        checked={d.approveRemote}
+                        onChange={(e) =>
+                          void unwrap(api.link.setApproveRemote({ id: d.id, on: e.target.checked }))
+                            .then(setStatus)
+                            .catch(report)
+                        }
+                        data-testid={`link-approve-${d.id}`}
+                      />
                     </SettingRow>
                   </div>
                 ))}
@@ -279,7 +334,7 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
                     alt="Desktop link pairing QR code"
                     width={184}
                     height={184}
-                    className={expired ? 'link-qr-expired' : undefined}
+                    className={expired ? 'recording-cover link-qr-expired' : 'recording-cover'}
                   />
                   <div className="link-qr-body">
                     {expired ? (
@@ -321,12 +376,14 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
                   <dt>Address</dt>
                   <dd>
                     <code className="link-mono-value" data-testid="link-address">
-                      {pairing.data.hosts.map((h) => `${h}:${pairing.data.port}`).join(', ')}
+                      {r.on
+                        ? `${STAND_IN_HOST}:${pairing.data.port}`
+                        : pairing.data.hosts.map((h) => `${h}:${pairing.data.port}`).join(', ')}
                     </code>
                   </dd>
                   <dt>Code</dt>
                   <dd className="link-manual-row">
-                    <code className="link-mono-value" data-testid="link-code">
+                    <code className="link-mono-value recording-cover" data-testid="link-code">
                       {pairing.data.code}
                     </code>
                     <button
@@ -340,7 +397,7 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
                   </dd>
                   <dt>Fingerprint</dt>
                   <dd className="link-manual-row">
-                    <code className="link-mono-value" data-testid="link-fingerprint">
+                    <code className="link-mono-value recording-cover" data-testid="link-fingerprint">
                       {pairing.data.fingerprint}
                     </code>
                     <button
@@ -356,10 +413,38 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
               </div>
             )}
           </>
-        ) : (
-          <SettingNote>Loading...</SettingNote>
-        )}
+        ) : failed ? (
+          <LoadFailed what="the phone link" onRetry={() => setAgain((n) => n + 1)} />
+        ) : statusPhase === 'loader' ? (
+          <SettingNote>Loading…</SettingNote>
+        ) : null}
       </SettingsGroup>
+
+      {/* A build with an account shows the real account and relay cards instead (AccountSettings). */}
+      {!hasAccount && (
+        <SettingsGroup
+          title="Cloud remote sync"
+          id="cloud-remote-sync"
+          description="Reach this PC from the Nightport phone app away from home over an end-to-end encrypted relay. Optional: local Desktop link above stays free and works offline."
+        >
+          <div data-testid="cloud-sync-gate">
+            <SettingRow
+              label="Own-network Desktop link"
+              hint="Wi-Fi and Tailscale pairing stay free with no account required."
+            >
+              <span className="pub-badge">Always free</span>
+            </SettingRow>
+            <SettingRow
+              label="Away-from-home E2EE relay (Pro)"
+              hint="Zero chat content is stored on the relay. If the relay is unreachable, local Nightport and your own-network link keep working."
+            >
+              <button type="button" className="secondary small" disabled data-testid="cloud-sync-signin">
+                Sign in (coming soon)
+              </button>
+            </SettingRow>
+          </div>
+        </SettingsGroup>
+      )}
     </div>
   );
 }

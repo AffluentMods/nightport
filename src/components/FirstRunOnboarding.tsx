@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   PROFILE_COLORS,
   type Connection,
@@ -8,6 +8,7 @@ import {
 } from '../../electron/shared/profiles';
 import { labelForColor, PROFILE_ICON_LIST, PROVIDER_UI_BY_KIND, PROVIDER_UI_LIST } from '../public-ui/catalog';
 import { validateConnectionDraft, type ProfilesStoreValue } from '../public-ui/profilesStore';
+import { confirmDiscard } from './ConfirmDialog';
 import { BrandMark, Icon } from './Icon';
 import { ProfileChip, ProfileGlyph } from './ProfileGlyph';
 
@@ -32,21 +33,42 @@ export function FirstRunOnboarding({
   const [error, setError] = useState<string | null>(null);
   // If addConnection succeeds and addProfile fails, retry reuses this connection instead of duplicating it.
   const [createdConn, setCreatedConn] = useState<Connection | null>(null);
+  /** What the key check said, when it failed: the key may still be right (no internet), so I can go on. */
+  const [checkFailed, setCheckFailed] = useState<string | null>(null);
   const baseId = useId();
+  /** The connection made for a key I then changed is taken away again. */
+  const dropCreated = () => {
+    if (createdConn) void store.removeConnection(createdConn.id).catch(() => undefined);
+    setCreatedConn(null);
+    setCheckFailed(null);
+  };
 
   useEffect(() => store.pauseFocusRefresh(), [store]);
 
+  const asking = useRef(false);
+  /** Leaving with a key pasted asks first: Escape alone must not lose it. */
+  const dismiss = async () => {
+    if (!onDismiss || connecting || asking.current) return;
+    if (apiKey.trim()) {
+      asking.current = true;
+      const ok = await confirmDiscard('the key you pasted');
+      asking.current = false;
+      if (!ok) return;
+    }
+    dropCreated();
+    onDismiss();
+  };
+  const leave = useRef(dismiss);
+  leave.current = dismiss;
   useEffect(() => {
-    if (!onDismiss) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onDismiss();
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.stopPropagation();
+      void leave.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onDismiss]);
+  }, []);
 
   const meta = PROVIDER_UI_BY_KIND[kind];
 
@@ -60,12 +82,11 @@ export function FirstRunOnboarding({
     setProfileName(next === 'ollama' ? 'Local Model' : `${m.shortName} Main`);
     setIcon(m.defaultIcon);
     setColor(m.defaultColor);
-    setCreatedConn(null);
+    dropCreated();
     setError(null);
   };
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (anyway = false) => {
     const label = kind === 'ollama' ? 'Ollama Local' : meta.name;
     if (!createdConn) {
       const err = validateConnectionDraft({
@@ -90,6 +111,7 @@ export function FirstRunOnboarding({
     }
     setConnecting(true);
     setError(null);
+    setCheckFailed(null);
     try {
       let connection = createdConn;
       if (!connection) {
@@ -103,8 +125,17 @@ export function FirstRunOnboarding({
           ...(resolvedUrl ? { baseUrl: resolvedUrl } : {}),
           key: apiKey.trim() || null,
         });
-        connection = await store.checkConnection(added.id).catch(() => added);
+        connection = added;
+      }
+      if (!anyway && !connection.check?.ok) {
+        const made = connection;
+        connection = await store.checkConnection(made.id).catch(() => made);
         setCreatedConn(connection);
+        // A local server can simply be off right now; a key that was turned down is worth a look first.
+        if (meta.requiresKey && connection.check && !connection.check.ok) {
+          setCheckFailed(connection.check.detail);
+          return;
+        }
       }
       const profile = await store.addProfile({
         name: (profileName.trim() || `${meta.shortName} Main`).slice(0, 40),
@@ -139,7 +170,7 @@ export function FirstRunOnboarding({
               type="button"
               className="icon-btn"
               aria-label="Close setup"
-              onClick={onDismiss}
+              onClick={() => void dismiss()}
               data-testid="onboarding-close"
             >
               <Icon name="x" size={16} />
@@ -153,9 +184,19 @@ export function FirstRunOnboarding({
             Paste one API key or point Nightport at a local Ollama server. You can add more keys, custom profiles, and
             crews anytime in Settings.
           </p>
+          <p className="muted" data-testid="onboard-cli-note">
+            Already use Claude Code, Codex or Google&apos;s Antigravity CLI? Nightport uses them with your own plan once
+            they&apos;re installed and signed in, no key needed. Check them in Settings, Connections.
+          </p>
         </div>
 
-        <form className="onboard-form" onSubmit={(e) => void submit(e)}>
+        <form
+          className="onboard-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
           <div className="pub-field">
             <span className="pub-label">1. Choose a provider</span>
             <div className="onboard-provider-grid" role="group" aria-label="Choose a provider">
@@ -196,7 +237,7 @@ export function FirstRunOnboarding({
                   placeholder={meta.defaultBaseUrl ?? 'https://api.openai.com/v1'}
                   onChange={(e) => {
                     setBaseUrl(e.target.value);
-                    setCreatedConn(null);
+                    dropCreated();
                     setError(null);
                   }}
                   data-testid="onboard-url-input"
@@ -220,7 +261,7 @@ export function FirstRunOnboarding({
                     placeholder={meta.keyPlaceholder}
                     onChange={(e) => {
                       setApiKey(e.target.value);
-                      setCreatedConn(null);
+                      dropCreated();
                       setError(null);
                     }}
                     data-testid="onboard-key-input"
@@ -332,6 +373,24 @@ export function FirstRunOnboarding({
             </p>
           )}
 
+          {checkFailed && (
+            <div className="onboard-check-failed" role="alert" data-testid="onboard-check-failed">
+              <p className="pub-error">
+                {meta.shortName} couldn&apos;t be used with this key: {checkFailed.replace(/[.\s]+$/, '')}. Check the
+                key and try again. If you know it is right, you can go on.
+              </p>
+              <button
+                type="button"
+                className="secondary small"
+                disabled={connecting}
+                onClick={() => void submit(true)}
+                data-testid="onboard-anyway"
+              >
+                Continue anyway
+              </button>
+            </div>
+          )}
+
           <div className="onboard-foot">
             <div className="onboard-foot-note">
               <Icon name="shield" size={14} />
@@ -339,7 +398,7 @@ export function FirstRunOnboarding({
             </div>
             <div className="onboard-foot-actions">
               {onDismiss && (
-                <button type="button" className="secondary" onClick={onDismiss}>
+                <button type="button" className="secondary" onClick={() => void dismiss()}>
                   Skip for now
                 </button>
               )}

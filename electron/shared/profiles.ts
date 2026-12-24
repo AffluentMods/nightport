@@ -1,6 +1,6 @@
 // Connections, model profiles and crews: the shapes every part of Nightport shares (the desktop's
 // main process and page, and the Flutter apps, which mirror these in Dart). docs/contracts.md is
-// the readable version; change both together, and only through NightPort 1. Type-only apart from
+// the readable version; change both together. Type-only apart from
 // constant lists: nothing here may import runtime code.
 
 /** Contract version of these shapes. Bump on any change a reader must know about. */

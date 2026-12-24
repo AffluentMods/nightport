@@ -8,30 +8,48 @@
 // handoff I sent, a side-by-side run, a helper; a memory a chat taught.
 //
 // No Electron imports: the stdio MCP server (plain Node) builds it too. Note text comes from the
-// vault index (already redacted); project docs are read from disk, bounded, and redacted here.
+// vault index (already redacted); project docs are read from disk, bounded, and redacted (disk.ts).
+//
+// A build reads names, times and counts. What takes long to read (texts, a history's edits, the
+// project folders) is read once and kept until it changes: disk.ts, edits.ts, parsed.ts, chat-stats.ts.
 import type { DatabaseSync } from 'node:sqlite';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { GraphEdge, GraphEdgeKind, GraphNode, GraphNodeType, KnowledgeGraph } from '../shared/types';
 import { folderColorOf } from '../shared/types';
-import { LinkResolver, linkTargets, tagsOf, withoutCode, countWords } from '../vault/links';
+import { fileKindOf } from '../shared/file-kinds';
+import { LinkResolver } from '../vault/links';
 import { parseFrontMatter, fromSqlUtc, tagSlug } from '../vault/markdown';
-import { excludedFolders, isExcludedRel } from '../vault/search';
-import { isHiddenRel, isTranscriptRel } from '../vault/layout';
+import { keptFromModels } from '../vault/kept';
+import { isHiddenRel, isTranscriptRel, isWorkingKind } from '../vault/layout';
 import { redactText } from '../store/redact';
+import { chatMessageStats } from '../store/chat-stats';
+import { assetsNow, docsNow, lastLook } from './disk';
+import { type PlacedFile, chatEdits, placedFiles } from './edits';
+import { keepNotes, noteFacts } from './parsed';
 
-/** Docs read from each project's folder: these names at the top, and Markdown in docs\ (one level). */
-const ROOT_DOCS =
-  /^(readme|claude|agents|gemini|handoff|contributing|architecture|changelog|todo|plan|notes)(\.[a-z]+)?\.md$/i;
-const DOC_DIRS = ['docs', 'doc', '.github'];
-const MAX_DOCS = 30;
-const MAX_DOC_BYTES = 400_000;
-/** The code files shown per project: the ones chats changed most. */
-const MAX_FILES = 60;
+/** The files shown per project (changed by chats, or saved assets): the most recent first. */
+export const MAX_FILES = 500;
+/** And across every project, so one big project can't drown the others out. */
+export const MAX_FILES_TOTAL = 5000;
+export { fileKindOf } from '../shared/file-kinds';
+
+/** Scratch and generated files that would only be noise: editor swap files, temp files and lockfiles. */
+export function isNoiseFile(rel: string): boolean {
+  const name = rel.split('/').pop()!.toLowerCase();
+  return (
+    /\.(tmp|temp|swp|swo|swx|bak|orig|rej)$/.test(name) ||
+    name.endsWith('~') ||
+    name.startsWith('.#') ||
+    /^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|cargo\.lock|poetry\.lock|composer\.lock|gemfile\.lock|podfile\.lock|pubspec\.lock|go\.sum|.*\.lock)$/.test(
+      name,
+    )
+  );
+}
+
 const GIST = 280;
 
 export interface GraphText {
-  /** Full text of a node, for the tools: a note's or a doc's, redacted. */
+  /** Full text of a doc or a memory, for the tools, redacted. A note's stays in the vault index until it is asked for. */
   body: Map<string, string>;
 }
 
@@ -77,47 +95,6 @@ export function leadOf(text: string, n = GIST): string {
   return '';
 }
 
-/** The agent files first (CLAUDE.md, AGENTS.md), then the README, the other top docs, then docs\. */
-export const docRank = (p: string) =>
-  /^(claude|agents|gemini)\.md$/i.test(p)
-    ? 0
-    : /^readme/i.test(p)
-      ? 1
-      : /^handoff/i.test(p)
-        ? 2
-        : p.includes('/')
-          ? 4
-          : 3;
-
-/** Project docs worth reading, relative to the project with forward slashes. */
-export function projectDocs(root: string): string[] {
-  const out: string[] = [];
-  const list = (dir: string) => {
-    try {
-      return readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-  };
-  for (const e of list(root)) if (e.isFile() && ROOT_DOCS.test(e.name)) out.push(e.name);
-  for (const d of DOC_DIRS)
-    for (const e of list(path.join(root, d)))
-      if (e.isFile() && /\.md$/i.test(e.name) && !/^(pull_request_template|issue_template)/i.test(e.name))
-        out.push(`${d}/${e.name}`);
-  return out.sort((a, b) => docRank(a) - docRank(b) || a.localeCompare(b)).slice(0, MAX_DOCS);
-}
-
-function readDoc(root: string, rel: string): { text: string; mtime: number } | null {
-  try {
-    const abs = path.join(root, ...rel.split('/'));
-    const st = statSync(abs);
-    if (!st.isFile() || st.size > MAX_DOC_BYTES) return null;
-    return { text: redactText(readFileSync(abs, 'utf8')).value, mtime: st.mtimeMs };
-  } catch {
-    return null;
-  }
-}
-
 /** The files an edit tool touched, from its input. Claude's Edit/Write/MultiEdit/NotebookEdit, and paths lists. */
 export function editedPaths(tool: string, input: string): string[] {
   if (!/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|file_change|edit_file|write_file|replace)$/i.test(tool))
@@ -151,7 +128,14 @@ export function relInside(root: string, file: string): string | null {
 interface Options {
   /** Read each project's docs from disk (on by default; tests turn it off). */
   docs?: boolean;
+  /** Read each project's saved assets (its assets folder) from disk; follows `docs` unless set. */
+  assets?: boolean;
+  /** Take both as they were last found, without a look at the disk (current.ts looks before it builds). */
+  looked?: boolean;
 }
+
+/** The gist of each chat's first ask, kept between builds with the ask it came from. */
+const gists = new WeakMap<DatabaseSync, Map<number, { ask: string; gist: string }>>();
 
 export function buildGraph(db: DatabaseSync, opts: Options = {}): BuiltGraph {
   const nodes: GraphNode[] = [];
@@ -208,21 +192,15 @@ export function buildGraph(db: DatabaseSync, opts: Options = {}): BuiltGraph {
       color: folderColor.get(f.id),
     });
 
-  // Chats: size, model, when, and what was asked first (the gist).
-  const chats = db
+  // Chats: size, model, when, and what was asked first (the gist). The sizes come from
+  // chatMessageStats, which reads again only the chats whose messages changed.
+  const stats = chatMessageStats(db);
+  const chatRows = db
     .prepare(
       `SELECT c.id, c.project_id, c.title, c.provider, c.model, c.created_at, c.group_id, c.list_folder_id,
-              c.helper_of, c.folder, m.last_at, m.words, m.messages,
-              (SELECT text FROM messages WHERE chat_id = c.id AND author = 'affluent' AND kind = 'text'
-                ORDER BY COALESCE(ord, id), id LIMIT 1) AS first_ask
+              c.helper_of, c.folder
          FROM chats c
          JOIN projects p ON p.id = c.project_id AND p.archived_at IS NULL
-         LEFT JOIN (
-           SELECT chat_id, MAX(created_at) AS last_at, COUNT(*) AS messages,
-                  SUM(CASE WHEN length(trim(text)) = 0 THEN 0
-                           ELSE length(trim(text)) - length(replace(trim(text), ' ', '')) + 1 END) AS words
-             FROM messages WHERE kind IN ('text', 'review') GROUP BY chat_id
-         ) m ON m.chat_id = c.id
         WHERE c.archived_at IS NULL AND c.temp = 0 ORDER BY c.id`,
     )
     .all() as unknown as {
@@ -236,11 +214,26 @@ export function buildGraph(db: DatabaseSync, opts: Options = {}): BuiltGraph {
     list_folder_id: number | null;
     helper_of: number | null;
     folder: string | null;
-    last_at: string | null;
-    words: number | null;
-    messages: number | null;
-    first_ask: string | null;
   }[];
+  const chats = chatRows.map((c) => {
+    const s = stats.get(c.id);
+    return {
+      ...c,
+      last_at: s?.lastAt ?? null,
+      words: s?.words ?? null,
+      messages: s?.messages ?? null,
+      first_ask: s?.firstAsk ?? null,
+    };
+  });
+  const hadGists = gists.get(db);
+  const gistsNow = new Map<number, { ask: string; gist: string }>();
+  gists.set(db, gistsNow);
+  const gistOf = (chat: number, ask: string) => {
+    const had = hadGists?.get(chat);
+    const known = had?.ask === ask ? had : { ask, gist: clip(redactText(ask).value, GIST) };
+    gistsNow.set(chat, known);
+    return known.gist;
+  };
   for (const c of chats) {
     const created = ms(c.created_at);
     add({
@@ -252,7 +245,7 @@ export function buildGraph(db: DatabaseSync, opts: Options = {}): BuiltGraph {
       provider: c.provider,
       time: Math.max(created, ms(c.last_at)),
       size: c.words ?? 0,
-      gist: c.first_ask ? clip(redactText(c.first_ask).value, GIST) : undefined,
+      gist: c.first_ask ? gistOf(c.id, c.first_ask) : undefined,
       chatId: c.id,
       ...(c.list_folder_id && folderColor.has(c.list_folder_id)
         ? { folder: c.list_folder_id, color: folderColor.get(c.list_folder_id) }
@@ -277,19 +270,25 @@ export function buildGraph(db: DatabaseSync, opts: Options = {}): BuiltGraph {
     // No handoffs table in an old database.
   }
 
-  // Vault notes: everything the index holds, minus excluded folders; transcripts are the chat itself.
-  const excluded = excludedFolders(db);
+  // Vault notes: everything the index holds, minus what is kept from models and chats' working files
+  // (attachments and artifacts, vault/layout.ts isWorkingKind); transcripts are the chat itself.
+  const closed = keptFromModels(db);
   const notes = db
-    .prepare('SELECT path, kind, title, chat_id, mtime_ms, text FROM vault_files ORDER BY path')
+    .prepare('SELECT id, path, kind, title, chat_id, mtime_ms, size FROM vault_files ORDER BY path')
     .all() as unknown as {
+    id: number;
     path: string;
     kind: string;
     title: string;
     chat_id: number | null;
     mtime_ms: number;
-    text: string;
+    size: number;
   }[];
-  const shownNotes = notes.filter((n) => !isHiddenRel(n.path) && !isExcludedRel(n.path, excluded));
+  keepNotes(
+    db,
+    notes.map((n) => n.path),
+  );
+  const shownNotes = notes.filter((n) => !isHiddenRel(n.path) && !closed.note(n.path) && !isWorkingKind(n.kind));
   const projectByTag = new Map<string, number>();
   for (const p of projects) projectByTag.set(tagSlug(p.name).toLowerCase(), p.id);
   const resolver = new LinkResolver(shownNotes.map((n) => n.path));
@@ -309,7 +308,7 @@ export function buildGraph(db: DatabaseSync, opts: Options = {}): BuiltGraph {
   const pending: [string, string[]][] = [];
   for (const n of shownNotes) {
     const id = nodeOfNote(n.path);
-    const { props, body: text } = parseFrontMatter(n.text);
+    const facts = noteFacts(db, n);
     if (id.startsWith('n:')) {
       add({
         id,
@@ -318,21 +317,15 @@ export function buildGraph(db: DatabaseSync, opts: Options = {}): BuiltGraph {
         sub: n.path,
         kind: n.kind,
         time: n.mtime_ms,
-        size: countWords(n.text),
-        gist: leadOf(n.text) || undefined,
+        size: facts.words,
+        gist: facts.lead || undefined,
         path: n.path,
         chatId: n.chat_id ?? undefined,
       });
-      body.set(id, n.text);
       if (n.chat_id) link(id, `c:${n.chat_id}`, 'of');
     }
-    pending.push([
-      id,
-      linkTargets(props, text)
-        .map((t) => resolver.resolve(t, n.path) ?? '')
-        .filter(Boolean),
-    ]);
-    for (const t of tagsOf(props, withoutCode(text))) {
+    pending.push([id, facts.targets.map((t) => resolver.resolve(t, n.path) ?? '').filter(Boolean)]);
+    for (const t of facts.tags) {
       const tag = t.slice(1).toLowerCase();
       // Nightport's own tags are structure, already edges: project/<slug> says which project.
       const pm = /^project\/(.+)$/.exec(tag);
@@ -400,76 +393,123 @@ export function buildGraph(db: DatabaseSync, opts: Options = {}): BuiltGraph {
   if (opts.docs !== false)
     for (const p of projects) {
       if (!p.path || p.path.endsWith('.workspace')) continue;
-      for (const rel of projectDocs(p.path)) {
-        const doc = readDoc(p.path, rel);
-        if (!doc) continue;
-        const id = `d:${p.id}:${rel}`;
-        const fm = parseFrontMatter(doc.text);
-        const heading = outlineOf(fm.body, 1)[0]?.text;
+      for (const doc of opts.looked ? (lastLook(p.path)?.docs ?? []) : docsNow(p.path)) {
+        if (closed.file(path.join(p.path, ...doc.rel.split('/')), doc.real)) continue;
+        const id = `d:${p.id}:${doc.rel}`;
         add({
           id,
           type: 'doc',
-          label: rel,
-          sub: heading ? clip(heading, 80) : `${p.name} doc`,
+          label: doc.rel,
+          sub: doc.heading ? clip(doc.heading, 80) : `${p.name} doc`,
           project: p.id,
           time: doc.mtime,
-          size: countWords(doc.text),
-          gist: leadOf(doc.text) || undefined,
-          path: rel,
+          size: doc.words,
+          gist: doc.lead || undefined,
+          path: doc.rel,
         });
         body.set(id, doc.text);
         link(id, `p:${p.id}`, 'in');
       }
     }
 
-  // The code files chats changed, per project (the ones changed most).
-  const touches = new Map<
-    string,
-    { project: number; rel: string; n: number; last: number; chats: Map<number, number> }
-  >();
+  // The files chats changed, and the assets saved in each project's assets folder: one node per
+  // file however often it changed (the count makes its dot bigger), the most recent first, at most
+  // MAX_FILES a project and MAX_FILES_TOTAL in all.
+  type Touch = {
+    project: number;
+    rel: string;
+    n: number;
+    last: number;
+    /** What each chat did to it. */
+    by: { chat: number; edits: PlacedFile }[];
+    lastChat: number | null;
+    saved: boolean;
+  };
+  /** Each project's files, by their path in small letters. */
+  const touches = new Map<number, Map<string, Touch>>(projects.map((p) => [p.id, new Map()]));
   const roots = new Map(projects.map((p) => [p.id, p.path]));
   const chatProject = new Map(chats.map((c) => [c.id, c.project_id]));
-  const events = db
-    .prepare(
-      `SELECT chat_id, tool, input, created_at FROM tool_events
-        WHERE tool IN ('Edit','Write','MultiEdit','NotebookEdit','apply_patch','file_change','edit_file','write_file','replace')
-        ORDER BY id`,
-    )
-    .all() as unknown as { chat_id: number; tool: string; input: string; created_at: string }[];
-  for (const e of events) {
-    const pid = chatProject.get(e.chat_id);
+  for (const [chat, { files }] of chatEdits(db)) {
+    const pid = chatProject.get(chat);
     const root = pid ? roots.get(pid) : undefined;
     if (!pid || !root) continue;
-    for (const f of editedPaths(e.tool, e.input)) {
-      const rel = relInside(root, f);
-      if (!rel) continue;
-      const key = `${pid}:${rel}`;
-      const t = touches.get(key) ?? { project: pid, rel, n: 0, last: 0, chats: new Map() };
-      t.n++;
-      t.last = Math.max(t.last, ms(e.created_at));
-      t.chats.set(e.chat_id, (t.chats.get(e.chat_id) ?? 0) + 1);
-      touches.set(key, t);
+    const inProject = touches.get(pid)!;
+    for (const edits of placedFiles(root, files)) {
+      const t = inProject.get(edits.key);
+      if (t) t.by.push({ chat, edits });
+      else
+        inProject.set(edits.key, {
+          project: pid,
+          rel: edits.rel,
+          n: edits.n,
+          last: edits.time,
+          by: [{ chat, edits }],
+          lastChat: chat,
+          saved: false,
+        });
     }
   }
-  const perProject = new Map<number, (typeof touches extends Map<string, infer V> ? V : never)[]>();
-  for (const t of touches.values()) perProject.set(t.project, [...(perProject.get(t.project) ?? []), t]);
-  for (const list of perProject.values())
-    for (const t of list.sort((a, b) => b.n - a.n || b.last - a.last).slice(0, MAX_FILES)) {
-      const docId = `d:${t.project}:${t.rel}`;
-      const id = byId.has(docId) ? docId : `f:${t.project}:${t.rel}`;
-      if (!byId.has(id))
-        add({
-          id,
-          type: 'file',
-          label: t.rel.split('/').pop()!,
-          sub: t.rel,
-          project: t.project,
-          time: t.last,
-          size: t.n,
-          path: t.rel,
-        });
-      for (const [chat, n] of t.chats) link(`c:${chat}`, id, 'changed', n);
+  for (const files of touches.values())
+    for (const t of files.values()) {
+      if (t.by.length < 2) continue;
+      // Named as it was first named, and last changed by the chat with the newest step.
+      t.by.sort((a, b) => a.edits.first - b.edits.first);
+      const newest = t.by.reduce((a, b) =>
+        b.edits.time > a.edits.time || (b.edits.time === a.edits.time && b.edits.last > a.edits.last) ? b : a,
+      );
+      t.rel = t.by[0]!.edits.rel;
+      t.n = t.by.reduce((n, { edits }) => n + edits.n, 0);
+      t.last = newest.edits.time;
+      t.lastChat = newest.chat;
     }
+  if (opts.assets ?? opts.docs !== false)
+    for (const p of projects) {
+      if (!p.path) continue;
+      for (const a of opts.looked ? (lastLook(p.path)?.assets ?? []) : assetsNow(p.path)) {
+        const inProject = touches.get(p.id)!;
+        const key = a.rel.toLowerCase();
+        const t = inProject.get(key);
+        if (t) {
+          t.saved = true;
+          t.last = Math.max(t.last, a.mtime);
+        } else
+          inProject.set(key, {
+            project: p.id,
+            rel: a.rel,
+            n: 0,
+            last: a.mtime,
+            by: [],
+            lastChat: null,
+            saved: true,
+          });
+      }
+    }
+  const byRecent = (a: Touch, b: Touch) => b.last - a.last || b.n - a.n || a.rel.localeCompare(b.rel);
+  const kept = [...touches.values()].flatMap((files) => [...files.values()].sort(byRecent).slice(0, MAX_FILES));
+  for (const t of kept.sort(byRecent).slice(0, MAX_FILES_TOTAL)) {
+    const docId = `d:${t.project}:${t.rel}`;
+    const id = byId.has(docId) ? docId : `f:${t.project}:${t.rel}`;
+    const existing = byId.get(id);
+    const fileKind = fileKindOf(t.rel);
+    if (existing) {
+      existing.fileKind = fileKind;
+      if (t.lastChat) existing.lastChatId = t.lastChat;
+    } else
+      add({
+        id,
+        type: 'file',
+        label: t.rel.split('/').pop()!,
+        sub: t.rel,
+        project: t.project,
+        time: t.last,
+        size: Math.max(1, t.n),
+        path: t.rel,
+        fileKind,
+        ...(t.lastChat ? { lastChatId: t.lastChat } : {}),
+        ...(t.saved ? { saved: true } : {}),
+      });
+    for (const { chat, edits } of t.by) link(`c:${chat}`, id, 'changed', edits.n);
+  }
 
   // Degree, for sizing and ranking.
   const adj = new Map<string, GraphEdge[]>();
@@ -515,20 +555,66 @@ export const NODE_TYPES: readonly GraphNodeType[] = [
   'folder',
 ];
 
-// One graph per database, rebuilt at most every few seconds: the tools are called in bursts.
-const TTL = 5_000;
-const cache = new WeakMap<DatabaseSync, { at: number; g: BuiltGraph }>();
+/** The last graph of a database, and what is known to have changed since. */
+export interface LastGraph {
+  g: BuiltGraph;
+  at: number;
+  /** What was kept from models when it was built, as the settings said then. */
+  kept: string;
+  /** A chat did something that isn't in it. */
+  changed: boolean;
+  /** I changed something: the next one who asks gets a new graph. */
+  gone: boolean;
+}
 
-export function graphOf(db: DatabaseSync, opts: Options = {}): BuiltGraph {
-  const hit = cache.get(db);
-  const now = Date.now();
-  if (hit && now - hit.at < TTL) return hit.g;
+/** How long a graph is taken as it is when nobody said that something changed (a note saved in another app). */
+export const TTL = 60_000;
+const cache = new WeakMap<DatabaseSync, LastGraph>();
+
+export function lastGraph(db: DatabaseSync): LastGraph | undefined {
+  const last = cache.get(db);
+  // What a folder I just excluded holds, or a new read rule covers, is never shown again, whoever asks.
+  return last?.kept === keptFromModels(db).key ? last : undefined;
+}
+
+/** How often something changed since the start, how often I was the one who did it, and when it last did. */
+export interface Changes {
+  all: number;
+  mine: number;
+  at: number;
+}
+const told = new WeakMap<DatabaseSync, Changes>();
+export const changesOf = (db: DatabaseSync): Changes => told.get(db) ?? { all: 0, mine: 0, at: -Infinity };
+const tell = (db: DatabaseSync, mine: 0 | 1) => {
+  const c = changesOf(db);
+  told.set(db, { all: c.all + 1, mine: c.mine + mine, at: Date.now() });
+};
+
+/** `since`: what had changed when the folders were looked at for it; anything after that may not be in it. */
+export function newGraph(db: DatabaseSync, opts: Options = {}, since = changesOf(db)): BuiltGraph {
+  const at = Date.now();
   const g = buildGraph(db, opts);
-  cache.set(db, { at: now, g });
+  const { all, mine } = changesOf(db);
+  cache.set(db, { g, at, kept: keptFromModels(db).key, changed: all !== since.all, gone: mine !== since.mine });
   return g;
+}
+
+/** The graph for whoever can't wait for one (the tool server): made at once when the last one is no longer right. */
+export function graphOf(db: DatabaseSync): BuiltGraph {
+  const last = lastGraph(db);
+  return last && !last.gone && !last.changed && Date.now() - last.at < TTL ? last.g : newGraph(db);
 }
 
 /** Forget the cached graph (after a change the page should see at once). */
 export function invalidateGraph(db: DatabaseSync): void {
-  cache.delete(db);
+  tell(db, 1);
+  const last = cache.get(db);
+  if (last) last.gone = true;
+}
+
+/** Something a chat did isn't in the graph yet. Ten chats do that all the time, so a new one may wait a little. */
+export function graphChanged(db: DatabaseSync): void {
+  tell(db, 0);
+  const last = cache.get(db);
+  if (last) last.changed = true;
 }

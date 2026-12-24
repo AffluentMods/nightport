@@ -6,7 +6,7 @@ const KEY = /^[0-9a-fA-F]{64}$/;
 /**
  * My homelab's app key, under the lab on the MCP servers page: saved with Windows' safeStorage,
  * never shown again. With it, /lab, the local model and (when I allow it) Claude reach the lab with
- * no sign-in; without it, they sign in through Authelia in the browser.
+ * no sign-in; without it, they sign in through the lab's sign-in page in the browser.
  */
 export function LabSettings({
   saved,

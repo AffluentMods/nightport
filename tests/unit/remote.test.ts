@@ -325,9 +325,10 @@ describe('remote server', () => {
     expect(calls).toEqual([]);
   });
 
-  it('slows down a run of bad keys', async () => {
+  it('slows down a run of bad keys, and never locks out the paired phone', async () => {
     for (let i = 0; i < 20; i++) await post({ channel: 'chats:list' }, 'y'.repeat(43));
-    expect((await post({ channel: 'chats:list' })).status).toBe(429);
+    expect((await post({ channel: 'chats:list' }, 'y'.repeat(43))).status).toBe(429);
+    expect((await post({ channel: 'chats:list' })).status).toBe(200);
   });
 
   it('keeps pairing calls on the PC, and rejects unknown or malformed calls', async () => {
@@ -336,6 +337,18 @@ describe('remote server', () => {
     expect((await post({ channel: 'nothing:here' })).status).toBe(404);
     expect((await post({ channel: '../x' })).status).toBe(400);
     expect(calls).toEqual([]);
+  });
+
+  it('refuses permissionMode and allowEdits escalation over remote chats:setOptions', async () => {
+    expect((await post({ channel: 'chats:setOptions', input: { chatId: 1, permissionMode: 'auto' } })).status).toBe(
+      403,
+    );
+    expect((await post({ channel: 'chats:setOptions', input: { chatId: 1, allowEdits: true } })).status).toBe(403);
+    expect(calls).toEqual([]);
+    expect((await post({ channel: 'chats:setOptions', input: { chatId: 1, model: 'claude-sonnet-4-5' } })).status).toBe(
+      200,
+    );
+    expect(calls).toHaveLength(1);
   });
 
   it('streams events to a paired phone and drops it when removed', async () => {

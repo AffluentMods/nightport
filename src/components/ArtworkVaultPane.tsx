@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type {
   ArtworkAssetRecord,
   ArtworkPackRecord,
@@ -11,7 +12,10 @@ import type {
   VaultFacets,
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
+import { confirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
+import { LoadFailed } from './LoadFailed';
 import { SettingsGroup } from './SettingsKit';
 
 const TIER_LABELS: Record<AssetTier, string> = {
@@ -48,7 +52,28 @@ function InspectDialog({ label, onClose, children }: { label: string; onClose():
   );
 }
 
-function GlbPreviewCanvas({ assetId }: { assetId: string }) {
+/**
+ * A .glb model to turn and zoom: a vault asset by id, or (with `load`) any model's bytes, such as a
+ * project's own file from All assets. Shows its triangles, size and materials once it is in.
+ */
+/** "12,480 triangles · 1.20 x 2.00 x 0.80 · 3 materials": what's in a loaded model. */
+export function modelStats(root: THREE.Object3D, size: THREE.Vector3): string {
+  let triangles = 0;
+  const materials = new Set<string>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const g = mesh.geometry;
+    triangles += g.index ? g.index.count / 3 : (g.attributes.position?.count ?? 0) / 3;
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) materials.add(m.uuid);
+  });
+  const dims = `${size.x.toFixed(2)} x ${size.y.toFixed(2)} x ${size.z.toFixed(2)}`;
+  const tris = Math.round(triangles);
+  return `${tris.toLocaleString('en-US')} triangle${tris === 1 ? '' : 's'} · ${dims} · ${materials.size} material${materials.size === 1 ? '' : 's'}`;
+}
+
+export function GlbPreviewCanvas({ assetId, load }: { assetId: string; load?: () => Promise<ArrayBuffer | null> }) {
+  const [stats, setStats] = useState<string | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -113,24 +138,38 @@ function GlbPreviewCanvas({ assetId }: { assetId: string }) {
     scene.add(pivot);
     groupRef.current = pivot;
 
-    void unwrap(api.artworkVault.modelData({ assetId }))
-      .then((res) => {
+    // Drag to turn, scroll to zoom.
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.6, 0);
+    controls.enableDamping = true;
+    controls.minDistance = 1;
+    controls.maxDistance = 12;
+
+    const getBuffer =
+      load ??
+      (async () => {
+        const res = await unwrap(api.artworkVault.modelData({ assetId }));
+        if (!res || res.format !== 'glb') return null;
+        return Uint8Array.from(atob(res.base64), (c) => c.charCodeAt(0)).buffer;
+      });
+    void getBuffer()
+      .then((buffer) => {
         if (disposed) return;
-        if (!res || res.format !== 'glb') {
+        if (!buffer) {
           setStatus('error');
-          setErrorMsg('Interactive 3D preview is available for .glb models.');
+          setErrorMsg('Interactive 3D preview is available for .glb models up to 24 MB.');
           return;
         }
-        const raw = Uint8Array.from(atob(res.base64), (c) => c.charCodeAt(0));
         const loader = new GLTFLoader();
         loader.parse(
-          raw.buffer,
+          buffer,
           '',
           (gltf) => {
             if (disposed) return;
             const root = gltf.scene;
             const box = new THREE.Box3().setFromObject(root);
             const size = box.getSize(new THREE.Vector3());
+            setStats(modelStats(root, size));
             const center = box.getCenter(new THREE.Vector3());
             const maxDim = Math.max(size.x, size.y, size.z, 0.001);
             const scale = 2.0 / maxDim;
@@ -164,6 +203,7 @@ function GlbPreviewCanvas({ assetId }: { assetId: string }) {
     const tick = () => {
       if (disposed) return;
       if (spinRef.current) pivot.rotation.y += 0.01;
+      controls.update();
       renderer.render(scene, camera);
       rafId = requestAnimationFrame(tick);
     };
@@ -172,16 +212,21 @@ function GlbPreviewCanvas({ assetId }: { assetId: string }) {
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      controls.dispose();
       renderer.dispose();
     };
-  }, [assetId]);
+  }, [assetId, load]);
 
   return (
     <div className="vault-canvas-wrap">
       <div ref={hostRef} className="vault-canvas-host" />
       <div className="vault-canvas-bar">
         <span className="muted">
-          {status === 'loading' ? 'Loading 3D model...' : status === 'error' ? errorMsg : 'Floor grid active'}
+          {status === 'loading'
+            ? 'Loading 3D model...'
+            : status === 'error'
+              ? errorMsg
+              : (stats ?? 'Drag to turn, scroll to zoom')}
         </span>
         <div className="vault-canvas-actions">
           <button type="button" className="secondary small" onClick={() => setSpin((v) => !v)}>
@@ -196,7 +241,21 @@ function GlbPreviewCanvas({ assetId }: { assetId: string }) {
   );
 }
 
-export function ArtworkVaultPane({ onError }: { onError(message: string): void }) {
+/**
+ * My Local Packs: installed packs and their assets. `projectId` is the project open in the shell:
+ * "Copy to" starts on it (never on whichever project sorts first); `scopedId` set means only that
+ * project is offered.
+ */
+export function ArtworkVaultPane({
+  projectId = null,
+  scopedId = null,
+  onError,
+}: {
+  projectId?: number | null;
+  scopedId?: number | null;
+  onError(message: string): void;
+}) {
+  const rec = useRedactor();
   const [packs, setPacks] = useState<ArtworkPackRecord[]>([]);
   const [facets, setFacets] = useState<VaultFacets>({
     totalAssets: 0,
@@ -205,21 +264,28 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
     styles: [],
     tiers: [],
   });
-  const [assets, setAssets] = useState<ArtworkAssetRecord[]>([]);
+  /** null until they were read once, so nothing says "none" before that. */
+  const [assets, setAssets] = useState<ArtworkAssetRecord[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  /** Pictures asked for already, so each is read once. */
+  const asked = useRef(new Set<string>());
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<Project[]>([]);
-  const [targetProjectId, setTargetProjectId] = useState<string>('');
+  const [targetProjectId, setTargetProjectId] = useState<string>(projectId != null ? String(projectId) : '');
 
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [style, setStyle] = useState('');
   const [tier, setTier] = useState<AssetTier | ''>('');
+  const [dragging, setDragging] = useState(false);
   const [riggedOnly, setRiggedOnly] = useState(false);
   const [maxTriangles, setMaxTriangles] = useState(20_000);
   const [showPacks, setShowPacks] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [inspectAsset, setInspectAsset] = useState<ArtworkAssetRecord | null>(null);
+  /** What happened in the preview, said inside it: the page behind is covered. */
+  const [inspectSaid, setInspectSaid] = useState<{ text: string; bad: boolean } | null>(null);
 
   const fail = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
 
@@ -233,8 +299,8 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
       setPacks(p);
       setFacets(f);
       setProjects(projs);
-      setTargetProjectId((prev) => prev || (projs[0] ? String(projs[0].id) : ''));
     } catch (e) {
+      setFailed(true);
       fail(e);
     }
   }, [fail]);
@@ -254,6 +320,7 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
       );
       setAssets(list);
     } catch (e) {
+      setFailed(true);
       fail(e);
     }
   }, [query, category, style, tier, riggedOnly, maxTriangles, fail]);
@@ -263,30 +330,32 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
   }, [refreshMeta]);
 
   useEffect(() => {
+    setTargetProjectId(projectId != null ? String(projectId) : '');
+  }, [projectId]);
+
+  const copyTargets = scopedId != null ? projects.filter((p) => p.id === scopedId) : projects;
+
+  useEffect(() => {
     void refreshAssets();
   }, [refreshAssets]);
 
   useEffect(() => {
-    let active = true;
-    for (const a of assets) {
-      if (!a.thumbRelPath || thumbs[a.id]) continue;
+    for (const a of assets ?? []) {
+      if (!a.thumbRelPath || asked.current.has(a.id)) continue;
+      asked.current.add(a.id);
       void unwrap(api.artworkVault.thumbnail({ assetId: a.id }))
-        .then((dataUrl) => {
-          if (!active || !dataUrl) return;
-          setThumbs((prev) => (prev[a.id] ? prev : { ...prev, [a.id]: dataUrl }));
-        })
-        .catch(() => undefined);
+        .then((dataUrl) => dataUrl && setThumbs((prev) => ({ ...prev, [a.id]: dataUrl })))
+        // Not kept as asked, so the next look at the list tries it again.
+        .catch(() => asked.current.delete(a.id));
     }
-    return () => {
-      active = false;
-    };
-  }, [assets, thumbs]);
+  }, [assets]);
 
-  async function handleInstallPack() {
+  /** Installs a pack: the one dropped on the vault, or one picked from the file dialog. */
+  async function handleInstallPack(dropped?: string) {
     setBusy(true);
     setNotice(null);
     try {
-      const zipPath = await unwrap(api.artworkVault.pickPack());
+      const zipPath = dropped ?? (await unwrap(api.artworkVault.pickPack()));
       if (!zipPath) return;
       const installed = await unwrap(api.artworkVault.installPack({ zipPath }));
       setNotice(`Installed "${installed.name}" (${installed.assetCount} verified assets).`);
@@ -298,11 +367,18 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
     }
   }
 
-  async function handleRemovePack(packId: string) {
+  async function handleRemovePack(pack: ArtworkPackRecord) {
+    const ok = await confirmDialog({
+      title: `Remove "${pack.name}"?`,
+      body: `Its ${pack.assetCount === 1 ? 'one asset is' : `${pack.assetCount} assets are`} deleted from Nightport. Copies already in your projects stay.`,
+      confirm: 'Remove pack',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
-      await unwrap(api.artworkVault.removePack({ packId }));
-      setNotice(`Removed pack ${packId}.`);
+      await unwrap(api.artworkVault.removePack({ packId: pack.id }));
+      setNotice(`Removed "${pack.name}".`);
       await Promise.all([refreshMeta(), refreshAssets()]);
     } catch (e) {
       fail(e);
@@ -311,37 +387,66 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
     }
   }
 
-  async function handleStageAsset(asset: ArtworkAssetRecord) {
+  async function handleStageAsset(asset: ArtworkAssetRecord, inPreview = false) {
+    const say = (text: string, bad: boolean) =>
+      inPreview ? setInspectSaid({ text, bad }) : bad ? onError(text) : setNotice(text);
     if (!targetProjectId) {
-      onError('Add a project folder first so Nightport knows where to copy this asset.');
+      say(
+        projects.length === 0
+          ? 'Add a project folder first so Nightport knows where to copy this asset.'
+          : 'Choose the project to copy it to first.',
+        true,
+      );
       return;
     }
     setBusy(true);
     try {
       const res = await unwrap(api.artworkVault.stageToGame({ assetId: asset.id, gameId: targetProjectId }));
-      setNotice(`Copied "${asset.name}" to ${res.destPath} and updated assets/provenance.md.`);
+      say(`Copied "${asset.name}" to ${res.destPath} and updated assets/provenance.md.`, false);
     } catch (e) {
-      fail(e);
+      say(e instanceof Error ? e.message : String(e), true);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section className="settings" data-testid="artwork-vault-pane">
-      <div className="page vault-page">
+    <section className="assets-page-wrap" data-testid="artwork-vault-pane">
+      <div className="assets-page vault-page">
         <div className="assets-head">
           <div>
-            <h1>Asset Vault</h1>
+            <h1>My Local Packs</h1>
             <p className="page-intro">
-              Local 3D models, materials, and audio packs. Install a verified ZIP pack once and copy items into any
-              project with license notes recorded automatically.
+              Your own 3D models, materials and audio packs, on this PC. Install a verified ZIP pack once and copy items
+              into a project with their licence notes recorded automatically.
             </p>
           </div>
           <div className="assets-head-actions">
-            <button type="button" className="secondary" onClick={() => setShowPacks((v) => !v)}>
-              Installed packs ({facets.packCount})
-            </button>
+            <select
+              className="text-input vault-copy-select"
+              value={targetProjectId}
+              onChange={(e) => setTargetProjectId(e.target.value)}
+              aria-label="Target project"
+              data-testid="vault-copy-target"
+            >
+              {projects.length === 0 ? (
+                <option value="">No projects yet</option>
+              ) : (
+                <>
+                  {scopedId == null && <option value="">Copy to: choose a project</option>}
+                  {copyTargets.map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      Copy to: {rec.name(p.name)}
+                    </option>
+                  ))}
+                </>
+              )}
+            </select>
+            {facets.packCount > 0 && (
+              <button type="button" className="secondary" onClick={() => setShowPacks((v) => !v)}>
+                Installed packs ({facets.packCount})
+              </button>
+            )}
             <button
               type="button"
               className="primary"
@@ -355,7 +460,7 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
           </div>
         </div>
 
-        {notice && <div className="set-card vault-notice">{notice}</div>}
+        {notice && <div className="set-card vault-notice">{rec.text(notice)}</div>}
 
         {showPacks && (
           <SettingsGroup title="Installed packs">
@@ -380,7 +485,7 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
                       type="button"
                       className="secondary small"
                       disabled={busy}
-                      onClick={() => void handleRemovePack(p.id)}
+                      onClick={() => void handleRemovePack(p)}
                     >
                       Remove
                     </button>
@@ -391,102 +496,120 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
           </SettingsGroup>
         )}
 
-        <div className="vault-filter-grid">
-          <input
-            type="search"
-            className="text-input"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search models, tags, props..."
-            aria-label="Search asset vault"
-            data-testid="vault-search-input"
-          />
-          <select
-            className="text-input"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            aria-label="Filter by category"
-          >
-            <option value="">All categories</option>
-            {facets.categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <select
-            className="text-input"
-            value={style}
-            onChange={(e) => setStyle(e.target.value)}
-            aria-label="Filter by style"
-          >
-            <option value="">All styles</option>
-            {facets.styles.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select
-            className="text-input"
-            value={tier}
-            onChange={(e) => setTier(e.target.value as AssetTier | '')}
-            aria-label="Filter by detail tier"
-          >
-            <option value="">All tiers</option>
-            {(Object.keys(TIER_LABELS) as AssetTier[]).map((t) => (
-              <option key={t} value={t}>
-                {TIER_LABELS[t]}
-              </option>
-            ))}
-          </select>
-          <select
-            className="text-input"
-            value={targetProjectId}
-            onChange={(e) => setTargetProjectId(e.target.value)}
-            aria-label="Target project"
-          >
-            {projects.length === 0 ? (
-              <option value="">No projects yet</option>
-            ) : (
-              projects.map((p) => (
-                <option key={p.id} value={String(p.id)}>
-                  Copy to: {p.name}
-                </option>
-              ))
-            )}
-          </select>
-        </div>
-
-        <div className="vault-subfilters">
-          <div className="vault-subfilters-left">
-            <label className="vault-check">
-              <input type="checkbox" checked={riggedOnly} onChange={(e) => setRiggedOnly(e.target.checked)} />
-              Rigged characters only
-            </label>
-            <label className="vault-range">
-              <span>Max triangles: {maxTriangles.toLocaleString()}</span>
+        {facets.totalAssets > 0 && (
+          <>
+            <div className="vault-filter-grid">
               <input
-                type="range"
-                min={500}
-                max={20000}
-                step={500}
-                value={maxTriangles}
-                onChange={(e) => setMaxTriangles(Number(e.target.value))}
+                type="search"
+                className="text-input"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search models, tags, props..."
+                aria-label="Search asset vault"
+                data-testid="vault-search-input"
               />
-            </label>
-          </div>
-          <span className="muted">
-            Showing {assets.length} of {facets.totalAssets} local assets
-          </span>
-        </div>
+              <select
+                className="text-input"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                aria-label="Filter by category"
+              >
+                <option value="">All categories</option>
+                {facets.categories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="text-input"
+                value={style}
+                onChange={(e) => setStyle(e.target.value)}
+                aria-label="Filter by style"
+              >
+                <option value="">All styles</option>
+                {facets.styles.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="text-input"
+                value={tier}
+                onChange={(e) => setTier(e.target.value as AssetTier | '')}
+                aria-label="Filter by detail tier"
+              >
+                <option value="">All tiers</option>
+                {(Object.keys(TIER_LABELS) as AssetTier[]).map((t) => (
+                  <option key={t} value={t}>
+                    {TIER_LABELS[t]}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        {assets.length === 0 ? (
-          <div className="set-card vault-empty">
-            <strong>{facets.totalAssets === 0 ? 'Your Asset Vault is empty' : 'No assets match those filters'}</strong>
+            <div className="vault-subfilters">
+              <div className="vault-subfilters-left">
+                <label className="vault-check">
+                  <input type="checkbox" checked={riggedOnly} onChange={(e) => setRiggedOnly(e.target.checked)} />
+                  Rigged characters only
+                </label>
+                <label className="vault-range">
+                  <span>Max triangles: {maxTriangles.toLocaleString()}</span>
+                  <input
+                    type="range"
+                    min={500}
+                    max={20000}
+                    step={500}
+                    value={maxTriangles}
+                    onChange={(e) => setMaxTriangles(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+              <span className="muted">
+                Showing {assets?.length ?? 0} of {facets.totalAssets} local assets
+              </span>
+            </div>
+          </>
+        )}
+
+        {assets === null ? (
+          failed ? (
+            <LoadFailed
+              what="your packs"
+              onRetry={() => {
+                setFailed(false);
+                void Promise.all([refreshMeta(), refreshAssets()]);
+              }}
+            />
+          ) : null
+        ) : assets.length === 0 ? (
+          <div
+            className={`set-card vault-empty${facets.totalAssets === 0 ? ' vault-dropzone' : ''}${dragging ? ' dragging' : ''}`}
+            data-testid="vault-dropzone"
+            onDragOver={(e) => {
+              if (facets.totalAssets !== 0 || !e.dataTransfer.types.includes('Files')) return;
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              if (facets.totalAssets !== 0) return;
+              e.preventDefault();
+              setDragging(false);
+              const file = [...e.dataTransfer.files].find((f) => f.name.toLowerCase().endsWith('.zip'));
+              if (!file) {
+                setNotice('Drop a .zip asset pack here.');
+                return;
+              }
+              void handleInstallPack(api.files.pathForFile(file));
+            }}
+          >
+            <strong>{facets.totalAssets === 0 ? 'No local packs yet' : 'No assets match those filters'}</strong>
             <p className="muted">
               {facets.totalAssets === 0
-                ? 'Install a verified ZIP asset pack from your computer to browse, inspect in 3D, and copy assets into any project.'
+                ? 'Drop a verified .zip asset pack here, or pick one from your computer, to browse, inspect in 3D, and copy assets into any project.'
                 : 'Clear a filter or raise the triangle limit to see more models.'}
             </p>
             {facets.totalAssets === 0 && (
@@ -522,7 +645,14 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
                   </div>
                   <div className="vault-card-actions">
                     {a.format === 'glb' && (
-                      <button type="button" className="secondary small" onClick={() => setInspectAsset(a)}>
+                      <button
+                        type="button"
+                        className="secondary small"
+                        onClick={() => {
+                          setInspectSaid(null);
+                          setInspectAsset(a);
+                        }}
+                      >
                         Inspect 3D
                       </button>
                     )}
@@ -556,6 +686,17 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
               </button>
             </header>
             <GlbPreviewCanvas assetId={inspectAsset.id} />
+            {(inspectSaid || !targetProjectId) && (
+              <p
+                className={inspectSaid?.bad ? 'pub-error' : 'muted'}
+                role={inspectSaid?.bad ? 'alert' : 'status'}
+                data-testid="vault-preview-said"
+              >
+                {inspectSaid
+                  ? rec.text(inspectSaid.text)
+                  : 'To copy it, close this and choose a project at the top of the page.'}
+              </p>
+            )}
             <div className="vault-modal-foot">
               <details className="vault-file-details">
                 <summary>File details</summary>
@@ -567,7 +708,7 @@ export function ArtworkVaultPane({ onError }: { onError(message: string): void }
                 type="button"
                 className="primary small"
                 disabled={busy || !targetProjectId}
-                onClick={() => void handleStageAsset(inspectAsset)}
+                onClick={() => void handleStageAsset(inspectAsset, true)}
               >
                 Copy to selected project
               </button>

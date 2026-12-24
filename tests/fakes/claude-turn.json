@@ -1,0 +1,102 @@
+[
+  {
+    "type": "system",
+    "subtype": "init",
+    "session_id": "5d7e1c2a-0b9f-4a63-8f0e-6c1d2b3a4f50",
+    "model": "claude-opus-4-1",
+    "apiKeySource": "none",
+    "claude_code_version": "2.1.318",
+    "cwd": "/repo",
+    "tools": ["Bash", "Read"],
+    "permissionMode": "default"
+  },
+  {
+    "type": "stream_event",
+    "event": { "type": "message_start", "message": { "id": "msg_1" } },
+    "parent_tool_use_id": null,
+    "session_id": "5d7e1c2a-0b9f-4a63-8f0e-6c1d2b3a4f50"
+  },
+  {
+    "type": "stream_event",
+    "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Let me " } },
+    "parent_tool_use_id": null,
+    "session_id": "5d7e1c2a-0b9f-4a63-8f0e-6c1d2b3a4f50"
+  },
+  {
+    "type": "stream_event",
+    "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "look." } },
+    "parent_tool_use_id": null,
+    "session_id": "5d7e1c2a-0b9f-4a63-8f0e-6c1d2b3a4f50"
+  },
+  {
+    "type": "assistant",
+    "message": {
+      "model": "claude-opus-4-1",
+      "content": [
+        { "type": "text", "text": "Let me look." },
+        { "type": "tool_use", "id": "toolu_01", "name": "Read", "input": { "file_path": "/repo/a.txt" } }
+      ]
+    },
+    "context_usage": { "total_tokens": 6400, "raw_max_tokens": 200000 },
+    "parent_tool_use_id": null,
+    "uuid": "8a0d6c8e-1111-4c2b-9a1e-000000000001",
+    "session_id": "5d7e1c2a-0b9f-4a63-8f0e-6c1d2b3a4f50"
+  },
+  {
+    "type": "system",
+    "subtype": "task_started",
+    "task_id": "t1",
+    "description": "Looking around",
+    "task_type": "local_agent"
+  },
+  {
+    "type": "assistant",
+    "message": { "model": "claude-haiku-4-5", "content": [{ "type": "text", "text": "subagent text" }] },
+    "parent_tool_use_id": "toolu_99",
+    "uuid": "8a0d6c8e-1111-4c2b-9a1e-000000000009",
+    "session_id": "5d7e1c2a-0b9f-4a63-8f0e-6c1d2b3a4f50"
+  },
+  {
+    "type": "user",
+    "message": {
+      "role": "user",
+      "content": [
+        { "type": "tool_result", "tool_use_id": "toolu_01", "content": [{ "type": "text", "text": "hello file" }] }
+      ]
+    },
+    "parent_tool_use_id": null,
+    "session_id": "5d7e1c2a-0b9f-4a63-8f0e-6c1d2b3a4f50"
+  },
+  {
+    "type": "system",
+    "subtype": "task_notification",
+    "task_id": "t1",
+    "status": "completed",
+    "summary": "Done looking"
+  },
+  {
+    "type": "assistant",
+    "message": { "model": "claude-opus-4-1", "content": [{ "type": "text", "text": "The file says hello." }] },
+    "parent_tool_use_id": null,
+    "uuid": "8a0d6c8e-1111-4c2b-9a1e-000000000002",
+    "session_id": "5d7e1c2a-0b9f-4a63-8f0e-6c1d2b3a4f50"
+  },
+  {
+    "type": "result",
+    "subtype": "success",
+    "is_error": false,
+    "result": "The file says hello.",
+    "session_id": "5d7e1c2a-0b9f-4a63-8f0e-6c1d2b3a4f50",
+    "modelUsage": {
+      "claude-opus-4-1": {
+        "inputTokens": 1200,
+        "outputTokens": 80,
+        "cacheReadInputTokens": 5000,
+        "cacheCreationInputTokens": 200,
+        "costUSD": 0.05
+      }
+    },
+    "permission_denials": [{ "tool_name": "Write", "tool_use_id": "toolu_02", "tool_input": {} }],
+    "terminal_reason": "completed"
+  }
+]

@@ -2,6 +2,7 @@
 // resolves, tags, and names that are safe both as Windows file names and inside links. Nightport
 // never needs Obsidian itself: these are ordinary text files. No Electron imports.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { inertFile } from './inert';
 
@@ -221,8 +222,28 @@ export function writeAtomic(file: string, text: string): void {
   renameSync(`${file}.tmp`, file);
 }
 
+let asyncTmpSeq = 0;
+
+/** Non-blocking atomic write through a unique temp file so concurrent writes never collide. */
+export async function writeAtomicAsync(file: string, text: string | Iterable<string>): Promise<void> {
+  const tmp = `${file}.${process.pid}.${++asyncTmpSeq}.tmp`;
+  try {
+    await writeFile(tmp, text);
+    await rename(tmp, file);
+  } catch (e) {
+    await unlink(tmp).catch(() => undefined);
+    throw e;
+  }
+}
+
 /** A note Nightport generates: written atomically, with no Templater tag left that could run. */
 export const writeNote = (file: string, text: string) => writeAtomic(file, inertFile(text));
+
+/** Async version of writeNote for background turn-end writes off the Electron UI thread. */
+export const writeNoteAsync = (file: string, text: string) => writeAtomicAsync(file, inertFile(text));
+
+/** The same for a long note in parts, each ending in a line break: no one step handles all of it. */
+export const writeNotePartsAsync = (file: string, parts: readonly string[]) => writeAtomicAsync(file, parts);
 
 /** A generated note, written only when the text changed, so Obsidian and the watcher see no churn. */
 export function writeIfChanged(file: string, raw: string): boolean {
@@ -233,6 +254,18 @@ export function writeIfChanged(file: string, raw: string): boolean {
     // Not there yet.
   }
   writeAtomic(file, text);
+  return true;
+}
+
+/** Async version of writeIfChanged. */
+export async function writeIfChangedAsync(file: string, raw: string): Promise<boolean> {
+  const text = inertFile(raw);
+  try {
+    if ((await readFile(file, 'utf8')) === text) return false;
+  } catch {
+    // Not there yet.
+  }
+  await writeAtomicAsync(file, text);
   return true;
 }
 

@@ -5,12 +5,15 @@ import { FOLDER_COLORS } from '../../electron/shared/types';
 import { checkTrio, type TrioAccount } from '../../electron/chat/trio';
 import { Icon, MODEL_NAMES, ModelIcon, type IconName } from './Icon';
 import { ProfileGlyph } from './ProfileGlyph';
+import { agentLabel, plainNames, rowName } from '../agentLabel';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { Menu, type MenuItem } from './Menu';
 import { isMenuKey, useContextMenu } from './ContextMenu';
 import { initial, useProfile } from '../profile';
 import { api, unwrap } from '../api';
-import { groupRooms, roomLead, type FolderItem } from '../rooms';
+import { useRedactor } from '../recording';
+import { groupRooms } from '../rooms';
+import { useTeams } from '../teams';
 
 /** Drag payloads: a project or a folder, by id. */
 /** A chat being dragged onto one of my folders, or back to the list. */
@@ -75,6 +78,9 @@ interface Props {
   pinned: { starred: Chat[]; recent: Chat[] };
   selectedChatId: number | null;
   settingsOpen: boolean;
+  /** Opens Get Started; the button shows only when it is given. */
+  onOpenGetStarted?(): void;
+  getStartedOpen?: boolean;
   activity: Record<number, ChatActivity>;
   /** Apps shown at the top, in order, with their counts. `pressed` marks a panel that opens beside the page. */
   pages: { page: SidebarPage; count?: number; pressed?: boolean }[];
@@ -85,10 +91,13 @@ interface Props {
   onNewChat(
     projectId: number | null,
     worktree: boolean,
-    provider: ProviderId,
+    /** null: whatever a new chat starts on (the first model profile, or Claude). */
+    provider: ProviderId | null,
     claudeAccount?: string,
     title?: string,
     folderId?: number | null,
+    /** Like another chat: its model profile, or its Codex account. */
+    like?: { profileId?: string | null; codexAccount?: string | null },
   ): void;
   onOpenChat(chatId: number): void;
   onOpenPinned(chat: Chat): void;
@@ -102,6 +111,8 @@ interface Props {
   onAddTrio(folder: ProjectFolder): void;
   /** New Hivemind: always available; opens folder + model picker (optionally targeting an existing folder). */
   onNewHivemind?(folder?: ProjectFolder): void;
+  /** The same dialog on a team for this folder: one chat leads, the others build. */
+  onNewTeam?(folder: ProjectFolder, projectId?: number): void;
   /** Add a saved crew of model profiles in order to this folder. */
   onAddCrew?(folder: ProjectFolder, crew: Crew): void;
   /** Opens the folder's huddle room (start one, or watch the one going). */
@@ -133,9 +144,39 @@ interface Props {
   /** Something done to a chat from its right-click menu. */
   onChatAction(chat: Chat, action: ChatAction, title?: string): void;
   onOpenArchived(): void;
+  /** Project mode: the sidebar shows one project (null: every project, as before). */
+  scope?: SidebarScope | null;
+  onLeaveScope?(): void;
+  /** A folder's Focus: project mode on the project most of its chats are in. */
+  onFocusProject?(projectId: number): void;
+  onOpenCrew?(): void;
+  onOpenShip?(): void;
 }
 
 /** What the rows share: the right-click menu, and which chat's name is being typed. */
+/** The project the sidebar is scoped to, and what it shows for it. */
+export interface SidebarScope {
+  project: Project;
+  /** Its workspace profile's name (Mobile app, Game / Steam, ...), when it has one. */
+  profileTitle: string | null;
+  /** Ship / Store: only for a Mobile app or Game / Steam project. */
+  ship: boolean;
+}
+
+/** The project most of these chats are in, or null when there are none. */
+export function mainProjectOf(chats: readonly Chat[]): number | null {
+  const n = new Map<number, number>();
+  for (const c of chats) n.set(c.projectId, (n.get(c.projectId) ?? 0) + 1);
+  let best: number | null = null;
+  let most = 0;
+  for (const [id, count] of n)
+    if (count > most) {
+      best = id;
+      most = count;
+    }
+  return best;
+}
+
 interface RowTools {
   openMenu(e: React.MouseEvent | React.KeyboardEvent, label: string, items: MenuItem[]): void;
   chatMenu(chat: Chat): MenuItem[];
@@ -166,20 +207,20 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
   },
   orchestrator: {
     icon: 'gauge',
-    label: 'Team routing',
-    title: "Each project's goal, budget and routed team, your plans' usage, roles and model order",
+    label: 'Usage limits',
+    title: "Your plans' usage, and the limits you set for each project and chat",
     testId: 'orchestrator-button',
   },
   artwork: {
     icon: 'image',
     label: 'Assets',
-    title: 'All project assets, Asset Vault, and Create Studio',
+    title: 'Assets: Project Assets, Vault & Store, and Create',
     testId: 'artwork-vault-button',
   },
   create: {
     icon: 'sparkle',
-    label: 'Create Studio',
-    title: 'Tripo3D, Meshy, ElevenLabs, and local ComfyUI with spend caps and approval dialogs',
+    label: 'Create',
+    title: 'Tripo3D, Meshy and ElevenLabs with spend caps and approval dialogs',
     testId: 'create-studio-button',
   },
   needs: {
@@ -191,7 +232,7 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
   search: {
     icon: 'search',
     label: 'Search',
-    title: 'Search every chat and note (Ctrl+F)',
+    title: 'Search every chat and note (Ctrl+Shift+F)',
     testId: 'search-button',
   },
   notes: {
@@ -234,8 +275,22 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
   },
 };
 
+/** Said in a menu while recording mode is on: a rename box would show the real name. */
+const RENAME_LOCKED = 'Turn off recording mode to rename';
+const PINNED_FOLDERS_KEY = 'nightport:pinned-folders';
+
 /** A name being typed in place (a new or renamed folder). Enter or leaving the box saves; Esc cancels. */
-function NameInput({ initial, label, onDone }: { initial: string; label: string; onDone(name: string | null): void }) {
+function NameInput({
+  initial,
+  label,
+  max = 80,
+  onDone,
+}: {
+  initial: string;
+  label: string;
+  max?: number;
+  onDone(name: string | null): void;
+}) {
   const [value, setValue] = useState(initial);
   const input = useRef<HTMLInputElement>(null);
   const done = useRef(false);
@@ -246,7 +301,8 @@ function NameInput({ initial, label, onDone }: { initial: string; label: string;
   const finish = (name: string | null) => {
     if (done.current) return;
     done.current = true;
-    onDone(name && name.trim() ? name.trim().slice(0, 80) : null);
+    // Left as it was: nothing to save.
+    onDone(name && name.trim() && name !== initial ? name.trim().slice(0, max) : null);
   };
   return (
     <input
@@ -254,7 +310,7 @@ function NameInput({ initial, label, onDone }: { initial: string; label: string;
       className="text-input name-input"
       aria-label={label}
       value={value}
-      maxLength={80}
+      maxLength={max}
       onChange={(e) => setValue(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') finish(value);
@@ -275,10 +331,16 @@ function ChatRow({
   onOpen,
   rows,
   slot,
+  words,
+  label,
 }: {
   chat: Chat;
   selected: boolean;
   activity?: ChatActivity;
+  /** Say what it's doing in a word too ("Working", "Needs you", "Idle"), as project mode's agent list does. */
+  words?: boolean;
+  /** Shown instead of the title: project mode names an agent by role and model ("Builder · Claude"). */
+  label?: string;
   /** A second, quieter line of context (the project, in Favorites and Recents). */
   note?: string;
   onOpen(): void;
@@ -287,12 +349,13 @@ function ChatRow({
   slot?: { at: Where | null; props: ReturnType<typeof useSlot>['props'] };
 }) {
   const { profileById } = useProfilesStore();
-  if (rows.renamingChat === chat.id && note === undefined)
-    return <NameInput initial={chat.title} label="Chat name" onDone={(t) => rows.renamed(chat, t)} />;
+  const r = useRedactor();
+  if (rows.renamingChat === chat.id && note === undefined && !r.on)
+    return <NameInput initial={chat.title} label="Chat name" max={200} onDone={(t) => rows.renamed(chat, t)} />;
   const chatProfile = chat.provider === 'api' && chat.profileId ? (profileById.get(chat.profileId) ?? null) : null;
   const providerLabel = chatProfile ? chatProfile.name : MODEL_NAMES[chat.provider];
   const menu = (e: React.MouseEvent | React.KeyboardEvent) =>
-    rows.openMenu(e, `Chat ${chat.title}`, rows.chatMenu(chat));
+    rows.openMenu(e, `Chat ${r.name(chat.title)}`, rows.chatMenu(chat));
   const schedule = rows.scheduleOf(chat.id);
   return (
     <div
@@ -310,7 +373,7 @@ function ChatRow({
         onKeyDown={(e) => {
           if (isMenuKey(e)) menu(e);
         }}
-        title={`${chat.title}\n${providerLabel} chat${chat.branch ? ` on branch ${chat.branch}` : ''}${note ? `\nWorks in ${note}` : ''}\nDrag it onto a folder to file it. Right-click for more.`}
+        title={`${r.name(chat.title)}\n${providerLabel} chat${chat.branch ? ` on branch ${r.name(chat.branch)}` : ''}${note ? `\nWorks in ${r.name(note)}` : ''}\nDrag it onto a folder to file it. Right-click for more.`}
         onClick={onOpen}
         data-testid={note === undefined ? `chat-${chat.id}` : undefined}
       >
@@ -323,7 +386,7 @@ function ChatRow({
         ) : (
           <ModelIcon provider={chat.provider} account={chat.claudeAccount} size={14} />
         )}
-        <span className="label">{chat.title}</span>
+        <span className="label">{label ? r.name(label) : r.name(chat.title)}</span>
         {schedule && (
           <span
             className={`schedule-next ${schedule.enabled ? '' : 'paused'}`}
@@ -332,14 +395,22 @@ function ChatRow({
             {nextWords(schedule)}
           </span>
         )}
-        {note && <span className="row-note">{note}</span>}
+        {note && <span className="row-note">{r.name(note)}</span>}
         <span className="visually-hidden">, {providerLabel}</span>
         {chat.worktreePath && (
-          <span title={`Worktree on branch ${chat.branch ?? ''}`}>
+          <span title={`Worktree on branch ${r.name(chat.branch)}`}>
             <Icon name="branch" size={13} />
             <span className="visually-hidden">, worktree</span>
           </span>
         )}
+        {words ? (
+          <span
+            className={`agent-state ${activity?.waiting ? 'is-waiting' : activity?.busy ? 'is-working' : 'is-idle'}`}
+            aria-hidden="true"
+          >
+            {activity?.waiting ? 'Needs you' : activity?.busy ? 'Working' : 'Idle'}
+          </span>
+        ) : null}
         {activity?.waiting ? (
           <span
             className="dot waiting"
@@ -375,129 +446,11 @@ function ChatRow({
       </button>
       <span className="row-action">
         <Menu
-          label={`More for ${chat.title}`}
+          label={`More for ${r.name(chat.title)}`}
           items={rows.chatMenu(chat)}
           testId={note === undefined ? `chat-actions-${chat.id}` : undefined}
         />
       </span>
-    </div>
-  );
-}
-
-/**
- * A room: a folder's chats that are the same work on different models, as one row (rooms.ts).
- * Its name opens the one I was in last; each face opens that model's chat (right-click for its
- * menu, drag it like a chat row) with its own working or waiting dot. The chevron shows them as
- * ordinary rows.
- */
-function RoomRow({
-  room,
-  selectedChatId,
-  activity,
-  rows,
-  open,
-  onToggle,
-  onOpenChat,
-}: {
-  room: Extract<FolderItem, { kind: 'room' }>;
-  selectedChatId: number | null;
-  activity: Record<number, ChatActivity>;
-  rows: RowTools;
-  open: boolean;
-  onToggle(): void;
-  onOpenChat(chatId: number): void;
-}) {
-  const { profileById } = useProfilesStore();
-  const lead = roomLead(room.chats, selectedChatId);
-  const selected = room.chats.some((c) => c.id === selectedChatId);
-  const nameOf = (c: Chat) => {
-    const p = c.provider === 'api' && c.profileId ? profileById.get(c.profileId) : null;
-    return p ? p.name : MODEL_NAMES[c.provider];
-  };
-  const some = (k: 'busy' | 'waiting' | 'unseen' | 'background') => room.chats.some((c) => activity[c.id]?.[k]);
-  const first = room.chats[0]!.id;
-  return (
-    <div className={`row chat-line room-line ${selected ? 'selected' : ''}`}>
-      <span className="room-faces" role="group" aria-label={`${room.title}: one chat per model`}>
-        {room.chats.map((c) => {
-          const a = activity[c.id];
-          const profile = c.provider === 'api' && c.profileId ? (profileById.get(c.profileId) ?? null) : null;
-          const state = a?.waiting
-            ? 'waiting'
-            : a?.busy
-              ? 'busy'
-              : a?.background
-                ? 'background'
-                : a?.unseen
-                  ? 'unseen'
-                  : '';
-          const menu = (e: React.MouseEvent | React.KeyboardEvent) =>
-            rows.openMenu(e, `Chat ${c.title}`, rows.chatMenu(c));
-          return (
-            <button
-              key={c.id}
-              type="button"
-              className={`room-face ${c.id === selectedChatId ? 'on' : ''}`}
-              aria-current={c.id === selectedChatId ? 'page' : undefined}
-              aria-label={`${c.title} on ${nameOf(c)}${state ? `, ${state === 'busy' ? 'working' : state === 'waiting' ? 'waiting for your OK' : state === 'unseen' ? 'finished, not opened yet' : 'running in the background'}` : ''}`}
-              title={`${c.title} on ${nameOf(c)}`}
-              draggable
-              onDragStart={(e) => lift(e, CHAT_DRAG, c.id)}
-              onClick={() => onOpenChat(c.id)}
-              onContextMenu={menu}
-              onKeyDown={(e) => {
-                if (isMenuKey(e)) menu(e);
-              }}
-              data-testid={open ? undefined : `chat-${c.id}`}
-            >
-              {profile ? (
-                <ProfileGlyph icon={profile.icon} color={profile.color} size={14} />
-              ) : (
-                <ModelIcon provider={c.provider} account={c.claudeAccount} size={14} />
-              )}
-              {state && (
-                <span
-                  className={`room-face-dot ${state}`}
-                  aria-hidden="true"
-                  data-testid={
-                    open
-                      ? undefined
-                      : state === 'busy' || state === 'waiting' || state === 'unseen'
-                        ? `${state}-${c.id}`
-                        : undefined
-                  }
-                />
-              )}
-            </button>
-          );
-        })}
-      </span>
-      <button
-        type="button"
-        className={`row-main chat-row room-row ${selected ? 'selected' : ''}`}
-        aria-current={selected ? 'page' : undefined}
-        title={`${room.title}: ${room.chats.map(nameOf).join(', ')}. Opens ${nameOf(lead)}, the one you were in last; a face opens that model.`}
-        onClick={() => onOpenChat(lead.id)}
-        data-testid={`room-${first}`}
-      >
-        <span className="label">{room.title}</span>
-        {!open && some('waiting') ? (
-          <span className="visually-hidden">, one is waiting for your OK</span>
-        ) : !open && some('busy') ? (
-          <span className="visually-hidden">, one is working</span>
-        ) : null}
-      </button>
-      <button
-        type="button"
-        className="room-toggle"
-        aria-expanded={open}
-        aria-label={open ? `Show ${room.title} as one row` : `Show ${room.title}'s chats`}
-        title={open ? 'Show as one row' : 'Show its chats'}
-        onClick={onToggle}
-        data-testid={`room-toggle-${first}`}
-      >
-        <Icon name="chevronRight" size={13} className={open ? 'room-toggle-open' : ''} />
-      </button>
     </div>
   );
 }
@@ -550,6 +503,22 @@ const lift = (e: DragEvent, type: string, id: number) => {
   el.classList.add('dragging');
   el.addEventListener('dragend', () => el.classList.remove('dragging'), { once: true });
 };
+
+/** Whether a section of the list is open, as I left it. */
+function useKeptOpen(name: string): [boolean, (next: (open: boolean) => boolean) => void] {
+  const key = `nightport:sidebar-folded:${name}`;
+  const [open, setOpen] = useState(() => localStorage.getItem(key) !== '1');
+  return [
+    open,
+    (next) =>
+      setOpen((cur) => {
+        const to = next(cur);
+        if (to) localStorage.removeItem(key);
+        else localStorage.setItem(key, '1');
+        return to;
+      }),
+  ];
+}
 
 /** Highlights a drop target while something is dragged over it. */
 function useDropTarget(accept: string[], onDrop: (type: string, id: number) => void) {
@@ -611,14 +580,21 @@ function HuddleRow({
 }) {
   const label = h.topic.replace(/\s+/g, ' ').trim();
   const time = new Date(h.startedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  const state = h.status === 'running' ? (h.paused ? 'paused' : 'running') : `${HUDDLE_WORDS[h.status]} ${time}`;
+  const state =
+    h.status === 'running'
+      ? h.paused
+        ? 'paused'
+        : 'running'
+      : h.ready
+        ? 'waiting for you'
+        : `${HUDDLE_WORDS[h.status]} ${time}`;
   return (
     <div className={`row chat-line schedule-line huddle-line ${selected ? 'selected' : ''}`}>
       <button
         type="button"
         className={`row-main chat-row ${selected ? 'selected' : ''}`}
         aria-current={selected ? 'page' : undefined}
-        title={`Huddle: ${label.slice(0, 200)} (${HUDDLE_WORDS[h.status]}, started ${time})`}
+        title={`Huddle: ${label.slice(0, 200)} (${HUDDLE_WORDS[h.status]}, started ${time}${h.ready ? '; end it or keep talking' : ''})`}
         onClick={onOpen}
         data-testid={`huddle-row-${h.id}`}
       >
@@ -659,9 +635,11 @@ function ChatFolder({
   onRenamed,
   onColor,
   onAddTrio,
-  onNewHivemind,
   onAddCrew,
   onHuddle,
+  onNewTeam,
+  onFocus,
+  focusName,
   claudeAccounts,
   huddles,
   selectedHuddleId,
@@ -673,6 +651,8 @@ function ChatFolder({
   onPlaceChat,
   onMoveFolder,
   nextFolderId,
+  pinned,
+  onPin,
 }: {
   folder: ProjectFolder;
   inside: Chat[];
@@ -688,9 +668,12 @@ function ChatFolder({
   onRenamed(): void;
   onColor(color: string | null): void;
   onAddTrio(): void;
-  onNewHivemind?(): void;
   onAddCrew?(crew: Crew): void;
   onHuddle(): void;
+  onNewTeam?(): void;
+  /** Project mode on this folder's main project (absent: no Focus item). */
+  onFocus?(): void;
+  focusName?: string | null;
   claudeAccounts: TrioAccount[];
   huddles: HuddleSummary[];
   selectedHuddleId: number | null;
@@ -705,8 +688,28 @@ function ChatFolder({
   onMoveFolder(id: number, beforeId: number | null): void;
   /** The folder after this one in the list (null: it's the last). */
   nextFolderId: number | null;
+  /** Kept at the top of the list, under Pinned. */
+  pinned: boolean;
+  onPin(): void;
 }) {
   const [editing, setEditing] = useState(false);
+  const r = useRedactor();
+  const hasTeam = useTeams().some((t) => t.folderId === f.id);
+  const shownName = r.name(f.name);
+  // A click on a closed folder opens it; on an open one it goes into the folder's project. A second
+  // click soon after the first counts as open (its state may not be back yet), so a double click on
+  // a closed folder opens it and goes in. The arrow on the left closes it.
+  const expandedAt = useRef(0);
+  const clickName = () => {
+    if (!onFocus) return onToggle();
+    if (open || Date.now() - expandedAt.current < 450) return onFocus();
+    expandedAt.current = Date.now();
+    onToggle();
+  };
+  const recordingOn = r.on;
+  useEffect(() => {
+    if (recordingOn) setEditing(false);
+  }, [recordingOn]);
   // The whole folder (its row and its chats) takes another folder above or below it.
   const group = useSlot(
     [FOLDER_DRAG],
@@ -741,25 +744,17 @@ function ChatFolder({
     return rest[rest.findIndex((c) => c.id === target.id) + 1]?.id ?? null;
   };
   const open = !f.collapsed;
-  // Rooms I've opened out into their chats, kept per folder across restarts.
-  const roomsKey = `nightport:rooms-open:${f.id}`;
-  const [openRooms, setOpenRooms] = useState<Set<string>>(() => {
-    try {
-      return new Set(JSON.parse(localStorage.getItem(roomsKey) ?? '[]') as string[]);
-    } catch {
-      return new Set();
-    }
-  });
-  const toggleRoom = (key: string) =>
-    setOpenRooms((cur) => {
-      const next = new Set(cur);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      localStorage.setItem(roomsKey, JSON.stringify([...next]));
-      return next;
-    });
   const some = (k: 'busy' | 'waiting' | 'unseen' | 'background') => inside.some((c) => activity[c.id]?.[k]);
-  const { crews, edition } = useProfilesStore();
+  const working = inside.filter((c) => activity[c.id]?.busy).length;
+  const current = inside.some((c) => c.id === selectedChatId);
+  const { crews, edition, profileById } = useProfilesStore();
+  // What its chats are called on their rows: never the folder's name again, unless I named one that.
+  const names = plainNames(
+    f.name,
+    inside.map((c) => projectName(c.projectId)),
+  );
+  const nameOf = (c: Chat) =>
+    rowName(c, names, c.provider === 'api' && c.profileId ? profileById.get(c.profileId)?.name : null);
   // The same rule main uses: grey when there's nothing to add, or no one repo to add it to.
   const trio = checkTrio(inside, projectName, claudeAccounts);
   const crewItems: MenuItem[] = onAddCrew
@@ -805,13 +800,48 @@ function ChatFolder({
       testId: `folder-huddle-${f.id}`,
       run: onHuddle,
     },
+    ...(onNewTeam
+      ? [
+          {
+            id: 'team',
+            label: 'Set up a team',
+            hint: hasTeam ? 'it has one' : 'one leads, others build',
+            icon: 'users' as const,
+            disabled: hasTeam,
+            testId: `folder-team-${f.id}`,
+            run: onNewTeam,
+          },
+        ]
+      : []),
+    ...(onFocus
+      ? [
+          {
+            id: 'focus',
+            label: 'Focus on this project',
+            hint: focusName ? r.name(focusName) : undefined,
+            icon: 'eye' as const,
+            testId: `folder-focus-${f.id}`,
+            run: onFocus,
+          },
+        ]
+      : []),
+    {
+      id: 'pin',
+      label: pinned ? 'Unpin from the top' : 'Pin to the top',
+      icon: 'star',
+      testId: `folder-pin-${f.id}`,
+      run: onPin,
+    },
     {
       id: 'edit',
       label: 'Edit folder',
-      hint: 'name and color',
+      hint: r.on ? RENAME_LOCKED : 'name and color',
       icon: 'pencil',
+      disabled: r.on,
       testId: `edit-folder-${f.id}`,
-      run: () => setEditing(true),
+      run: () => {
+        if (!r.on) setEditing(true);
+      },
     },
     {
       id: 'delete',
@@ -830,12 +860,12 @@ function ChatFolder({
       {...group.props}
     >
       <div
-        className={`row folder-row ${drop.at ? 'drop-into' : ''}`}
+        className={`row folder-row ${drop.at ? 'drop-into' : ''} ${current ? 'is-current' : ''} ${open ? 'is-open' : ''} ${working > 0 ? 'is-working' : ''}`}
         draggable={!renaming}
         onDragStart={(e) => lift(e, FOLDER_DRAG, f.id)}
         {...drop.props}
       >
-        {renaming ? (
+        {renaming && !r.on ? (
           <span className="row-main folder-rename">
             <NameInput
               initial={f.name}
@@ -847,59 +877,86 @@ function ChatFolder({
             />
           </span>
         ) : (
-          <button
-            type="button"
-            className="row-main"
-            aria-expanded={open}
-            title={`${f.name}: ${inside.length} chat${inside.length === 1 ? '' : 's'}. Drag chats here to file them; drag the folder to move it.`}
-            onClick={onToggle}
-            onContextMenu={(e) => rows.openMenu(e, `More for the ${f.name} folder`, items)}
-            onKeyDown={(e) => {
-              if (isMenuKey(e)) rows.openMenu(e, `More for the ${f.name} folder`, items);
-            }}
-            data-testid={`folder-toggle-${f.id}`}
-          >
-            <span className="folder-icon" aria-hidden="true">
-              <Icon name="folder" size={14} />
-            </span>
-            <span className="label">{f.name}</span>
-            <span className="chevron folder-chevron" aria-hidden="true">
-              <Icon name="chevronRight" size={14} />
-            </span>
-            {!open && inside.length > 0 && (
-              <span className="row-meta">
-                {inside.length}
-                <span className="visually-hidden"> chats</span>
+          <>
+            {/* The arrow shows or hides the folder's chats. The name opens a closed folder, and goes
+                into an open one's project; a folder with no project only shows and hides. */}
+            <button
+              type="button"
+              className="folder-twisty"
+              aria-expanded={open}
+              aria-label={`${open ? 'Hide' : 'Show'} the chats in ${shownName}`}
+              title={open ? 'Hide its chats' : 'Show its chats'}
+              onClick={onToggle}
+              data-testid={`folder-toggle-${f.id}`}
+            >
+              <span className="chevron folder-chevron" aria-hidden="true">
+                <Icon name="chevronRight" size={14} />
               </span>
-            )}
-            {!open && some('waiting') ? (
-              <span
-                className="dot waiting"
-                title="A chat here is waiting for your OK"
-                aria-label="A chat here is waiting for your OK"
-              />
-            ) : !open && some('busy') ? (
-              <span className="dot busy" title="A chat here is working" aria-label="A chat here is working" />
-            ) : !open && some('background') ? (
-              <span
-                className="dot background"
-                title="A chat here has subagents or commands running in the background"
-                aria-label="A chat here has subagents or commands running in the background"
-              />
-            ) : !open && some('unseen') ? (
-              <span
-                className="dot unseen"
-                title="A chat here finished while you were elsewhere"
-                aria-label="A chat here finished, not opened yet"
-              />
-            ) : null}
-          </button>
+            </button>
+            <button
+              type="button"
+              className="row-main"
+              title={
+                onFocus
+                  ? open
+                    ? `Go into ${focusName ? r.name(focusName) : shownName}: its agents and work. The arrow on the left closes it.`
+                    : `Show the chats in ${shownName}. Double-click to go into it.`
+                  : `${shownName}: ${inside.length} chat${inside.length === 1 ? '' : 's'}. Drag chats here to file them; drag the folder to move it.`
+              }
+              onClick={clickName}
+              onContextMenu={(e) => rows.openMenu(e, `More for the ${shownName} folder`, items)}
+              onKeyDown={(e) => {
+                if (isMenuKey(e)) rows.openMenu(e, `More for the ${shownName} folder`, items);
+              }}
+              data-testid={`folder-open-${f.id}`}
+            >
+              <span className="folder-icon" aria-hidden="true">
+                <Icon name="folder" size={14} />
+              </span>
+              <span className="label">{shownName}</span>
+              {onFocus && (
+                <span className="folder-go" aria-hidden="true">
+                  <Icon name="arrowRight" size={13} />
+                </span>
+              )}
+              {/* The count stays when it opens, so the row doesn't jump; a working agent says so. */}
+              {working > 0 ? (
+                <span className="row-meta is-active" data-testid={`folder-active-${f.id}`}>
+                  {working} active
+                </span>
+              ) : inside.length > 0 ? (
+                <span className="row-meta" data-testid={`folder-count-${f.id}`}>
+                  {inside.length}
+                  <span className="visually-hidden"> chats</span>
+                </span>
+              ) : null}
+              {some('waiting') ? (
+                <span
+                  className="dot waiting"
+                  title="A chat here is waiting for your OK"
+                  aria-label="A chat here is waiting for your OK"
+                />
+              ) : working === 0 && some('background') ? (
+                <span
+                  className="dot background"
+                  title="A chat here has subagents or commands running in the background"
+                  aria-label="A chat here has subagents or commands running in the background"
+                />
+              ) : working === 0 && !open && some('unseen') ? (
+                <span
+                  className="dot unseen"
+                  title="A chat here finished while you were elsewhere"
+                  aria-label="A chat here finished, not opened yet"
+                />
+              ) : null}
+            </button>
+          </>
         )}
         <span className="row-action">
-          <Menu label={`More for the ${f.name} folder`} testId={`folder-menu-${f.id}`} items={items} />
+          <Menu label={`More for the ${shownName} folder`} testId={`folder-menu-${f.id}`} items={items} />
         </span>
       </div>
-      {editing && (
+      {editing && !r.on && (
         <FolderEditor
           folder={f}
           onColor={onColor}
@@ -911,44 +968,27 @@ function ChatFolder({
       )}
       {open && (
         <ul className={`tree nested ${tail.at ? 'drop-into' : ''}`} {...tail.props}>
-          {groupRooms(inside, (c) => !!rows.scheduleOf(c.id)).map((item) => {
-            const chatLine = (c: Chat) => (
-              <FolderChatRow
-                chat={c}
-                selected={selectedChatId === c.id}
-                activity={activity[c.id]}
-                onOpen={() => onOpenChat(c.id)}
-                rows={rows}
-                onDrop={(id, w) => {
-                  const moving = all.find((x) => x.id === id);
-                  if (moving && id !== c.id) onPlaceChat(moving, f.id, beforeFor(c, w, id));
-                }}
-              />
-            );
-            if (item.kind === 'chat') return <li key={item.chat.id}>{chatLine(item.chat)}</li>;
-            // Renaming one of its chats shows them, so the name box has a row to sit in.
-            const shown = openRooms.has(item.key) || item.chats.some((c) => rows.renamingChat === c.id);
-            return (
-              <li key={`room-${item.key}`} className="room-group">
-                <RoomRow
-                  room={item}
-                  selectedChatId={selectedChatId}
-                  activity={activity}
+          {/* One row per chat, one model icon and its own name. Same-work chats on different
+              models (Add Trio) sit together in model order; the open chat's header switches
+              between them. */}
+          {groupRooms(inside, (c) => !!rows.scheduleOf(c.id))
+            .flatMap((item) => (item.kind === 'chat' ? [item.chat] : item.chats))
+            .map((c) => (
+              <li key={c.id}>
+                <FolderChatRow
+                  chat={c}
+                  label={nameOf(c)}
+                  selected={selectedChatId === c.id}
+                  activity={activity[c.id]}
+                  onOpen={() => onOpenChat(c.id)}
                   rows={rows}
-                  open={shown}
-                  onToggle={() => toggleRoom(item.key)}
-                  onOpenChat={onOpenChat}
+                  onDrop={(id, w) => {
+                    const moving = all.find((x) => x.id === id);
+                    if (moving && id !== c.id) onPlaceChat(moving, f.id, beforeFor(c, w, id));
+                  }}
                 />
-                {shown && (
-                  <ul className="tree nested room-chats">
-                    {item.chats.map((c) => (
-                      <li key={c.id}>{chatLine(c)}</li>
-                    ))}
-                  </ul>
-                )}
               </li>
-            );
-          })}
+            ))}
           {huddles.map((h) => (
             <li key={`huddle-${h.id}`}>
               <HuddleRow
@@ -960,7 +1000,9 @@ function ChatFolder({
             </li>
           ))}
           {inside.length === 0 && <li className="hint">Empty. Drag a chat here, or use a chat's menu.</li>}
-          {inside.length > 0 && <li className="visually-hidden">Works in {projectName(inside[0]!.projectId)}</li>}
+          {inside.length > 0 && (
+            <li className="visually-hidden">Works in {r.name(projectName(inside[0]!.projectId))}</li>
+          )}
         </ul>
       )}
     </li>
@@ -1016,8 +1058,202 @@ function Section({
   );
 }
 
+/** The folder most of a project's chats are filed in, for its Huddle (null: none with two or more). */
+function huddleFolderOf(chats: readonly Chat[], folders: readonly ProjectFolder[]): ProjectFolder | null {
+  const n = new Map<number, number>();
+  for (const c of chats) if (c.listFolderId !== null) n.set(c.listFolderId, (n.get(c.listFolderId) ?? 0) + 1);
+  let best: ProjectFolder | null = null;
+  let most = 1;
+  for (const [id, count] of n) {
+    const f = folders.find((x) => x.id === id);
+    if (f && count > most) {
+      best = f;
+      most = count;
+    }
+  }
+  return best;
+}
+
+/**
+ * Project mode: one project's pages and chats. Brain, Settings and search (Ctrl+K) stay where they
+ * are; All projects goes back to everything.
+ */
+function ScopedBody({
+  scope,
+  chats,
+  folders,
+  current,
+  selectedChatId,
+  activity,
+  rows,
+  needsCount,
+  onLeave,
+  onNewChat,
+  onOpenChat,
+  onOpenPage,
+  onOpenCrew,
+  onOpenShip,
+  onHuddle,
+}: {
+  scope: SidebarScope;
+  chats: Chat[];
+  folders: readonly ProjectFolder[];
+  current: string;
+  selectedChatId: number | null;
+  activity: Record<number, ChatActivity>;
+  rows: RowTools;
+  needsCount: number;
+  onLeave(): void;
+  onNewChat(): void;
+  onOpenChat(chatId: number): void;
+  onOpenPage(page: SidebarPage): void;
+  onOpenCrew(): void;
+  onOpenShip(): void;
+  onHuddle(folder: ProjectFolder): void;
+}) {
+  const r = useRedactor();
+  const { profileById } = useProfilesStore();
+  const huddleFolder = huddleFolderOf(chats, folders);
+  const pages: { key: string; icon: IconName; label: string; testId: string; count?: number; run(): void }[] = [
+    { key: 'home', icon: 'home', label: 'Overview', testId: 'home-button', run: () => onOpenPage('home') },
+    { key: 'crew', icon: 'users', label: 'Crew', testId: 'crew-button', count: chats.length, run: onOpenCrew },
+    {
+      key: 'artwork',
+      icon: 'image',
+      label: 'Assets',
+      testId: 'artwork-vault-button',
+      run: () => onOpenPage('artwork'),
+    },
+    {
+      key: 'needs',
+      icon: 'alert',
+      label: 'Needs you',
+      testId: 'needs-you-button',
+      count: needsCount,
+      run: () => onOpenPage('needs'),
+    },
+    ...(scope.ship
+      ? [{ key: 'ship', icon: 'shield' as IconName, label: 'Ship / Store', testId: 'ship-button', run: onOpenShip }]
+      : []),
+    { key: 'city', icon: 'city', label: 'Brain', testId: 'city-button', run: () => onOpenPage('city') },
+  ];
+  // The card's second line: the profile and the branch the open (or latest) agent works on.
+  const branch = (chats.find((c) => c.id === selectedChatId) ?? chats.find((c) => c.branch))?.branch || null;
+  return (
+    <>
+      <div className="sidebar-header scope-header" data-testid="scope-header">
+        <div className="scope-card">
+          <button
+            type="button"
+            className="ghost small scope-back"
+            onClick={onLeave}
+            title="Back to every project"
+            data-testid="scope-back"
+          >
+            <Icon name="chevronLeft" size={13} />
+            All projects
+          </button>
+          <div className="scope-card-row">
+            <span className="scope-name" title={r.name(scope.project.name)} data-testid="scope-name">
+              {r.name(scope.project.name)}
+            </span>
+            {scope.profileTitle && (
+              <span className="scope-pill" data-testid="scope-profile">
+                {scope.profileTitle}
+              </span>
+            )}
+          </div>
+          <span className="scope-sub">
+            {[`${chats.length} ${chats.length === 1 ? 'agent' : 'agents'}`, branch ? r.name(branch) : null]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        </div>
+        {pages.map((pg) => {
+          const active = current === pg.key;
+          return (
+            <button
+              key={pg.key}
+              type="button"
+              className={`nav-item ${active ? 'active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+              onClick={pg.run}
+              data-testid={pg.testId}
+            >
+              <Icon name={pg.icon} />
+              {pg.label}
+              {pg.count ? (
+                <span className="nav-count" data-testid={`${pg.testId}-count`}>
+                  {pg.count}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+      <div className="sidebar-scroll">
+        <section className="sidebar-section scoped-agents" data-testid="scoped-chats">
+          <div className="section-title">
+            <h2>Specialist agents</h2>
+          </div>
+          <ul className="tree chat-list">
+            {chats.map((c) => (
+              <li key={c.id}>
+                <ChatRow
+                  chat={c}
+                  selected={selectedChatId === c.id}
+                  activity={activity[c.id]}
+                  onOpen={() => onOpenChat(c.id)}
+                  rows={rows}
+                  words
+                  label={
+                    agentLabel(
+                      c,
+                      [scope.project.name, ...folders.map((f) => f.name)],
+                      c.provider === 'api' && c.profileId ? profileById.get(c.profileId)?.name : null,
+                    ).text
+                  }
+                />
+              </li>
+            ))}
+            {chats.length === 0 && <li className="hint">No agents in this project yet. Add agent starts one.</li>}
+          </ul>
+          <div className="scope-actions">
+            <button
+              type="button"
+              className="small"
+              title={`New chat in ${r.name(scope.project.name)} (Ctrl+N)`}
+              onClick={onNewChat}
+              data-testid="nav-new-chat"
+            >
+              <Icon name="plus" size={14} />
+              Add agent
+            </button>
+            <button
+              type="button"
+              className="secondary small"
+              disabled={!huddleFolder}
+              title={
+                huddleFolder
+                  ? `Huddle the chats in ${r.name(huddleFolder.name)}`
+                  : "A huddle needs two or more of this project's chats in one folder"
+              }
+              onClick={() => huddleFolder && onHuddle(huddleFolder)}
+              data-testid="scope-huddle"
+            >
+              <Icon name="opinion" size={14} />
+              Huddle
+            </button>
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
 export function Sidebar(props: Props) {
   const profile = useProfile();
+  const r = useRedactor();
   // Which Nightport this is, under Settings' button (the rest is in Settings > About this build).
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -1029,8 +1265,15 @@ export function Sidebar(props: Props) {
   const all = Object.values(props.chats).flat();
   const [renaming, setRenaming] = useState<number | null>(null);
   const [renamingChat, setRenamingChat] = useState<number | null>(null);
-  const [recentsOpen, setRecentsOpen] = useState(true);
-  const [favoritesOpen, setFavoritesOpen] = useState(true);
+  // Recording mode: a rename box would show the real name, so any open one is put away.
+  const recordingOn = r.on;
+  useEffect(() => {
+    if (!recordingOn) return;
+    setRenaming(null);
+    setRenamingChat(null);
+  }, [recordingOn]);
+  const [recentsOpen, setRecentsOpen] = useKeptOpen('recents');
+  const [favoritesOpen, setFavoritesOpen] = useKeptOpen('favorites');
   const context = useContextMenu();
   const rows: RowTools = {
     openMenu: context.open,
@@ -1051,9 +1294,12 @@ export function Sidebar(props: Props) {
       {
         id: 'rename',
         label: 'Rename',
+        hint: r.on ? RENAME_LOCKED : undefined,
         icon: 'pencil',
+        disabled: r.on,
         testId: 'chat-menu-rename',
         run: () => {
+          if (r.on) return;
           const f = folders.find((x) => x.id === c.listFolderId);
           if (f?.collapsed) props.onToggleFolder(f);
           setRenamingChat(c.id);
@@ -1090,7 +1336,7 @@ export function Sidebar(props: Props) {
         ? [
             {
               id: 'distill',
-              label: 'Distill to a card',
+              label: 'Save what it learned as a note',
               icon: 'notes' as const,
               testId: 'chat-menu-distill',
               run: () => props.onDistillChat?.(c),
@@ -1099,19 +1345,12 @@ export function Sidebar(props: Props) {
         : []),
       {
         id: 'new-here',
-        label: `New chat in ${projectName(c.projectId) || 'this folder'}`,
+        label: `New chat in ${r.name(projectName(c.projectId)) || 'this folder'}`,
         icon: 'plus',
         separatorBefore: true,
         testId: 'chat-menu-new-here',
         run: () =>
-          props.onNewChat(
-            c.projectId,
-            false,
-            c.provider === 'gemini' ? 'claude' : c.provider,
-            c.claudeAccount ?? undefined,
-            undefined,
-            c.listFolderId,
-          ),
+          props.onNewChat(c.projectId, false, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
       },
       {
         id: 'worktree',
@@ -1119,14 +1358,7 @@ export function Sidebar(props: Props) {
         icon: 'branch',
         testId: 'chat-menu-worktree',
         run: () =>
-          props.onNewChat(
-            c.projectId,
-            true,
-            c.provider === 'gemini' ? 'claude' : c.provider,
-            c.claudeAccount ?? undefined,
-            undefined,
-            c.listFolderId,
-          ),
+          props.onNewChat(c.projectId, true, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
       },
       {
         id: 'archive',
@@ -1156,12 +1388,29 @@ export function Sidebar(props: Props) {
     all
       .filter((c) => c.listFolderId === id)
       .sort((a, b) => (a.listOrd ?? -Infinity) - (b.listOrd ?? -Infinity) || byActivity(a, b));
-  // My folders first, in the order I dragged them into (a new one at the top), then the chats in
-  // no folder, latest first.
-  const entries = [
-    ...folders.map((f) => ({ kind: 'folder' as const, folder: f, inside: inFolder(f.id) })),
-    ...loose.map((c) => ({ kind: 'chat' as const, chat: c })),
-  ];
+  // Folders I pinned, kept on this computer.
+  const [pinnedFolders, setPinnedFolders] = useState<Set<number>>(() => {
+    try {
+      return new Set((JSON.parse(localStorage.getItem(PINNED_FOLDERS_KEY) ?? '[]') as unknown[]).map(Number));
+    } catch {
+      return new Set();
+    }
+  });
+  const togglePin = (id: number) =>
+    setPinnedFolders((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      localStorage.setItem(PINNED_FOLDERS_KEY, JSON.stringify([...next]));
+      return next;
+    });
+  // Pinned folders sit on top; the rest keep the order I dragged them into (a new one at the top).
+  // A folder at work stays where it is (its whole row turns blue instead), so the order never jumps.
+  // Then the chats in no folder, latest first, under their own heading so they never look like part
+  // of the last open folder.
+  const folderEntries = folders.map((f) => ({ folder: f, inside: inFolder(f.id) }));
+  const topFolders = folderEntries.filter((e) => pinnedFolders.has(e.folder.id));
+  const restFolders = folderEntries.filter((e) => !topFolders.includes(e));
   const outDrop = useDropTarget([CHAT_DRAG], (_t, id) => {
     const moving = all.find((c) => c.id === id);
     if (moving && moving.listFolderId !== null) props.onMoveChat(moving, null);
@@ -1172,252 +1421,394 @@ export function Sidebar(props: Props) {
   useEffect(() => {
     const added = folders.find((f) => !lastFolders.current.includes(f.id));
     lastFolders.current = folders.map((f) => f.id);
-    if (added && added.name === 'New folder') setRenaming(added.id);
-  }, [folders]);
+    if (added && added.name === 'New folder' && !r.on) setRenaming(added.id);
+  }, [folders]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const newChatHere = props.newChatProject;
+  const scope = props.scope ?? null;
   return (
     <nav className="sidebar" data-testid="sidebar" aria-label="Projects and chats">
       {context.menu}
       {props.top}
-      <div className="sidebar-header">
-        <div className="sidebar-primary-row">
-          <button
-            type="button"
-            className="nav-item nav-primary"
-            title={newChatHere ? `New chat in ${newChatHere.name} (Ctrl+N)` : 'New chat, not in a project (Ctrl+N)'}
-            onClick={() => props.onNewChat(newChatHere?.id ?? null, false, 'claude')}
-            data-testid="nav-new-chat"
-          >
-            <Icon name="plus" />
-            New chat
-          </button>
-          {props.onNewHivemind && (
-            <button
-              type="button"
-              className="nav-item nav-hivemind"
-              title="New Hivemind: choose a project folder and which AIs to include"
-              onClick={() => props.onNewHivemind?.()}
-              data-testid="nav-new-hivemind"
-            >
-              <Icon name="sparkle" />
-              Hivemind
-            </button>
-          )}
-        </div>
-        {props.pages.map(({ page, count, pressed }) => {
-          const info = PAGE_INFO[page];
-          const active = pressed ?? (props.current === page || (page === 'handoffs' && props.current === 'handoff'));
-          return (
-            <button
-              key={page}
-              type="button"
-              className={`nav-item ${active ? 'active' : ''}`}
-              aria-current={pressed === undefined && active ? 'page' : undefined}
-              aria-pressed={pressed}
-              title={info.title}
-              onClick={() => props.onOpenPage(page)}
-              data-testid={info.testId}
-            >
-              <Icon name={info.icon} />
-              {info.label}
-              {count ? (
-                <>
-                  <span
-                    className={`nav-count ${page === 'tasks' ? 'is-info' : ''}`}
-                    data-testid={`${info.testId}-count`}
-                  >
-                    {count}
-                  </span>
-                  <span className="visually-hidden">{page === 'tasks' ? ' running' : ' waiting'}</span>
-                </>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="sidebar-scroll">
-        {pinned.starred.length > 0 && (
-          <Section
-            title="Favorites"
-            testId="favorites"
-            open={favoritesOpen}
-            onToggle={() => setFavoritesOpen((o) => !o)}
-            toggleTestId="favorites-toggle"
-          >
-            <ul className="tree">
-              {pinned.starred.map((c) => (
-                <li key={c.id}>
-                  <ChatRow
-                    chat={c}
-                    selected={selectedChatId === c.id}
-                    activity={activity[c.id]}
-                    note={projectName(c.projectId)}
-                    onOpen={() => props.onOpenPinned(c)}
-                    rows={rows}
-                  />
-                </li>
-              ))}
-            </ul>
-          </Section>
-        )}
-
-        <Section
-          title="Recents"
-          testId="recents"
-          open={recentsOpen}
-          onToggle={() => setRecentsOpen((o) => !o)}
-          toggleTestId="recents-toggle"
-          dropProps={outDrop.props}
-          over={outDrop.over}
-          action={
-            <span className="section-actions">
-              {props.onNewSchedule && (
+      {scope ? (
+        <ScopedBody
+          scope={scope}
+          chats={all.filter((c) => c.projectId === scope.project.id).sort(byActivity)}
+          folders={folders}
+          current={props.current}
+          selectedChatId={selectedChatId}
+          activity={activity}
+          rows={rows}
+          needsCount={props.pages.find((p) => p.page === 'needs')?.count ?? 0}
+          onLeave={() => props.onLeaveScope?.()}
+          onNewChat={() => props.onNewChat(scope.project.id, false, null)}
+          onOpenChat={props.onOpenChat}
+          onOpenPage={props.onOpenPage}
+          onOpenCrew={() => props.onOpenCrew?.()}
+          onOpenShip={() => props.onOpenShip?.()}
+          onHuddle={props.onHuddle}
+        />
+      ) : (
+        <>
+          <div className="sidebar-header">
+            <div className="sidebar-primary-row">
+              <button
+                type="button"
+                className="nav-item nav-primary"
+                title={
+                  newChatHere
+                    ? `New chat in ${r.name(newChatHere.name)} (Ctrl+N)`
+                    : 'New chat, not in a project (Ctrl+N)'
+                }
+                onClick={() => props.onNewChat(newChatHere?.id ?? null, false, null)}
+                data-testid="nav-new-chat"
+              >
+                <Icon name="plus" />
+                New chat
+              </button>
+              {props.onNewHivemind && (
                 <button
                   type="button"
-                  className="ghost small icon-only"
-                  onClick={() => props.onNewSchedule?.(null, [])}
-                  aria-label="New schedule"
-                  title="New schedule: a chat that gets your instructions on its own, every day, week or month"
-                  data-testid="new-schedule"
+                  className="nav-item nav-hivemind"
+                  title="New Hivemind: choose a project folder and which AIs to include"
+                  onClick={() => props.onNewHivemind?.()}
+                  data-testid="nav-new-hivemind"
                 >
-                  <Icon name="clock" size={15} />
+                  <Icon name="sparkle" />
+                  Hivemind
                 </button>
               )}
-              <button
-                type="button"
-                className="ghost small icon-only"
-                onClick={() => props.onCreateFolder('New folder')}
-                aria-label="New folder"
-                title="New folder: a folder of your own to group chats in. Drag chats onto it."
-                data-testid="new-folder"
+            </div>
+            {(() => {
+              const navPages = props.pages.some((p) => p.page === 'skills')
+                ? props.pages
+                : (() => {
+                    const idx = props.pages.findIndex((p) => p.page === 'city');
+                    const next = [...props.pages];
+                    next.splice(idx >= 0 ? idx + 1 : next.length, 0, { page: 'skills' });
+                    return next;
+                  })();
+              return navPages.map(({ page, count, pressed }) => {
+                const info = PAGE_INFO[page];
+                const active =
+                  pressed ?? (props.current === page || (page === 'handoffs' && props.current === 'handoff'));
+                return (
+                  <button
+                    key={page}
+                    type="button"
+                    className={`nav-item ${active ? 'active' : ''}`}
+                    aria-current={pressed === undefined && active ? 'page' : undefined}
+                    aria-pressed={pressed}
+                    title={info.title}
+                    onClick={() => props.onOpenPage(page)}
+                    data-testid={info.testId}
+                  >
+                    <Icon name={info.icon} />
+                    {info.label}
+                    {count ? (
+                      <>
+                        <span
+                          className={`nav-count ${page === 'tasks' ? 'is-info' : ''}`}
+                          data-testid={`${info.testId}-count`}
+                        >
+                          {count}
+                        </span>
+                        <span className="visually-hidden">{page === 'tasks' ? ' running' : ' waiting'}</span>
+                      </>
+                    ) : null}
+                  </button>
+                );
+              });
+            })()}
+          </div>
+
+          <div className="sidebar-scroll">
+            {pinned.starred.length > 0 && (
+              <Section
+                title="Favorites"
+                testId="favorites"
+                open={favoritesOpen}
+                onToggle={() => setFavoritesOpen((o) => !o)}
+                toggleTestId="favorites-toggle"
               >
-                <Icon name="folderPlus" size={15} />
-              </button>
-            </span>
-          }
-        >
-          <ul className="tree chat-list" {...outDrop.props}>
-            {entries.map((e) =>
-              e.kind === 'folder' ? (
-                <ChatFolder
-                  key={`f${e.folder.id}`}
-                  folder={e.folder}
-                  inside={e.inside}
-                  all={all}
-                  rows={rows}
-                  renaming={renaming === e.folder.id}
-                  selectedChatId={selectedChatId}
-                  activity={activity}
-                  projectName={projectName}
-                  onOpenChat={props.onOpenChat}
-                  onToggle={() => props.onToggleFolder(e.folder)}
-                  onRename={(name) => props.onRenameFolder(e.folder, name)}
-                  onRenamed={() => setRenaming(null)}
-                  onColor={(c) => props.onColorFolder(e.folder, c)}
-                  onAddTrio={() => props.onAddTrio(e.folder)}
-                  onNewHivemind={props.onNewHivemind ? () => props.onNewHivemind?.(e.folder) : undefined}
-                  onAddCrew={props.onAddCrew ? (crew) => props.onAddCrew!(e.folder, crew) : undefined}
-                  onHuddle={() => props.onHuddle(e.folder)}
-                  claudeAccounts={props.claudeAccounts ?? []}
-                  huddles={(props.huddles ?? []).filter((h) => h.folderId === e.folder.id)}
-                  selectedHuddleId={props.selectedHuddleId ?? null}
-                  onOpenHuddle={(h) => props.onOpenHuddle?.(h)}
-                  onDeleteHuddle={props.onDeleteHuddle}
-                  onNewSchedule={() => props.onNewSchedule?.(e.folder, e.inside)}
-                  onDelete={() => props.onDeleteFolder(e.folder)}
-                  onNewChat={() =>
-                    props.onNewChat(
-                      props.newChatProject?.id ?? null,
-                      false,
-                      'claude',
-                      undefined,
-                      undefined,
-                      e.folder.id,
-                    )
-                  }
-                  onPlaceChat={props.onPlaceChat}
-                  onMoveFolder={props.onMoveFolder}
-                  nextFolderId={folders[folders.findIndex((x) => x.id === e.folder.id) + 1]?.id ?? null}
-                />
-              ) : (
-                <Fragment key={`c${e.chat.id}`}>
-                  <li>
-                    <ChatRow
-                      chat={e.chat}
-                      selected={selectedChatId === e.chat.id}
-                      activity={activity[e.chat.id]}
-                      onOpen={() => props.onOpenChat(e.chat.id)}
-                      rows={rows}
-                    />
+                <ul className="tree">
+                  {pinned.starred.map((c) => (
+                    <li key={c.id}>
+                      <ChatRow
+                        chat={c}
+                        selected={selectedChatId === c.id}
+                        activity={activity[c.id]}
+                        note={projectName(c.projectId)}
+                        onOpen={() => props.onOpenPinned(c)}
+                        rows={rows}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+            )}
+
+            <Section
+              title="Recents"
+              testId="recents"
+              open={recentsOpen}
+              onToggle={() => setRecentsOpen((o) => !o)}
+              toggleTestId="recents-toggle"
+              dropProps={outDrop.props}
+              over={outDrop.over}
+              action={
+                <span className="section-actions">
+                  {props.onNewSchedule && (
+                    <button
+                      type="button"
+                      className="ghost small icon-only"
+                      onClick={() => props.onNewSchedule?.(null, [])}
+                      aria-label="New schedule"
+                      title="New schedule: a chat that gets your instructions on its own, every day, week or month"
+                      data-testid="new-schedule"
+                    >
+                      <Icon name="clock" size={15} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ghost small icon-only"
+                    onClick={() => props.onCreateFolder('New folder')}
+                    aria-label="New folder"
+                    title="New folder: a folder of your own to group chats in. Drag chats onto it."
+                    data-testid="new-folder"
+                  >
+                    <Icon name="folderPlus" size={15} />
+                  </button>
+                </span>
+              }
+            >
+              <ul className="tree chat-list" {...outDrop.props}>
+                {topFolders.length > 0 && (
+                  <li className="tree-subhead" data-testid="sidebar-group-pinned">
+                    <span>Pinned</span>
                   </li>
-                  {/* Its huddles (right-click Huddle), when it's in no folder to list them under. */}
-                  {(props.huddles ?? [])
-                    .filter((h) => h.folderId === 0 && h.chatId === e.chat.id)
-                    .map((h) => (
-                      <li key={`huddle-${h.id}`}>
-                        <HuddleRow
-                          huddle={h}
-                          selected={props.selectedHuddleId === h.id}
-                          onOpen={() => props.onOpenHuddle?.(h)}
-                          onDelete={props.onDeleteHuddle ? () => props.onDeleteHuddle!(h) : undefined}
+                )}
+                {topFolders.map((e) => (
+                  <ChatFolder
+                    key={`f${e.folder.id}`}
+                    folder={e.folder}
+                    inside={e.inside}
+                    all={all}
+                    rows={rows}
+                    renaming={renaming === e.folder.id}
+                    selectedChatId={selectedChatId}
+                    activity={activity}
+                    projectName={projectName}
+                    onOpenChat={props.onOpenChat}
+                    onToggle={() => props.onToggleFolder(e.folder)}
+                    onRename={(name) => props.onRenameFolder(e.folder, name)}
+                    onRenamed={() => setRenaming(null)}
+                    onColor={(c) => props.onColorFolder(e.folder, c)}
+                    onAddTrio={() => props.onAddTrio(e.folder)}
+                    onAddCrew={props.onAddCrew ? (crew) => props.onAddCrew!(e.folder, crew) : undefined}
+                    onHuddle={() => props.onHuddle(e.folder)}
+                    onNewTeam={
+                      props.onNewTeam && (() => props.onNewTeam!(e.folder, mainProjectOf(e.inside) ?? undefined))
+                    }
+                    onFocus={(() => {
+                      const main = mainProjectOf(e.inside);
+                      return main !== null && props.onFocusProject ? () => props.onFocusProject?.(main) : undefined;
+                    })()}
+                    focusName={(() => {
+                      const main = mainProjectOf(e.inside);
+                      return main === null ? null : projectName(main);
+                    })()}
+                    claudeAccounts={props.claudeAccounts ?? []}
+                    huddles={(props.huddles ?? []).filter((h) => h.folderId === e.folder.id)}
+                    selectedHuddleId={props.selectedHuddleId ?? null}
+                    onOpenHuddle={(h) => props.onOpenHuddle?.(h)}
+                    onDeleteHuddle={props.onDeleteHuddle}
+                    onNewSchedule={() => props.onNewSchedule?.(e.folder, e.inside)}
+                    onDelete={() => props.onDeleteFolder(e.folder)}
+                    onNewChat={() =>
+                      props.onNewChat(
+                        mainProjectOf(e.inside) ?? props.newChatProject?.id ?? null,
+                        false,
+                        null,
+                        undefined,
+                        undefined,
+                        e.folder.id,
+                      )
+                    }
+                    onPlaceChat={props.onPlaceChat}
+                    onMoveFolder={props.onMoveFolder}
+                    nextFolderId={folders[folders.findIndex((x) => x.id === e.folder.id) + 1]?.id ?? null}
+                    pinned={pinnedFolders.has(e.folder.id)}
+                    onPin={() => togglePin(e.folder.id)}
+                  />
+                ))}
+                {topFolders.length > 0 && restFolders.length > 0 && (
+                  <li className="tree-subhead" data-testid="sidebar-group-projects">
+                    <span>Projects</span>
+                  </li>
+                )}
+                {restFolders.map((e) => (
+                  <ChatFolder
+                    key={`f${e.folder.id}`}
+                    folder={e.folder}
+                    inside={e.inside}
+                    all={all}
+                    rows={rows}
+                    renaming={renaming === e.folder.id}
+                    selectedChatId={selectedChatId}
+                    activity={activity}
+                    projectName={projectName}
+                    onOpenChat={props.onOpenChat}
+                    onToggle={() => props.onToggleFolder(e.folder)}
+                    onRename={(name) => props.onRenameFolder(e.folder, name)}
+                    onRenamed={() => setRenaming(null)}
+                    onColor={(c) => props.onColorFolder(e.folder, c)}
+                    onAddTrio={() => props.onAddTrio(e.folder)}
+                    onAddCrew={props.onAddCrew ? (crew) => props.onAddCrew!(e.folder, crew) : undefined}
+                    onHuddle={() => props.onHuddle(e.folder)}
+                    onNewTeam={
+                      props.onNewTeam && (() => props.onNewTeam!(e.folder, mainProjectOf(e.inside) ?? undefined))
+                    }
+                    onFocus={(() => {
+                      const main = mainProjectOf(e.inside);
+                      return main !== null && props.onFocusProject ? () => props.onFocusProject?.(main) : undefined;
+                    })()}
+                    focusName={(() => {
+                      const main = mainProjectOf(e.inside);
+                      return main === null ? null : projectName(main);
+                    })()}
+                    claudeAccounts={props.claudeAccounts ?? []}
+                    huddles={(props.huddles ?? []).filter((h) => h.folderId === e.folder.id)}
+                    selectedHuddleId={props.selectedHuddleId ?? null}
+                    onOpenHuddle={(h) => props.onOpenHuddle?.(h)}
+                    onDeleteHuddle={props.onDeleteHuddle}
+                    onNewSchedule={() => props.onNewSchedule?.(e.folder, e.inside)}
+                    onDelete={() => props.onDeleteFolder(e.folder)}
+                    onNewChat={() =>
+                      props.onNewChat(
+                        mainProjectOf(e.inside) ?? props.newChatProject?.id ?? null,
+                        false,
+                        null,
+                        undefined,
+                        undefined,
+                        e.folder.id,
+                      )
+                    }
+                    onPlaceChat={props.onPlaceChat}
+                    onMoveFolder={props.onMoveFolder}
+                    nextFolderId={folders[folders.findIndex((x) => x.id === e.folder.id) + 1]?.id ?? null}
+                    pinned={pinnedFolders.has(e.folder.id)}
+                    onPin={() => togglePin(e.folder.id)}
+                  />
+                ))}
+                {folders.length > 0 && loose.length > 0 && (
+                  <li className="tree-subhead" data-testid="sidebar-group-direct">
+                    <span>Direct chats</span>
+                  </li>
+                )}
+                {loose.map((c) => {
+                  const e = { chat: c };
+                  return (
+                    <Fragment key={`c${e.chat.id}`}>
+                      <li>
+                        <ChatRow
+                          chat={e.chat}
+                          selected={selectedChatId === e.chat.id}
+                          activity={activity[e.chat.id]}
+                          onOpen={() => props.onOpenChat(e.chat.id)}
+                          rows={rows}
                         />
                       </li>
-                    ))}
-                </Fragment>
-              ),
-            )}
-            {all.length === 0 && <li className="hint">No chats yet. New chat starts one.</li>}
-            <li>
-              <button
-                type="button"
-                className="row-main archived-link"
-                onClick={props.onOpenArchived}
-                title="Chats you archived: bring one back, or delete it for good"
-                data-testid="open-archived"
-              >
-                <Icon name="archive" size={14} />
-                <span className="label">Archived chats</span>
-              </button>
-            </li>
-          </ul>
-        </Section>
-      </div>
+                      {/* Its huddles (right-click Huddle), when it's in no folder to list them under. */}
+                      {(props.huddles ?? [])
+                        .filter((h) => h.folderId === 0 && h.chatId === e.chat.id)
+                        .map((h) => (
+                          <li key={`huddle-${h.id}`}>
+                            <HuddleRow
+                              huddle={h}
+                              selected={props.selectedHuddleId === h.id}
+                              onOpen={() => props.onOpenHuddle?.(h)}
+                              onDelete={props.onDeleteHuddle ? () => props.onDeleteHuddle!(h) : undefined}
+                            />
+                          </li>
+                        ))}
+                    </Fragment>
+                  );
+                })}
+                {all.length === 0 && <li className="hint">No chats yet. New chat starts one.</li>}
+                <li>
+                  <button
+                    type="button"
+                    className="row-main archived-link"
+                    onClick={props.onOpenArchived}
+                    title="Chats you archived: bring one back, or delete it for good"
+                    data-testid="open-archived"
+                  >
+                    <Icon name="archive" size={14} />
+                    <span className="label">Archived chats</span>
+                  </button>
+                </li>
+              </ul>
+            </Section>
+          </div>
+        </>
+      )}
 
       {props.status}
       <div className="sidebar-footer">
-        <span className="profile">
-          <span className="avatar" aria-hidden="true" data-testid="profile-avatar">
-            {profile?.picture ? <img src={profile.picture} alt="" /> : initial(profile?.name ?? 'You')}
-          </span>
-          <span className="profile-text">
-            <span
-              className="profile-name"
-              title="You. Change your name and picture in Settings."
-              data-testid="profile-name"
-            >
-              {profile?.name ?? 'You'}
+        <div className="sidebar-footer-profile">
+          <span className="profile">
+            <span className="avatar" aria-hidden="true" data-testid="profile-avatar">
+              {profile?.picture ? (
+                <img className="recording-cover" src={profile.picture} alt="" />
+              ) : (
+                initial(profile?.name ? r.name(profile.name) : 'You')
+              )}
             </span>
-            {props.usage}
+            <span className="profile-text">
+              <span
+                className="profile-name"
+                title="You. Change your name and picture in Settings."
+                data-testid="profile-name"
+              >
+                {profile?.name ? r.name(profile.name) : 'You'}
+              </span>
+              {props.usage}
+            </span>
           </span>
-        </span>
-        <button
-          type="button"
-          className={`ghost icon-only ${props.settingsOpen ? 'active' : ''}`}
-          aria-label="Settings"
-          aria-current={props.settingsOpen ? 'page' : undefined}
-          title="Settings (Ctrl+,)"
-          onClick={props.onOpenSettings}
-          data-testid="settings-button"
-        >
-          <Icon name="settings" />
-        </button>
-        {version && (
-          <span className="app-version" title={`Nightport ${version}`} data-testid="app-version">
-            v{version}
-          </span>
-        )}
+          {version && (
+            <span className="app-version" title={`Nightport ${version}`} data-testid="app-version">
+              v{version}
+            </span>
+          )}
+        </div>
+        <div className="sidebar-footer-actions">
+          {props.onOpenGetStarted && (
+            <button
+              type="button"
+              className={`ghost sidebar-footer-btn ${props.getStartedOpen ? 'active' : ''}`}
+              aria-current={props.getStartedOpen ? 'page' : undefined}
+              title="Get started: what you have and who does what"
+              onClick={props.onOpenGetStarted}
+              data-testid="get-started-button"
+            >
+              <Icon name="sparkle" size={14} />
+              <span>Get started</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`ghost sidebar-footer-btn ${props.settingsOpen ? 'active' : ''}`}
+            aria-current={props.settingsOpen ? 'page' : undefined}
+            title="Settings (Ctrl+,)"
+            onClick={props.onOpenSettings}
+            data-testid="settings-button"
+          >
+            <Icon name="settings" size={14} />
+            <span>Settings</span>
+          </button>
+        </div>
       </div>
     </nav>
   );
@@ -1437,12 +1828,13 @@ function FolderEditor({
   onDone(name: string | null): void;
 }) {
   const [name, setName] = useState(folder.name);
+  const r = useRedactor();
   const done = () => onDone(name.trim() || null);
   return (
     <div
       className="folder-editor"
       role="group"
-      aria-label={`Edit the ${folder.name} folder`}
+      aria-label={`Edit the ${r.name(folder.name)} folder`}
       data-testid={`folder-edit-${folder.id}`}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -1481,11 +1873,12 @@ function FolderEditor({
 
 /** A folder's color: the palette, a color of my own, or a new random one. */
 function FolderColorPicker({ folder, onPick }: { folder: ProjectFolder; onPick(color: string | null): void }) {
+  const r = useRedactor();
   return (
     <div
       className="folder-colors"
       role="group"
-      aria-label={`Color in the Brain for the ${folder.name} folder`}
+      aria-label={`Color in the Brain for the ${r.name(folder.name)} folder`}
       data-testid={`folder-colors-${folder.id}`}
     >
       {FOLDER_COLORS.map((c, i) => (

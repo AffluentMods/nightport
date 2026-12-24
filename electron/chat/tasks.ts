@@ -159,8 +159,16 @@ export class TaskBoard {
   }
 
   /** Any subagent or command of this chat still running (they can outlive the turn that started them). */
-  hasRunning(chatId: number): boolean {
-    for (const task of this.tasks.values()) if (task.chatId === chatId) return true;
+  hasRunning(chatId: number, shells = true): boolean {
+    for (const task of this.tasks.values())
+      if (task.chatId === chatId && (shells || task.kind !== 'shell')) return true;
+    return false;
+  }
+
+  /** A background command of this chat still running that was started since then. */
+  commandSince(chatId: number, since: number): boolean {
+    for (const task of this.tasks.values())
+      if (task.chatId === chatId && task.kind === 'shell' && task.startedAt >= since) return true;
     return false;
   }
 
@@ -174,7 +182,11 @@ export class TaskBoard {
     midnight.setHours(0, 0, 0, 0);
     return {
       turns: [...this.turns.values()].map((t) => ({ ...t, activity: { ...t.activity } })),
-      tasks: [...this.tasks.values()].map(({ provider: _, ...t }) => t),
+      tasks: [...this.tasks.values()].map((t) => {
+        const { provider, ...rest } = t;
+        void provider;
+        return rest;
+      }),
       finished: this.finished.filter((f) => f.endedAt >= midnight.getTime()),
     };
   }

@@ -46,6 +46,8 @@ export interface StepResult {
   outputTokens: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  /** It stopped at the model's length limit, not because it was done. */
+  cut?: boolean;
 }
 
 export interface StepRequest {
@@ -174,7 +176,9 @@ export function openAiMessages(system: string, turns: Turn[]): unknown[] {
             ]
           : t.text,
       });
-    else if (t.role === 'assistant')
+    else if (t.role === 'assistant') {
+      // An empty turn (no text, no call) is refused by many servers, for every message after it.
+      if (!t.text && !t.calls.length) continue;
       out.push({
         role: 'assistant',
         content: t.text || null,
@@ -188,7 +192,7 @@ export function openAiMessages(system: string, turns: Turn[]): unknown[] {
             }
           : {}),
       });
-    else out.push({ role: 'tool', tool_call_id: t.callId, content: t.output });
+    } else out.push({ role: 'tool', tool_call_id: t.callId, content: t.output });
   }
   return out;
 }
@@ -217,9 +221,11 @@ export async function openAiStep(t: ApiTarget, req: StepRequest, fetchImpl: Fetc
   const calls: { id: string; name: string; args: string }[] = [];
   let inputTokens = 0;
   let outputTokens = 0;
+  let cut = false;
   for await (const { data } of sse(res.body)) {
     const d = data as {
       choices?: {
+        finish_reason?: string | null;
         delta?: {
           content?: string | null;
           tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
@@ -229,6 +235,7 @@ export async function openAiStep(t: ApiTarget, req: StepRequest, fetchImpl: Fetc
       error?: { message?: string };
     };
     if (d.error) throw streamError(t.label);
+    if (d.choices?.[0]?.finish_reason === 'length') cut = true;
     const delta = d.choices?.[0]?.delta;
     if (delta?.content) {
       text += delta.content;
@@ -256,6 +263,7 @@ export async function openAiStep(t: ApiTarget, req: StepRequest, fetchImpl: Fetc
     calls: calls.filter(Boolean).map((c) => ({ id: c.id, name: c.name, args: parseArgs(c.args) })),
     inputTokens,
     outputTokens,
+    cut,
   };
 }
 
@@ -290,6 +298,12 @@ export function anthropicMessages(turns: Turn[]): unknown[] {
   return out;
 }
 
+/** How long a reply may be: Claude 4 and later write (and think) far past the old 8K limit. */
+export function anthropicMaxTokens(model: string): number {
+  const m = /^claude-(?:opus|sonnet|haiku|fable|mythos)-(\d+)/.exec(model);
+  return m && Number(m[1]) >= 4 ? 32_000 : 8192;
+}
+
 export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: Fetch = fetch): Promise<StepResult> {
   // Static-first prompt caching breakpoint on system prompt and tool schemas.
   const systemBlocks = req.system
@@ -297,7 +311,7 @@ export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: F
     : undefined;
   const body: Record<string, unknown> = {
     model: t.model,
-    max_tokens: 8192,
+    max_tokens: anthropicMaxTokens(t.model),
     stream: true,
     ...(systemBlocks ? { system: systemBlocks } : {}),
     messages: anthropicMessages(req.turns),
@@ -323,6 +337,7 @@ export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: F
   let outputTokens = 0;
   let cacheReadTokens = 0;
   let cacheWriteTokens = 0;
+  let cut = false;
   for await (const { event, data } of sse(res.body)) {
     const d = data as {
       index?: number;
@@ -334,7 +349,7 @@ export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: F
         };
       };
       content_block?: { type?: string; id?: string; name?: string };
-      delta?: { type?: string; text?: string; partial_json?: string };
+      delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: string | null };
       usage?: { output_tokens?: number };
       error?: { message?: string };
     };
@@ -362,13 +377,17 @@ export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: F
         if (b && b.json.length > STREAM_LIMITS.argChars)
           throw new StreamLimitError('sent tool input over the size limit');
       }
-    } else if (event === 'message_delta') outputTokens = d.usage?.output_tokens ?? outputTokens;
+    } else if (event === 'message_delta') {
+      outputTokens = d.usage?.output_tokens ?? outputTokens;
+      if (d.delta?.stop_reason === 'max_tokens') cut = true;
+    }
   }
   return {
     text,
     calls: [...blocks.values()].map((b) => ({ id: b.id, name: b.name, args: parseArgs(b.json) })),
     inputTokens,
     outputTokens,
+    cut,
     cacheReadTokens,
     cacheWriteTokens,
   };
@@ -480,6 +499,9 @@ export class ApiSession implements ProviderSession {
     }, TURN_DEADLINE_MS);
     const step = stepFor({ ...this.deps.target, model: this.model }, this.deps.fetch);
     let shown = '';
+    let cut = false;
+    /** It still wanted tools when none were left to give. */
+    let overran = false;
     let input = 0;
     let output = 0;
     let cacheRead = 0;
@@ -506,9 +528,12 @@ export class ApiSession implements ProviderSession {
         output += r.outputTokens;
         cacheRead += r.cacheReadTokens ?? 0;
         cacheWrite += r.cacheWriteTokens ?? 0;
-        if (!r.calls.length || !offered.length) {
-          // Calls the model wasn't offered are never run: the turn ends with what it said.
-          this.turns.push({ role: 'assistant', text: r.text, calls: [] });
+        if (!r.calls.length || !offered.length || r.cut) {
+          // Calls the model wasn't offered, or that were cut off halfway, are never run: the turn ends
+          // with what it said.
+          if (r.text) this.turns.push({ role: 'assistant', text: r.text, calls: [] });
+          cut = r.cut === true;
+          overran = r.calls.length > 0;
           break;
         }
         this.turns.push({ role: 'assistant', text: r.text, calls: r.calls });
@@ -523,7 +548,9 @@ export class ApiSession implements ProviderSession {
                 : null;
           const allowed = root !== null && refused === null;
           this.emit({ kind: 'tool-start', toolUseId: c.id, tool: c.name, input: c.args });
-          const res = allowed ? runWorkspaceTool(root, this.deps.guard, c.name, c.args) : { ok: false, text: refused! };
+          const res = allowed
+            ? await runWorkspaceTool(root, this.deps.guard, c.name, c.args)
+            : { ok: false, text: refused! };
           if (allowed) {
             callsLeft--;
             outputLeft -= res.text.length;
@@ -536,12 +563,13 @@ export class ApiSession implements ProviderSession {
           this.emit({ kind: 'text-delta', text: '\n\n' });
         }
       }
-      this.emit({
-        kind: 'message',
-        text: shown.trim(),
-        model: this.model,
-        author: authorOfKind(this.deps.target.kind),
-      });
+      if (shown.trim())
+        this.emit({
+          kind: 'message',
+          text: shown.trim(),
+          model: this.model,
+          author: authorOfKind(this.deps.target.kind),
+        });
       this.emit({
         kind: 'usage',
         model: this.model,
@@ -552,7 +580,23 @@ export class ApiSession implements ProviderSession {
         costUsd: 0,
         exact: true,
       });
-      this.emit({ kind: 'done', reason: 'end_turn', isError: false });
+      if (cut)
+        this.emit({
+          kind: 'notice',
+          text: 'This reply stopped at the model\'s length limit. Send "continue" for the rest.',
+        });
+      if (overran && !cut)
+        this.emit({
+          kind: 'notice',
+          text: 'It wanted another look at the project but had none left for this reply. Send "continue".',
+        });
+      if (!shown.trim() && !cut && !overran) {
+        this.emit({
+          kind: 'error',
+          message: `${this.deps.target.label} sent an empty reply. Retry, or pick another model.`,
+        });
+        this.emit({ kind: 'done', reason: 'error', isError: true });
+      } else this.emit({ kind: 'done', reason: 'end_turn', isError: false });
     } catch (e) {
       if (timedOut) {
         if (shown.trim())

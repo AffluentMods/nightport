@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { NoteItem, Project } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { formatWhen } from '../format';
 
 interface Props {
@@ -33,7 +34,8 @@ export function NotesPane({ projects, onError }: Props) {
 
   const pending = notes.filter((n) => n.status === 'pending');
   const approved = notes.filter((n) => n.status === 'approved');
-  const where = (n: NoteItem) => n.projectName ?? 'All projects';
+  const r = useRedactor();
+  const where = (n: NoteItem) => (n.projectName ? r.name(n.projectName) : 'All projects');
 
   return (
     <section className="settings" data-testid="notes-pane">
@@ -98,7 +100,7 @@ export function NotesPane({ projects, onError }: Props) {
             <option value="">All projects</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {r.name(p.name)}
               </option>
             ))}
           </select>

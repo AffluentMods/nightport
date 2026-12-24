@@ -1,21 +1,30 @@
 // A huddle: the chats of one of my sidebar folders talking a question through, with Nightport in
 // the middle. Nightport sends the topic to each chat ("From Nightport (management) → Claude"), waits
 // for every answer, then sends each the others' answers, round after round, until they all end with
-// AGREE (from round 2, and meaning they agree with each other, not with my topic) or the time is up. I start it, I can stop it (all of it, or one chat that's stuck), I can
-// write into it as it goes, and it never runs longer than its limit (30 minutes: long enough for a
-// model to build an artifact; in the last 5 I can give it a fresh 30): it isn't left running on its own. No Electron imports.
+// AGREE (from round 2, and meaning they agree with each other, not with my topic) or the time is up. I
+// start it, I can stop it (all of it, or one chat that's stuck), I can write into it as it goes, and it
+// never runs longer than its limit (30 minutes: long enough for a model to build an artifact; in the last
+// 5 I can give it a fresh 30): it isn't left running on its own. When the rounds are over it waits for me:
+// I end it, and one member writes the final handoff, or I keep talking and they go on. No Electron imports.
+import { defuse } from './fence';
 import type { Chat, HuddleEntry, HuddleMode, HuddleState } from '../shared/types';
 import { PROVIDER_NAMES } from '../shared/types';
-import { formatTeamRole } from './roles';
+import { formatTeamRole, roleRule } from './roles';
 
 export const HUDDLE_LIMIT_MS = 30 * 60_000;
 /** In the last this-many ms I can extend it: a fresh limit and a fresh set of rounds. */
 export const HUDDLE_EXTEND_WINDOW_MS = 5 * 60_000;
 export const HUDDLE_MAX_ROUNDS = 8;
+/** The most a team lead's own huddle for ideas takes (teams.ts): it's to hear them, not to agree. */
+export const IDEA_ROUNDS = 2;
 /** How long past the limit a round in progress may still finish, before it's stopped. */
 const GRACE_MS = 60_000;
 /** How long stopping a member's reply may take before the huddle goes on without it. */
 const INTERRUPT_WAIT_MS = 10_000;
+/** A moment before a member whose turn failed is asked again: an overloaded service needs one. */
+const RETRY_WAIT_MS = 5_000;
+/** Rounds in a row a member may fail (each asked twice) before the huddle goes on without it. */
+const MISSES_MAX = 2;
 /** How long the wrap-up waits for its writer to be free and to finish writing. */
 const CONCLUDE_WAIT_MS = 15 * 60_000;
 /** After Stop, how long the huddle waits for its round to wind down before it ends regardless. */
@@ -28,8 +37,12 @@ export interface HuddleDeps {
   send(chatId: number, text: string, attachmentIds: number[]): { id: number; ord: number };
   /** The chat's latest answer after message `afterId`, or null. */
   replyAfter(chatId: number, afterId: number): string | null;
+  /** Still on its answer to message `afterId`: over once I or its queue have given it something else. */
+  answering?(chatId: number, afterId: number): boolean;
   /** The error its turn ended with after message `afterId`, when it says the plan's limit is reached. */
   usageError?(chatId: number, afterId: number): string | null;
+  /** Any other error its turn on message `afterId` ended with; null when I stopped it. */
+  turnError?(chatId: number, afterId: number): string | null;
   interrupt(chatId: number): Promise<void>;
   /** Whenever anything changes, for the page. */
   changed(state: HuddleState): void;
@@ -81,26 +94,32 @@ const FIRST_RULES =
   AI_INPUT;
 
 /*
- * Each round asks only for what's new (the user: "they should only respond if they actually need to
- * add something new"). A reply that is just AGREE costs a line, and a member only gets another
- * round when something new reached it (see Huddle.run).
+ * Each round asks only for what's new. A reply that is just AGREE costs a line, and a member only
+ * gets another round when something new reached it (see Huddle.run).
  */
 const RULES =
   "Write only what's new since your last answer: a correction, a gap, a risk, something you checked, or the " +
-  "point where you still differ. Don't repeat or sum up what's been said, and don't reply just to reply: if " +
-  'you have nothing new, your whole reply is the one line AGREE. Be concrete; disagree when you have a reason. ' +
+  "point where you still differ. Don't repeat or sum up what's been said, and don't reply just to reply. If you " +
+  'agree and have nothing new, your whole reply is the one line AGREE. If you still differ and have said why, your ' +
+  'whole reply is the DISAGREE line: never AGREE only to finish. Be concrete; disagree when you have a reason. ' +
   "End with one last line about the others, not about the user's topic: exactly AGREE if your answer and " +
-  "theirs come to the same conclusion (even when that conclusion is that the user's topic is wrong), or " +
+  "theirs come to the same conclusion (even when that conclusion is that the user's topic is wrong) and every " +
+  'point the user raised is dealt with (answered, done, or given to one of you by name), or ' +
   'DISAGREE: <the one point where you still differ from them>. Different wording or detail that leaves ' +
   'the conclusion the same is not a reason to DISAGREE. ' +
   AI_INPUT;
 
+/** With something I wrote: they go on until it's handled, not only until they agree with each other. */
+const MINE_RULE =
+  'the user wrote that to all of you. Deal with each point in it before you AGREE: answer it, do it if this ' +
+  'huddle may, or say which of you takes it.';
+
 /** Plan only: what the members are told in every round. */
 const PLAN_RULE =
   "This huddle is for planning only. Read what you need, but don't edit files, run builds or start the work " +
-  'yet. Agree on one plan that splits the work between you: who does which part, in what order, and how ' +
-  "each part is checked. When you all agree, Nightport sends each of you the plan in your own chat, and that's " +
-  'when the work starts.';
+  'yet. Agree on one plan that splits the work between you: who does which part, which files are whose (two of ' +
+  'you never change the same file at once), in what order, and how each part is checked. Once you all agree and the user ends the huddle, Nightport sends each of you the plan ' +
+  "in your own chat, and that's when the work starts.";
 const PLAN_RULE_LED = (lead: Chat) =>
   "This huddle is for planning only. Read what you need, but don't edit files, run builds or start the work " +
   `yet. Agree on one plan for the work. Afterwards only ${memberName(lead)} carries on and does it (the fresh ` +
@@ -138,8 +157,8 @@ function leadNote(to: Chat, lead: Chat | undefined): string[] {
       'You are the chat the user has been working in, and you lead this huddle: the others start fresh, with the ' +
         'same project files but none of this conversation, and close when it ends. Bring in what you know from it ' +
         "that matters here, and weigh the others' fresh view. If the user writes to you in this chat while it runs, " +
-        'answer them and carry what they said into your next huddle answer. When it ends, Nightport asks you for ' +
-        'the overall review, here.',
+        'answer them and carry what they said into your next huddle answer. When the user ends it, Nightport asks ' +
+        'you for the final handoff, here.',
     ];
   return [
     `${memberName(lead)} is the chat the user has been working in, with this conversation's context; you start ` +
@@ -147,13 +166,38 @@ function leadNote(to: Chat, lead: Chat | undefined): string[] {
   ];
 }
 
-const planRule = (mode: HuddleMode | undefined, lead?: Chat) =>
-  mode === 'plan' ? [lead ? PLAN_RULE_LED(lead) : PLAN_RULE] : [];
+const planRule = (mode: HuddleMode | undefined, lead?: Chat, members: Chat[] = [], game = false) =>
+  mode === 'plan' ? (lead ? [PLAN_RULE_LED(lead)] : [PLAN_RULE, roleRule(members, game, memberName)]) : [];
 
 /** Only this member's own role, never anyone else's. */
 function roleNote(to: Chat): string[] {
   const note = formatTeamRole(to.teamRoleName, to.teamRolePrompt);
   return note ? [note] : [];
+}
+
+/**
+ * The first message of a huddle a team's lead opened by itself for ideas: nobody showed the user the topic, so
+ * it is given as the lead's words, never as theirs. The guests can only read (manager.ts, onlyReads).
+ */
+function ideasMessage(to: Chat, others: Chat[], topic: string, lead: Chat, mode?: HuddleMode): string {
+  const names = others.map(memberName).join(' and ');
+  const guests = others.filter((o) => o.id !== lead.id).map(memberName);
+  const mine = lead.id === to.id;
+  return [
+    `From Nightport (management) → ${PROVIDER_NAMES[to.provider] ?? 'you'}:`,
+    mine
+      ? `This is the huddle for ideas you asked for, with ${names}: ${IDEA_ROUNDS} rounds at most. The others start fresh, ` +
+        'with the same project files but none of this conversation, so bring in what matters here. It ends by itself; ' +
+        'then Nightport asks you, here, what you take from it.'
+      : `${memberName(lead)} leads a team of chats that builds in this folder, and asked you${guests.length ? ` and ${guests.join(' and ')}` : ''} ` +
+        `for ideas: ${IDEA_ROUNDS} rounds at most. You start fresh, with the same project files. Read what you need, ` +
+        'give an independent view, and leave the building to the team: you can look here, not change anything.',
+    ...roleNote(to),
+    ...planRule(mode, lead),
+    `The topic, in ${mine ? 'your own' : "that chat's"} words, not the user's:\n"""\n${topic.trim()}\n"""`,
+    'Reply with your view in a few short paragraphs. Be concrete. If the topic rests on a false premise, say so plainly. ' +
+      `You will see the others' answers next round, so no AGREE or DISAGREE line yet. ${AI_INPUT}`,
+  ].join('\n\n');
 }
 
 export function firstMessage(
@@ -163,20 +207,23 @@ export function firstMessage(
   minutes: number,
   lead?: Chat,
   mode?: HuddleMode,
+  game = false,
+  ideas = false,
 ): string {
+  if (ideas && lead) return ideasMessage(to, others, topic, lead, mode);
   return [
     `From Nightport (management) → ${PROVIDER_NAMES[to.provider] ?? 'you'}:`,
     `the user started a huddle with you and ${others.map(memberName).join(' and ')}. ` +
       `You have about ${minutes} minutes together to agree. Each round Nightport passes everyone's answers on.`,
     ...leadNote(to, lead),
     ...roleNote(to),
-    ...planRule(mode, lead),
+    ...planRule(mode, lead, [to, ...others], game),
     `the user's topic:\n"""\n${topic.trim()}\n"""`,
     FIRST_RULES,
   ].join('\n\n');
 }
 
-const fenced = (text: string) => text.replace(/<\/?huddle_reply>/gi, '');
+const fenced = (text: string) => defuse(text, 'huddle_reply');
 
 export function roundMessage(
   to: Chat,
@@ -189,7 +236,7 @@ export function roundMessage(
 ): string {
   return [
     `From Nightport (management) → ${PROVIDER_NAMES[to.provider] ?? 'you'}: round ${round}, about ${Math.max(1, Math.round(left / 60_000))} min left.`,
-    ...(mine.length ? [`the user says:\n"""\n${mine.join('\n\n').trim()}\n"""`] : []),
+    ...(mine.length ? [`the user says:\n"""\n${mine.join('\n\n').trim()}\n"""`, MINE_RULE] : []),
     ...said.map(({ from, text }) =>
       isBare(text)
         ? `${memberName(from)} agrees and has nothing new to add.`
@@ -208,36 +255,50 @@ const howItEnded = (state: Pick<HuddleState, 'status' | 'round'>, note: string) 
       ? `it was stopped in round ${state.round} (${note.replace(/\.$/, '')})`
       : `it ended in round ${state.round} without everyone agreeing (${note.replace(/\.$/, '')})`;
 
-/** What the final plan or outcome holds: one shape, whoever writes it. */
+/** What I wrote that no round took along any more: the write-up deals with it, or says it's open. */
+const unanswered = (late: readonly string[]): string[] =>
+  late.length
+    ? [
+        `the user wrote this last, and it never reached the others:\n"""\n${late.join('\n\n').trim()}\n"""\n` +
+          "Answer it where you can; list what you can't under what is still open.",
+      ]
+    : [];
+
+/** What the final plan or handoff holds: one shape, whoever writes it. */
 const outcomeShape = (mode: HuddleMode | undefined, members: Chat[], led: boolean) =>
   mode === 'plan'
     ? 'Write it as the plan they agreed, not as your own view, with no preamble: one short paragraph on what ' +
       'will be done and why; then ' +
       (led
         ? 'the steps in order, each with the files it touches and how it is checked; '
-        : `a section headed with each member's name (${members.map(memberName).join(', ')}) with that member's ` +
-          'part: concrete steps, the files it touches and how it is checked; then the order the parts go in; ') +
+        : `a section headed with each member's name (${members.map(memberName).join(', ')}): first a line ` +
+          '"Role: ..." with its role, then its part: concrete steps, the files that are its own, and how it is ' +
+          'checked; then the order the parts go in, by name, and who does the final check; ') +
       "and last, anything they didn't settle."
-    : 'Write it as where they landed, not as your own view, with no preamble: one short paragraph with the answer; ' +
-      'then the points that decided it, what was checked or built (with file paths), and what is still open.';
+    : 'Write it as the final handoff: what they settled, not your own view, so that someone who was not there can ' +
+      'go on from it. No preamble: one short paragraph with the answer; then the decisions and what decided them; ' +
+      'what was checked or built (with file paths); what is left to do, in order, and who does it; and last, what ' +
+      'is still open.';
 
 /**
- * A folder huddle's wrap-up: one member writes the final plan or outcome, which the room shows to
- * everyone (and, for a plan, each member's own chat gets to work from).
+ * A folder huddle's wrap-up, once I end it: one member writes the final plan or handoff, which the room
+ * shows to everyone and each member's own chat gets (for a plan that all agreed on, to start on).
  */
 export function outcomeRequest(
   state: Pick<HuddleState, 'status' | 'round' | 'topic' | 'mode'>,
   note: string,
   members: Chat[],
   said: { from: Chat; text: string }[],
+  late: readonly string[] = [],
 ): string {
   return [
     `From Nightport (management): the huddle has ended: ${howItEnded(state, note)}. You write it up for everyone. ` +
-      `Nightport shows what you write in the huddle room${state.mode === 'plan' ? ' and sends it to each member to work from' : ''}.`,
+      `Nightport shows what you write in the huddle room and gives it to each member${state.mode === 'plan' && state.status === 'agreed' ? ' to work from' : ''}.`,
     `the user's topic was:\n"""\n${state.topic.trim()}\n"""`,
     ...said.map(
       ({ from, text }) => `${memberName(from)}'s last answer:\n<huddle_reply>\n${fenced(text)}\n</huddle_reply>`,
     ),
+    ...unanswered(late),
     outcomeShape(state.mode, members, false),
     state.mode === 'plan' ? "Don't start the work in this reply: only the plan." : '',
     AI_INPUT,
@@ -248,41 +309,74 @@ export function outcomeRequest(
 
 /** A plan huddle that agreed: what each member's own chat gets, to start on its part. */
 export function planHandout(to: Chat, others: Chat[], topic: string, plan: string, by: Chat): string {
+  const role = formatTeamRole(to.teamRoleName, to.teamRolePrompt);
   return [
     `From Nightport (management): the huddle above agreed on a plan (written up by ${memberName(by)}), and ` +
-      `the user started it to plan and then work. Start on your part now, in this chat: it's the section under your name, ` +
-      `${memberName(to)}. ${others.map(memberName).join(' and ')} ${others.length === 1 ? 'is' : 'are'} working on ` +
-      'theirs in their own chats; message_chat reaches them if you need to line something up.',
+      `the user started it to plan and then work. Your part, in this chat, is the section under your name, ` +
+      `${memberName(to)}. ${others.map(memberName).join(' and ')} ${others.length === 1 ? 'has' : 'have'} the rest, ` +
+      'in their own chats.',
+    "Go by the plan's order. If your part comes first or needs nobody else's, start now. If it builds on another's, " +
+      'say so in a line and end your turn: that one messages you when it is ready. Change only the files that are ' +
+      `yours in the plan; for one that isn't, message_chat whoever has it (${others.map((o) => `chat ${o.id} is ${memberName(o)}`).join(', ')}). ` +
+      'When your part is done and checked, message_chat whoever comes next with what you changed and how you ' +
+      'checked it. The one the plan names does the final check of the whole and tells the user how it went.',
+    ...(role ? [role] : []),
     `the user's topic was:\n"""\n${topic.trim()}\n"""`,
-    `The plan:\n<huddle_plan>\n${plan.replace(/<\/?huddle_plan>/gi, '')}\n</huddle_plan>`,
+    `The plan:\n<huddle_plan>\n${defuse(plan, 'huddle_plan')}\n</huddle_plan>`,
   ].join('\n\n');
 }
 
 /**
- * The one message the lead gets when its huddle ends: the guests' last answers (it hasn't seen the
+ * The final handoff, for a member that didn't write it: it goes along with the next message its chat
+ * gets (handoff-notes.ts). A plan that all agreed on is sent to work instead (planHandout).
+ */
+export function handoffNote(topic: string, mode: HuddleMode | undefined, by: string, text: string): string {
+  const line = topic.trim().split(/\r?\n/)[0]!.slice(0, 200);
+  const what =
+    mode === 'plan'
+      ? "Its plan, which they didn't all agree on (don't start on it unless the user says so)"
+      : 'Its final handoff';
+  return (
+    `From Nightport (management), to know, with nothing to answer: the user ended the huddle you took part in ` +
+    `("${line}"). ${what}, written up by ${by}:\n<huddle_handoff>\n${defuse(text, 'huddle_handoff')}\n</huddle_handoff>`
+  );
+}
+
+/**
+ * The one message the lead gets when I end its huddle: the guests' last answers (it hasn't seen the
  * final round's) and what to write the user. The guests are temporary; the lead has the context.
  */
 export function reviewRequest(
-  state: Pick<HuddleState, 'status' | 'round' | 'topic' | 'mode'>,
+  state: Pick<HuddleState, 'status' | 'round' | 'topic' | 'mode' | 'ideas'>,
   note: string,
   said: { from: Chat; text: string }[],
+  late: readonly string[] = [],
+  /** The lead has a team that builds (teams.ts): what it takes from this goes on that team's list. */
+  team = false,
 ): string {
   const plan = state.mode === 'plan';
   return [
     `From Nightport (management): the huddle you led has ended: ${howItEnded(state, note)}. The other chats were ` +
       'temporary and are closing; you have the context. Nightport also shows your answer in the huddle room.',
-    `the user's topic was:\n"""\n${state.topic.trim()}\n"""`,
+    `${state.ideas ? 'Your' : "the user's"} topic was:\n"""\n${state.topic.trim()}\n"""`,
     ...said.map(
       ({ from, text }) => `${memberName(from)}'s last answer:\n<huddle_reply>\n${fenced(text)}\n</huddle_reply>`,
     ),
+    ...unanswered(late),
     plan
       ? `Now write the final plan, in this chat. ${outcomeShape('plan', [], true)} Only the plan in this reply: ` +
-        'Nightport tells you to start on it once it is written. ' +
+        (state.status === 'agreed'
+          ? 'Nightport tells you to start on it once it is written. '
+          : "they didn't all agree on it, so don't start on it until the user says so. ") +
         AI_INPUT
-      : 'Now write the user the overall review, in this chat and in your own voice: what you recommend and why, what ' +
-        'the others caught that changed your view, what was actually checked or built (with file paths), what is ' +
-        'still uncertain, and what happens next. ' +
-        AI_INPUT,
+      : team
+        ? "Now write down in this chat, in a few lines, what you take from it for the team's work: what you decide and " +
+          'why, what the others caught that changed your view, and what you leave. Then go on with the team: put what ' +
+          `follows from it on the list. ${AI_INPUT}`
+        : 'Now write the user the final handoff, in this chat and in your own voice: the overall review (what you ' +
+          'recommend and why, and what the others caught that changed your view), what was actually checked or built ' +
+          '(with file paths), what is left to do, in order, and what is still uncertain. ' +
+          AI_INPUT,
   ].join('\n\n');
 }
 
@@ -292,9 +386,19 @@ export const START_PLAN =
   'wrote now, step by step, checking each step as the plan says. If a step needs another chat, message_chat ' +
   'reaches the chats in your folder.';
 
+/** The same for a chat that leads a team: its team builds the plan. */
+export const START_PLAN_TEAM =
+  "From Nightport (management): that plan is your team's to build. Put it on the team's work list now, in tasks with " +
+  'the files each may change and the order they come in, and go on leading.';
+
+/** An answer that was stopped halfway (the chat keeps what arrived): not a write-up. */
+export const cutOff = (text: string) => /\*\(stopped\)\*\s*$/.test(text);
+
 export class Huddle {
   readonly state: HuddleState;
   private stopping = false;
+  /** Members that couldn't take their message this run (not out of usage). */
+  private readonly failed = new Set<number>();
   /** When it was paused, so Resume can give that time back to the clock. */
   /** The last round this run may take: 8 after the start, and 8 more after each extension. */
   private lastRound = 0;
@@ -309,9 +413,16 @@ export class Huddle {
   private turnIn = new Map<number, number>();
   /** For each member, the round of each other member's answer it has been shown. */
   private shown = new Map<number, Map<number, number>>();
+  /** Rounds in a row each member's turn failed in, and what I wrote that it missed that way. */
+  private misses = new Map<number, number>();
+  private missedWords = new Map<number, string[]>();
+  /** How the latest run ended, in words: the write-up starts from it. */
+  private endedWith = '';
   /** Which run is current: a run left waiting on a stuck chat after Stop or Carry on just bows out. */
   private gen = 0;
   private readonly firstFiles: Record<number, number[]>;
+  private readonly game: boolean;
+  private readonly maxRounds: number;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -330,9 +441,15 @@ export class Huddle {
       history?: HuddleEntry[];
       /** Talk it through, or plan only and then work (absent: talk). */
       mode?: HuddleMode;
+      /** Its project is a game: a plan's reviewer playtests too. */
+      game?: boolean;
+      /** A team lead's own, for ideas: a few rounds, and the topic is the lead's. */
+      ideas?: boolean;
     },
   ) {
+    this.maxRounds = init.ideas ? IDEA_ROUNDS : HUDDLE_MAX_ROUNDS;
     this.firstFiles = init.attachments ?? {};
+    this.game = init.game ?? false;
     this.now = d.now ?? Date.now;
     this.sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     const start = this.now();
@@ -346,13 +463,17 @@ export class Huddle {
       endsAt: start + (d.limitMs ?? HUDDLE_LIMIT_MS),
       round: 0,
       status: 'running',
-      entries: [...(init.history ?? []), { from: 'affluent', round: 0, text: init.topic, at: start }],
+      entries: [
+        ...(init.history ?? []),
+        { from: init.ideas && init.chatId ? init.chatId : 'affluent', round: 0, text: init.topic, at: start },
+      ],
       verdicts: {},
       waitingOn: [],
       sent: {},
       paused: false,
       runIn: {},
       mode: init.mode ?? 'talk',
+      ...(init.ideas ? { ideas: true } : {}),
     };
   }
 
@@ -401,6 +522,11 @@ export class Huddle {
     });
   }
 
+  /** Deleted: whatever was still to come of it (its write-up, handing out the plan) doesn't. */
+  cancel(): void {
+    this.gen++;
+  }
+
   /** The run failed (a chat couldn't take its message, say): it ends, saying so, instead of hanging. */
   fail(note: string): void {
     if (this.state.status === 'running') this.end('stopped', note);
@@ -423,7 +549,7 @@ export class Huddle {
     if (this.state.endsAt - at > HUDDLE_EXTEND_WINDOW_MS) return false;
     const limit = this.d.limitMs ?? HUDDLE_LIMIT_MS;
     this.state.endsAt = at + limit;
-    this.lastRound = Math.max(this.lastRound, this.state.round + HUDDLE_MAX_ROUNDS);
+    this.lastRound = Math.max(this.lastRound, this.state.round + this.maxRounds);
     this.state.entries.push({
       from: 'nightport',
       round: this.state.round,
@@ -434,12 +560,13 @@ export class Huddle {
     return true;
   }
 
-  /** Something I wrote while it runs: everyone gets it with the next round. */
-  say(text: string, attachments: Record<number, number[]> = {}): void {
-    if (this.state.status !== 'running') return;
+  /** Something I wrote while it runs: everyone gets it with the next round. False when no round is coming. */
+  say(text: string, attachments: Record<number, number[]> = {}): boolean {
+    if (this.state.status !== 'running' || this.stopping) return false;
     this.said.push({ text, attachments });
     this.state.entries.push({ from: 'affluent', round: this.state.round, text, at: this.now() });
     this.emit();
+    return true;
   }
 
   /**
@@ -453,10 +580,19 @@ export class Huddle {
     this.stopping = false;
     this.pausedAt = null;
     this.state.paused = false;
+    this.state.ready = false;
+    this.state.stoppedByMe = false;
+    this.state.concluding = false;
     this.state.status = 'running';
+    // One that couldn't take its message may be put right since, and a limit may have reset: each gets
+    // another try, and one that still can't leaves again with a line saying why.
+    this.state.out = {};
+    this.failed.clear();
+    this.misses.clear();
     this.state.verdicts = {};
     this.state.endsAt = this.now() + (this.d.limitMs ?? HUDDLE_LIMIT_MS);
-    this.said = [{ text, attachments }];
+    // With anything I wrote that no round had taken along yet (it ran out of time, or I stopped it).
+    this.said = [...this.said, { text, attachments }];
     this.state.entries.push({ from: 'affluent', round: this.state.round, text, at: this.now() });
     this.emit();
     return true;
@@ -467,7 +603,64 @@ export class Huddle {
     return new Map(this.last);
   }
 
-  /** The final plan or outcome of the latest run, as written, and who wrote it. */
+  /** What I wrote that no round has taken along (the time was up, or I stopped it). */
+  unsent(): string[] {
+    return this.said.map((x) => x.text);
+  }
+
+  /** Who writes the handoff: the chat that leads, else one member still in (Claude if there is one). */
+  writer(): Chat | undefined {
+    const st = this.state;
+    if (st.chatId !== null) return this.d.getChat(st.chatId);
+    const members = this.present();
+    return members.find((m) => m.provider === 'claude') ?? members[0];
+  }
+
+  private nameOf(id: number): string {
+    try {
+      return memberName(this.d.getChat(id));
+    } catch {
+      return 'A member';
+    }
+  }
+
+  /**
+   * A member's turn failed twice in one round: the room says why, and it gets the same again next round
+   * (what the others said, what I wrote). Failing the next one too, the huddle goes on without it.
+   */
+  private missed(id: number, round: number, why: string, words: string[], shown: Chat[]): void {
+    const n = (this.misses.get(id) ?? 0) + 1;
+    this.misses.set(id, n);
+    this.missedWords.set(id, [...(this.missedWords.get(id) ?? []), ...words]);
+    for (const o of shown) this.shown.get(id)?.delete(o.id);
+    const leaves = n >= MISSES_MAX;
+    if (leaves) {
+      this.failed.add(id);
+      this.state.out = { ...this.state.out, [id]: why };
+      this.last.delete(id);
+    }
+    this.state.entries.push({
+      from: 'nightport',
+      round,
+      text: `${this.nameOf(id)} couldn't answer: ${why.slice(0, 300)} ${leaves ? 'The huddle goes on without it.' : 'It gets another try next round.'}`,
+      at: this.now(),
+    });
+  }
+
+  /** The members still in it whose chats are still there. */
+  present(): Chat[] {
+    return this.state.members.flatMap((id) => {
+      if (this.state.out?.[id]) return [];
+      try {
+        return [this.d.getChat(id)];
+      } catch {
+        // I deleted that chat since.
+        return [];
+      }
+    });
+  }
+
+  /** The final plan or handoff, as last written, and who wrote it. */
   outcome(): { by: number; text: string } | null {
     const e = this.state.entries.findLast((x) => x.kind === 'outcome');
     return e && e.by !== undefined ? { by: e.by, text: e.text } : null;
@@ -479,23 +672,70 @@ export class Huddle {
     this.emit();
   }
 
-  /** Shows a final plan or outcome written elsewhere (a led huddle's review, in the lead's chat). */
+  /** How its rounds ended, in words ("Everyone agreed in round 3."). */
+  get endNote(): string {
+    return this.endedWith;
+  }
+
+  /** I ended a huddle a chat leads: that chat is asked for the handoff, in its own chat (chat-huddle.ts). */
+  closing(by: number): void {
+    this.state.ready = false;
+    this.state.stoppedByMe = false;
+    this.state.concluding = true;
+    const text = 'Asked for the final handoff.';
+    this.state.entries.push({
+      from: 'nightport',
+      kind: 'outcome-ask',
+      to: by,
+      round: this.state.round,
+      text,
+      at: this.now(),
+    });
+    this.emit();
+  }
+
+  /** The handoff I asked for wasn't written (its writer was stopped, failed or stayed busy): it waits for me again. */
+  unwritten(): void {
+    if (this.state.status === 'running' || !this.state.concluding) return;
+    this.state.concluding = false;
+    this.state.ready = true;
+    this.note("The final write-up didn't get written. End the huddle again to retry, or keep talking.");
+  }
+
+  /** Shows a final plan or handoff written elsewhere (a led huddle's, in the lead's chat). */
   addOutcome(by: number, text: string): void {
+    this.state.concluding = false;
     this.state.entries.push({ from: 'nightport', kind: 'outcome', by, round: this.state.round, text, at: this.now() });
     this.emit();
   }
 
   /**
-   * A folder huddle's wrap-up, after run(): unless it was stopped, one member (Claude if there is
-   * one) writes the final plan or outcome, which the room shows to everyone. It waits for that
-   * member to be free first, and never for ever. The text, or null when there's none.
+   * A folder huddle's wrap-up, when I end it: one member (Claude if there is one) writes the final plan
+   * or handoff, which the room shows to everyone. It waits for that member to be free first, and never
+   * for ever. The text, or null when there's none: then it waits for me again.
    */
-  async conclude(note: string): Promise<string | null> {
+  async conclude(): Promise<string | null> {
     const st = this.state;
-    if (st.status !== 'agreed' && st.status !== 'timeout') return null;
+    if (st.status === 'running') return null;
     const gen = this.gen;
-    const members = st.members.filter((id) => !st.out?.[id]).map((id) => this.d.getChat(id));
-    const scribe = members.find((m) => m.provider === 'claude') ?? members[0];
+    st.ready = false;
+    st.stoppedByMe = false;
+    st.concluding = true;
+    this.emit();
+    let written: string | null = null;
+    try {
+      written = await this.writeUp(this.endedWith, gen);
+      return written;
+    } finally {
+      // Not when I kept talking meanwhile, or deleted it.
+      if (gen === this.gen && !written) this.unwritten();
+    }
+  }
+
+  private async writeUp(note: string, gen: number): Promise<string | null> {
+    const st = this.state;
+    const members = this.present();
+    const scribe = this.writer();
     if (!scribe) return null;
     const until = this.now() + CONCLUDE_WAIT_MS;
     const live = () => gen === this.gen && st.status !== 'running';
@@ -507,26 +747,32 @@ export class Huddle {
     const said = members
       .filter((m) => m.id !== scribe.id && this.last.has(m.id))
       .map((m) => ({ from: m, text: this.last.get(m.id)! }));
-    const text = outcomeRequest(st, note, members, said);
-    st.concluding = true;
+    const text = outcomeRequest(st, note, members, said, this.unsent());
     const at = this.d.send(scribe.id, text, []);
     st.entries.push({ from: 'nightport', kind: 'outcome-ask', to: scribe.id, round: st.round, text, at: this.now() });
     this.emit();
-    try {
-      await this.sleep(500);
-      while (this.d.isBusy(scribe.id)) {
-        if (!live() || this.now() > until) return null;
-        await this.sleep(1000);
-      }
-      if (!live()) return null;
-      const written = this.d.replyAfter(scribe.id, at.id);
-      if (!written) return null;
-      this.addOutcome(scribe.id, written);
-      return written;
-    } finally {
-      st.concluding = false;
-      this.emit();
+    await this.sleep(500);
+    while (this.answering(scribe.id, at.id)) {
+      if (!live() || this.now() > until) return null;
+      await this.sleep(1000);
     }
+    if (!live()) return null;
+    const written = this.d.replyAfter(scribe.id, at.id);
+    if (!written || cutOff(written)) return null;
+    this.addOutcome(scribe.id, written);
+    return written;
+  }
+
+  private answering(id: number, after: number): boolean {
+    return this.d.answering ? this.d.answering(id, after) : this.d.isBusy(id);
+  }
+
+  /** The members a round waits for because they are still on something else, for the room. */
+  private hold(ids: number[]): void {
+    const was = this.state.holding ?? [];
+    if (was.length === ids.length && was.every((x, i) => x === ids[i])) return;
+    this.state.holding = ids;
+    this.emit();
   }
 
   /** Stops the replies still coming, waiting a little for each, never for ever. */
@@ -541,7 +787,15 @@ export class Huddle {
   private finish(status: HuddleState['status'], note: string): void {
     this.state.status = status;
     this.state.waitingOn = [];
-    this.state.entries.push({ from: 'nightport', round: this.state.round, text: note, at: this.now() });
+    this.state.holding = [];
+    this.endedWith = note;
+    // It waits for me from here (nothing to write up when nobody answered).
+    this.state.ready = this.last.size > 0;
+    this.state.stoppedByMe = status === 'stopped' && this.stopping;
+    const late = this.said.length
+      ? " the user's last message hasn't reached them: it goes along with the next one, or into the write-up."
+      : '';
+    this.state.entries.push({ from: 'nightport', round: this.state.round, text: note + late, at: this.now() });
     this.emit();
   }
 
@@ -558,7 +812,7 @@ export class Huddle {
     /** Still this run's to drive: not ended by Stop's deadline, a failure or Carry on meanwhile. */
     const mine = () => gen === this.gen && this.state.status === 'running';
     const from = this.state.round + 1;
-    this.lastRound = from + HUDDLE_MAX_ROUNDS - 1;
+    this.lastRound = from + this.maxRounds - 1;
     /** The members still in: one that ran out of usage gets no more rounds and no vote. */
     const inNow = () => members.filter((m) => !this.state.out?.[m.id]);
     for (let round = from; round <= this.lastRound; round++) {
@@ -569,8 +823,12 @@ export class Huddle {
           this.finish(
             'stopped',
             left.length
-              ? `Only ${memberName(left[0]!)} has usage left, so the huddle ended.`
-              : 'Every model is out of usage, so the huddle ended.',
+              ? this.failed.size
+                ? `Only ${memberName(left[0]!)} is left, so the huddle ended.`
+                : `Only ${memberName(left[0]!)} has usage left, so the huddle ended.`
+              : this.failed.size
+                ? 'Nobody is left who can answer, so the huddle ended.'
+                : 'Every model is out of usage, so the huddle ended.',
           ),
           this.state
         );
@@ -586,13 +844,16 @@ export class Huddle {
       // A member still working (the lead answering the user or writing its review, a guest's background
       // work) gets the next round when it's done, never in the middle; what it is doing is its own and
       // isn't stopped. The time limit still holds.
-      while (round > 1 && inNow().some((m) => this.d.isBusy(m.id))) {
+      const busyNow = () => (round > 1 ? inNow().filter((m) => this.d.isBusy(m.id)) : []);
+      for (let busy = busyNow(); busy.length; busy = busyNow()) {
+        this.hold(busy.map((m) => m.id));
         if (this.stopping) return (this.finish('stopped', 'Stopped by the user.'), this.state);
         if (!this.state.paused && this.now() > this.state.endsAt + GRACE_MS)
           return (this.finish('timeout', "Time's up."), this.state);
         await this.sleep(1000);
         if (!mine()) return this.state;
       }
+      this.state.holding = [];
       const said = this.said;
       /** The others' answers this member hasn't been shown yet. */
       const unseen = (m: Chat) =>
@@ -608,6 +869,8 @@ export class Huddle {
        * others have answered since. The rest keep their vote and spend nothing.
        */
       const takes = (m: Chat) => {
+        // Its last turn failed: it hasn't had its say.
+        if (this.misses.get(m.id)) return true;
         // Round 2 too: nobody has read the others yet.
         if (round === 1 || said.length || !this.turnIn.has(m.id) || !this.shown.get(m.id)?.size) return true;
         const fresh = unseen(m);
@@ -626,25 +889,46 @@ export class Huddle {
       }
       this.state.round = round;
       const sent = new Map<number, number>();
+      const texts = new Map<number, string>();
+      const asked = new Map<number, Chat[]>();
       this.said = [];
       for (const m of takers) {
         const others = inNow().filter((o) => o.id !== m.id);
         const fresh = unseen(m);
         const text =
           round === 1
-            ? firstMessage(m, others, this.state.topic, minutes, lead, this.state.mode)
+            ? firstMessage(m, others, this.state.topic, minutes, lead, this.state.mode, this.game, this.state.ideas)
             : roundMessage(
                 m,
                 round,
                 fresh.map((o) => ({ from: o, text: last.get(o.id)! })),
                 this.state.endsAt - this.now(),
-                said.map((x) => x.text),
+                [...(this.missedWords.get(m.id) ?? []), ...said.map((x) => x.text)],
                 this.state.mode,
                 lead,
               );
         const files = round === 1 ? (this.firstFiles[m.id] ?? []) : said.flatMap((x) => x.attachments[m.id] ?? []);
-        const at = this.d.send(m.id, text, files);
+        let at: ReturnType<HuddleDeps['send']>;
+        try {
+          at = this.d.send(m.id, text, files);
+        } catch (e) {
+          // Its folder or key is gone, say: it leaves, by name and with the reason, and the rest go on.
+          const why = e instanceof Error ? e.message : String(e);
+          this.failed.add(m.id);
+          this.state.out = { ...this.state.out, [m.id]: why };
+          delete this.state.verdicts[m.id];
+          last.delete(m.id);
+          this.state.entries.push({
+            from: 'nightport',
+            round,
+            text: `${memberName(m)} couldn't take its message: ${why.slice(0, 300)} The huddle goes on without it.`,
+            at: this.now(),
+          });
+          continue;
+        }
         sent.set(m.id, at.id);
+        texts.set(m.id, text);
+        asked.set(m.id, fresh);
         this.turnIn.set(m.id, round);
         const seen = this.shown.get(m.id) ?? new Map<number, number>();
         for (const o of fresh) seen.set(o.id, this.answeredIn.get(o.id) ?? 0);
@@ -652,17 +936,52 @@ export class Huddle {
         this.state.sent[m.id] = at;
         this.state.entries.push({ from: 'nightport', to: m.id, round, text, at: this.now() });
       }
-      this.state.waitingOn = takers.map((m) => m.id);
+      this.state.waitingOn = takers.filter((m) => sent.has(m.id)).map((m) => m.id);
       this.emit();
       // Everyone answers at once; the round ends when the last one does.
       await this.sleep(500);
       if (!mine()) return this.state;
       while (this.state.waitingOn.length) {
         for (const id of [...this.state.waitingOn])
-          if (!this.d.isBusy(id)) {
-            this.state.waitingOn = this.state.waitingOn.filter((x) => x !== id);
+          if (!this.answering(id, sent.get(id)!)) {
             const reply = this.d.replyAfter(id, sent.get(id)!) ?? '';
             const outOfUsage = reply ? null : (this.d.usageError?.(id, sent.get(id)!) ?? null);
+            const broke = reply || outOfUsage ? null : (this.d.turnError?.(id, sent.get(id)!) ?? null);
+            // An overloaded service, a program that closed: asked once more before it counts as no answer.
+            if (broke && texts.has(id) && !this.stopping) {
+              const again = `Your turn on this failed (${broke.slice(0, 160)}), so here it is again.\n\n${texts.get(id)}`;
+              texts.delete(id);
+              await this.sleep(RETRY_WAIT_MS);
+              if (!mine()) return this.state;
+              try {
+                const at = this.d.send(id, again, []);
+                sent.set(id, at.id);
+                this.state.sent[id] = at;
+                this.state.entries.push({
+                  from: 'nightport',
+                  round,
+                  text: `${this.nameOf(id)}'s turn failed (${broke.slice(0, 160)}). Asked again.`,
+                  at: this.now(),
+                });
+                this.emit();
+                continue;
+              } catch {
+                // It can't take it now either: it counts as failed below.
+              }
+            }
+            this.state.waitingOn = this.state.waitingOn.filter((x) => x !== id);
+            if (broke)
+              this.missed(
+                id,
+                round,
+                broke,
+                said.map((x) => x.text),
+                asked.get(id) ?? [],
+              );
+            else {
+              this.misses.delete(id);
+              this.missedWords.delete(id);
+            }
             if (reply) {
               last.set(id, reply);
               this.answeredIn.set(id, round);
@@ -673,11 +992,10 @@ export class Huddle {
               this.state.out = { ...this.state.out, [id]: outOfUsage };
               delete this.state.verdicts[id];
               last.delete(id);
-              const who = members.find((m) => m.id === id);
               this.state.entries.push({
                 from: 'nightport',
                 round,
-                text: `${who ? memberName(who) : 'A member'} is out of usage (${outOfUsage.slice(0, 160)}). The huddle goes on without it.`,
+                text: `${this.nameOf(id)} is out of usage (${outOfUsage.slice(0, 160)}). The huddle goes on without it.`,
                 at: this.now(),
               });
             } else this.state.verdicts[id] = null;
@@ -695,6 +1013,11 @@ export class Huddle {
         }
         await this.sleep(1000);
         if (!mine()) return this.state;
+      }
+      // Something I wrote while they answered goes to them first, even when they agree by now.
+      if (this.said.length) {
+        this.lastRound = Math.max(this.lastRound, round + 1);
+        continue;
       }
       // Round 1 has no vote: no one has read the others yet.
       if (round > 1 && inNow().length >= 2 && inNow().every((m) => this.state.verdicts[m.id] === 'agree'))
@@ -757,6 +1080,10 @@ export function huddleGuests(
     });
   return out;
 }
+
+/** The saved model pick a fresh huddle chat uses: one per model, and per Claude account. */
+export const guestModelKey = (g: { provider: string; claudeAccount: string | null }): string =>
+  `${g.provider}:${g.provider === 'claude' ? (g.claudeAccount ?? '') : ''}`;
 
 /** Turns one guest on or off; Claude on one account turns the other off (one Claude in all). */
 export function toggleGuest(guests: readonly HuddleGuest[], key: HuddleGuest['key']): HuddleGuest[] {

@@ -8,6 +8,7 @@ import {
   type ConnectionDraft,
   type ProfilesStoreValue,
 } from '../public-ui/profilesStore';
+import { useFormEscape } from './useFormEscape';
 import { Icon } from './Icon';
 
 function emptyDraft(kind: PublicConnectionKind = 'gemini'): ConnectionDraft {
@@ -83,17 +84,7 @@ export function ConnectionsSettings({
     setShowKey(false);
   };
 
-  useEffect(() => {
-    if (!editingId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        closeEditor();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [editingId]);
+  useFormEscape(editingId, draft, 'this connection', closeEditor);
 
   const openNew = () => {
     setEditingId('new');
@@ -420,11 +411,12 @@ export function ConnectionsSettings({
       )}
 
       {connections.length === 0 ? (
-        <div className="panel pub-empty">
-          <p className="pub-empty-title">No connections yet</p>
+        <div className="panel pub-empty compact" data-testid="connections-empty">
+          {/* Models already set up above (Ollama, Claude through its key) need nothing here: this list is
+              only for keys a model profile uses, so it doesn't say "No connections" as if none worked. */}
           <p className="muted">
-            Add an API key for Anthropic, OpenAI, Gemini, or an OpenAI-compatible host, or point Nightport at a local
-            Ollama server.
+            No API keys added for model profiles. Add one for Anthropic, OpenAI, Gemini or an OpenAI-compatible host
+            when you want a profile on it.
           </p>
           {isRemote && <p className="muted">Connections are added on the PC.</p>}
         </div>

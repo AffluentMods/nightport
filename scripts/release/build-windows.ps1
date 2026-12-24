@@ -56,11 +56,13 @@ if (-not $iscc -or -not (Test-Path $iscc)) { throw 'ISCC.exe (Inno Setup 6) not 
 if (-not $SkipPackage) {
     Say 'Packaging the public edition'
     $env:NIGHTPORT_EDITION = 'public'
+    $env:NIGHTPORT_OFFICIAL = '1'
     try {
         & npx electron-forge package --platform win32 --arch x64
         if ($LASTEXITCODE -ne 0) { throw "electron-forge package failed ($LASTEXITCODE)" }
     } finally {
         Remove-Item Env:NIGHTPORT_EDITION -ErrorAction SilentlyContinue
+        Remove-Item Env:NIGHTPORT_OFFICIAL -ErrorAction SilentlyContinue
     }
 }
 $exe = Join-Path $buildDir 'Nightport.exe'
@@ -69,11 +71,12 @@ if (-not (Test-Path $exe)) { throw "No packaged app at $buildDir" }
 $exeVersion = (Get-Item $exe).VersionInfo.ProductVersion
 if ($exeVersion -ne $version) { throw "The packaged app is $exeVersion, package.json says $version. Package again." }
 
-# The private edition ships the subscription SDKs beside its bundle; the public one never does.
+# Only the private edition ships the Claude Agent SDK and private code, or names the SDK in its
+# package.json; the public one never does.
 $asar = Join-Path $buildDir 'resources\app.asar'
-$listing = & node -e "for (const f of require('@electron/asar').listPackage(process.argv[1])) console.log(f)" $asar
+$listing = & node -e "const a = require('@electron/asar'); for (const f of a.listPackage(process.argv[1])) console.log(f); console.log(a.extractFile(process.argv[1], 'package.json').toString())" $asar
 if ($LASTEXITCODE -ne 0) { throw 'Could not list app.asar' }
-$private = $listing | Where-Object { $_ -match 'claude-agent-sdk|codex-sdk|[\\/]private[\\/]' }
+$private = $listing | Where-Object { $_ -match 'claude-agent-sdk|[\\/]private[\\/]' }
 if ($private) { throw "This is not the public edition; app.asar holds: $($private | Select-Object -First 3)" }
 
 Say 'Drawing the wizard pictures'

@@ -1,0 +1,315 @@
+/* Modernized Ask Nightport assistant bar styles. Flat, restrained, strictly using src/styles.css tokens. */
+
+.asst-panel {
+  border-radius: var(--radius-lg);
+}
+
+/* At a normal window size it matches panelWidth() in AssistantBar (620): centred under the box and
+   over the chat, not spread out over the sidebar. */
+div.asst-panel {
+  width: min(620px, calc(100vw - 32px));
+}
+
+.asst-head {
+  padding: 12px 14px 12px 18px;
+}
+
+.asst-head-title {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.asst-field-alert {
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.asst-field-alert.warn {
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+}
+
+.asst-empty-wrap {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px 8px;
+}
+
+.asst-empty-lead {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.asst-examples {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+}
+
+button.asst-example-chip {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+button.asst-example-chip:hover {
+  border-color: var(--color-border-button);
+  background: var(--color-control);
+  color: var(--color-text);
+}
+
+button.asst-example-chip .icon {
+  flex: none;
+  color: var(--color-text-3);
+}
+
+/* Outcome card: every turn ends visibly here on failure, stop, denial, restart, or tool-only success. */
+.asst-outcome {
+  display: grid;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-chrome);
+}
+
+.asst-outcome.ok {
+  border-color: color-mix(in oklch, var(--color-ok) 35%, var(--color-border-subtle));
+  background: color-mix(in oklch, var(--color-ok-soft) 55%, var(--color-chrome));
+}
+
+.asst-outcome.warn {
+  border-color: color-mix(in oklch, var(--color-warn) 40%, var(--color-border-subtle));
+  background: color-mix(in oklch, var(--color-warn-soft) 55%, var(--color-chrome));
+}
+
+.asst-outcome.err {
+  border-color: color-mix(in oklch, var(--color-danger) 40%, var(--color-border-subtle));
+  background: color-mix(in oklch, var(--color-danger-soft) 50%, var(--color-chrome));
+}
+
+.asst-outcome-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.asst-outcome-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  background: var(--color-control);
+  color: var(--color-text-2);
+}
+
+.asst-outcome.ok .asst-outcome-tile {
+  background: var(--color-ok-soft);
+  color: var(--color-ok);
+}
+
+.asst-outcome.warn .asst-outcome-tile {
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+}
+
+.asst-outcome.err .asst-outcome-tile {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.asst-outcome-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.asst-outcome-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.asst-outcome-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-page);
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.asst-outcome-pill.mono {
+  font-family: var(--font-mono);
+}
+
+.asst-outcome-question {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.asst-outcome-summary {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.asst-outcome-details {
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.asst-outcome-details > summary {
+  cursor: pointer;
+  user-select: none;
+  width: fit-content;
+  color: var(--color-text-2);
+}
+
+.asst-outcome-details > summary:hover {
+  color: var(--color-text);
+}
+
+.asst-outcome-code {
+  margin-top: 6px;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.asst-outcome-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Contextual 1-line guardrail: shown only when a boundary was actually triggered. */
+.asst-guardrail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-raised);
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+  line-height: 1.4;
+}
+
+.asst-guardrail .icon {
+  flex: none;
+  color: var(--color-text-3);
+}
+
+/* Calm inline progress indicator while a turn is running. */
+.asst-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.asst-working-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-brand);
+  animation: asst-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes asst-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .asst-working-dot {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+
+.asst-carryover {
+  display: grid;
+  gap: 10px;
+  padding: 12px 18px 0;
+}
+
+/* On a bigger screen the box in the bar and the panel under it grow a little, so neither looks lost.
+   The panel's width here matches panelWidth() in AssistantBar, which places it under the box. */
+@media (min-width: 1600px) {
+  .asst button.asst-field {
+    justify-content: flex-start;
+    min-width: 380px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 14px;
+    font-size: var(--text-base);
+  }
+
+  .asst button.asst-field .asst-field-key {
+    margin-left: auto;
+  }
+
+  div.asst-panel {
+    width: min(860px, calc(100vw - 32px));
+  }
+}
+
+@media (min-width: 2200px) {
+  .asst button.asst-field {
+    min-width: 480px;
+  }
+
+  div.asst-panel {
+    width: min(1000px, calc(100vw - 32px));
+    font-size: var(--text-md);
+  }
+}

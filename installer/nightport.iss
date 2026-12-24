@@ -70,7 +70,7 @@ WizardImageFile=images\wizard_image.bmp
 WizardSmallImageFile=images\wizard_small_image.bmp
 WizardImageStretch=yes
 ; A running Nightport is closed (Windows Restart Manager) before its files are replaced, after
-; Setup has asked on its Preparing page. It is not started again by itself.
+; Setup has asked on its Preparing page. An update from inside Nightport opens it again after.
 CloseApplications=yes
 RestartApplications=no
 VersionInfoVersion={#AppVersion}
@@ -105,9 +105,43 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "Open Nightport"; Flags: nowait postinstall skipifsilent
+; Explorer starts Nightport, not Setup: Setup runs with RedirectionGuard, and a child of Setup would
+; inherit it, so Nightport and every chat, git and node it starts could not follow junctions.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\{#AppExeName}"""; Description: "Open Nightport"; Flags: nowait postinstall skipifsilent
+; An update from inside Nightport runs this installer silently with /RELAUNCH=1: open it again after.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\{#AppExeName}"""; Flags: nowait skipifnotsilent; Check: WantRelaunch
+
+[Code]
+function WantRelaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
+{ Uninstalling asks once whether to delete Nightport's data on this PC too (settings, chats, keys
+  and sign-ins in %APPDATA%\Nightport, or "Nightport Public"), so a later install starts fresh. It
+  never asks in a silent uninstall, keeps the data unless the answer is Yes, and never touches the
+  notes folder in %USERPROFILE%\Nightport: those are the user's own files. }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Data: String;
+begin
+  if (CurUninstallStep <> usPostUninstall) or UninstallSilent then
+    exit;
+  if MsgBox('Also delete Nightport''s data on this PC?' + #13#10 + #13#10 +
+            'That is your settings, chats, keys and sign-ins. Choose No to keep them, so a reinstall picks up where you left off.' + #13#10 + #13#10 +
+            'Your notes folder (' + ExpandConstant('{%USERPROFILE}') + '\Nightport) is never deleted.',
+            mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then
+    exit;
+  Data := ExpandConstant('{userappdata}\Nightport');
+  if DirExists(Data) then
+    DelTree(Data, True, True, True);
+  Data := ExpandConstant('{userappdata}\Nightport Public');
+  if DirExists(Data) then
+    DelTree(Data, True, True, True);
+end;
 
 [UninstallDelete]
-; Only the app's own folder. Chats, settings and keys (%APPDATA%\Nightport and
-; %USERPROFILE%\Nightport) are the user's and stay.
+; Only the app's own folder here. Chats, settings and keys (%APPDATA%\Nightport) go only when the
+; uninstaller's question (CurUninstallStepChanged above) is answered Yes; the notes folder
+; (%USERPROFILE%\Nightport) is the user's and always stays.
 Type: dirifempty; Name: "{app}"

@@ -1,7 +1,8 @@
 // Deny rules Nightport always gives Claude for the vault, on top of my own. Claude Code enforces
 // deny rules in every permission mode, before any prompt. They keep .obsidian unreadable (some
-// Obsidian plugins keep API keys in their settings there) and keep models from writing notes: the
-// only place in the vault a model writes is a chat's artifacts folder. No Electron imports.
+// Obsidian plugins keep API keys in their settings there) and keep models from writing notes. A chat
+// folder's records ask instead (chat/chat-folder-guard.ts); its artifacts are the chat's own. No
+// Electron imports.
 import path from 'node:path';
 import { MEMORY_FILES, VAULT } from './layout';
 
@@ -36,7 +37,7 @@ export function secretFolderRules(dirs: readonly string[]): string[] {
 
 /**
  * The Claude accounts' own folders (claude-accounts\<id>, each one's CLAUDE_CONFIG_DIR). My accounts
- * share what they know (the user, 2026-12-01): any chat may read every account's skills, plugins,
+ * share what they know: any chat may read every account's skills, plugins,
  * transcripts and prompt history. Never its sign-in: the token, the account file (which also
  * holds its MCP servers and their settings), its settings and their backups. Nothing in there may
  * be changed.
@@ -59,29 +60,10 @@ export function vaultDenyRules(root: string): string[] {
   rules.push(`Edit(${base}/${MEMORY_FILES.notes})`);
   for (const dir of [VAULT.library, VAULT.research, VAULT.projects, VAULT.skills, VAULT.claudeAi, VAULT.handoffs])
     rules.push(`Edit(${base}/${dir}/**)`);
-  // In a chat folder: the transcript and my notes.md, attachments and logs. artifacts stays writable.
-  rules.push(
-    `Edit(${base}/${VAULT.chats}/*/*.md)`,
-    `Edit(${base}/${VAULT.chats}/*/files/**)`,
-    `Edit(${base}/${VAULT.chats}/*/logs/**)`,
-  );
+  // A chat folder's transcript, notes.md, attachments and logs are not refused here: Claude Code
+  // applies an Edit rule to every path a command names, so copying an attachment out was refused
+  // too. A step that touches one asks on a card instead, in every mode (chat/chat-folder-guard.ts).
   return rules;
-}
-
-/**
- * The same protection for chats filed in a sidebar folder, whose folders sit one level down
- * (chats/<folder dir>/<chat folder>): the transcript, notes.md, files and logs stay as they are;
- * artifacts stays writable. The folder note itself is covered by `chats/*\/*.md` above. Made per
- * session from the folders' directory names, since a rule can't skip one level only sometimes.
- */
-export function listFolderEditRules(root: string, dirs: readonly string[]): string[] {
-  const base = rulePath(root);
-  if (!base) return [];
-  return dirs.flatMap((d) => {
-    if (/[()*?[\]{}\n]/.test(d)) return [];
-    const p = `${base}/${VAULT.chats}/${d}`;
-    return [`Edit(${p}/*/*.md)`, `Edit(${p}/*/files/**)`, `Edit(${p}/*/logs/**)`];
-  });
 }
 
 /** Claude also gets a rule against reading the excluded folders (Phase 10.6). */

@@ -1,13 +1,14 @@
 // A huddle led by a chat: the right-click Huddle on a chat, or the chat itself asking the others
 // (start_huddle, after my OK on a card). Either way that chat leads, taking part as itself, and fresh
 // chats on the other models join it for the huddle only. Asked from a chat, it starts once the
-// chat's turn ends (the tool answers at once, so the chat can finish its turn). When it ends, the
-// lead gets one message asking for the overall review, in its own chat: once per run, whenever the
-// lead is free (it can be answering me meanwhile). No Electron imports.
+// chat's turn ends (the tool answers at once, so the chat can finish its turn). When I end it (its
+// rounds are over and I press End huddle), the lead gets one message asking for the final handoff, its
+// overall review, in its own chat: once per run, whenever the lead is free (it can be answering me
+// meanwhile). No Electron imports.
 import type { CrewMemberRole } from '../shared/profiles';
 import type { Chat, HuddleMode, HuddleState } from '../shared/types';
 import { UserError } from '../store/repo';
-import { START_PLAN, reviewRequest } from './huddle';
+import { START_PLAN, START_PLAN_TEAM, cutOff, reviewRequest } from './huddle';
 
 /** A model that joins a chat's huddle fresh (the right-click picker's choices). */
 export type HuddleExtra =
@@ -33,8 +34,14 @@ export interface ChatHuddleDeps {
   note(chatId: number, text: string): void;
   /** The chat's answer after message `afterId` (its last before my next message), or null. */
   replyAfter?(chatId: number, afterId: number): string | null;
-  /** The lead's review, shown in the huddle room as the final plan or outcome. */
+  /** The lead's review, shown in the huddle room as the final plan or handoff. */
   outcome?(huddleId: number, by: number, text: string): void;
+  /** The chat leads a team, which builds what comes of its huddles (teams.ts). */
+  leadsTeam?(chatId: number): boolean;
+  /** A huddle this chat asks for ends by itself when its rounds are over, with no click of mine. */
+  endsItself?(chatId: number): boolean;
+  /** The review I asked for wasn't written: the huddle waits for me again, to retry or keep talking. */
+  gaveUp?(huddleId: number): void;
   log(event: string, data: Record<string, unknown>): void;
   sleep?(ms: number): Promise<void>;
   now?(): number;
@@ -90,12 +97,16 @@ export class ChatHuddles {
     this.d.log('huddle_asked', { chatId, guests: extras.map((x) => x.provider), mode: mode ?? 'talk' });
     void this.startWhenFree(chatId, topic, extras, mode);
     const who = extras.map((x) => (x.provider === 'api' ? 'a model profile' : x.provider)).join(' and ');
+    const itself = this.d.endsItself?.(chatId) ?? false;
     return (
       `The huddle with ${who} starts as soon as this turn ends, so finish your turn now (tell the user in a line). ` +
-      'Its rounds come to you in this chat; you take part as yourself, with what you know. When it ends, Nightport ' +
+      'Its rounds come to you in this chat; you take part as yourself, with what you know. ' +
+      (itself ? 'It is a short one and ends by itself; then Nightport ' : 'Once the user ends it, Nightport ') +
       (mode === 'plan'
         ? 'asks you here for the final plan, then tells you to start on it.'
-        : 'asks you here for the overall review.')
+        : itself
+          ? 'asks you here what you take from it. Your team works on meanwhile.'
+          : 'asks you here for the final handoff, your overall review.')
     );
   }
 
@@ -147,10 +158,17 @@ export class ChatHuddles {
   }
 
   /**
-   * A chat's huddle run ended: the lead is asked for the review once, when it's free. `run` counts
-   * the huddle's runs (Carry on starts another, which gets its own review).
+   * I ended a chat's huddle: the lead is asked for the review once, when it's free. `run` counts the
+   * huddle's runs (Carry on starts another, which gets its own review); `late` is what I wrote that no
+   * round took along.
    */
-  async ended(state: HuddleState, run: number, answers: Map<number, string>, note: string): Promise<void> {
+  async ended(
+    state: HuddleState,
+    run: number,
+    answers: Map<number, string>,
+    note: string,
+    late: readonly string[] = [],
+  ): Promise<void> {
     const lead = state.chatId;
     const key = `${state.id}:${run}`;
     if (lead === null || this.superseded(state.id, run)) return;
@@ -168,7 +186,8 @@ export class ChatHuddles {
           return [];
         }
       });
-    const text = reviewRequest(state, note, said);
+    const team = this.d.leadsTeam?.(lead) ?? false;
+    const text = reviewRequest(state, note, said, late, team);
     const until = this.now() + REVIEW_WAIT_MS;
     let why = '';
     for (let tries = 0; tries < REVIEW_TRIES; tries++) {
@@ -204,39 +223,48 @@ export class ChatHuddles {
       why = failed instanceof Error ? failed.message : String(failed);
       this.d.log('huddle_review_retry', { id: state.id, chatId: lead, run, try: tries + 1, error: why });
     }
-    // Never silent: the lead's chat says so, and the room still has every answer.
+    // Never silent: the lead's chat says so, and the room still has every answer and its End button.
     this.reviews.set(key, 'failed');
     this.d.log('huddle_review_failed', { id: state.id, chatId: lead, run, error: why });
     try {
       this.d.note(
         lead,
         `Nightport couldn't ask this chat for the huddle's review (${why}). The huddle room has every answer: ` +
-          'open it from the sidebar, or ask this chat to review the huddle.',
+          'open it from the sidebar to end it again, or ask this chat to review the huddle.',
       );
     } catch {
       // The chat is gone.
     }
+    this.d.gaveUp?.(state.id);
   }
 
   /**
-   * Once the lead has written its review, the room shows it as the final plan or outcome; and after
-   * a plan huddle that agreed, the lead is told to start on the plan.
+   * Once the lead has written its review, the room shows it as the final plan or handoff; and after
+   * a plan huddle that agreed, the lead is told to start on the plan. When it wasn't written (the lead
+   * was stopped, or its turn failed), the huddle waits for me again and can be ended once more.
    */
   private async afterReview(state: HuddleState, run: number, lead: number, asked: number): Promise<void> {
     if (!this.d.replyAfter || !this.d.outcome) return;
     const until = this.now() + REVIEW_WAIT_MS;
     await this.sleep(POLL_MS);
-    while (this.d.isWorking(lead)) {
-      if (this.superseded(state.id, run) || this.now() > until) return;
+    while (this.d.isWorking(lead) && this.now() <= until) {
+      if (this.superseded(state.id, run)) return;
       await this.sleep(POLL_MS);
     }
     if (this.superseded(state.id, run)) return;
-    const text = this.d.replyAfter(lead, asked);
-    if (!text) return;
+    const text = this.now() > until ? null : this.d.replyAfter(lead, asked);
+    if (!text || cutOff(text)) {
+      // That request had its turn: ending it again asks anew.
+      this.reviews.set(`${state.id}:${run}`, 'failed');
+      this.stored.delete(`${state.id}:${run}`);
+      this.d.log('huddle_review_unwritten', { id: state.id, chatId: lead, run });
+      this.d.gaveUp?.(state.id);
+      return;
+    }
     this.d.outcome(state.id, lead, text);
     if (state.mode !== 'plan' || state.status !== 'agreed') return;
     try {
-      this.d.deliver(lead, this.d.record(lead, START_PLAN));
+      this.d.deliver(lead, this.d.record(lead, this.d.leadsTeam?.(lead) ? START_PLAN_TEAM : START_PLAN));
       this.d.log('huddle_plan_started', { id: state.id, chatId: lead, run });
     } catch (e) {
       this.d.note(

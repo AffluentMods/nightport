@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Nightport</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="mark.svg" alt="" />
+      <h1>Nightport</h1>
+    </header>
+
+    <section id="card">
+      <div id="line">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="state" role="status">...</span>
+      </div>
+      <p id="detail"></p>
+      <p id="done" role="status" hidden>Paired. Your chats can use this browser now, only in their own tab group.</p>
+    </section>
+
+    <form id="pairForm" hidden>
+      <label for="code">Pairing code</label>
+      <p id="codeHelp">In Nightport, open Settings, Browser and choose Copy code.</p>
+      <input
+        id="code"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="nightport-browser:..."
+        aria-describedby="codeHelp error"
+      />
+      <p id="error" role="alert"></p>
+      <div class="pair-buttons">
+        <button id="pair" class="primary" type="submit">Pair</button>
+        <button id="pairCancel" type="button" hidden>Cancel</button>
+      </div>
+    </form>
+
+    <div id="actions" class="rows" hidden>
+      <div class="row" id="update" hidden>
+        <div>Update ready<small>Reload to use the new version.</small></div>
+        <button id="reload" type="button">Reload</button>
+      </div>
+      <div class="row">
+        <label for="pause">Let chats use this browser</label>
+        <input id="pause" class="switch" type="checkbox" role="switch" />
+      </div>
+      <div class="row" id="tabs" hidden>
+        <div id="tabCount"></div>
+        <button id="showTabs" type="button">Show</button>
+      </div>
+    </div>
+
+    <footer id="foot" hidden>
+      <button id="repair" class="quiet" type="button">Pair with a new code</button>
+      <button id="forget" class="quiet" type="button">Forget pairing</button>
+    </footer>
+    <div id="sure" role="alertdialog" aria-labelledby="sureText" hidden>
+      <p id="sureText">Forget this pairing? Chats can't use this browser again until you paste a code.</p>
+      <div>
+        <button id="forgetYes" class="danger" type="button">Forget pairing</button>
+        <button id="forgetNo" type="button">Keep it</button>
+      </div>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

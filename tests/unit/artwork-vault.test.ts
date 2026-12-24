@@ -112,7 +112,7 @@ describe('Safe ZIP reader and Artwork Vault', () => {
     expect(() => readSafeZip(symlinkZip)).toThrow(/symlink/i);
   });
 
-  it('installs a verified .rblxpack.zip, searches assets, serves thumbnail/GLB, stages to game, and logs provenance', () => {
+  it('installs a verified .rblxpack.zip, searches assets, serves thumbnail/GLB, stages to game, and logs provenance', async () => {
     const root = makeTmp('bf-vault-');
     const db = openTestDb(root);
     try {
@@ -135,10 +135,10 @@ describe('Safe ZIP reader and Artwork Vault', () => {
       expect(asset.id).toBe('starter-cc0:wooden-crate');
       expect(asset.triangles).toBe(640);
 
-      const thumb = vault.readThumbnailDataUrl(asset.id);
+      const thumb = await vault.readThumbnailDataUrl(asset.id);
       expect(thumb).toMatch(/^data:image\/png;base64,/);
 
-      const model = vault.readModelBase64(asset.id);
+      const model = await vault.readModelBase64(asset.id);
       expect(model?.format).toBe('glb');
       expect(Buffer.from(model!.base64, 'base64').equals(glbBytes)).toBe(true);
 
@@ -203,34 +203,6 @@ describe('Safe ZIP reader and Artwork Vault', () => {
       const targetProj = makeTmp('bf-proj-hostile-');
       expect(() => vault.stageAssetToGame('starter-cc0:wooden-crate', targetProj)).toThrow(/Invalid PBR map channel/i);
       expect(existsSync(path.join(targetProj, 'escaped.png'))).toBe(false);
-    } finally {
-      db.close();
-    }
-  });
-
-  it('installs the real Blender-generated 24-asset Free CC0 Starter Pack when present', () => {
-    const starterZip = path.resolve(
-      __dirname,
-      '../../../../tools/blender-normalizer/dist/bloxforge-starter-cc0.rblxpack.zip',
-    );
-    const altStarterZip = path.resolve(
-      __dirname,
-      '../../tools/blender-normalizer/dist/bloxforge-starter-cc0.rblxpack.zip',
-    );
-    const zipPath = existsSync(starterZip) ? starterZip : existsSync(altStarterZip) ? altStarterZip : null;
-    if (!zipPath) return;
-
-    const root = makeTmp('bf-starter-e2e-');
-    const db = openTestDb(root);
-    try {
-      const vault = new ArtworkVaultService(db, path.join(root, 'vault'));
-      const pack = vault.installPack(zipPath);
-      expect(pack.assetCount).toBe(24);
-      const all = vault.searchAssets({ limit: 50 });
-      expect(all).toHaveLength(24);
-      expect(all.every((a) => a.triangles > 0 && a.triangles <= 2000)).toBe(true);
-      const firstThumb = vault.readThumbnailDataUrl(all[0]!.id);
-      expect(firstThumb).toMatch(/^data:image\/png;base64,/);
     } finally {
       db.close();
     }

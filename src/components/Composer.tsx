@@ -1,12 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { formatChatHotlink, resolveChatCandidates, type ChatCandidate } from '../../electron/shared/chat-resolver';
 import { MAX_MESSAGE_FILES, type AttachmentInfo, type SlashCommandInfo } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
-import { useDraft } from './useDraft';
-import { Icon } from './Icon';
+import { fuzzyScore } from '../fuzzy';
+import { chatPageOf, onQuote, withQuote } from '../chat/quote';
+import { useRedactor } from '../recording';
+import { chatDraftKey, useDraft } from './useDraft';
+import { Icon, MODEL_NAMES, ModelDot } from './Icon';
 import { FullView, fileSize, useThumb } from './FilesPane';
-import { DictateButton, insertDictation, useDictation } from './Dictation';
+import { DictateButton, DictationProblem, insertDictation, useDictation } from './Dictation';
+import './composer-tools.css';
 
 const MAX_FILES = MAX_MESSAGE_FILES;
+/** A send that is still on its way after this shows it. */
+const SLOW_SEND_MS = 600;
 
 type Pending = AttachmentInfo;
 
@@ -23,6 +30,41 @@ function storeDraft(chatId: number, items: Pending[]): void {
     // Storage full or off: they still stay while Nightport is open.
   }
 }
+const draftListeners = new Set<(chatId: number) => void>();
+
+/**
+ * Puts a file already saved for a chat (a device screenshot, a file from the Brain) into its message
+ * box, to go with the next message. False when the box already holds as many files as a message
+ * can take, so the caller can say so.
+ */
+export async function addToComposer(chatId: number, item: AttachmentInfo): Promise<boolean> {
+  const cur = await draftOf(chatId, item.id);
+  if (cur.some((x) => x.id === item.id)) return true;
+  if (cur.length >= MAX_MESSAGE_FILES) return false;
+  storeDraft(chatId, [...cur, item]);
+  for (const l of draftListeners) l(chatId);
+  return true;
+}
+
+/**
+ * A box's waiting files. When it hasn't opened since Nightport started they are only saved ids:
+ * they are loaded first, so a new one joins them instead of replacing them.
+ */
+async function draftOf(chatId: number, except?: number): Promise<Pending[]> {
+  if (!drafts.has(chatId)) {
+    const ids = savedDraftIds(chatId).filter((id) => id !== except);
+    const saved = ids.length ? await unwrap(api.attachments.unsent({ chatId, ids })).catch(() => []) : [];
+    if (!drafts.has(chatId)) storeDraft(chatId, saved);
+  }
+  return drafts.get(chatId) ?? [];
+}
+
+/** Whether a chat's message box can take another file, and the names of those already in it. */
+export async function composerRoom(chatId: number): Promise<{ room: boolean; names: string[] }> {
+  const cur = await draftOf(chatId);
+  return { room: cur.length < MAX_MESSAGE_FILES, names: cur.map((a) => a.name) };
+}
+
 function savedDraftIds(chatId: number): number[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(draftKey(chatId)) ?? '[]');
@@ -87,31 +129,24 @@ interface Props {
   controls?: ReactNode;
   /** The context ring, at the end of the controls under the box. */
   meter?: ReactNode;
-  /** Text to put in the box (it replaces what's there), with a counter so the same text can come again. */
+  /** Text to put in the box, below what I'd typed, with a counter so the same text can come again. */
   fill?: { text: string; n: number } | null;
+  /** Visible chats for the two-tier @ chat picker (never dispatches). */
+  chatCandidates?: readonly ChatCandidate[];
+  currentFolderId?: number | null;
+  currentFolderName?: string | null;
+  currentProjectId?: number;
+  currentProjectName?: string | null;
   /** Sends, or, while the model works, queues it for when the turn ends. */
   onSend(text: string, attachmentIds: number[]): Promise<boolean>;
   /** Stops the running turn and sends this at once. */
   onSendNow(text: string, attachmentIds: number[]): Promise<boolean>;
   onInterrupt(): void;
   onError(message: string): void;
-}
-
-/** Subsequence match with a bonus for matches at path segment starts; lower is better, null is no match. */
-export function fuzzyScore(query: string, path: string): number | null {
-  const q = query.toLowerCase();
-  const p = path.toLowerCase();
-  if (!q) return p.length;
-  let score = 0;
-  let last = -1;
-  for (const ch of q) {
-    const i = p.indexOf(ch, last + 1);
-    if (i < 0) return null;
-    const boundary = i === 0 || '/\\._-'.includes(p[i - 1]!);
-    score += i - last - 1 - (boundary ? 2 : 0);
-    last = i;
-  }
-  return score + p.length / 100;
+  /** Settings, at one part of it (its id). */
+  onOpenSettings(at: string): void;
+  /** My last message here: the Up arrow in an empty box brings it back. */
+  lastSent?(): string | null;
 }
 
 /** The @mention being typed at the caret, if any. */
@@ -132,7 +167,7 @@ function relativeTo(cwd: string, full: string): string {
 
 const quoteIfNeeded = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
 
-export function Composer({
+export const Composer = memo(function Composer({
   chatId,
   cwd,
   busy,
@@ -142,13 +177,22 @@ export function Composer({
   controls,
   meter,
   fill,
+  chatCandidates,
+  currentFolderId = null,
+  currentFolderName = null,
+  currentProjectId = 0,
+  currentProjectName = null,
   onSend,
   onSendNow,
   onInterrupt,
   onError,
+  onOpenSettings,
+  lastSent,
 }: Props) {
+  // Recording mode: the @ list shows stand-ins; what a pick puts in the box is still the real link.
+  const rec = useRedactor();
   // What I've typed and not sent is kept per chat (useDraft.ts).
-  const [text, setText] = useDraft(`nightport:draft:${chatId}`);
+  const [text, setText] = useDraft(chatDraftKey(chatId));
   const [files, setFiles] = useState<string[] | null>(null);
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
@@ -163,6 +207,16 @@ export function Composer({
     if (cid === chatRef.current) setPendingState(next);
   };
   const setPending = (change: (cur: Pending[]) => Pending[]) => setPendingFor(chatId, change);
+  // A file added from elsewhere (the Device panel's Send frame to chat) shows at once.
+  useEffect(() => {
+    const l = (cid: number) => {
+      if (cid === chatRef.current) setPendingState(drafts.get(cid) ?? []);
+    };
+    draftListeners.add(l);
+    return () => {
+      draftListeners.delete(l);
+    };
+  }, []);
   useEffect(() => {
     setPendingState(drafts.get(chatId) ?? []);
     if (drafts.has(chatId)) return;
@@ -178,7 +232,8 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   // Typing a command: "/" and its name, nothing after yet. The list is asked for each time it opens
   // (Claude Code's own arrive once a Claude chat has started); Esc puts it away until the next "/".
-  const typingCommand = /^\/(\S*)$/.exec(text);
+  // The same commands the router takes (electron/router/router.ts): "//" or "/2" opens no list.
+  const typingCommand = /^\/((?:[A-Za-z][\w:.-]*)?)$/.exec(text);
   const [commands, setCommands] = useState<SlashCommandInfo[]>([]);
   const [commandsAway, setCommandsAway] = useState(false);
   const commandOpen = Boolean(typingCommand) && !commandsAway;
@@ -225,9 +280,37 @@ export function Composer({
   }, onError);
   useEffect(() => {
     if (!fill) return;
-    setText(fill.text);
+    const typed = textRef.current.trimEnd();
+    if (!typed.endsWith(fill.text)) setText(typed ? `${typed}\n\n${fill.text}` : fill.text);
     ref.current?.focus();
   }, [fill?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Reply to an answer, or to words picked out of one, on this chat's page: the quote goes in below
+  // what I'd typed, and the caret waits after it.
+  useEffect(
+    () =>
+      onQuote(({ text: words, from }) => {
+        const page = chatPageOf(ref.current);
+        if (!page || page !== chatPageOf(from)) return;
+        const next = withQuote(textRef.current, words);
+        setText(next);
+        requestAnimationFrame(() => {
+          const box = ref.current;
+          if (!box) return;
+          box.focus();
+          box.setSelectionRange(next.length, next.length);
+          box.scrollTop = box.scrollHeight;
+        });
+      }),
+    [setText],
+  );
+
+  /** Files on their way in: a message sent meanwhile waits for them instead of going without. */
+  const attaching = useRef(0);
+  const [attachingNow, setAttachingNow] = useState(0);
+  /** A send on its way: a second Enter doesn't send it twice. */
+  const sending = useRef(false);
+  /** A send that takes a while (a helper's own folder, a PC with everything running): the button says so. */
+  const [slowSend, setSlowSend] = useState(false);
 
   /** Copies files into the chat's files folder. Real files go by path; pasted images as bytes. */
   const attach = async (files: File[]) => {
@@ -239,20 +322,25 @@ export function Composer({
       return;
     }
     const cid = chatId;
+    attaching.current++;
+    setAttachingNow(attaching.current);
     try {
       const withPath = files.filter((f) => api.files.pathForFile(f));
-      const added: Pending[] = [];
-      if (withPath.length) added.push(...(await unwrap(api.attachments.addFiles(cid, withPath))));
+      // Each one shows as soon as it's in, so one that fails takes none of the others with it.
+      const add = (a: Pending[]) => setPendingFor(cid, (cur) => [...cur, ...a]);
+      if (withPath.length) add(await unwrap(api.attachments.addFiles(cid, withPath)));
       for (const f of files.filter((x) => !withPath.includes(x))) {
         const data = new Uint8Array(await f.arrayBuffer());
         // A clipboard image has no name of its own: a screenshot for a quick fix, kept a week, not filed.
         const pasted = !f.name || f.name === 'image.png';
         const name = pasted ? `pasted image.${f.type.split('/')[1] || 'png'}` : f.name;
-        added.push(await unwrap(api.attachments.addData({ chatId: cid, name, data, temp: pasted || undefined })));
+        add([await unwrap(api.attachments.addData({ chatId: cid, name, data, temp: pasted || undefined }))]);
       }
-      setPendingFor(cid, (cur) => [...cur, ...added]);
     } catch (e) {
       report(e);
+    } finally {
+      attaching.current--;
+      setAttachingNow(attaching.current);
     }
   };
 
@@ -274,26 +362,64 @@ export function Composer({
       .catch(report);
   };
 
+  const prevTextLenRef = useRef(0);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 280)}px`;
+    const prevLen = prevTextLenRef.current;
+    prevTextLenRef.current = text.length;
+    if (!text) {
+      el.style.height = '';
+      return;
+    }
+    // Batch auto-grow in rAF so rapid keystrokes never force synchronous layout reflow mid-input;
+    // when text grows we only resize if content actually overflows the current height.
+    const raf = requestAnimationFrame(() => {
+      if (text.length >= prevLen) {
+        if (el.scrollHeight > el.clientHeight + 1) {
+          el.style.height = `${Math.min(el.scrollHeight, 280)}px`;
+        }
+      } else {
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(el.scrollHeight, 280)}px`;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
   }, [text]);
+
+  // A new chat I've started writing in isn't an empty one: Nightport keeps it, and the draft with it.
+  const hasDraft = !started && Boolean(text.trim());
+  useEffect(() => {
+    if (!started) void api.chats.setDraft({ id: chatId, draft: hasDraft }).catch(() => undefined);
+  }, [chatId, started, hasDraft]);
 
   useEffect(() => {
     ref.current?.focus();
     setFiles(null);
   }, [chatId]);
 
+  // Asked again each time the list opens (the last one shows meanwhile): files come and go as a chat works.
+  const mentioning = mention !== null;
   useEffect(() => {
-    if (!mention || files) return;
+    if (!mentioning) return;
+    let live = true;
     unwrap(api.files.list({ chatId }))
-      .then(setFiles)
-      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
-  }, [mention, files, chatId, onError]);
+      .then((f) => live && setFiles(f))
+      .catch(() => live && setFiles((cur) => cur ?? []));
+    return () => {
+      live = false;
+    };
+  }, [mentioning, chatId]);
+  // The row the arrow keys reach stays in sight; one under the pointer is already.
+  const byKey = useRef(false);
+  const lists = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!byKey.current) return;
+    byKey.current = false;
+    lists.current?.querySelector('.mention-list [aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
 
-  const matches = useMemo(() => {
+  const fileMatches = useMemo(() => {
     if (!mention || !files) return [];
     return files
       .map((f) => ({ f, s: fuzzyScore(mention.query, f) }))
@@ -302,6 +428,37 @@ export function Composer({
       .slice(0, 8)
       .map((x) => x.f);
   }, [mention, files]);
+
+  const chatTiers = useMemo(() => {
+    if (!mention || !chatCandidates?.length) return null;
+    const resolved = resolveChatCandidates(
+      mention.query,
+      {
+        activeChatId: chatId,
+        currentFolderId,
+        currentFolderName,
+        currentProjectId,
+        currentProjectName,
+      },
+      chatCandidates,
+    );
+    return {
+      ...resolved,
+      current: resolved.current.slice(0, 6),
+      other: resolved.other.slice(0, 6),
+    };
+  }, [mention, chatCandidates, chatId, currentFolderId, currentFolderName, currentProjectId, currentProjectName]);
+
+  type MentionOption = { kind: 'chat'; chat: ChatCandidate } | { kind: 'file'; file: string };
+  const mentionOptions = useMemo<MentionOption[]>(() => {
+    const out: MentionOption[] = [];
+    if (chatTiers) {
+      for (const chat of chatTiers.current) out.push({ kind: 'chat', chat });
+      for (const chat of chatTiers.other) out.push({ kind: 'chat', chat });
+    }
+    for (const file of fileMatches) out.push({ kind: 'file', file });
+    return out;
+  }, [chatTiers, fileMatches]);
 
   const insert = (value: string, start: number, end: number) => {
     const next = `${text.slice(0, start)}${value}${text.slice(end)}`;
@@ -313,15 +470,22 @@ export function Composer({
     });
   };
 
-  const pick = (file: string) => {
+  const pickOption = (opt: MentionOption) => {
     if (!mention) return;
     const caret = ref.current?.selectionStart ?? text.length;
-    insert(`@${quoteIfNeeded(file)} `, mention.start, caret);
+    const token =
+      opt.kind === 'chat' ? formatChatHotlink(opt.chat.chatId, opt.chat.title) : `@${quoteIfNeeded(opt.file)}`;
+    insert(`${token} `, mention.start, caret);
     setMention(null);
   };
 
   /** Sends (or queues, while the model works); `now` stops the running turn and sends at once. */
   const send = async (now = false) => {
+    if (sending.current) return;
+    if (attaching.current) {
+      onError('Your file is still being added. Press Enter again in a moment.');
+      return;
+    }
     // Only the end is trimmed: a leading space before "/" sends it as a message, not a command.
     const t = text.trim()
       ? text.trimEnd()
@@ -336,21 +500,29 @@ export function Composer({
       );
       return;
     }
-    if (
-      await (now && busy ? onSendNow : onSend)(
-        t,
-        pending.map((p) => p.id),
-      )
-    ) {
-      setText('');
-      setPending(() => []);
+    const ids = pending.map((p) => p.id);
+    const before = text;
+    sending.current = true;
+    const slow = setTimeout(() => setSlowSend(true), SLOW_SEND_MS);
+    try {
+      if (await (now && busy ? onSendNow : onSend)(t, ids)) {
+        // What I typed or added while it was on its way stays in the box.
+        if (textRef.current === before) setText('');
+        else if (textRef.current.startsWith(before)) setText(textRef.current.slice(before.length).trimStart());
+        setPending((cur) => cur.filter((p) => !ids.includes(p.id)));
+        setMention(null);
+      }
+    } finally {
+      clearTimeout(slow);
+      setSlowSend(false);
+      sending.current = false;
     }
   };
 
   /** Files from inside the working folder become @ mentions; anything else is attached. */
-  const onDrop = (e: React.DragEvent<HTMLElement>) => {
+  const onDrop = (e: DragEvent) => {
     setDragging(false);
-    const dropped = [...e.dataTransfer.files];
+    const dropped = [...(e.dataTransfer?.files ?? [])];
     if (!dropped.length) return;
     e.preventDefault();
     const inside = (f: File) => {
@@ -364,9 +536,33 @@ export function Composer({
     }
     void attach(dropped.filter((f) => !inside(f)));
   };
+  const dropNow = useRef(onDrop);
+  dropNow.current = onDrop;
+  // Anywhere on the chat's page takes a dropped file, not only the box.
+  useEffect(() => {
+    const page = chatPageOf(ref.current);
+    if (!(page instanceof HTMLElement)) return;
+    const over = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault();
+      setDragging(true);
+    };
+    const leave = (e: DragEvent) => {
+      if (!page.contains(e.relatedTarget as Node | null)) setDragging(false);
+    };
+    const drop = (e: DragEvent) => dropNow.current(e);
+    page.addEventListener('dragover', over);
+    page.addEventListener('dragleave', leave);
+    page.addEventListener('drop', drop);
+    return () => {
+      page.removeEventListener('dragover', over);
+      page.removeEventListener('dragleave', leave);
+      page.removeEventListener('drop', drop);
+    };
+  }, []);
 
   return (
-    <div className="composer">
+    <div className="composer" ref={lists}>
       {commandOpen && commandMatches.length > 0 && (
         <ul className="mention-list command-list" role="listbox" aria-label="Commands" data-testid="command-list">
           {commandMatches.map((c, i) => (
@@ -392,37 +588,105 @@ export function Composer({
           ))}
         </ul>
       )}
-      {mention && matches.length > 0 && (
-        <ul className="mention-list" role="listbox" aria-label="Files" data-testid="mention-list">
-          {matches.map((f, i) => (
-            <li key={f} role="option" aria-selected={i === active}>
-              <button
-                type="button"
-                className={`row-main mono ${i === active ? 'selected' : ''}`}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  pick(f);
-                }}
-              >
-                <Icon name="file" size={13} />
-                <span className="label">{f}</span>
-              </button>
-            </li>
-          ))}
+      {mention && mentionOptions.length > 0 && (
+        <ul className="mention-list" role="listbox" aria-label="Chats and files" data-testid="mention-list">
+          {chatTiers && chatTiers.current.length > 0 && (
+            <>
+              <li className="mention-tier-head" role="presentation" data-testid="mention-tier-current">
+                {rec.text(chatTiers.currentTierLabel)}
+              </li>
+              {chatTiers.current.map((chat, i) => (
+                <li key={`chat:${chat.chatId}`} role="option" aria-selected={i === active}>
+                  <button
+                    type="button"
+                    className={`row-main ${i === active ? 'selected' : ''}`}
+                    onMouseEnter={() => setActive(i)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pickOption({ kind: 'chat', chat });
+                    }}
+                    data-testid={`mention-chat-${chat.chatId}`}
+                  >
+                    <span className="mention-chat-row">
+                      <ModelDot provider={chat.provider} />
+                      <span className="mention-chat-title">{rec.name(chat.title)}</span>
+                      <span className="mention-chat-model">{chat.profileName ?? MODEL_NAMES[chat.provider]}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </>
+          )}
+          {chatTiers && chatTiers.other.length > 0 && (
+            <>
+              <li className="mention-tier-head" role="presentation" data-testid="mention-tier-other">
+                Other folders
+              </li>
+              {chatTiers.other.map((chat, idx) => {
+                const i = (chatTiers.current.length ?? 0) + idx;
+                return (
+                  <li key={`chat:${chat.chatId}`} role="option" aria-selected={i === active}>
+                    <button
+                      type="button"
+                      className={`row-main ${i === active ? 'selected' : ''}`}
+                      onMouseEnter={() => setActive(i)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pickOption({ kind: 'chat', chat });
+                      }}
+                      data-testid={`mention-chat-${chat.chatId}`}
+                    >
+                      <span className="mention-chat-row">
+                        <ModelDot provider={chat.provider} />
+                        <span className="mention-chat-title">{rec.name(chat.title)}</span>
+                        <span className="mention-chat-badge" data-testid={`mention-folder-${chat.chatId}`}>
+                          {rec.name(chat.folderLabel)}
+                        </span>
+                        <span className="mention-chat-model">{chat.profileName ?? MODEL_NAMES[chat.provider]}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </>
+          )}
+          {fileMatches.length > 0 && (
+            <>
+              {chatTiers && (chatTiers.current.length > 0 || chatTiers.other.length > 0) && (
+                <li className="mention-tier-head" role="presentation" data-testid="mention-tier-files">
+                  Files
+                </li>
+              )}
+              {fileMatches.map((f, idx) => {
+                const offset = chatTiers ? chatTiers.current.length + chatTiers.other.length : 0;
+                const i = offset + idx;
+                return (
+                  <li key={f} role="option" aria-selected={i === active}>
+                    <button
+                      type="button"
+                      className={`row-main mono ${i === active ? 'selected' : ''}`}
+                      onMouseEnter={() => setActive(i)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pickOption({ kind: 'file', file: f });
+                      }}
+                    >
+                      <Icon name="file" size={13} />
+                      <span className="label">{f}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </>
+          )}
         </ul>
       )}
-      <div
-        className={`composer-box ${dragging ? 'dragging' : ''}`}
-        onDragOver={(e) => {
-          if (!e.dataTransfer.types.includes('Files')) return;
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
-        }}
-        onDrop={onDrop}
-      >
+      <div className={`composer-box ${dragging ? 'dragging' : ''}`}>
+        {attachingNow > 0 && (
+          <p className="attach-busy" role="status" data-testid="attaching">
+            Adding your file...
+          </p>
+        )}
         {pending.length > 0 && (
           <ul className="attach-list" aria-label="Files to send" data-testid="pending-attachments">
             {pending.map((a) => (
@@ -445,7 +709,8 @@ export function Composer({
             onClose={() => setPreviewing(null)}
           />
         )}
-        <div className="composer-row">
+        <DictationProblem d={dictation} onFix={onOpenSettings} />
+        <div className="composer-row is-stacked">
           <textarea
             ref={ref}
             value={text}
@@ -457,7 +722,7 @@ export function Composer({
                   ? `Paused. ${providerName} won't answer; what you write is kept until you resume.`
                   : started
                     ? `Reply to ${providerName}`
-                    : `Message ${providerName}. Type @ to add a file, / for commands.`
+                    : `Message ${providerName}. Type @ to link a chat or file, / for commands.`
             }
             aria-label="Message"
             title="Enter sends, Shift+Enter starts a new line"
@@ -470,6 +735,13 @@ export function Composer({
             onPaste={(e) => {
               const files = [...e.clipboardData.files];
               if (!files.length) return;
+              // Cells or formatted text come with a picture of themselves: the words are what I copied.
+              if (
+                files.every((f) => f.type.startsWith('image/')) &&
+                e.clipboardData.types.includes('text/html') &&
+                e.clipboardData.getData('text/plain').trim()
+              )
+                return;
               e.preventDefault();
               void attach(files);
             }}
@@ -483,6 +755,7 @@ export function Composer({
                 const n = commandMatches.length;
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault();
+                  byKey.current = true;
                   setActive((a) => (a + (e.key === 'ArrowDown' ? 1 : n - 1)) % n);
                   return;
                 }
@@ -499,15 +772,18 @@ export function Composer({
                   return;
                 }
               }
-              if (mention && matches.length > 0) {
+              if (mention && mentionOptions.length > 0) {
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault();
-                  setActive((a) => (a + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length);
+                  byKey.current = true;
+                  setActive(
+                    (a) => (a + (e.key === 'ArrowDown' ? 1 : mentionOptions.length - 1)) % mentionOptions.length,
+                  );
                   return;
                 }
                 if (e.key === 'Enter' || e.key === 'Tab') {
                   e.preventDefault();
-                  pick(matches[active] ?? matches[0]!);
+                  pickOption(mentionOptions[Math.min(active, mentionOptions.length - 1)]!);
                   return;
                 }
                 if (e.key === 'Escape') {
@@ -515,6 +791,14 @@ export function Composer({
                   setMention(null);
                   return;
                 }
+              }
+              if (e.key === 'ArrowUp' && !text && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                const mine = lastSent?.();
+                if (!mine) return;
+                e.preventDefault();
+                setText(mine);
+                requestAnimationFrame(() => ref.current?.setSelectionRange(mine.length, mine.length));
+                return;
               }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -525,76 +809,84 @@ export function Composer({
               }
             }}
           />
-          <div className="send-slot">
-            <DictateButton d={dictation} />
-            {busy ? (
-              <>
+          {/* Inside the box, under the text: + on the left, the microphone and send on the right. */}
+          <div className="composer-tools">
+            <button
+              type="button"
+              className="ghost small icon-only attach-button"
+              onClick={pickFiles}
+              aria-label="Attach files"
+              title="Attach files. You can also paste an image or drop files here."
+              data-testid="attach"
+            >
+              <Icon name="plus" size={18} />
+            </button>
+            <span className="spacer" />
+            <div className="send-slot">
+              <DictateButton d={dictation} />
+              {busy ? (
+                <>
+                  <button
+                    type="button"
+                    className="secondary send-button"
+                    onClick={onInterrupt}
+                    aria-label="Stop"
+                    title="Stop (Esc)"
+                    data-testid="stop"
+                  >
+                    <Icon name="stop" size={14} />
+                  </button>
+                  {(text.trim() || pending.length > 0) && (
+                    <>
+                      <button
+                        type="button"
+                        className="secondary send-button"
+                        onClick={() => void send(true)}
+                        aria-label="Send now"
+                        title={`Stop ${providerName} and send this now (Ctrl+Enter)`}
+                        data-testid="send-now"
+                      >
+                        <Icon name="bolt" size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="send-button"
+                        onClick={() => void send()}
+                        aria-label="Queue"
+                        title={`Queue it: sent when ${providerName} finishes (Enter)`}
+                        data-testid="queue-send"
+                      >
+                        <Icon name="list" size={15} />
+                      </button>
+                    </>
+                  )}
+                </>
+              ) : (
                 <button
                   type="button"
-                  className="secondary send-button"
-                  onClick={onInterrupt}
-                  aria-label="Stop"
-                  title="Stop (Esc)"
-                  data-testid="stop"
+                  className="send-button"
+                  onClick={() => void send()}
+                  disabled={slowSend || (!text.trim() && pending.length === 0)}
+                  aria-label={slowSend ? 'Sending' : 'Send'}
+                  title={slowSend ? 'Sending...' : 'Send (Enter)'}
+                  data-testid="send"
                 >
-                  <Icon name="stop" size={14} />
+                  {slowSend ? (
+                    <span className="dictate-spinner on-brand" aria-hidden="true" />
+                  ) : (
+                    <Icon name="send" size={15} />
+                  )}
                 </button>
-                {(text.trim() || pending.length > 0) && (
-                  <>
-                    <button
-                      type="button"
-                      className="secondary send-button"
-                      onClick={() => void send(true)}
-                      aria-label="Send now"
-                      title={`Stop ${providerName} and send this now (Ctrl+Enter)`}
-                      data-testid="send-now"
-                    >
-                      <Icon name="bolt" size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="send-button"
-                      onClick={() => void send()}
-                      aria-label="Queue"
-                      title={`Queue it: sent when ${providerName} finishes (Enter)`}
-                      data-testid="queue-send"
-                    >
-                      <Icon name="list" size={15} />
-                    </button>
-                  </>
-                )}
-              </>
-            ) : (
-              <button
-                type="button"
-                className="send-button"
-                onClick={() => void send()}
-                disabled={!text.trim() && pending.length === 0}
-                aria-label="Send"
-                title="Send (Enter)"
-                data-testid="send"
-              >
-                <Icon name="send" size={15} />
-              </button>
-            )}
+              )}
+            </div>
           </div>
         </div>
       </div>
       <div className="chat-controls">
-        <button
-          type="button"
-          className="ghost small icon-only attach-button"
-          onClick={pickFiles}
-          aria-label="Attach files"
-          title="Attach files. You can also paste an image or drop files here."
-          data-testid="attach"
-        >
-          <Icon name="plus" size={17} />
-        </button>
         <span className="spacer" />
         {controls}
         {meter}
       </div>
     </div>
   );
-}
+});

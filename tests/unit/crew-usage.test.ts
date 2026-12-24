@@ -5,8 +5,9 @@ import {
   fullWindow,
   fullestText,
   inWords,
+  planForModel,
   planLine,
-  unavailableText,
+  failedText,
   usablePlan,
   usageText,
   workingOn,
@@ -115,14 +116,13 @@ describe('crew usage words', () => {
     );
   });
 
-  it('answers unavailable at 100%, with when it resets', () => {
-    const full = plan([100, 60]);
-    const t = unavailableText(chat(9, 'Work', 'claude'), 'Claude (Work)', { window: full.windows[0]! }, NOW);
-    expect(t).toMatch(
-      /^Chat 9 \("Work"\) is unavailable: Claude \(Work\) usage is at 100% \(5-hour window, resets in \d+ hours?( \d+ minutes?)?\)\. Nothing was sent\. Ask another model instead\.$/,
+  it('says why a sent message got no answer, and what a usage limit means', () => {
+    expect(failedText(chat(9, 'Work'), 'Gemini', "You've hit Gemini's usage limit.\n Wait for it to reset.")).toBe(
+      `Sent to chat 9 ("Work"), but Gemini couldn't answer: You've hit Gemini's usage limit. Wait for it to reset. ` +
+        'Its plan limit is reached for now: ask another model, or try this one again after it resets.',
     );
-    expect(unavailableText(chat(9, 'Work'), 'Gemini', { error: "You've hit your usage limit." })).toBe(
-      'Chat 9 ("Work") is unavailable: Gemini is out of usage (You\'ve hit your usage limit.). Nothing was sent. Ask another model instead.',
+    expect(failedText(chat(9, 'Work'), 'Codex', 'Not signed in.')).toBe(
+      `Sent to chat 9 ("Work"), but Codex couldn't answer: Not signed in.`,
     );
   });
 
@@ -168,5 +168,41 @@ describe('crew usage words', () => {
     expect(t).toContain('- Gemini: No plan.');
     expect(t).toContain('- Today: Claude 1,200 (4)');
     expect(t).toContain('- Last 7 days: nothing yet');
+  });
+});
+
+describe('a limit on one model', () => {
+  const withFable = (fable: number): PlanUsage =>
+    ({
+      available: true,
+      plan: 'max',
+      windows: [
+        { id: 'five_hour', label: '5-hour window', usedPercent: 10, resetsAt: new Date(NOW + 3600_000).toISOString() },
+        { id: 'seven_day', label: 'Weekly, all models', usedPercent: 40, resetsAt: new Date(NOW + 9e7).toISOString() },
+        { id: 'model_Fable', label: 'Weekly, Fable', usedPercent: fable, resetsAt: new Date(NOW + 5e6).toISOString() },
+        { id: 'seven_day_opus', label: 'Weekly, Opus', usedPercent: 20, resetsAt: new Date(NOW + 9e7).toISOString() },
+      ],
+      note: null,
+      checkedAt: NOW,
+    }) as PlanUsage;
+
+  it('makes a chat on that model unavailable, and no other', () => {
+    expect(fullWindow(planForModel(withFable(100), 'claude-fable-5-2'), NOW)?.label).toBe('Weekly, Fable');
+    expect(fullWindow(planForModel(withFable(100), 'fable'), NOW)?.label).toBe('Weekly, Fable');
+    expect(fullWindow(planForModel(withFable(100), 'opus'), NOW)).toBeNull();
+    expect(fullWindow(planForModel(withFable(100), null), NOW)).toBeNull();
+    expect(fullestText(planForModel(withFable(100), 'opus'), NOW)).toBe('40% (Weekly, all models)');
+    expect(planForModel(withFable(100), 'opus')!.windows.map((w) => w.id)).toEqual([
+      'five_hour',
+      'seven_day',
+      'seven_day_opus',
+    ]);
+  });
+
+  it('a window on all models still counts for every chat', () => {
+    const p = withFable(0);
+    p.windows[1]!.usedPercent = 100;
+    expect(fullWindow(planForModel(p, 'opus'), NOW)?.label).toBe('Weekly, all models');
+    expect(fullWindow(planForModel(p, null), NOW)?.label).toBe('Weekly, all models');
   });
 });

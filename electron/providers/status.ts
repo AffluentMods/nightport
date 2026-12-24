@@ -1,14 +1,15 @@
 // Whether each provider is ready. The subscription models' checks (their CLIs' own status commands)
-// are the edition layer's (electron/private/providers/status.ts); Ollama and the API key are here.
+// are in electron/subscriptions/status.ts, run through the edition layer; Ollama and the API key are here.
 import type { ProviderId, ProviderStatus } from '../shared/types';
 import type { OllamaProvider } from './ollama';
 
 export const SIGN_IN: Record<ProviderId, string> = {
   api: 'Add a connection with your API key in Settings, Connections.',
-  claude: 'In a terminal, run `claude`, then type `/login` and finish the sign-in.',
-  // The scoped name works from any folder. A bare `npx codex` outside the code folder fetches an
-  // unrelated package that happens to have that name.
-  codex: 'In a terminal, run `npx @openai/codex login` and sign in with ChatGPT.',
+  claude:
+    "Install Claude Code (claude.com/claude-code) if it isn't, then in a terminal run `claude`, type `/login` and finish the sign-in.",
+  // Installed for good, so Nightport finds it later (a one-off npx run leaves nothing on PATH). The
+  // scoped name: a bare `codex` package on npm is an unrelated one.
+  codex: 'In a terminal, run `npm install -g @openai/codex`, then `codex login`, and sign in with ChatGPT.',
   gemini:
     "Install Google's Antigravity CLI (in PowerShell: irm https://antigravity.google/cli/install.ps1 | iex), then run agy once in a terminal and sign in with your Google account.",
   ollama: 'Start Ollama, and pull a model with `ollama pull <model>`.',

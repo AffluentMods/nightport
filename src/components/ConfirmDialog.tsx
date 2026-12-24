@@ -32,13 +32,24 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
   });
 }
 
+/** Before Escape or a click outside throws away something I've written. */
+export function confirmDiscard(what: string): Promise<boolean> {
+  return confirmDialog({ title: `Discard ${what}?`, confirm: 'Discard', cancel: 'Keep writing', danger: true });
+}
+
 /** Rendered once, at the top of the app. */
 export function ConfirmHost() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const current = useRef<Ask | null>(null);
+  // A second question waits its turn: replacing the one on screen would answer it "no" for me (a
+  // close question from the main process must not cancel a delete I was about to confirm).
+  const waiting = useRef<Ask[]>([]);
   useEffect(() => {
     show = (a) => {
-      current.current?.resolve(false);
+      if (current.current) {
+        waiting.current.push(a);
+        return;
+      }
       current.current = a;
       setAsk(a);
     };
@@ -49,8 +60,9 @@ export function ConfirmHost() {
   if (!ask) return null;
   const done = (ok: boolean) => {
     current.current?.resolve(ok);
-    current.current = null;
-    setAsk(null);
+    const next = waiting.current.shift() ?? null;
+    current.current = next;
+    setAsk(next);
   };
   return <ConfirmView key={ask.title} ask={ask} onDone={done} />;
 }
@@ -58,10 +70,19 @@ export function ConfirmHost() {
 const LIST_MAX = 15;
 
 function ConfirmView({ ask, onDone }: { ask: Ask; onDone(ok: boolean): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const from = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  /** The Escape that asked the question also reaches this dialog, as a cancel: that is no answer. */
+  const asked = useRef(false);
+  useEffect(() => {
+    const t = setTimeout(() => (asked.current = true), 0);
+    return () => clearTimeout(t);
+  }, []);
 
   useLayoutEffect(() => {
+    // A real modal: it opens above any other dialog, which a plain layer would sit under, unseen.
+    if (dialog.current && !dialog.current.open) dialog.current.showModal();
     box.current?.querySelector<HTMLButtonElement>(ask.danger ? '[data-cancel]' : '[data-confirm]')?.focus();
     const back = from.current;
     return () => {
@@ -82,14 +103,21 @@ function ConfirmView({ ask, onDone }: { ask: Ask; onDone(ok: boolean): void }) {
   };
 
   return (
-    <div className="palette-backdrop confirm-backdrop" onMouseDown={() => onDone(false)}>
+    <dialog
+      ref={dialog}
+      className="palette-backdrop confirm-backdrop"
+      role="alertdialog"
+      aria-labelledby="confirm-title"
+      aria-describedby={ask.body ? 'confirm-body' : undefined}
+      onMouseDown={() => onDone(false)}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (asked.current) onDone(false);
+      }}
+    >
       <div
         ref={box}
         className="confirm"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirm-title"
-        aria-describedby={ask.body ? 'confirm-body' : undefined}
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={onKeyDown}
         data-testid="confirm-dialog"
@@ -130,6 +158,6 @@ function ConfirmView({ ask, onDone }: { ask: Ask; onDone(ok: boolean): void }) {
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

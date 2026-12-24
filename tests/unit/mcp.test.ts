@@ -166,6 +166,38 @@ describe('the servers I add', () => {
     ]);
   });
 
+  it('names and trust are answered from the settings alone, and one server is looked up on its own', () => {
+    const settings = new Map<string, unknown>();
+    const asked: string[] = [];
+    const servers = new McpServers(
+      {
+        getSetting: <T>(key: string, fallback: T) => (settings.has(key) ? (settings.get(key) as T) : fallback),
+        setSetting: (key: string, value: unknown) => void settings.set(key, value),
+      },
+      {
+        setMcp: () => undefined,
+        getMcp: (name) => (asked.push(name), {}),
+        getMcpOAuth: (name) => (asked.push(name), null),
+      },
+    );
+    const remote = { transport: 'http' as const, secrets: [] };
+    servers.save({ ...remote, name: 'one', url: 'https://one.example/mcp', trustReadOnly: true }, null);
+    servers.save({ ...remote, name: 'two', url: 'https://two.example/mcp' }, null);
+    servers.save({ ...remote, name: 'off', url: 'https://off.example/mcp', enabled: false }, null);
+    asked.length = 0;
+    expect(servers.views().map((s) => [s.name, s.trustReadOnly])).toEqual([
+      ['one', true],
+      ['two', false],
+      ['off', false],
+    ]);
+    expect(asked).toEqual([]);
+    expect(servers.on('two')?.url).toBe('https://two.example/mcp');
+    expect(new Set(asked)).toEqual(new Set(['two']));
+    expect(servers.on('off')).toBeNull();
+    expect(servers.on('gone')).toBeNull();
+    expect(servers.resolved('off')?.name).toBe('off');
+  });
+
   it("trusts a server's read-only labels only when I say so, and keeps that choice on a later save", () => {
     const { dir, servers } = setup();
     dirs.push(dir);

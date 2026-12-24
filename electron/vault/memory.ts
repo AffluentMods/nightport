@@ -2,7 +2,7 @@
 // memory\notes.md, which Nightport keeps in step with the notes I approve. Every chat gets them at
 // its start (Claude in its system prompt, Codex and Gemini before the first message, Ollama in its
 // system message). No Electron imports.
-import { mkdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import type { SkillInfo } from '../shared/types';
@@ -50,8 +50,7 @@ export function ensureMemoryFiles(root: string): void {
 function memoryText(file: string): string {
   let raw: string;
   try {
-    if (statSync(file).size > 4 * MEMORY_MAX_CHARS) raw = readFileSync(file, 'utf8').slice(0, 4 * MEMORY_MAX_CHARS);
-    else raw = readFileSync(file, 'utf8');
+    raw = readFileSync(file, 'utf8').slice(0, 4 * MEMORY_MAX_CHARS);
   } catch {
     return '';
   }

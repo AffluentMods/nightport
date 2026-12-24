@@ -1,0 +1,1362 @@
+/* The studio layout: the activity rail beside a chat, the project switcher and project mode in the
+   sidebar, the Crew and Ship pages, media cards in Assets, and the device frame tools. Plain CSS on
+   the theme's tokens (src/styles.css). */
+
+/* ---------- Activity rail ---------- */
+
+.activity-rail {
+  flex: none;
+  width: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  border-left: 1px solid var(--color-border-subtle);
+  background: var(--color-chrome);
+}
+
+button.rail-btn {
+  position: relative;
+  width: 34px;
+  min-height: 34px;
+  padding: 6px 0;
+  flex-direction: column;
+  gap: 3px;
+  background: transparent;
+  color: var(--color-text-2);
+  font-weight: 500;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.rail-btn:hover {
+    background: var(--color-hover);
+    color: var(--color-text);
+  }
+}
+
+button.rail-btn.active {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+.rail-diffstat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  font-size: 10px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail-badge {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Too narrow to dock a panel beside the chat (a small window, or zoomed in): it lies over the chat,
+   next to the rail, and the chat keeps its full width underneath. */
+@media (max-width: 1023px) {
+  .chat-split {
+    position: relative;
+  }
+
+  .chat-split > aside.changes {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 44px;
+    z-index: 6;
+    width: min(440px, calc(100% - 44px - 24px));
+    max-width: none;
+    box-shadow: -12px 0 32px oklch(0 0 0 / 0.35);
+  }
+
+  .chat-split > .side-resizer {
+    display: none;
+  }
+}
+
+/* ---------- Project switcher (top bar) ---------- */
+
+button.project-switcher {
+  max-width: 280px;
+  gap: 6px;
+  margin-right: 6px;
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text);
+}
+
+.project-switcher-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.project-switcher-profile {
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+}
+
+/* ---------- Project mode (sidebar) ---------- */
+
+.scope-header {
+  gap: 2px;
+}
+
+button.scope-back {
+  align-self: flex-start;
+  gap: 4px;
+  padding: 0 8px;
+  color: var(--color-text-2);
+}
+
+.scope-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+}
+
+.scope-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+}
+
+.scope-pill {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+/* ---------- Crew and Ship pages ---------- */
+
+.studio-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 32px;
+}
+
+.studio-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.studio-page-head h1 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-lg);
+  text-wrap: balance;
+}
+
+.studio-page-sub {
+  color: var(--color-text-2);
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+
+.studio-page-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.studio-empty,
+.studio-note {
+  margin: 0 0 14px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  text-wrap: pretty;
+}
+
+.studio-empty {
+  padding: 24px;
+}
+
+.crew-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+}
+
+.crew-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+
+.crew-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crew-model {
+  display: inline-flex;
+  flex: none;
+}
+
+.crew-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+}
+
+.crew-status {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.crew-status.is-working {
+  color: var(--color-brand-text);
+  border-color: color-mix(in oklch, var(--color-brand) 45%, transparent);
+}
+
+.crew-status.is-waiting {
+  color: var(--color-warn);
+  border-color: color-mix(in oklch, var(--color-warn) 45%, transparent);
+}
+
+.crew-meta,
+.crew-where {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.crew-where {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.crew-context {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.crew-context-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.crew-bar,
+.ship-progress {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-selected);
+  overflow: hidden;
+}
+
+.crew-bar > span,
+.ship-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--color-brand);
+}
+
+button.crew-open {
+  align-self: stretch;
+}
+
+.ship-page .studio-page-head {
+  max-width: 720px;
+}
+
+.ship-count {
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.ship-progress {
+  max-width: 720px;
+  margin-bottom: 14px;
+}
+
+.ship-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 720px;
+}
+
+.ship-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+}
+
+.ship-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ship-title {
+  font-weight: 600;
+}
+
+.ship-detail {
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  text-wrap: pretty;
+}
+
+/* ---------- Assets: media cards ---------- */
+
+.assets-grid.media-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+}
+
+.asset-card.media-card {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.media-visual {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-page);
+  color: var(--color-text-3);
+}
+
+.media-visual.kind-3d {
+  color: var(--color-brand-text);
+}
+
+.media-visual.kind-audio {
+  color: var(--color-ok);
+}
+
+/* Transparency shows as the usual light and dark squares. */
+.checker {
+  background-color: oklch(0.3 0 0);
+  background-image:
+    linear-gradient(45deg, oklch(0.36 0 0) 25%, transparent 25%),
+    linear-gradient(-45deg, oklch(0.36 0 0) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, oklch(0.36 0 0) 75%),
+    linear-gradient(-45deg, transparent 75%, oklch(0.36 0 0) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+}
+
+.media-visual img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* A small sprite is drawn larger, with crisp pixels, so it can be seen. */
+.media-visual img.small-picture,
+.media-preview-picture img.small-picture {
+  width: 55%;
+  height: 55%;
+  image-rendering: pixelated;
+}
+
+.media-visual img {
+}
+
+.media-badge {
+  position: absolute;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: oklch(0.17 0 0 / 0.85);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.media-kind {
+  top: 8px;
+  left: 8px;
+}
+
+.media-ext {
+  bottom: 8px;
+  right: 8px;
+  font-family: var(--font-mono);
+}
+
+.media-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.media-size {
+  font-variant-numeric: tabular-nums;
+}
+
+.media-preview-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--color-scrim);
+}
+
+.media-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(880px, 100%);
+  max-height: 100%;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--color-border-button);
+  border-radius: var(--radius-xl);
+  background: var(--color-raised);
+}
+
+.media-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.media-preview-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-preview-picture {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  max-height: 70svh;
+  overflow: auto;
+  border-radius: var(--radius-md);
+}
+
+.media-preview-picture img {
+  max-width: 100%;
+  max-height: 70svh;
+  object-fit: contain;
+}
+
+.media-preview-audio {
+  width: 100%;
+}
+
+/* ---------- Device: notch and safe-area guide, logs to chat ---------- */
+
+.safe-guide {
+  position: absolute;
+  pointer-events: none;
+}
+
+.safe-guide-notch {
+  position: absolute;
+  border-radius: 999px;
+  background: oklch(0 0 0 / 0.85);
+  outline: 1px solid oklch(1 0 0 / 0.25);
+}
+
+.safe-guide.portrait .safe-guide-notch {
+  top: 1.2%;
+  left: 50%;
+  width: 22%;
+  height: 2.6%;
+  transform: translateX(-50%);
+}
+
+.safe-guide.landscape .safe-guide-notch {
+  left: 1.2%;
+  top: 50%;
+  width: 2.6%;
+  height: 22%;
+  transform: translateY(-50%);
+}
+
+.safe-guide-inset {
+  position: absolute;
+  border: 1px dashed oklch(0.82 0.14 75 / 0.85);
+  border-radius: 6px;
+}
+
+.safe-guide.portrait .safe-guide-inset {
+  inset: 4.8% 2% 2.6% 2%;
+}
+
+.safe-guide.landscape .safe-guide-inset {
+  inset: 2% 4.8% 2% 4.8%;
+}
+
+button.log-send {
+  margin-left: 8px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: var(--text-xs);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-subtle);
+}
+
+/* ---- Assets and Asset Vault, filling the width ---- */
+.assets-grid.media-grid {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+/* A model's picture sits on a dark studio gradient, like a product shot. */
+.media-visual.studio {
+  background:
+    radial-gradient(
+      70% 70% at 50% 35%,
+      color-mix(in oklch, var(--color-brand) 14%, var(--color-raised)),
+      transparent 75%
+    ),
+    linear-gradient(180deg, var(--color-raised), var(--color-page));
+}
+.media-visual .glb-shot {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.assets-hide-textures {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.media-preview-model {
+  width: min(880px, 80vw);
+}
+.media-preview-model .vault-canvas-host {
+  height: min(560px, 62vh);
+}
+.assets-filters {
+  align-items: center;
+}
+
+/* The vault's filters on one aligned 36px row; the rigged and triangle filters on a quieter bar. */
+.vault-filter-grid > * {
+  min-height: 36px;
+  height: 36px;
+}
+.vault-subfilters {
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-chrome);
+}
+/* An empty vault is one big place to drop a .zip pack. */
+.vault-empty.vault-dropzone {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 56px 24px;
+  border: 1.5px dashed var(--color-border-control);
+  background: var(--color-chrome);
+  text-align: center;
+  transition:
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease;
+}
+.vault-empty.vault-dropzone.dragging {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+
+/* ---------- Assets: the section tabs, the project scope, Vault & Store, and Create ---------- */
+
+.assets-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-page);
+}
+
+button.assets-tab {
+  position: relative;
+  min-height: 30px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-2);
+  font-weight: 500;
+  /* A tab changes at once: no moment where two tabs look half on. */
+  transition: none;
+}
+
+button.assets-tab:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+/* The active tab: an elevated pill with a crisp edge and a 2px underline, never just a tint. */
+button.assets-tab[aria-selected='true'] {
+  background: var(--color-tab-on);
+  border-color: var(--color-tab-on-border);
+  color: var(--color-tab-on-text);
+  font-weight: 600;
+  box-shadow:
+    inset 0 -2px 0 var(--color-tab-accent),
+    0 1px 2px oklch(0 0 0 / 0.35);
+}
+
+button.assets-tab:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.assets-scope {
+  align-self: center;
+}
+
+.vault-store-switch {
+  display: flex;
+  justify-content: center;
+  padding: 14px 24px 0;
+}
+
+.vault-store-switch .segmented {
+  align-self: center;
+}
+
+.vault-cloud-closed {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 18px 20px;
+  color: var(--color-text-2);
+}
+
+.vault-cloud-closed strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--color-text);
+}
+
+.vault-cloud-closed p {
+  margin: 0 0 12px;
+}
+
+.vault-cloud-loading {
+  padding: 24px;
+  text-align: center;
+}
+
+.badge.vault-pass {
+  align-self: flex-start;
+}
+
+.badge.vault-pass.on {
+  color: var(--color-ok);
+}
+
+/* Create: one row of provider chips and the day's spend, each opening a small popover. */
+.create-page {
+  max-width: 900px;
+}
+
+.create-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.create-status-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--color-border-subtle);
+}
+
+.create-chip-wrap {
+  position: relative;
+}
+
+button.create-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--color-border-button);
+  border-radius: 999px;
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+button.create-chip:hover,
+.create-chip-wrap.open button.create-chip {
+  background: var(--color-overlay);
+}
+
+.create-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-text-3);
+  background: transparent;
+}
+
+.create-chip.ready .create-chip-dot {
+  border-color: var(--color-ok);
+  background: var(--color-ok);
+}
+
+.create-chip-state {
+  color: var(--color-text-2);
+}
+
+.create-chip:not(.ready):not(.create-cap-chip) .create-chip-state {
+  color: var(--color-brand-text);
+}
+
+.create-chip-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 300px;
+  padding: 12px;
+  border: 1px solid var(--color-border-button);
+  border-radius: var(--radius-md);
+  background: var(--color-overlay);
+  box-shadow: 0 8px 24px oklch(0 0 0 / 0.45);
+}
+
+.create-pop-note {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+.create-pop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.create-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+
+.create-compose h1 {
+  margin: 0;
+}
+
+.create-prompt {
+  resize: vertical;
+}
+
+.create-compose .create-form-foot {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.create-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.create-section h2 {
+  margin: 8px 0 0;
+  font-size: var(--text-md);
+}
+
+.create-run-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.create-run-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.create-run-card.status-failed,
+.create-run-card.status-denied {
+  opacity: 0.8;
+}
+
+.create-run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-xs);
+}
+
+.create-run-prompt {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--text-sm);
+}
+
+.create-run-meta,
+.create-run-path {
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Assets, as a gallery ----------
+   The page uses the window's width instead of a narrow column; the picture leads each card, with
+   the name and size under it and nothing on top of it but the file type. Spacing on an 8px step:
+   40px around the page, 32px between its parts, 24px between cards. */
+
+.assets-page-wrap {
+  display: block;
+}
+
+.assets-page {
+  width: 100%;
+  max-width: 1760px;
+  margin: 0 auto;
+  padding: 36px 48px 72px;
+}
+
+.assets-page .assets-head {
+  align-items: flex-end;
+  gap: 24px;
+  margin-bottom: 28px;
+}
+
+.assets-page .assets-head h1 {
+  margin: 0 0 6px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.assets-page .assets-head .page-intro {
+  margin: 0;
+  max-width: 64ch;
+  color: var(--color-text-2);
+  font-size: var(--text-base);
+}
+
+.assets-page .assets-head-actions {
+  gap: 10px;
+}
+
+.assets-page .assets-filters {
+  gap: 12px;
+  margin: 0 0 32px;
+}
+
+.assets-page .assets-filters input[type='search'] {
+  min-height: 42px;
+  max-width: 560px;
+  padding-inline: 14px;
+  font-size: var(--text-base);
+}
+
+.assets-page .assets-filters .segmented button {
+  min-height: 34px;
+  padding: 0 16px;
+}
+
+.assets-page .assets-grid.media-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
+  gap: 28px 24px;
+}
+
+/* A card is the picture and two lines under it: no box around the words, as a store shows it. */
+.assets-page .asset-card.media-card {
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.assets-page .media-visual {
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: radial-gradient(75% 75% at 50% 40%, var(--color-raised), transparent 80%), var(--color-chrome);
+}
+
+/* Transparent pictures still show their edges, on squares quieter than before. */
+.assets-page .media-visual.checker {
+  background-color: oklch(0.24 0.008 272);
+  background-image:
+    linear-gradient(45deg, oklch(0.27 0.008 272) 25%, transparent 25%),
+    linear-gradient(-45deg, oklch(0.27 0.008 272) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, oklch(0.27 0.008 272) 75%),
+    linear-gradient(-45deg, transparent 75%, oklch(0.27 0.008 272) 75%);
+  background-size: 20px 20px;
+  background-position:
+    0 0,
+    0 10px,
+    10px -10px,
+    -10px 0;
+}
+
+.assets-page .media-visual img:not(.glb-shot):not(.small-picture) {
+  width: 78%;
+  height: 78%;
+  object-fit: contain;
+}
+
+button.media-open {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: zoom-in;
+  transition:
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+button.media-open:hover {
+  border-color: var(--color-border-control);
+  background-color: var(--color-raised);
+}
+
+button.media-open:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.assets-page .media-body {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 2px 0;
+}
+
+.assets-page .media-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.assets-page .asset-card-name {
+  font-size: var(--text-base);
+  font-weight: 550;
+  color: var(--color-text);
+}
+
+.assets-page .asset-card-sub {
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+}
+
+/* Copy path waits until the card is pointed at or reached by keyboard. */
+.assets-page .media-copy {
+  flex: none;
+  margin-top: -4px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.assets-page .asset-card:hover .media-copy,
+.assets-page .asset-card:focus-within .media-copy {
+  opacity: 1;
+}
+
+.assets-page .assets-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 48px 32px;
+  border-style: dashed;
+  border-color: var(--color-border-button);
+  border-radius: var(--radius-lg);
+}
+
+.assets-page .assets-empty p {
+  margin: 0;
+  max-width: 48ch;
+}
+
+.assets-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.assets-page .assets-jobs {
+  margin-top: 48px;
+}
+
+.assets-page .assets-jobs h2 {
+  margin: 0 0 14px;
+  font-size: var(--text-lg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.media-open,
+  .assets-page .media-copy {
+    transition: none;
+  }
+}
+
+/* The tab bar breathes like the page under it. */
+.assets-hub-bar {
+  padding: 14px 48px;
+}
+
+button.assets-tab {
+  min-height: 34px;
+  padding: 0 18px;
+}
+
+/* My Local Packs on the same page grid as Project Assets. */
+.assets-page.vault-page {
+  max-width: 1760px;
+}
+
+.assets-page .vault-copy-select {
+  min-height: 36px;
+  min-width: 220px;
+}
+
+.assets-page .vault-filter-grid {
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.assets-page .vault-filter-grid > * {
+  min-height: 40px;
+  height: 40px;
+}
+
+.assets-page .vault-subfilters {
+  margin-bottom: 32px;
+  padding: 10px 16px;
+}
+
+.assets-page .vault-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
+  gap: 24px;
+}
+
+.assets-page .vault-thumb {
+  height: auto;
+  aspect-ratio: 4 / 3;
+}
+
+.assets-page .vault-card-body {
+  padding: 14px 16px 16px;
+}
+
+/* No packs yet: one calm place to drop a .zip, with room around it. */
+.assets-page .vault-empty.vault-dropzone {
+  gap: 12px;
+  padding: 88px 32px;
+  border-radius: var(--radius-xl);
+}
+
+.assets-page .vault-empty strong {
+  font-size: var(--text-lg);
+}
+
+.assets-page .vault-empty p {
+  max-width: 52ch;
+  margin: 0;
+}
+
+.vault-store-switch {
+  padding: 28px 48px 0;
+}
+
+/* Create: a calm form, not a strip of controls. */
+.assets-page.create-page {
+  max-width: 1040px;
+}
+
+.create-head {
+  margin-bottom: 24px;
+}
+
+.create-head h1 {
+  margin: 0 0 6px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.create-head .page-intro {
+  margin: 0;
+  color: var(--color-text-2);
+}
+
+.assets-page .create-status-bar {
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.assets-page button.create-chip {
+  min-height: 34px;
+  padding: 0 14px;
+}
+
+/* Working in my chats through an MCP server: the dot is filled with the brand, the words say where. */
+.create-chip.mcp .create-chip-dot {
+  border-color: var(--color-brand);
+  background: var(--color-brand);
+}
+
+.create-chip.mcp .create-chip-state {
+  color: var(--color-text-2);
+}
+
+.create-pop-mcp {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-brand-soft);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.create-chip-pop {
+  width: 340px;
+  gap: 10px;
+  padding: 14px;
+}
+
+.assets-page .create-compose {
+  gap: 20px;
+  padding: 24px;
+  border-radius: var(--radius-lg);
+}
+
+.assets-page .create-prompt {
+  min-height: 108px;
+  padding: 12px 14px;
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+.assets-page .create-select-grid {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.create-field > span {
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.create-field select {
+  min-height: 40px;
+}
+
+.assets-page .create-form-foot {
+  gap: 16px;
+  padding-top: 4px;
+}
+
+.assets-page .create-section {
+  margin-top: 40px;
+}
+
+.assets-page .create-run-grid {
+  gap: 20px;
+}
+
+/* Crew: more room, and the team's roles with who fills each. */
+.crew-page.studio-page {
+  padding: 36px 48px 64px;
+}
+
+.crew-page .crew-grid {
+  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+}
+
+.crew-page .crew-card {
+  gap: 10px;
+  padding: 18px 20px;
+}
+
+.crew-roles {
+  margin-bottom: 32px;
+}
+
+.crew-roles h2 {
+  margin: 0 0 4px;
+  font-size: var(--text-lg);
+}
+
+.crew-roles-lead {
+  margin: 0 0 14px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.crew-role-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.crew-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px dashed var(--color-border-control);
+  border-radius: 999px;
+  color: var(--color-text-2);
+}
+
+.crew-role.filled {
+  border-style: solid;
+  border-color: var(--color-border-subtle);
+  background: var(--color-raised);
+  color: var(--color-text);
+}
+
+.crew-role-name {
+  font-weight: 550;
+}
+
+.crew-role-who {
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+}
+
+.crew-role.filled .crew-role-who {
+  color: var(--color-brand-text);
+}
+
+.crew-role-error {
+  margin: 10px 0 0;
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+
+.crew-role-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.crew-role-pick select {
+  flex: 1;
+  min-height: 34px;
+}

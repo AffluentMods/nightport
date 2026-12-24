@@ -3,6 +3,8 @@ import https from 'node:https';
 import type { Result } from '../../electron/shared/types';
 import { LinkService, LINK_DEVICES_KEY, PHONE_NODES } from '../../electron/link/service';
 
+const otherSecrets = new Map<string, string | null>();
+
 // The Desktop link as the app runs it: settings, the certificate kept across runs, pairing, and
 // each v1 call mapped onto the desktop's own handlers (here a fake table of them).
 const PROFILE = '22222222-2222-4222-8222-222222222222';
@@ -45,7 +47,11 @@ function make() {
       getSetting: <T>(k: string, f: T) => (settings.has(k) ? (structuredClone(settings.get(k)) as T) : f),
       setSetting: (k, v) => void settings.set(k, structuredClone(v)),
     },
-    secrets: { get: () => secret, set: (_n, v) => void (secret = v) },
+    secrets: {
+      // The certificate's key is the one these tests look at; any other secret is kept by its name.
+      get: (n) => (n === 'link' ? secret : (otherSecrets.get(n) ?? null)),
+      set: (n, v) => void (n === 'link' ? (secret = v) : otherSecrets.set(n, v)),
+    },
     call: (channel, input) => {
       calls.push({ channel, input });
       const h = handlers[channel];
@@ -175,11 +181,12 @@ describe('Desktop link service', () => {
     service = make();
     expect(service.status().fingerprint).toBe(fp);
     expect(service.status().devices).toHaveLength(1);
-    // If the key is lost, a new certificate is made and phones pair again.
+    // If the key is lost, a new certificate is made. The paired phones stay: they scan a new
+    // code to trust the PC on the home network again, and a relay pairing is not touched.
     secret = null;
     service = make();
     expect(service.status().fingerprint).not.toBe(fp);
-    expect(settings.get(LINK_DEVICES_KEY)).toEqual([]);
+    expect(settings.get(LINK_DEVICES_KEY)).toHaveLength(1);
     expect(key).toBeTruthy();
   });
 
@@ -193,7 +200,7 @@ describe('Desktop link service', () => {
     expect((await get(port, key, '/api/v1/projects')).data).toEqual([{ id: '1', name: 'demo' }]);
     const chats = (await get(port, key, '/api/v1/chats')).data as Record<string, unknown>[];
     expect(chats.map((c) => c.id)).toEqual(['8', '7']);
-    expect(chats[1]).toEqual({
+    expect(chats[1]).toMatchObject({
       id: '7',
       projectId: '1',
       title: 'Chat 7',
@@ -227,7 +234,7 @@ describe('Desktop link service', () => {
       messages: { id: string; name: string }[];
       more: boolean;
     };
-    expect(older).toEqual({ messages: [expect.objectContaining({ id: '1', name: 'You' })], more: false });
+    expect(older).toMatchObject({ messages: [expect.objectContaining({ id: '1', name: 'You' })], more: false });
     // Only that page was asked for.
     expect(calls.filter((c) => c.channel === 'chats:messagePage').map((c) => c.input)).toEqual([
       { chatId: 7, before: null, limit: 2 },
@@ -258,6 +265,49 @@ describe('Desktop link service', () => {
     expect(profiles.connections[0]!.check).toEqual({ ok: false, detail: 'The check failed.', at: 1 });
   });
 
+  it('a page says what is open now, so a phone that just started can answer it', async () => {
+    const { port, key } = await paired();
+    handlers['chats:snapshot'] = () => ({
+      draft: 'So far',
+      pending: [
+        {
+          requestId: 'r1',
+          toolUseId: 't1',
+          tool: 'Bash',
+          input: { command: 'npm test', API_KEY: 'made-up' },
+          canRemember: true,
+          file: 'C:\\Users\\someone\\demo\\src\\app.ts',
+        },
+      ],
+    });
+    const page = (await get(port, key, '/api/v1/chats/7/messages')).data as Record<string, unknown>;
+    expect(page).toMatchObject({
+      draft: 'So far',
+      waiting: [
+        { requestId: 'r1', tool: 'Bash', input: { command: 'npm test', API_KEY: '[hidden]' }, file: 'src/app.ts' },
+      ],
+    });
+    // An older page is only history.
+    const older = (await get(port, key, '/api/v1/chats/7/messages?before=2')).data as Record<string, unknown>;
+    expect(older).not.toHaveProperty('waiting');
+    expect(older).not.toHaveProperty('draft');
+  });
+
+  it('a send asked for again with the same id is sent once; one that failed can be tried again', async () => {
+    const { port, key } = await paired();
+    const sends = () => calls.filter((c) => c.channel === 'chats:send').length;
+    const id = 'a1b2c3d4-0000-4000-8000-000000000001';
+    const first = await post(port, '/api/v1/chats/7/send', { text: 'hi', clientId: id }, key);
+    expect(await post(port, '/api/v1/chats/7/send', { text: 'hi', clientId: id }, key)).toEqual(first);
+    expect(sends()).toBe(1);
+    await post(port, '/api/v1/chats/7/send', { text: 'hi', clientId: id.replace('1', '2') }, key);
+    expect(sends()).toBe(2);
+    const bad = 'a1b2c3d4-0000-4000-8000-000000000009';
+    expect((await post(port, '/api/v1/chats/7/send', { text: 'boom', clientId: bad }, key)).ok).toBe(false);
+    expect((await post(port, '/api/v1/chats/7/send', { text: 'fine now', clientId: bad }, key)).ok).toBe(true);
+    expect((await post(port, '/api/v1/chats/7/send', { text: 'hi', clientId: 'no spaces' }, key)).code).toBe('invalid');
+  });
+
   it('sends through the desktop handler, checks input, and maps errors', async () => {
     const { port, key } = await paired();
     expect(await post(port, '/api/v1/chats/7/send', { text: 'hi', attachmentIds: ['9'] }, key)).toEqual({
@@ -286,6 +336,48 @@ describe('Desktop link service', () => {
     });
   });
 
+  it('says when a huddle waits for me and what ending it does; ends it, or keeps it going with what I write', async () => {
+    const st = {
+      id: 3,
+      topic: 'Queue or locks?',
+      members: [7, 8],
+      runIn: {},
+      status: 'running',
+      paused: false,
+      round: 2,
+      startedAt: 5,
+      ready: false,
+      concluding: false,
+      mode: 'talk',
+    };
+    handlers['huddle:list'] = () => [{ id: 3 }];
+    handlers['huddle:get'] = () => st;
+    handlers['huddle:say'] = () => null;
+    handlers['huddle:continue'] = () => st;
+    handlers['huddle:finish'] = () => st;
+    const { port, key } = await paired();
+    const now = async () => ((await get(port, key, '/api/v1/huddles')).data as Record<string, unknown>[])[0]!;
+    expect(await now()).toMatchObject({ status: 'running', ending: null, writing: false });
+    await post(port, '/api/v1/huddles/3/say', { text: 'And retries?' }, key);
+    expect(calls.at(-1)).toEqual({ channel: 'huddle:say', input: { id: 3, text: 'And retries?' } });
+
+    Object.assign(st, { status: 'agreed', ready: true });
+    expect(await now()).toMatchObject({ status: 'ended', ending: 'handoff' });
+    st.mode = 'plan';
+    expect((await now()).ending).toBe('work');
+    st.status = 'timeout';
+    expect((await now()).ending).toBe('plan');
+    await post(port, '/api/v1/huddles/3/say', { text: 'Go on.' }, key);
+    expect(calls.at(-1)).toEqual({ channel: 'huddle:continue', input: { id: 3, text: 'Go on.' } });
+    expect(await post(port, '/api/v1/huddles/3/finish', {}, key)).toEqual({ ok: true, data: null });
+    expect(calls.at(-1)).toEqual({ channel: 'huddle:finish', input: { id: 3 } });
+    Object.assign(st, { ready: false, concluding: true });
+    expect(await now()).toMatchObject({ ending: null, writing: true });
+    // One I stopped can still be ended with a handoff, and says that I stopped it.
+    Object.assign(st, { status: 'stopped', ready: true, concluding: false, stoppedByMe: true });
+    expect(await now()).toMatchObject({ status: 'ended', ending: 'plan', stopped: true });
+  });
+
   it("makes a chat with a profile or with one of the PC's own providers, never both or neither", async () => {
     const { port, key } = await paired();
     const made = await post(port, '/api/v1/chats', { projectId: '1', provider: 'claude' }, key);
@@ -302,22 +394,24 @@ describe('Desktop link service', () => {
       expect((await post(port, '/api/v1/chats', bad, key)).code, JSON.stringify(bad)).toBe('invalid');
   });
 
-  it('turns drafts into deltas and history items into contract events', async () => {
+  it('forwards incremental draft deltas as text-delta, clears on draft-clear, and maps history items', async () => {
     await paired();
     const out: Record<string, unknown>[] = [];
-    const server = (service as unknown as { server: { publish(c: string | null, e: Record<string, unknown>): void } })
-      .server;
-    server.publish = (chatId, event) => void out.push({ chatId, ...event });
+    // Events are published through the core, whether or not the server is listening.
+    service.core.publish = (chatId, event) => void out.push({ chatId, ...event });
     service.chatEvent(7, { kind: 'draft', text: 'Hel' });
-    service.chatEvent(7, { kind: 'draft', text: 'Hello' });
-    service.chatEvent(7, { kind: 'draft', text: 'Bye' });
+    service.chatEvent(7, { kind: 'draft', text: 'lo' });
+    service.chatEvent(7, { kind: 'draft', text: ' world' });
+    service.chatEvent(7, { kind: 'draft', text: '' });
+    service.chatEvent(7, { kind: 'draft-clear' });
     service.chatEvent(7, { kind: 'busy', busy: false });
     service.chatEvent(7, { kind: 'cut', ord: 3 });
     service.chatEvent(7, { kind: 'tasks' });
     expect(out).toEqual([
       { chatId: '7', kind: 'text-delta', text: 'Hel' },
       { chatId: '7', kind: 'text-delta', text: 'lo' },
-      { chatId: '7', kind: 'draft', text: 'Bye' },
+      { chatId: '7', kind: 'text-delta', text: ' world' },
+      { chatId: '7', kind: 'draft', text: '' },
       { chatId: '7', kind: 'busy', busy: false },
       { chatId: '7', kind: 'reload' },
     ]);

@@ -7,6 +7,19 @@ import { firstHeading, parseFrontMatter, prop, stripComments } from '../vault/ma
 /** The shared scope: playbooks and knowledge in the vault, read by every project. */
 export const PLAYBOOKS = 'playbooks';
 
+/**
+ * The folder of a project's vault that only the person writes: vision, design tokens, what must
+ * not be touched. Models read its cards and never change them (chat/human-rules-guard.ts).
+ */
+export const HUMAN_RULES_DIR = '00_Human_Rules';
+
+/** Whether a path (relative or absolute, either slash) is that folder or inside one. */
+export const inHumanRules = (p: string): boolean =>
+  p
+    .split(/[\\/]+/)
+    // Windows opens "name." and "name " as "name".
+    .some((s) => s.replace(/[. ]+$/, '').toLowerCase() === HUMAN_RULES_DIR.toLowerCase());
+
 export const CARD_TYPES = ['rule-card', 'sop', 'adr', 'project', 'asset', 'source', 'note'] as const;
 export type CardType = (typeof CARD_TYPES)[number];
 export const CARD_STATUSES = ['draft', 'active', 'needs-review', 'superseded', 'archived', ''] as const;

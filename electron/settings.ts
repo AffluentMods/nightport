@@ -48,8 +48,10 @@ export function validateRules(rules: string[]): { rules: string[]; invalid: stri
   };
 }
 
-export function denyRules(store: Store): string[] {
-  const rules = store.getSetting<unknown>(DENY_RULES_KEY, DEFAULT_DENY_RULES);
+export const denyRules = (store: Store): string[] => rulesIn(store.getSetting<unknown>(DENY_RULES_KEY, undefined));
+
+/** The rules in what the setting holds, or the ones a new copy starts with. */
+export function rulesIn(rules: unknown): string[] {
   return Array.isArray(rules)
     ? rules.filter((r): r is string => typeof r === 'string' && RULE_PATTERN.test(r))
     : [...DEFAULT_DENY_RULES];
@@ -72,7 +74,7 @@ export function providerDefaults(store: Store): ProviderDefaults {
   return out;
 }
 
-/** The tool log for Wazuh was removed (2026-12-03): nothing is written, whatever was saved. */
+/** The tool log was removed (2026-12-03): nothing is written, whatever was saved. */
 export function toolEventLogEnabled(_store: Store): boolean {
   return false;
 }

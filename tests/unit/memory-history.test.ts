@@ -1,9 +1,25 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { saveNote } from '../../electron/vault/editing';
 import { MemoryHistory } from '../../electron/vault/memory-history';
+
+const disk = vi.hoisted(() => ({ asked: 0, during: null as (() => void) | null }));
+vi.mock('node:fs/promises', async (original) => {
+  const fsp = await original<typeof import('node:fs/promises')>();
+  return {
+    ...fsp,
+    readFile: async (...a: Parameters<typeof fsp.readFile>) => {
+      const text = await fsp.readFile(...a);
+      disk.asked += 1;
+      const then = disk.during;
+      disk.during = null;
+      then?.();
+      return text;
+    },
+  };
+});
 
 const log = { warn: () => undefined };
 
@@ -53,6 +69,37 @@ describe('memory history', () => {
       saveNote(root, 'memory/about-me.md', '# About me\n\nShort answers.\n');
       expect(h.check()).toEqual(['memory/about-me.md']);
       expect(kept(root).map((k) => k.text)).toEqual(['# About me\n']);
+    } finally {
+      h.close();
+    }
+  });
+
+  it('sees a change by itself, and an older look never undoes what a later one saw', async () => {
+    const root = vault();
+    const rules = path.join(root, 'memory', 'rules.md');
+    const h = new MemoryHistory(root, log);
+    h.start();
+    try {
+      writeFileSync(rules, 'second');
+      await vi.waitFor(() => expect(kept(root).map((k) => k.text)).toEqual(['# Rules\n\n- one\n']), 8000);
+      expect(disk.asked).toBeGreaterThan(0);
+      // Read off this thread, and changed and looked at by somebody else before that text got here.
+      const slowly = () => (h as unknown as { checkSlowly(): Promise<void> }).checkSlowly();
+      writeFileSync(rules, 'third');
+      disk.during = () => {
+        writeFileSync(rules, 'fourth');
+        expect(h.check()).toEqual(['memory/rules.md']);
+      };
+      await slowly();
+      expect(disk.during).toBeNull();
+      const texts = () => kept(root).map((k) => k.text);
+      expect(texts().sort()).toEqual(['# Rules\n\n- one\n', 'second']);
+      expect(h.check()).toEqual([]);
+      // Closed meanwhile: nothing more is written.
+      writeFileSync(rules, 'fifth');
+      disk.during = () => h.close();
+      await slowly();
+      expect(texts()).toHaveLength(2);
     } finally {
       h.close();
     }

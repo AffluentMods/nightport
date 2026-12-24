@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { CrewMemberRole } from '../shared/profiles';
 import { normalizeTeamRole } from '../chat/roles';
+import { forgetChatServers } from '../chat/mcp-grants';
+import { forgetWorkspaceGrant } from '../chat/workspace-grant';
 import type {
   ArchivedChat,
   Chat,
@@ -12,6 +14,11 @@ import type {
   ProviderId,
 } from '../shared/types';
 import { FOLDER_COLORS, folderColorOf } from '../shared/types';
+import { forgetChatStats } from './chat-stats';
+import { inTransaction } from './transaction';
+
+/** The highest id a deleted chat ever had (see nextChatId). */
+const LAST_CHAT_ID_KEY = 'lastChatId';
 
 /** The mode a new chat starts in: Auto for Claude, Gemini and Codex; Ask first otherwise. */
 const startMode = (provider: ProviderId): ChatPermissionMode =>
@@ -61,6 +68,7 @@ interface ChatRow {
   branch: string | null;
   model: string | null;
   effort: EffortLevel | null;
+  ultra: number;
   permission_mode: ChatPermissionMode;
   base_branch: string | null;
   allow_edits: number;
@@ -72,6 +80,7 @@ interface ChatRow {
   opened_at: string | null;
   created_at: string;
   claude_account: string | null;
+  codex_account: string | null;
   helper_of: number | null;
   list_folder_id: number | null;
   list_ord: number | null;
@@ -79,10 +88,11 @@ interface ChatRow {
   team_role_name: string | null;
   team_role_prompt: string | null;
   active_at: string | null;
+  named: number;
 }
 
 const CHAT_COLUMNS =
-  'id, project_id, title, provider, worktree_path, branch, model, effort, permission_mode, base_branch, allow_edits, group_id, folder, role, paused_at, starred, opened_at, created_at, claude_account, helper_of, list_folder_id, active_at, list_ord, profile_id, team_role_name, team_role_prompt';
+  'id, project_id, title, provider, worktree_path, branch, model, effort, ultra, permission_mode, base_branch, allow_edits, group_id, folder, role, paused_at, starred, opened_at, created_at, claude_account, codex_account, helper_of, list_folder_id, active_at, list_ord, profile_id, team_role_name, team_role_prompt, named';
 
 const toProject = (r: ProjectRow): Project => ({
   id: r.id,
@@ -116,6 +126,7 @@ const toChat = (r: ChatRow): Chat => ({
   branch: r.branch,
   model: r.model,
   effort: r.effort,
+  ultra: r.ultra === 1,
   permissionMode: r.permission_mode,
   baseBranch: r.base_branch,
   allowEdits: r.allow_edits === 1,
@@ -127,12 +138,14 @@ const toChat = (r: ChatRow): Chat => ({
   openedAt: r.opened_at,
   createdAt: r.created_at,
   claudeAccount: r.claude_account,
+  codexAccount: r.codex_account,
   helperOf: r.helper_of,
   listFolderId: r.list_folder_id,
   listOrd: r.list_ord,
   profileId: r.profile_id,
   teamRoleName: r.team_role_name,
   teamRolePrompt: r.team_role_prompt,
+  named: r.named === 1,
   activeAt: r.active_at,
 });
 
@@ -301,17 +314,39 @@ export class Store {
   }
 
   private transaction(work: () => void): void {
-    this.db.exec('BEGIN');
-    try {
-      work();
-      this.db.exec('COMMIT');
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+    inTransaction(this.db, work);
+  }
+
+  /**
+   * Every chat folder with when the chat was last used: its last message, last opened, or made.
+   * Archived chats too. Times as stored (SQLite UTC, or ISO for opened_at).
+   */
+  chatFolderUse(): { id: number; folder: string; times: string[] }[] {
+    const rows = this.db
+      .prepare('SELECT id, folder, active_at, opened_at, created_at FROM chats WHERE folder IS NOT NULL')
+      .all() as {
+      id: number;
+      folder: string;
+      active_at: string | null;
+      opened_at: string | null;
+      created_at: string;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      folder: r.folder,
+      times: [r.active_at, r.opened_at, r.created_at].filter((t): t is string => Boolean(t)),
+    }));
   }
 
   /** Every chat that has a folder in the vault, archived ones too. */
+  /** A chat's folder now, archived chats too, or null. */
+  chatFolderOf(id: number): string | null {
+    const row = this.db.prepare('SELECT folder FROM chats WHERE id = ?').get(id) as
+      | { folder: string | null }
+      | undefined;
+    return row?.folder ?? null;
+  }
+
   chatIdsWithFolder(): number[] {
     return (this.db.prepare('SELECT id FROM chats WHERE folder IS NOT NULL ORDER BY id').all() as { id: number }[]).map(
       (r) => r.id,
@@ -336,25 +371,41 @@ export class Store {
     return toChat(row);
   }
 
+  /** The chat, also when I archived it a moment ago: for what was still to be written about it. */
+  getChatOrArchived(id: number): Chat {
+    const row = this.db.prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE id = ?`).get(id) as unknown as
+      | ChatRow
+      | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
   createChat(
     projectId: number,
     title: string,
     provider: ProviderId,
-    extra: { claudeAccount?: string | null; helperOf?: number | null; teamRole?: CrewMemberRole | null } = {},
+    extra: {
+      claudeAccount?: string | null;
+      codexAccount?: string | null;
+      helperOf?: number | null;
+      teamRole?: CrewMemberRole | null;
+    } = {},
   ): Chat {
     this.getProject(projectId);
     const norm = normalizeTeamRole(extra.teamRole);
     const row = this.db
       .prepare(
-        `INSERT INTO chats (project_id, title, provider, claude_account, helper_of, permission_mode, team_role_name, team_role_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${CHAT_COLUMNS}`,
+        `INSERT INTO chats (id, project_id, title, provider, claude_account, codex_account, helper_of, permission_mode, team_role_name, team_role_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${CHAT_COLUMNS}`,
       )
       .get(
+        this.nextChatId(),
         projectId,
         title,
         provider,
         provider === 'claude' ? (extra.claudeAccount ?? null) : null,
+        provider === 'codex' ? (extra.codexAccount ?? null) : null,
         extra.helperOf ?? null,
-        // New Claude, Gemini and Codex chats start in Auto (the user, 2026-12-01 and 2026-12-04).
+        // New Claude, Gemini and Codex chats start in Auto.
         startMode(provider),
         norm?.name ?? null,
         norm?.instruction ?? null,
@@ -396,6 +447,7 @@ export class Store {
     as?: {
       provider: ProviderId;
       claudeAccount: string | null;
+      codexAccount?: string | null;
       profileId?: string | null;
       teamRole?: CrewMemberRole | null;
     },
@@ -404,17 +456,19 @@ export class Store {
     const row = (as
       ? this.db
           .prepare(
-            `INSERT INTO chats (project_id, title, provider, claude_account, permission_mode,
+            `INSERT INTO chats (id, project_id, title, provider, claude_account, codex_account, permission_mode,
                                   worktree_path, branch, base_branch, folder, temp, huddle_of, profile_id,
                                   team_role_name, team_role_prompt)
-               SELECT project_id, ?, ?, ?, ?, worktree_path, branch, base_branch, ?, 1, id, ?, ?, ?
+               SELECT ?, project_id, ?, ?, ?, ?, ?, worktree_path, branch, base_branch, ?, 1, id, ?, ?, ?
                  FROM chats WHERE id = ?
                RETURNING ${CHAT_COLUMNS}`,
           )
           .get(
+            this.nextChatId(),
             title,
             as.provider,
             as.provider === 'claude' ? as.claudeAccount : null,
+            as.provider === 'codex' ? (as.codexAccount ?? null) : null,
             startMode(as.provider),
             folder,
             as.provider === 'api' ? (as.profileId ?? null) : null,
@@ -424,15 +478,15 @@ export class Store {
           )
       : this.db
           .prepare(
-            `INSERT INTO chats (project_id, title, provider, claude_account, model, effort, permission_mode, allow_edits,
+            `INSERT INTO chats (id, project_id, title, provider, claude_account, codex_account, model, effort, permission_mode, allow_edits,
                                   role, worktree_path, branch, base_branch, folder, temp, huddle_of, profile_id,
                                   team_role_name, team_role_prompt)
-               SELECT project_id, ?, provider, claude_account, model, effort, permission_mode, allow_edits, role,
+               SELECT ?, project_id, ?, provider, claude_account, codex_account, model, effort, permission_mode, allow_edits, role,
                       worktree_path, branch, base_branch, ?, 1, id, profile_id, team_role_name, team_role_prompt
                  FROM chats WHERE id = ?
                RETURNING ${CHAT_COLUMNS}`,
           )
-          .get(title, folder, of)) as unknown as ChatRow | undefined;
+          .get(this.nextChatId(), title, folder, of)) as unknown as ChatRow | undefined;
     if (!row) throw new UserError('That chat no longer exists.');
     return toChat(row);
   }
@@ -451,10 +505,11 @@ export class Store {
     this.getProject(projectId);
     const row = this.db
       .prepare(
-        `INSERT INTO chats (project_id, title, provider, claude_account, permission_mode, folder, temp, profile_id)
-         VALUES (?, ?, ?, ?, 'default', ?, 1, ?) RETURNING ${CHAT_COLUMNS}`,
+        `INSERT INTO chats (id, project_id, title, provider, claude_account, permission_mode, folder, temp, profile_id)
+         VALUES (?, ?, ?, ?, ?, 'default', ?, 1, ?) RETURNING ${CHAT_COLUMNS}`,
       )
       .get(
+        this.nextChatId(),
         projectId,
         title,
         as.provider,
@@ -470,6 +525,12 @@ export class Store {
     return (this.db.prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE temp = 1`).all() as unknown as ChatRow[]).map(
       toChat,
     );
+  }
+
+  /** A chat that is only there for a while: a huddle's, or the assistant's scratch chat. */
+  isTemp(id: number): boolean {
+    const row = this.db.prepare('SELECT temp FROM chats WHERE id = ?').get(id) as { temp: number } | undefined;
+    return row?.temp === 1;
   }
 
   /** Removes a huddle chat and everything stored for it. Only temporary chats. */
@@ -521,18 +582,38 @@ export class Store {
   }
 
   /**
-   * Before its first message, a chat can still change where it works and who answers. Its
-   * session (none yet, or an empty one) is the caller's to close.
+   * Changes who answers a chat (any time, ChatManager.switchTo), and before its first message also
+   * where it works. Its session (none yet, or an empty one) is the caller's to close.
    */
-  retargetChat(chatId: number, to: { projectId: number; provider: ProviderId; claudeAccount: string | null }): Chat {
+  retargetChat(
+    chatId: number,
+    to: {
+      projectId: number;
+      provider: ProviderId;
+      claudeAccount: string | null;
+      codexAccount?: string | null;
+      profileId?: string | null;
+    },
+  ): Chat {
     const chat = this.getChat(chatId);
     this.getProject(to.projectId);
     const mode = to.provider === chat.provider ? chat.permissionMode : startMode(to.provider);
     this.db
       .prepare(
-        'UPDATE chats SET project_id = ?, provider = ?, claude_account = ?, model = NULL, effort = NULL, permission_mode = ? WHERE id = ?',
+        'UPDATE chats SET project_id = ?, provider = ?, claude_account = ?, codex_account = ?, profile_id = ?, model = NULL, effort = NULL, ultra = 0, permission_mode = ?, ' +
+          "role = CASE WHEN ? = 'claude' THEN role END, allow_edits = CASE WHEN ? = 'gemini' THEN allow_edits ELSE 0 END WHERE id = ?",
       )
-      .run(to.projectId, to.provider, to.provider === 'claude' ? to.claudeAccount : null, mode, chatId);
+      .run(
+        to.projectId,
+        to.provider,
+        to.provider === 'claude' ? to.claudeAccount : null,
+        to.provider === 'codex' ? (to.codexAccount ?? null) : null,
+        to.provider === 'api' ? (to.profileId ?? chat.profileId) : null,
+        mode,
+        to.provider,
+        to.provider,
+        chatId,
+      );
     return this.getChat(chatId);
   }
 
@@ -543,6 +624,15 @@ export class Store {
         .prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE helper_of = ? AND archived_at IS NULL ORDER BY id`)
         .all(chatId) as unknown as ChatRow[]
     ).map(toChat);
+  }
+
+  /** How many open chats run on this Codex account. */
+  chatsOnCodexAccount(account: string): number {
+    return (
+      this.db
+        .prepare('SELECT COUNT(*) AS n FROM chats WHERE codex_account = ? AND archived_at IS NULL AND temp = 0')
+        .get(account) as { n: number }
+    ).n;
   }
 
   /** How many open chats run on this Claude account. */
@@ -562,24 +652,32 @@ export class Store {
     return toChat(row);
   }
 
-  renameChat(id: number, title: string): Chat {
+  /** `named`: the name was asked for (by me, or a model I told to), not made up from a first message. */
+  renameChat(id: number, title: string, named = false): Chat {
     const row = this.db
-      .prepare(`UPDATE chats SET title = ? WHERE id = ? AND archived_at IS NULL RETURNING ${CHAT_COLUMNS}`)
-      .get(title, id) as unknown as ChatRow | undefined;
+      .prepare(
+        `UPDATE chats SET title = ?, named = MAX(named, ?) WHERE id = ? AND archived_at IS NULL RETURNING ${CHAT_COLUMNS}`,
+      )
+      .get(title, named ? 1 : 0, id) as unknown as ChatRow | undefined;
     if (!row) throw new UserError('That chat no longer exists.');
     return toChat(row);
   }
 
   setChatOptions(
     id: number,
-    opts: { model?: string | null; effort?: EffortLevel | null; permissionMode?: ChatPermissionMode },
+    opts: { model?: string | null; effort?: EffortLevel | null; ultra?: boolean; permissionMode?: ChatPermissionMode },
   ): Chat {
     const current = this.getChat(id);
+    if (opts.ultra && current.provider !== 'claude' && current.provider !== 'codex')
+      throw new UserError('Only Claude and Codex chats can split a job across several agents by themselves.');
     const row = this.db
-      .prepare(`UPDATE chats SET model = ?, effort = ?, permission_mode = ? WHERE id = ? RETURNING ${CHAT_COLUMNS}`)
+      .prepare(
+        `UPDATE chats SET model = ?, effort = ?, ultra = ?, permission_mode = ? WHERE id = ? RETURNING ${CHAT_COLUMNS}`,
+      )
       .get(
         opts.model === undefined ? current.model : opts.model,
         opts.effort === undefined ? current.effort : opts.effort,
+        (opts.ultra ?? current.ultra) ? 1 : 0,
         opts.permissionMode ?? current.permissionMode,
         id,
       ) as unknown as ChatRow;
@@ -694,8 +792,8 @@ export class Store {
   /**
    * Chats with nothing in them worth keeping (one id, or all of them): opened with New chat and left
    * without a message. Never one I renamed, starred, archived or made in a worktree, a helper, a
-   * comparison, or one with anything stored against it (a queued message, a tool call, usage, a
-   * session, a note, a handoff).
+   * comparison, one on a team, or one with anything stored against it (a queued message, a tool call,
+   * usage, a session, a note, a handoff).
    */
   emptyChats(id?: number): Chat[] {
     const rows = this.db
@@ -713,6 +811,9 @@ export class Store {
            AND NOT EXISTS (SELECT 1 FROM notes WHERE chat_id = c.id)
            AND NOT EXISTS (SELECT 1 FROM handoffs WHERE chat_id = c.id OR target_chat_id = c.id)
            AND NOT EXISTS (SELECT 1 FROM chats h WHERE h.helper_of = c.id)
+           AND NOT EXISTS (SELECT 1 FROM team_members m JOIN teams t ON t.id = m.team_id
+                            WHERE m.chat_id = c.id AND t.ended_at IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.lead_chat_id = c.id AND t.ended_at IS NULL)
          ORDER BY c.id`,
       )
       .all(...(id === undefined ? [] : [id])) as unknown as ChatRow[];
@@ -726,9 +827,23 @@ export class Store {
     return true;
   }
 
+  /**
+   * A new chat's id: never one a deleted chat had. SQLite gives the newest one out again, and what is
+   * kept by chat id elsewhere (its project access, what a window has open) would pass to the new chat.
+   */
+  private nextChatId(): number {
+    const { top } = this.db.prepare('SELECT COALESCE(MAX(id), 0) AS top FROM chats').get() as { top: number };
+    const id = Math.max(top, this.getSetting<number>(LAST_CHAT_ID_KEY, 0)) + 1;
+    // Access left behind by a chat deleted before the app cleaned up after itself.
+    forgetWorkspaceGrant(this, id);
+    return id;
+  }
+
   private purgeChat(id: number): void {
-    this.db.exec('SAVEPOINT delete_chat');
-    try {
+    this.transaction(() => {
+      if (id > this.getSetting<number>(LAST_CHAT_ID_KEY, 0)) this.setSetting(LAST_CHAT_ID_KEY, id);
+      forgetWorkspaceGrant(this, id);
+      forgetChatServers(this, id);
       for (const sql of [
         'DELETE FROM attachments WHERE chat_id = ?',
         'DELETE FROM tool_events WHERE chat_id = ?',
@@ -739,12 +854,8 @@ export class Store {
         'DELETE FROM chats WHERE id = ?',
       ])
         this.db.prepare(sql).run(id);
-      this.db.exec('RELEASE delete_chat');
-    } catch (e) {
-      this.db.exec('ROLLBACK TO delete_chat');
-      this.db.exec('RELEASE delete_chat');
-      throw e;
-    }
+    });
+    forgetChatStats(this.db, id);
   }
 
   archiveChat(id: number): void {

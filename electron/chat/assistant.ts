@@ -1,8 +1,10 @@
 // Nightport's assistant: one helper at the top of the window that sets things up for me. It runs on
 // whichever model I pick, in a hidden scratch chat that is thrown away (it keeps a few turns, no
-// more), and it works through one tool, nightport_do. Most of its actions add or arrange: look at
-// the app, read a chat, message a chat, make a chat or a folder, move a chat, start a huddle, set a
-// reminder, rename a chat, open something on screen. Three wait for my Accept on a card in its
+// more), and it works through one tool, nightport_do. It is the orchestrator: it hands a task to the
+// agent whose team role fits (one there, or a new one on the model Team routing picks), gives chats
+// roles, and proposes notes that wait for my approval. The rest add or arrange: look at the app,
+// read a chat, message a chat, make a chat or a folder, move a chat, start a huddle, set a reminder,
+// rename a chat, open something on screen. Three wait for my Accept on a card in its
 // panel, and do nothing before it: changing a setting from a fixed list, running a setup command,
 // and filling in a tool server for me to finish. Nothing here deletes or archives, sees or types a
 // key, or changes my safety rules. No Electron imports.
@@ -32,11 +34,85 @@ export const ASSISTANT_ACTIONS = [
   'schedule_chat',
   'list_plugins',
   'propose_plugin',
+  'delegate',
+  'set_role',
+  'save_note',
 ] as const;
 export type AssistantAction = (typeof ASSISTANT_ACTIONS)[number];
 
+/** A nightport_do argument's kind, for the tool's schema. */
+export type AssistantFieldKind = 'string' | 'number' | 'boolean' | 'id' | 'strings' | 'list' | 'any';
+
+/**
+ * Every argument any nightport_do action reads, and its kind. Both schemas are built from this
+ * (Claude's in claude.ts, the Codex and Gemini pipe's in seat.ts): Claude's drops any argument its
+ * schema doesn't name, so one left out here never reaches Nightport at all.
+ */
+export const ASSISTANT_FIELDS: Readonly<Record<string, AssistantFieldKind>> = {
+  action: 'string',
+  chat: 'id',
+  text: 'string',
+  wait: 'boolean',
+  project: 'string',
+  model: 'string',
+  title: 'string',
+  folder: 'string',
+  message: 'string',
+  name: 'string',
+  topic: 'string',
+  mode: 'string',
+  minutes: 'number',
+  page: 'string',
+  // change_settings: a list of {setting, value}, or one setting and value.
+  changes: 'list',
+  setting: 'string',
+  value: 'any',
+  // run_command and tool_server.
+  command: 'string',
+  why: 'string',
+  setup: 'string',
+  projects: 'strings',
+  // schedule_chat's cadence.
+  every: 'string',
+  time: 'string',
+  hour: 'number',
+  minute: 'number',
+  weekday: 'id',
+  day: 'number',
+  // list_plugins and propose_plugin.
+  query: 'string',
+  category: 'string',
+  plugin: 'string',
+  id: 'string',
+  url: 'string',
+  transport: 'string',
+  auth: 'string',
+  reason: 'string',
+  // delegate and set_role.
+  task: 'string',
+  role: 'string',
+};
+
+/** The tool's arguments as a JSON schema, for the pipe's tool server. */
+export function assistantJsonSchema(): Record<string, unknown> {
+  const kinds: Record<AssistantFieldKind, Record<string, unknown>> = {
+    string: { type: 'string' },
+    number: { type: 'number' },
+    boolean: { type: 'boolean' },
+    id: { type: ['number', 'string'] },
+    strings: { type: 'array', items: { type: 'string' } },
+    list: { type: 'array', items: { type: 'object' } },
+    any: {},
+  };
+  return {
+    type: 'object',
+    properties: Object.fromEntries(Object.entries(ASSISTANT_FIELDS).map(([k, kind]) => [k, kinds[kind]])),
+    required: ['action'],
+  };
+}
+
 export const ASSISTANT_TOOL_DESCRIPTION =
-  'Do something in Nightport for the user. One action a call. Most actions add or arrange; three wait for the user to press Accept on a card first. Nothing deletes or archives. Actions and their arguments:\n' +
+  'Do something in Nightport for the user. One action a call. Most actions add or arrange; a few wait for the user to accept or approve first. Nothing deletes or archives. Actions and their arguments:\n' +
   '- overview: every project, sidebar folder and chat (id, title, model, whether it is working or waiting for the user), and what is waiting for the user. Call this first.\n' +
   '- read_chat {chat}: the last messages of a chat (its id).\n' +
   '- message_chat {chat, text, wait?}: send a chat a message for the user. wait true (default) returns its answer; false sends and returns at once. A busy chat gets it queued.\n' +
@@ -46,7 +122,7 @@ export const ASSISTANT_TOOL_DESCRIPTION =
   '- start_huddle {folder, topic, mode?}: a huddle of the chats in a sidebar folder (its name). mode "talk" (default) or "plan" (plan, then each works on its part).\n' +
   '- remind_chat {chat, minutes, text}: send a chat a message later (1 to 1440 minutes).\n' +
   '- rename_chat {chat, title}: a clearer title for a chat.\n' +
-  '- open {chat} or {page}: show a chat, or a page (home, needs, assets, brain, reminders, usage, tasks, settings), in the window.\n' +
+  '- open {chat} or {page}: show a chat, or a page (home, needs, notes, skills, assets, brain, reminders, usage, tasks, settings), in the window.\n' +
   '- settings: the settings you may change, with their values now.\n' +
   '- change_settings {changes: [{setting, value}]}: ask the user to accept changes to settings from that list (several in one call). Nothing changes until they accept on the card; the result says what they decided.\n' +
   '- run_command {command, why}: ask the user to accept one setup command (to install or check a tool server, for example). It runs on this PC in an empty temporary folder, only after they accept; the result is its output. One program and its arguments: no &&, pipes or redirection, and nothing that deletes.\n' +
@@ -54,14 +130,19 @@ export const ASSISTANT_TOOL_DESCRIPTION =
   '- reminders: every reminder waiting to go and every schedule, with their chats.\n' +
   '- schedule_chat {chat, name, text, every, time, weekday?, day?}: ask for a schedule: every day, week or month at a time of day (time like 9:00 or 14:30; weekday a day name for week; day 1 to 28 for month), Nightport sends text into that chat as a message. It does not start: it waits on the Reminders page for the user to accept. For something once or within a day, use remind_chat.\n' +
   '- list_plugins {query?, category?}: list installed MCP tool servers and search Nightport verified public MCP plugins (with what each can and cannot do, and what sign-in or key it needs).\n' +
-  '- propose_plugin {plugin, reason?}: stage a setup approval card in the Ask Nightport panel for a plugin from list_plugins (by name, e.g. tripo, meshy, cloudflare, github, elevenlabs). Never installs or signs in until the user presses Approve on the card.';
+  '- delegate {task, role?, project?}: hand a task to the agent for it. role is a team role from overview (Lead Architect, Builder, UI Designer, 3D Art Director, Playtester, Security Reviewer, or one the user made); left out, the builder role. A chat in the project that already has the role gets it (an idle one first, queued if busy); with none, Nightport starts one on the model Team routing picks for that role and gives it the role. project is needed when there is more than one. Returns which chat got it; it does not wait for the answer (read_chat later).\n' +
+  '- set_role {chat, role}: give a chat a team role from overview, so it is told that job every turn; role "" takes it off.\n' +
+  '- save_note {text, project}: propose a short note (a rule to follow or a decision made) that every chat in that project reads when it starts. It waits for the user to approve it on the Notes page; nothing reaches a chat before that.\n' +
+  '- propose_plugin {plugin?, url?, name?, transport?, auth?, reason?}: stage a setup approval card in the Ask Nightport panel for a plugin from list_plugins (by name, e.g. tripo, meshy, cloudflare, github, elevenlabs) or for a custom https:// or localhost MCP URL (with optional name, transport http|sse, auth oauth|api_key|none). Never installs or signs in until the user presses Approve on the card.';
 
 /** What the assistant is told with every message (the model sees it; it is not stored or shown). */
 export const ASSISTANT_BRIEF =
-  "You are Nightport's assistant: the one helper at the top of the user's window. You are not a chat that does the work. " +
-  'You set things up and pass things on: look at what is there with nightport_do overview, then make the folder, the chats, ' +
-  'the huddle or the reminder that was asked for, or tell a chat what the user wants and bring back its answer. ' +
-  'Rules: use only nightport_do (you cannot edit files, and should not try). Do exactly what was asked, no more. ' +
+  "You are Nightport's assistant: the one helper at the top of the user's window. You do not do the work yourself. " +
+  "You are the user's orchestrator: you get things done by handing work to the right agent. Look at what is there with nightport_do overview, " +
+  'then hand each piece of work to the agent whose team role fits with delegate (it finds that agent or starts one on the model Team routing picks), ' +
+  'give chats roles with set_role, make the folders, chats, huddles and reminders asked for, tell a chat what the user wants and bring back its answer, ' +
+  'and save a rule or decision for every chat to read with save_note (it waits for the user to approve). Split a big request into a few clear tasks, one delegate each. ' +
+  'Rules: use only nightport_do (you cannot edit files, and should not try). Do what was asked, no more. ' +
   'To install or set up a tool server that is in the plugin directory, or to say what one can and cannot do, call list_plugins and then propose_plugin: the user reviews the card and types any key there, never in this conversation. ' +
   'A setting changes only through change_settings and a command runs only through run_command: both show the user a card and wait for their Accept, so say plainly that it is waiting for them. ' +
   'If something would delete, archive, overwrite, spend money, change a safety rule, or needs a key typed, say you cannot and tell the user ' +
@@ -110,9 +191,31 @@ export type AssistantCall =
   | { action: 'reminders' }
   | { action: 'schedule_chat'; chat: number; name: string; text: string; cadence: ScheduleCadence }
   | { action: 'list_plugins'; query: string | null; category: string | null }
-  | { action: 'propose_plugin'; plugin: string; reason: string | null };
+  | {
+      action: 'propose_plugin';
+      plugin: string | null;
+      url: string | null;
+      name: string | null;
+      transport: 'http' | 'sse' | null;
+      auth: 'oauth' | 'api_key' | 'none' | null;
+      reason: string | null;
+    }
+  | { action: 'delegate'; task: string; role: string | null; project: string | null }
+  | { action: 'set_role'; chat: number; role: string }
+  | { action: 'save_note'; text: string; project: string };
 
-export const ASSISTANT_PAGES = ['home', 'needs', 'assets', 'brain', 'reminders', 'usage', 'tasks', 'settings'] as const;
+export const ASSISTANT_PAGES = [
+  'home',
+  'needs',
+  'notes',
+  'skills',
+  'assets',
+  'brain',
+  'reminders',
+  'usage',
+  'tasks',
+  'settings',
+] as const;
 export type AssistantPage = (typeof ASSISTANT_PAGES)[number];
 
 // ---- The settings it may ask to change ----
@@ -330,7 +433,7 @@ export function assistantRefusal(action: string): { title: string; how: string }
   if (/edit|write|file|code|commit|push|deploy/.test(a))
     return {
       title: "I don't do the work myself.",
-      how: 'I can start a chat for it, or pass it to one of your chats and bring back its answer.',
+      how: 'I hand it to the agent for it: one of your chats with the right role, or a new one.',
     };
   return null;
 }
@@ -456,15 +559,45 @@ export function parseAssistantCall(a: Record<string, unknown>): AssistantCall {
       };
     }
     case 'propose_plugin': {
-      const plugin = text(a.plugin ?? a.name ?? a.id, 80);
-      if (!plugin)
-        throw new Error('plugin is needed: a plugin name from list_plugins (such as tripo, meshy, or cloudflare).');
+      const plugin = text(a.plugin ?? a.id, 80);
+      const url = text(a.url, 500);
+      const name = text(a.name, 40);
+      if (!plugin && !url) {
+        throw new Error(
+          'Provide either plugin (a name from list_plugins like tripo or meshy) or url (an https:// or localhost MCP URL).',
+        );
+      }
+      const transport = a.transport === 'http' || a.transport === 'sse' ? a.transport : null;
+      const auth = a.auth === 'oauth' || a.auth === 'api_key' || a.auth === 'none' ? a.auth : null;
       return {
         action: 'propose_plugin',
         plugin,
+        url,
+        name,
+        transport,
+        auth,
         reason: text(a.reason, 400),
       };
     }
+    case 'delegate':
+      return {
+        action: 'delegate',
+        task: need('task', 20_000, 'the work to hand over, written as you would tell the agent'),
+        role: text(a.role, 60),
+        project: text(a.project, 200),
+      };
+    case 'set_role':
+      return {
+        action: 'set_role',
+        chat: chat(),
+        role: typeof a.role === 'string' ? a.role.trim().slice(0, 60) : '',
+      };
+    case 'save_note':
+      return {
+        action: 'save_note',
+        text: need('text', 2000, 'the rule or decision, in a sentence or two'),
+        project: need('project', 200, "the project's name"),
+      };
   }
 }
 
@@ -514,6 +647,14 @@ export function assistantDid(
     case 'list_plugins':
       return call.query ? `Looked up plugins matching "${call.query}"` : 'Looked at available plugins';
     case 'propose_plugin':
-      return `Prepared a setup card for ${names.plugin ?? call.plugin}`;
+      return `Prepared a setup card for ${names.plugin ?? call.plugin ?? call.name ?? call.url ?? 'tool server'}`;
+    case 'delegate':
+      return `Handed a task to "${names.chat ?? 'an agent'}"${names.folder ? ` (${names.folder})` : ''}`;
+    case 'set_role':
+      return call.role
+        ? `Made "${names.chat ?? `chat ${call.chat}`}" the ${names.folder ?? call.role}`
+        : `Took the role off "${names.chat ?? `chat ${call.chat}`}"`;
+    case 'save_note':
+      return `Proposed a note for ${names.project ?? call.project}`;
   }
 }

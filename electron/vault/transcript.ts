@@ -33,7 +33,13 @@ export interface TranscriptInput {
 
 export const transcriptName = (folder: string) => `${folder}.md`;
 
-export function transcriptMarkdown(t: TranscriptInput): string {
+/** The transcript in parts, so a long one can be written a page at a time: joined, they are the note. */
+export function transcriptParts(t: Omit<TranscriptInput, 'items'>): {
+  head: string;
+  /** Some of the chat's items; `input` when a step's input is JSON text already. */
+  items(items: HistoryItem[], input?: (input: unknown) => string): string;
+  tail: string;
+} {
   const { chat, folder, project } = t;
   const base = `${VAULT.chats}/${folder}`;
   const model = `${NAMES[chat.provider]}${chat.model ? ` (${chat.model})` : ''}`;
@@ -56,7 +62,8 @@ export function transcriptMarkdown(t: TranscriptInput): string {
     updated: localIso(t.now),
     tags: ['switchboard/chat', `project/${tagSlug(project.name)}`, `model/${chat.provider}`],
   });
-  const lines = [
+  const head = [
+    props,
     '> [!note] Written by Nightport',
     `> Nightport rewrites this transcript after every turn, so edits here are lost. Your own notes on this chat go in ${noteLink(`${base}/notes.md`, 'notes')}.`,
     '',
@@ -64,27 +71,40 @@ export function transcriptMarkdown(t: TranscriptInput): string {
     '',
     `${model} in ${noteLink(t.projectIndex, project.name)}${chat.branch ? `, on \`${chat.branch}\`` : ''}. Started ${localStamp(fromSqlUtc(chat.createdAt))}.`,
     '',
-    ...renderItems(t.items, {
-      when: (s) => localStamp(fromSqlUtc(s)),
-      text: inertMarkdown,
-      attachments: (files) =>
-        files.map((a) => {
-          // A pasted screenshot is deleted after a week: named, not embedded, so the note doesn't break.
-          if (a.path.startsWith('temp/')) return `Pasted: ${inertLine(a.name)} (temporary)`;
-          const rel = `${base}/${a.path}`;
-          return IMAGE.test(a.name) ? embedLink(rel) : `Attached: ${noteLink(rel, a.name)}`;
-        }),
-    }),
   ];
-  if (t.artifacts.length) {
-    lines.push(
-      '## Made in this chat',
-      '',
-      ...t.artifacts.map((rel) => `- ${noteLink(`${base}/${rel}`, rel.replace(/^artifacts\//, ''))}`),
-      '',
-    );
-  }
-  return `${props}\n${lines.join('\n').trimEnd()}\n`;
+  const tail = t.artifacts.length
+    ? [
+        '## Made in this chat',
+        '',
+        ...t.artifacts.map((rel) => `- ${noteLink(`${base}/${rel}`, rel.replace(/^artifacts\//, ''))}`),
+        '',
+      ]
+    : [];
+  const block = (lines: string[]) => (lines.length ? `${lines.join('\n')}\n` : '');
+  return {
+    head: block(head),
+    items: (items, input) =>
+      block(
+        renderItems(items, {
+          when: (s) => localStamp(fromSqlUtc(s)),
+          text: inertMarkdown,
+          ...(input ? { input } : {}),
+          attachments: (files) =>
+            files.map((a) => {
+              // A pasted screenshot is deleted after a week: named, not embedded, so the note doesn't break.
+              if (a.path.startsWith('temp/')) return `Pasted: ${inertLine(a.name)} (temporary)`;
+              const rel = `${base}/${a.path}`;
+              return IMAGE.test(a.name) ? embedLink(rel) : `Attached: ${noteLink(rel, a.name)}`;
+            }),
+        }),
+      ),
+    tail: block(tail),
+  };
+}
+
+export function transcriptMarkdown(t: TranscriptInput): string {
+  const p = transcriptParts(t);
+  return `${`${p.head}${p.items(t.items)}${p.tail}`.trimEnd()}\n`;
 }
 
 /** Phase 8 wrote chat.md; it is replaced by the named transcript. Only ever a file Nightport wrote. */

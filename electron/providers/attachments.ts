@@ -89,7 +89,18 @@ export function listFolderNote(f: ListFolderInfo | undefined, canMessage: boolea
     `This chat is one of the user's "${f.name}" chats: they all work on the same thing. ${f.note} lists them, ` +
     `with who answers each and where it works, and each one's folder in ${f.dir} holds its transcript. ` +
     "Read another chat's transcript when its work matters here, instead of asking the user to repeat it." +
-    (canMessage ? ' To ask one of them something or hand it a task, use message_chat (list_chats shows them).' : '')
+    (canMessage ? ' To ask one of them something or hand it a task, use message_chat (list_chats shows them).' : '') +
+    sharedNote(f)
+  );
+}
+
+/** The folder's shared place, when it has one. */
+function sharedNote(f: ListFolderInfo): string {
+  if (!f.shared) return '';
+  return (
+    ` These chats share one folder, ${f.shared}: put a file there when every chat here should use it (the current ` +
+    'plan, the latest build), and keep working files in your own artifacts. Writing there needs no approval. ' +
+    `${f.note} also lists every file the chats here made or were given, newest first.`
   );
 }
 
@@ -103,11 +114,16 @@ export function artifactWriteAllowed(
   input: unknown,
   chatFolder: string | undefined,
   cwd: string,
+  /** Its sidebar folder's shared folder, written without asking too. */
+  shared?: string,
 ): boolean {
-  if (!chatFolder || !WRITE_TOOLS.has(tool) || !input || typeof input !== 'object') return false;
+  if ((!chatFolder && !shared) || !WRITE_TOOLS.has(tool) || !input || typeof input !== 'object') return false;
   const i = input as { file_path?: unknown; notebook_path?: unknown };
   const target =
     typeof i.file_path === 'string' ? i.file_path : typeof i.notebook_path === 'string' ? i.notebook_path : null;
   if (!target) return false;
-  return insideFolder(artifactsOf(chatFolder), path.resolve(cwd, target));
+  const abs = path.resolve(cwd, target);
+  // The disk is asked only about a path that is in the folder by its words: nearly every edit is in the project.
+  const within = (dir: string) => !path.relative(dir, abs).startsWith('..') && insideFolder(dir, abs);
+  return (chatFolder !== undefined && within(artifactsOf(chatFolder))) || (shared !== undefined && within(shared));
 }

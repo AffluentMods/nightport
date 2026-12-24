@@ -168,3 +168,61 @@ describe('the recap', () => {
     expect(long.length).toBeLessThan(61_000);
   });
 });
+
+describe('moving a chat to another AI', () => {
+  it('keeps the chat, and the new one gets it as a recap with my next message, once', async () => {
+    await turn('one');
+    const cost = manager.switchCost(chatId, 'codex');
+    expect(cost).toMatchObject({ whole: true, everyMessage: false });
+    expect(cost.tokens).toBeGreaterThan(10);
+    const c = manager.switchTo(chatId, { provider: 'codex', claudeAccount: null, codexAccount: null, profileId: null });
+    expect(c).toMatchObject({ id: chatId, provider: 'codex', model: null, effort: null });
+    expect(history.getProviderSession(chatId, 'claude')).toBeNull();
+    // Nothing was sent to it yet.
+    expect(codex.sessions).toHaveLength(0);
+    await turn('two');
+    const s = codex.sessions.at(-1)!;
+    expect(s.sent.map((x) => x.text)).toEqual(['two']);
+    expect(s.opts.resume).toBeNull();
+    expect(s.opts.recap).toContain('one');
+    expect(s.opts.recap).toContain('Claude (another model): Echo from claude: one');
+    expect(s.opts.recap).not.toContain('Switched from');
+    expect(texts()).toContain('app: Switched from Claude to Codex, which reads this chat with your next message.');
+    await turn('three');
+    expect(codex.sessions).toHaveLength(1);
+  });
+
+  it('the recap still comes when Nightport was closed between the switch and my message', async () => {
+    await turn('one');
+    manager.switchTo(chatId, { provider: 'codex', claudeAccount: null, codexAccount: null, profileId: null });
+    const again = new ChatManager({
+      store,
+      history,
+      providers: { claude, codex },
+      reviewDiff: async () => '',
+      preamble: () => '',
+      log,
+      denyRules: () => [],
+      emit: () => undefined,
+      notify: () => undefined,
+    });
+    again.send(chatId, 'two');
+    expect(codex.sessions.at(-1)!.opts.recap).toContain('Echo from claude: one');
+    again.closeAll();
+  });
+
+  it("is refused while it works, and changes nothing when the new one can't be used", async () => {
+    manager.send(chatId, 'slow one');
+    const to = { provider: 'codex' as const, claudeAccount: null, codexAccount: null, profileId: null };
+    expect(() => manager.switchTo(chatId, to)).toThrow('Wait for the answer');
+    await manager.interrupt(chatId);
+    await idle();
+    expect(() => manager.switchTo(chatId, { ...to, provider: 'gemini' })).toThrow();
+    expect(store.getChat(chatId).provider).toBe('claude');
+  });
+
+  it('a new chat gets no recap', async () => {
+    await turn('one');
+    expect(claude.sessions.at(-1)!.opts.recap).toBeUndefined();
+  });
+});

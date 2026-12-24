@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { Icon } from './Icon';
+import { useSafeClose } from './useSafeClose';
 
 type Tool = 'Pin' | 'Box' | 'Arrow' | 'Pen';
 type Point = { x: number; y: number };
@@ -75,6 +76,11 @@ export function MarkupLightbox({
   const [error, setError] = useState('');
   const busy = useRef(false);
   const [sending, setSending] = useState(false);
+  const { tryClose, dialogProps } = useSafeClose(dialog, {
+    losing: pending && (marks.length > 0 || note.trim()) ? 'your marks and note' : null,
+    busy: sending,
+    close,
+  });
 
   useEffect(() => {
     const el = dialog.current!;
@@ -141,14 +147,9 @@ export function MarkupLightbox({
       ref={dialog}
       className="modal-dialog markup-dialog"
       aria-label={'Review ' + title}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy.current) close();
-      }}
-      onClick={(e) => {
-        if (e.target === dialog.current && !busy.current) close();
-      }}
+      {...dialogProps}
       onKeyDown={(e) => {
+        dialogProps.onKeyDown(e);
         if (
           !e.altKey ||
           e.ctrlKey ||
@@ -169,7 +170,7 @@ export function MarkupLightbox({
       <div className="modal-card markup-card">
         <header className="modal-head">
           <h2>{title}</h2>
-          <button type="button" className="secondary small" disabled={sending} onClick={close}>
+          <button type="button" className="secondary small" disabled={sending} onClick={tryClose}>
             <Icon name="x" size={14} />
             Close (Esc)
           </button>
@@ -245,9 +246,7 @@ export function MarkupLightbox({
                     maxLength={120}
                     placeholder="Add a note for this pin..."
                     value={pin.note}
-                    onChange={(e) =>
-                      setMarks((ms) => ms.map((m) => (m === pin ? { ...m, note: e.target.value } : m)))
-                    }
+                    onChange={(e) => setMarks((ms) => ms.map((m) => (m === pin ? { ...m, note: e.target.value } : m)))}
                   />
                 </label>
               ))}

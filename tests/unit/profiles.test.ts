@@ -72,6 +72,23 @@ describe('connections', () => {
     expect(() => secrets.setConnection('../evil', 'x')).toThrow('not allowed');
   });
 
+  it('a key is asked for only where hasKey is shown, not to find a profile or its connection', () => {
+    const c = profiles.addConnection({ kind: 'anthropic', label: 'Work key' });
+    const p = profiles.addProfile(profile(c.id));
+    let asked = 0;
+    const counting = new Profiles(db, 'public', () => Boolean(++asked));
+    expect(counting.getProfile(p.id).connectionId).toBe(c.id);
+    expect(counting.listProfiles()).toHaveLength(1);
+    expect(counting.bareConnection(c.id)).toMatchObject({ id: c.id, kind: 'anthropic', baseUrl: null });
+    expect(asked).toBe(0);
+    expect(counting.listConnections()[0]!.hasKey).toBe(true);
+    expect(asked).toBe(1);
+    expect(() => counting.bareConnection('gone')).toThrow('no longer exists');
+    // A kind this edition can't use is not there for a chat either.
+    const sub = new Profiles(db, 'private', () => false).addConnection({ kind: 'claude-subscription', label: 'x' });
+    expect(() => counting.bareConnection(sub.id)).toThrow('no longer exists');
+  });
+
   it('checks addresses: OpenAI-compatible needs one, Ollama defaults to this PC, no credentials in it', () => {
     expect(() => checkBaseUrl('openai-compatible', '')).toThrow('needs the server address');
     expect(checkBaseUrl('ollama', null)).toBe('http://127.0.0.1:11434');

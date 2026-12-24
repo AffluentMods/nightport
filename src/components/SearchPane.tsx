@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Author, Project, ProviderId, SearchHit, VaultHit } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { Icon, ModelTag, isModelId } from './Icon';
 import { formatWhen } from '../format';
 import { KIND_LABELS, isoForFormat } from '../vault';
 
 interface Props {
   projects: Project[];
+  /** Search inside this chat only (Ctrl+F while reading it). */
+  inChat?: { id: number; title: string } | null;
+  /** From one chat to all of them (sameWordsEverywhere first). */
+  onAllChats?(): void;
+  /** Back to the chat I'm searching in. */
+  onBackToChat?(): void;
   onOpen(hit: SearchHit): void;
   /** A vault note, by its path in the vault. */
   onOpenNote(path: string): void;
@@ -19,11 +26,15 @@ const PROVIDERS: { id: ProviderId; name: string }[] = [
   { id: 'gemini', name: 'Gemini' },
   { id: 'ollama', name: 'Ollama' },
   { id: 'claude-api', name: 'Claude (API)' },
+  { id: 'api', name: 'Model profiles' },
 ];
 
 const AUTHORS: { id: Author; name: string }[] = [
   { id: 'affluent', name: 'You' },
-  ...PROVIDERS.filter((p) => p.id !== 'claude-api').map((p) => ({ id: p.id as Author, name: p.name })),
+  ...PROVIDERS.filter((p) => p.id !== 'claude-api' && p.id !== 'api').map((p) => ({
+    id: p.id as Author,
+    name: p.name,
+  })),
 ];
 
 const SINCE: { days: number | null; label: string }[] = [
@@ -45,17 +56,50 @@ export function Snippet({ text }: { text: string }) {
   );
 }
 
-export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
-  const [query, setQuery] = useState('');
-  const [projectId, setProjectId] = useState('');
-  const [provider, setProvider] = useState('');
-  const [author, setAuthor] = useState('');
-  const [days, setDays] = useState('');
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const [notes, setNotes] = useState<VaultHit[] | null>(null);
+interface Search {
+  query: string;
+  projectId: string;
+  provider: string;
+  author: string;
+  days: string;
+  hits: SearchHit[] | null;
+  notes: VaultHit[] | null;
+}
+const NOTHING: Search = { query: '', projectId: '', provider: '', author: '', days: '', hits: null, notes: null };
+/** The last search, for as long as Nightport is open: back from a result, it's as I left it. */
+let lastAll: Search = NOTHING;
+/** The same for the one chat I searched in last. */
+let lastInChat: { chatId: number; search: Search } | null = null;
+
+/** From one chat to all of them: the next search of everything starts with the same words. */
+export function sameWordsEverywhere(): void {
+  const s = lastInChat?.search;
+  if (s?.query.trim()) lastAll = { ...NOTHING, query: s.query, author: s.author, days: s.days };
+}
+
+export function SearchPane({ projects, inChat, onAllChats, onBackToChat, onOpen, onOpenNote, onError }: Props) {
+  // The search runs on what I typed and the real text; only the names in the results are masked.
+  const r = useRedactor();
+  const chatId = inChat?.id ?? null;
+  const [last] = useState<Search>(() =>
+    chatId === null ? lastAll : lastInChat?.chatId === chatId ? lastInChat.search : NOTHING,
+  );
+  const [query, setQuery] = useState(last.query);
+  const [projectId, setProjectId] = useState(last.projectId);
+  const [provider, setProvider] = useState(last.provider);
+  const [author, setAuthor] = useState(last.author);
+  const [days, setDays] = useState(last.days);
+  const [hits, setHits] = useState<SearchHit[] | null>(last.hits);
+  const [searching, setSearching] = useState(false);
+  const [notes, setNotes] = useState<VaultHit[] | null>(last.notes);
+  useEffect(() => {
+    const search = { query, projectId, provider, author, days, hits, notes };
+    if (chatId === null) lastAll = search;
+    else lastInChat = { chatId, search };
+  });
 
   // Notes have no model or author, so those filters search messages only.
-  const notesApply = !provider && !author;
+  const notesApply = !provider && !author && chatId === null;
 
   /** Counts searches, so an older one that answers late is dropped. */
   const asked = useRef(0);
@@ -64,12 +108,14 @@ export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
     const mine = ++asked.current;
     const since = days ? new Date(Date.now() - Number(days) * 86_400_000).toISOString().slice(0, 10) : undefined;
     const project = projectId ? Number(projectId) : undefined;
+    setSearching(true);
     try {
       const [messages, vault] = await Promise.all([
         unwrap(
           api.search.query({
             query,
             projectId: project,
+            chatId: chatId ?? undefined,
             provider: (provider || undefined) as ProviderId | undefined,
             author: (author || undefined) as Author | undefined,
             since,
@@ -83,6 +129,8 @@ export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
       setNotes(vault && vault.filter((n) => Date.parse(n.modifiedAt) >= after));
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (asked.current === mine) setSearching(false);
     }
   };
 
@@ -103,10 +151,17 @@ export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
   return (
     <section className="settings search" data-testid="search-pane">
       <div className="page">
-        <h1>Search</h1>
-        <p className="page-intro">
-          Every message from every chat and model, and every note in the Nightport folder, on this PC.
-        </p>
+        <h1>{inChat ? 'Search this chat' : 'Search'}</h1>
+        {inChat ? (
+          <p className="page-intro" data-testid="search-in-chat">
+            Only the messages in {r.name(inChat.title)}, newest first. Esc goes back to it, Ctrl+F again searches every
+            chat.
+          </p>
+        ) : (
+          <p className="page-intro">
+            Every message from every chat and model, and every note in the Nightport folder, on this PC.
+          </p>
+        )}
         <div className="search-bar">
           <div className="search-input-wrap">
             <Icon name="search" />
@@ -114,46 +169,59 @@ export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
               className="text-input search-input"
               value={query}
               autoFocus
-              placeholder="Words from any chat, any model"
+              placeholder={inChat ? 'Words from this chat' : 'Words from any chat, any model'}
               aria-label="Search"
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void run();
+                else if (e.key === 'Escape' && inChat && onBackToChat) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onBackToChat();
+                }
               }}
               data-testid="search-input"
             />
           </div>
           <button type="button" onClick={() => void run()} disabled={!query.trim()} data-testid="search-run">
-            Search
+            {searching ? 'Searching' : 'Search'}
           </button>
         </div>
         <div className="search-filters">
-          <select
-            value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-            aria-label="Project"
-            data-testid="search-project"
-          >
-            <option value="">All projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={provider}
-            onChange={(e) => setProvider(e.target.value)}
-            aria-label="Chat model"
-            data-testid="search-provider"
-          >
-            <option value="">Any chat model</option>
-            {PROVIDERS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} chats
-              </option>
-            ))}
-          </select>
+          {inChat ? (
+            <button type="button" className="secondary" onClick={onAllChats} data-testid="search-all-chats">
+              Search all chats instead
+            </button>
+          ) : (
+            <>
+              <select
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                aria-label="Project"
+                data-testid="search-project"
+              >
+                <option value="">All projects</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {r.name(p.name)}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+                aria-label="Chat model"
+                data-testid="search-provider"
+              >
+                <option value="">Any chat model</option>
+                {PROVIDERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} chats
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <select
             value={author}
             onChange={(e) => setAuthor(e.target.value)}
@@ -188,13 +256,13 @@ export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
                     className="hit"
                     onClick={() => onOpenNote(n.path)}
                     data-testid={`note-hit-${n.path}`}
-                    title={n.path}
+                    title={r.path(n.path)}
                   >
                     <div className="hit-meta">
                       <span className="badge">{KIND_LABELS[n.kind]}</span>
-                      <span className="hit-title">{n.title}</span>
-                      {n.chatTitle && <span>from {n.chatTitle}</span>}
-                      {n.projectName && <span>{n.projectName}</span>}
+                      <span className="hit-title">{r.name(n.title)}</span>
+                      {n.chatTitle && <span>from {r.name(n.chatTitle)}</span>}
+                      {n.projectName && <span>{r.name(n.projectName)}</span>}
                       <span className="spacer" />
                       <span>{formatWhen(isoForFormat(n.modifiedAt))}</span>
                     </div>
@@ -226,8 +294,12 @@ export function SearchPane({ projects, onOpen, onOpenNote, onError }: Props) {
                     ) : (
                       <span>{h.author === 'affluent' ? 'You' : 'Nightport'}</span>
                     )}
-                    <span>in {h.chatTitle}</span>
-                    <span>{h.projectName}</span>
+                    {!inChat && (
+                      <>
+                        <span>in {r.name(h.chatTitle)}</span>
+                        <span>{r.name(h.projectName)}</span>
+                      </>
+                    )}
                     <span className="spacer" />
                     <span>{formatWhen(h.createdAt)}</span>
                   </div>

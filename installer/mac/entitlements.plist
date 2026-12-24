@@ -2,12 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Nightport's entitlements under the hardened runtime (scripts/release/build-mac.sh signs the app
-  and every helper with them). Only what Electron needs to run: V8 compiles code at run time.
-  Nightport uses no camera, microphone, location or photos, so it asks for none of them.
+  and every helper with them). Electron needs JIT: V8 compiles code at run time. Voice in the
+  message box records from the microphone, so it asks for audio input (macOS still asks the user
+  first, with NSMicrophoneUsageDescription from forge.config.mts). No camera, location or photos.
 -->
 <plist version="1.0">
   <dict>
     <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.device.audio-input</key>
     <true/>
   </dict>
 </plist>

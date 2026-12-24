@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AccountUsage, PlanUsage, PlanWindow, UsageReport } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useClaudeAccounts } from '../claudeAccounts';
-import { useProfilesStore } from '../public-ui/profilesStore';
+import { useRedactor } from '../recording';
 import { contextLevel, resetWords } from '../words';
 import { Icon, MODEL_NAMES, ModelIcon, isModelId } from './Icon';
 
@@ -22,8 +22,7 @@ export function windowName(w: PlanWindow): string {
 
 const planName = (p: string | null) => (p ? `Claude ${p[0]!.toUpperCase()}${p.slice(1)}` : null);
 
-const compact = (n: number) =>
-  new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format;
 
 type Other = 'gemini' | 'codex';
 
@@ -112,7 +111,7 @@ export function AccountUsageDialog({
   onClose(): void;
 }) {
   const accounts = useClaudeAccounts();
-  const { edition } = useProfilesStore();
+  const r = useRedactor();
   const [account, setAccount] = useState<string | null>(accountId);
   /** Gemini's or Codex's tab is open (null: a Claude account's). */
   const [other, setOther] = useState<Other | null>(tab);
@@ -191,7 +190,7 @@ export function AccountUsageDialog({
           </button>
         </div>
 
-        {(accounts.length > 1 || edition === 'private') && (
+        {accounts.length > 0 && (
           <div className="segmented au-accounts" role="group" aria-label="Account">
             {(accounts.length > 1 ? accounts : accounts.slice(0, 1)).map((a) => {
               const on = !other && (account ? a.id === account : a.isDefault);
@@ -207,23 +206,22 @@ export function AccountUsageDialog({
                   }}
                   data-testid={`au-account-${a.id}`}
                 >
-                  {accounts.length > 1 ? a.name : 'Claude'}
+                  {accounts.length > 1 ? r.name(a.name) : 'Claude'}
                 </button>
               );
             })}
-            {edition === 'private' &&
-              (['gemini', 'codex'] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  aria-pressed={other === p}
-                  className={other === p ? 'active' : ''}
-                  onClick={() => setOther(p)}
-                  data-testid={`au-tab-${p}`}
-                >
-                  {OTHER_NAMES[p]}
-                </button>
-              ))}
+            {(['gemini', 'codex'] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={other === p}
+                className={other === p ? 'active' : ''}
+                onClick={() => setOther(p)}
+                data-testid={`au-tab-${p}`}
+              >
+                {OTHER_NAMES[p]}
+              </button>
+            ))}
           </div>
         )}
 
@@ -231,7 +229,7 @@ export function AccountUsageDialog({
 
         {!other && !data && !failed && (
           <p className="au-note" role="status">
-            Asking Claude Code{who ? ` (${who})` : ''}...
+            Asking Claude Code{who ? ` (${r.name(who)})` : ''}...
           </p>
         )}
         {!other && failed && <p className="au-note is-danger">{failed}</p>}
@@ -245,7 +243,7 @@ export function AccountUsageDialog({
           <>
             <section className="au-section" aria-labelledby="au-account">
               <h3 id="au-account" className="au-label">
-                Account{who ? `: ${who}` : ''}
+                Account{who ? `: ${r.name(who)}` : ''}
               </h3>
               <dl className="au-rows" data-testid="au-account-rows">
                 <dt>Sign-in</dt>
@@ -253,13 +251,13 @@ export function AccountUsageDialog({
                 {data.account?.email && (
                   <>
                     <dt>Email</dt>
-                    <dd>{data.account.email}</dd>
+                    <dd>{r.email(data.account.email)}</dd>
                   </>
                 )}
                 {data.account?.organization && (
                   <>
                     <dt>Organization</dt>
-                    <dd>{data.account.organization}</dd>
+                    <dd>{r.name(data.account.organization)}</dd>
                   </>
                 )}
                 <dt>Plan</dt>

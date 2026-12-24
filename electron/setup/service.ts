@@ -4,10 +4,12 @@
 // command (--desktop --db --vault), and optionally runs one-click registration behind a native
 // main-process confirmation dialog.
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { ServerCommand } from '../memory/service';
+import { firstThere } from '../providers/find';
+import { KeptRun } from '../store/kept-run';
 import type {
   SetupClientId,
   SetupClientInfo,
@@ -19,6 +21,8 @@ import type {
 
 const SETUP_DONE_KEY = 'setup.connectDone';
 const CONNECT_TIMEOUT_MS = 20_000;
+/** How long what was found counts for whoever asks next. */
+const KEEP_MS = 15_000;
 
 export interface SetupConfirmPrompt {
   clientId: SetupClientId;
@@ -50,7 +54,13 @@ interface ClientDescriptor {
 }
 
 const CLIENTS: readonly ClientDescriptor[] = [
-  { id: 'claude', name: 'Claude Code', kind: 'cli', binariesWin: ['claude.exe', 'claude.cmd'], binariesPosix: ['claude'] },
+  {
+    id: 'claude',
+    name: 'Claude Code',
+    kind: 'cli',
+    binariesWin: ['claude.exe', 'claude.cmd'],
+    binariesPosix: ['claude'],
+  },
   { id: 'codex', name: 'Codex', kind: 'cli', binariesWin: ['codex.exe', 'codex.cmd'], binariesPosix: ['codex'] },
   {
     id: 'gemini',
@@ -91,30 +101,21 @@ function defaultSearchDirs(homeDir: string, env: NodeJS.ProcessEnv, platform: No
   return [...new Set(dirs)];
 }
 
-function findInDirs(names: string[], dirs: string[]): string | null {
-  for (const dir of dirs) {
-    for (const name of names) {
-      const candidate = path.join(dir, name);
-      if (existsSync(candidate)) return candidate;
-    }
-  }
-  return null;
-}
+const findInDirs = (names: string[], dirs: string[]): Promise<string | null> =>
+  firstThere(dirs.flatMap((dir) => names.map((name) => path.join(dir, name))));
 
-function hasServerInJsonConfig(filePath: string, key: string): boolean {
-  if (!existsSync(filePath)) return false;
+async function hasServerInJsonConfig(filePath: string, key: string): Promise<boolean> {
   try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as { mcpServers?: Record<string, unknown> };
+    const parsed = JSON.parse(await readFile(filePath, 'utf8')) as { mcpServers?: Record<string, unknown> };
     return Boolean(parsed?.mcpServers && Object.prototype.hasOwnProperty.call(parsed.mcpServers, key));
   } catch {
     return false;
   }
 }
 
-function hasServerInCodexToml(filePath: string, key: string): boolean {
-  if (!existsSync(filePath)) return false;
+async function hasServerInCodexToml(filePath: string, key: string): Promise<boolean> {
   try {
-    const text = readFileSync(filePath, 'utf8');
+    const text = await readFile(filePath, 'utf8');
     const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`^\\s*\\[mcp_servers\\.(?:"${escaped}"|'${escaped}'|${escaped})\\]`, 'm').test(text);
   } catch {
@@ -156,7 +157,7 @@ function runSubprocess(
   });
 }
 
-async function defaultProbeOllama(): Promise<string[]> {
+export async function defaultProbeOllama(): Promise<string[]> {
   try {
     const res = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(1500) });
     if (!res.ok) return [];
@@ -171,6 +172,7 @@ export class SetupService {
   private readonly homeDir: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly platform: NodeJS.Platform;
+  private readonly found = new KeptRun<SetupClientInfo[]>(KEEP_MS);
 
   constructor(private readonly deps: SetupServiceDeps) {
     this.homeDir = deps.homeDir ?? os.homedir();
@@ -178,7 +180,7 @@ export class SetupService {
     this.platform = deps.platform ?? process.platform;
   }
 
-  private findClient(id: SetupClientId): string | null {
+  private async findClient(id: SetupClientId): Promise<string | null> {
     if (this.deps.findExecutable) return this.deps.findExecutable(id);
     const desc = CLIENTS.find((c) => c.id === id);
     if (!desc) return null;
@@ -186,11 +188,11 @@ export class SetupService {
     return findInDirs(this.platform === 'win32' ? desc.binariesWin : desc.binariesPosix, dirs);
   }
 
-  private isMcpConnected(id: SetupClientId): boolean {
+  private async isMcpConnected(id: SetupClientId): Promise<boolean> {
     if (id === 'claude') {
       return (
-        hasServerInJsonConfig(path.join(this.homeDir, '.claude.json'), 'nightport') ||
-        hasServerInJsonConfig(path.join(this.homeDir, '.claude', 'settings.json'), 'nightport')
+        (await hasServerInJsonConfig(path.join(this.homeDir, '.claude.json'), 'nightport')) ||
+        (await hasServerInJsonConfig(path.join(this.homeDir, '.claude', 'settings.json'), 'nightport'))
       );
     }
     if (id === 'codex') {
@@ -198,8 +200,11 @@ export class SetupService {
     }
     if (id === 'gemini') {
       return (
-        hasServerInJsonConfig(path.join(this.homeDir, '.gemini', 'settings.json'), 'nightport') ||
-        hasServerInJsonConfig(path.join(this.homeDir, '.gemini', 'antigravity-cli', 'settings.json'), 'nightport')
+        (await hasServerInJsonConfig(path.join(this.homeDir, '.gemini', 'settings.json'), 'nightport')) ||
+        (await hasServerInJsonConfig(
+          path.join(this.homeDir, '.gemini', 'antigravity-cli', 'settings.json'),
+          'nightport',
+        ))
       );
     }
     return false;
@@ -216,10 +221,21 @@ export class SetupService {
     return { done };
   }
 
-  async detectClients(): Promise<SetupClientInfo[]> {
+  /** What was found until now doesn't count any more. */
+  forget(): void {
+    this.found.forget();
+  }
+
+  /** What is on this PC, kept for some seconds; `again`: looked for anew ("Check again"). */
+  detectClients(again = false): Promise<SetupClientInfo[]> {
+    if (again) this.forget();
+    return this.found.get('', () => this.lookForClients());
+  }
+
+  private async lookForClients(): Promise<SetupClientInfo[]> {
     const ollamaModels = await (this.deps.probeOllama ?? defaultProbeOllama)();
-    return CLIENTS.map((c) => {
-      const bin = this.findClient(c.id);
+    const look = async (c: ClientDescriptor): Promise<SetupClientInfo> => {
+      const bin = await this.findClient(c.id);
       if (c.id === 'ollama') {
         const running = ollamaModels.length > 0;
         return {
@@ -227,6 +243,7 @@ export class SetupService {
           name: c.name,
           found: Boolean(bin) || running,
           connected: running,
+          models: ollamaModels.slice(0, 50),
           detail: running
             ? `Running (${ollamaModels.length} local model${ollamaModels.length === 1 ? '' : 's'}: ${ollamaModels.slice(0, 3).join(', ')})`
             : bin
@@ -234,7 +251,7 @@ export class SetupService {
               : 'Not installed (install from ollama.com for free local models)',
         };
       }
-      const connected = this.isMcpConnected(c.id);
+      const connected = await this.isMcpConnected(c.id);
       return {
         id: c.id,
         name: c.name,
@@ -246,7 +263,8 @@ export class SetupService {
             ? 'Found on this computer'
             : 'Not detected on PATH',
       };
-    });
+    };
+    return Promise.all(CLIENTS.map(look));
   }
 
   pasteText(id: SetupPasteClientId): SetupPasteText {
@@ -310,7 +328,7 @@ export class SetupService {
     }
     const desc = CLIENTS.find((c) => c.id === id);
     if (!desc) return { clientId: id, connected: false, message: 'Unknown AI client.' };
-    const bin = this.findClient(id);
+    const bin = await this.findClient(id);
     if (!bin) {
       return {
         clientId: id,
@@ -328,6 +346,7 @@ export class SetupService {
 
     const runner = this.deps.runCommand ?? ((cmd) => runSubprocess(cmd, this.platform));
     const res = await runner({ executable: bin, args });
+    this.forget();
     if (!res.ok) {
       return {
         clientId: id,

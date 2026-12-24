@@ -1,5 +1,6 @@
 <script>
-	import { SITE_URL } from '$lib/site.js';
+	import { REPO_URL, SITE_URL, SOURCE_VERSION } from '$lib/site.js';
+	import { LATEST_VERSION } from '$lib/latest.js';
 
 	let { data } = $props();
 
@@ -29,34 +30,62 @@
 			? [groups.find((g) => g.id === data.os), ...groups.filter((g) => g.id !== data.os)]
 			: groups
 	);
+
+	// macOS is offered only while the release has a file for it. Until then its own row says it isn't out.
+	const macos = $derived(Boolean(data.release?.files.macos));
+	const systems = $derived(macos ? 'Windows, macOS and Linux' : 'Windows and Linux');
+
+	// The source on GitHub can be older than the app offered here. 1.2.53 is from before the public
+	// source could use Claude Code, Codex and Antigravity.
+	const build = $derived(
+		SOURCE_VERSION === (data.release?.version ?? LATEST_VERSION)
+			? 'Or build it from source'
+			: `Or build version ${SOURCE_VERSION} from source${SOURCE_VERSION === '1.2.53' ? ' (API keys and Ollama only)' : ''}`
+	);
 </script>
 
 <svelte:head>
-	<title>Download Nightport for Windows, macOS and Linux</title>
-	<meta name="description" content="Download Nightport, the free and open-source desktop app for AI models on your own API keys. Windows installer, macOS disk image, Linux AppImage and .deb." />
+	<title>Download Nightport for {systems}</title>
+	<meta
+		name="description"
+		content={`Download Nightport, the free and open-source desktop app for AI models, on the plans you have or your own API keys. Windows installer, ${macos ? 'macOS disk image, ' : ''}Linux AppImage and .deb.`}
+	/>
 	<link rel="canonical" href={`${SITE_URL}/download`} />
+	<!-- The one script on this page: it shows the Copy buttons beside each SHA-256 and copies on a
+	     click. Without it the hashes stay plain text you can select. -->
+	<script src="/copy.js" defer></script>
 </svelte:head>
 
-<div class="container page">
-	<header class="intro">
-		<h1>Download Nightport</h1>
+<div class="container editorial">
+	<header class="page-head">
+		<p class="t-meta">Download</p>
+		<h1>Download Nightport. <span class="soft">Free, with no account.</span></h1>
 		{#if data.release}
-			<p class="lead">
-				Version {data.release.version}. Free, with no account and nothing to buy.
-			</p>
-			{#if data.release.notes}<p class="notes">{data.release.notes}</p>{/if}
+			<p class="lead">Version {data.release.version} for {systems}. Each file's SHA-256 is beside it.</p>
 		{:else}
-			<p class="lead">
-				The first public release is being prepared. The downloads below appear here as soon as it is
-				published.
-			</p>
+			<p class="lead">The first public release is being prepared. The downloads below appear here as soon as it is published.</p>
+		{/if}
+		{#if data.release?.notes}
+			<!-- Folded, so the download for this computer is the first thing under the title. -->
+			<details class="whats-new" data-testid="whats-new">
+				<summary>
+					<span class="t-meta">What's new in {data.release.version}</span>
+					<span class="new-count"
+						>{data.release.notes.length} {data.release.notes.length === 1 ? 'change' : 'changes'}</span
+					>
+				</summary>
+				<ul class="new-list">
+					{#each data.release.notes as line, i (i)}<li>{line}</li>{/each}
+				</ul>
+				<a class="link-quiet" href={`/changelog#v${data.release.version}`}>Everything in this version</a>
+			</details>
 		{/if}
 	</header>
 
 	<div class="groups">
 		{#each ordered as g (g.id)}
 			<section class="group" id={g.id} aria-labelledby={`${g.id}-title`}>
-				<h2 id={`${g.id}-title`}>{g.os}{#if g.id === data.os}<span class="yours">Your system</span>{/if}</h2>
+				<h2 id={`${g.id}-title`}>{g.os}{#if g.id === data.os}<span class="yours t-meta">Your system</span>{/if}</h2>
 				<ul class="rows">
 					{#each g.items as item (item.key)}
 						{@const f = data.release?.files[item.key]}
@@ -69,14 +98,21 @@
 										<span class="mono">{f.file}</span>{#if f.size}<span>{f.size}</span>{/if}
 									</p>
 									{#if f.sha256}
-										<p class="sha small"><span class="muted">SHA-256</span> <span class="mono">{f.sha256}</span></p>
+										<p class="sha small">
+											<span class="muted">SHA-256</span>
+											<span class="mono">{f.sha256}</span>
+											<button type="button" class="copy" data-copy={f.sha256} hidden aria-label={`Copy the SHA-256 of ${f.file}`}>Copy</button>
+										</p>
 									{/if}
 								{/if}
 							</div>
 							{#if f}
 								<a class="btn" class:btn-primary={g.id === data.os} href={f.href} download>Download {item.kind}</a>
 							{:else}
-								<span class="btn" aria-disabled="true">Not published yet</span>
+								<span class="unpub">
+									<span class="btn" aria-disabled="true">Not published yet</span>
+									<a class="small" href={REPO_URL} rel="noopener noreferrer">{build}</a>
+								</span>
 							{/if}
 						</li>
 					{/each}
@@ -87,8 +123,8 @@
 		<section class="group" id="phones" aria-labelledby="phones-title">
 			<h2 id="phones-title">Android and iOS</h2>
 			<p class="muted group-intro">
-				Free apps that chat on your own keys and pair with the desktop app through Desktop link. No
-				in-app purchases.
+				Free apps that chat on your own keys and pair with the desktop app through Desktop link.
+				<a href="/pricing">Pro</a>, for reaching your computer away from home, is optional.
 			</p>
 			<ul class="rows">
 				<li class="row">
@@ -117,7 +153,7 @@
 		</p>
 		<ul>
 			<li><strong>Windows</strong> (PowerShell): <code>Get-FileHash .\the-file.exe</code></li>
-			<li><strong>macOS</strong>: <code>shasum -a 256 the-file.dmg</code></li>
+			{#if macos}<li><strong>macOS</strong>: <code>shasum -a 256 the-file.dmg</code></li>{/if}
 			<li><strong>Linux</strong>: <code>sha256sum the-file.AppImage</code></li>
 		</ul>
 		<p>
@@ -125,26 +161,104 @@
 			A <code>.deb</code> installs with <code>sudo apt install ./the-file.deb</code>.
 		</p>
 		<p>
-			Nightport checks for updates by downloading a small public file from this site, and tells you
-			when a new version is out. Next: <a href="/docs">getting started</a>.
+			Nightport checks this site for a new version about once a day. When there is one, it downloads it in
+			the background (about 110 MB) and checks it. Nothing is installed until you choose Install. On Linux,
+			Install shows you the new AppImage, to run in place of the old one. If you use the <code>.deb</code>,
+			get the new one from this page. See what changed in the <a href="/changelog">changelog</a>, or
+			continue to <a href="/docs">getting started</a>.
 		</p>
 	</section>
 </div>
 
 <style>
-	.page {
-		padding-top: 72px;
+	/* The editorial set on this page: no accent glow behind the title, and links that read as text.
+	   The accent stays on the download button for this computer and on focus rings. */
+	.editorial :global(.page-head::before) {
+		display: none;
 	}
-	.intro {
+	.editorial :global(a:not(.btn)) {
+		color: var(--color-text);
+		text-decoration-color: rgb(255 255 255 / 0.25);
+	}
+	.editorial :global(a:not(.btn):hover) {
+		text-decoration-color: currentColor;
+	}
+	.whats-new {
+		max-width: 720px;
+		margin-top: 24px;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius);
+		background: var(--color-chrome);
+	}
+	.whats-new summary {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 44px;
+		padding: 10px 18px;
+		cursor: pointer;
+		list-style: none;
+	}
+	.whats-new summary::-webkit-details-marker {
+		display: none;
+	}
+	/* A small chevron that turns when it opens. */
+	.whats-new summary::after {
+		content: '';
+		width: 7px;
+		height: 7px;
+		margin-left: auto;
+		border-right: 1.5px solid var(--t-meta);
+		border-bottom: 1.5px solid var(--t-meta);
+		transform: rotate(45deg) translateY(-2px);
+		transition: transform 150ms var(--ease);
+	}
+	.whats-new[open] summary::after {
+		transform: rotate(225deg) translateY(-2px);
+	}
+	.new-count {
+		font-size: 0.9375rem;
+		color: var(--t-body);
+	}
+	.whats-new .new-list {
+		margin: 4px 18px 0;
+	}
+	.whats-new > a {
+		display: inline-block;
+		margin: 12px 18px 16px;
+	}
+	.new-list {
 		display: grid;
-		gap: 14px;
-		max-width: var(--prose);
-		margin-bottom: 48px;
+		gap: 8px;
+		padding-left: 1.1em;
+		font-size: 0.9375rem;
+		line-height: 1.6;
+		color: var(--t-body);
 	}
-	.notes {
+	.new-list li::marker {
+		color: var(--t-meta);
+	}
+	.copy {
+		margin-left: 6px;
+		min-height: 26px;
+		padding: 0 10px;
+		border: 1px solid var(--color-border);
+		border-radius: 7px;
+		background: var(--color-raised);
 		color: var(--color-text-2);
-		border-left: 2px solid var(--color-border);
-		padding-left: 14px;
+		font: inherit;
+		font-size: 12.5px;
+		font-weight: 550;
+		cursor: pointer;
+	}
+	.copy:hover {
+		color: var(--color-text);
+		border-color: var(--color-border-control);
+	}
+	.unpub {
+		display: grid;
+		justify-items: end;
+		gap: 6px;
 	}
 	.groups {
 		display: grid;
@@ -162,13 +276,7 @@
 		max-width: var(--prose);
 	}
 	.yours {
-		font-size: 13px;
-		font-weight: 500;
-		letter-spacing: 0;
-		padding: 2px 10px;
-		border-radius: 99px;
-		background: var(--color-brand-soft);
-		color: var(--color-brand-text);
+		font-weight: 400;
 	}
 	.rows {
 		list-style: none;

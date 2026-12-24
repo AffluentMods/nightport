@@ -2,8 +2,10 @@
 // stop; the x drops it), then the recording goes to Settings, Voice's connection and the words land
 // in the box where the caret was. Nothing leaves the PC until I stop.
 import { useEffect, useRef, useState } from 'react';
+import type { VoiceProblem } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { Icon } from './Icon';
+import { useLoadingPhase } from './loadingPhase';
 
 export { insertDictation } from './dictationText';
 
@@ -19,6 +21,12 @@ export interface Dictation {
   seconds: number;
   /** 0 to 1: how loud it is right now, for the dot. */
   level: number;
+  /** Why it can't start (no connection, no key), found before anything is recorded. */
+  problem: VoiceProblem | null;
+  /** Why a recording couldn't be turned into words; it's kept until I try again or let it go. */
+  failed: string | null;
+  retry(): void;
+  dismiss(): void;
   toggle(): void;
   cancel(): void;
 }
@@ -27,6 +35,12 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
   const [state, setState] = useState<State>('idle');
   const [seconds, setSeconds] = useState(0);
   const [level, setLevel] = useState(0);
+  const [problem, setProblem] = useState<VoiceProblem | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const kept = useRef<{ data: Uint8Array; mime: string } | null>(null);
+  /** Being checked or opening the microphone: a second click does nothing. */
+  const starting = useRef(false);
+  const gone = useRef(false);
   const rec = useRef<{
     recorder: MediaRecorder;
     stream: MediaStream;
@@ -50,8 +64,10 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
     void r.audio.close().catch(() => undefined);
   };
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
       // Leaving the chat mid-recording drops it.
       if (rec.current) {
         rec.current.keep = false;
@@ -59,11 +75,37 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
         release();
         rec.current = null;
       }
-    },
-    [],
-  );
+    };
+  }, []);
+
+  /** Turns a recording into words. One that fails (no connection, a refused key) is kept to try again. */
+  const toWords = async (recording: { data: Uint8Array; mime: string }) => {
+    setState('working');
+    setFailed(null);
+    try {
+      const text = await unwrap(api.voice.transcribe(recording));
+      kept.current = null;
+      if (gone.current) return;
+      if (text.trim()) onTextRef.current(text);
+      else onErrorRef.current('No words were heard in that recording.');
+    } catch (e) {
+      kept.current = recording;
+      setFailed(e instanceof Error ? e.message : String(e));
+    } finally {
+      setState('idle');
+    }
+  };
 
   const start = async () => {
+    // Somewhere to send it first: never a recording that can't be used.
+    try {
+      const { problem: why } = await unwrap(api.voice.get());
+      setProblem(why);
+      if (why) return;
+    } catch (e) {
+      onErrorRef.current(e instanceof Error ? e.message : String(e));
+      return;
+    }
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -73,6 +115,11 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
       onErrorRef.current(
         "Couldn't use the microphone. Check that one is plugged in and that Windows lets apps use it.",
       );
+      return;
+    }
+    if (gone.current) {
+      // I left the chat while the microphone was opening.
+      for (const t of stream.getTracks()) t.stop();
       return;
     }
     const mimeType = TYPES.find((t) => MediaRecorder.isTypeSupported(t));
@@ -119,15 +166,7 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
       const type = (recorder.mimeType || 'audio/webm').split(';')[0]!;
       const blob = new Blob(r.chunks, { type });
       setState('working');
-      void blob
-        .arrayBuffer()
-        .then((buf) => unwrap(api.voice.transcribe({ data: new Uint8Array(buf), mime: type })))
-        .then((text) => {
-          if (text.trim()) onTextRef.current(text);
-          else onErrorRef.current('No words were heard in that recording.');
-        })
-        .catch((e: unknown) => onErrorRef.current(e instanceof Error ? e.message : String(e)))
-        .finally(() => setState('idle'));
+      void blob.arrayBuffer().then((buf) => toWords({ data: new Uint8Array(buf), mime: type }));
     };
     recorder.start(1000);
     setState('recording');
@@ -137,13 +176,24 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
     state,
     seconds,
     level,
+    problem,
+    failed,
+    retry: () => {
+      if (kept.current && state === 'idle') void toWords(kept.current);
+    },
+    dismiss: () => {
+      setProblem(null);
+      setFailed(null);
+      kept.current = null;
+    },
     toggle: () => {
-      if (state === 'working') return;
+      if (state === 'working' || starting.current) return;
       if (rec.current) {
         if (rec.current.recorder.state !== 'inactive') rec.current.recorder.stop();
         return;
       }
-      void start();
+      starting.current = true;
+      void start().finally(() => (starting.current = false));
     },
     cancel: () => {
       if (!rec.current) return;
@@ -153,10 +203,56 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
   };
 }
 
+/** Above the message box when the mic can't be used yet: why, and the way to fix it. */
+export function DictationProblem({ d, onFix }: { d: Dictation; onFix(at: VoiceProblem['at']): void }) {
+  const p = d.problem;
+  if (d.failed)
+    return (
+      <div className="dictate-problem" role="alert" data-testid="dictate-failed">
+        <Icon name="mic" size={15} />
+        <span>{d.failed} Your recording is kept.</span>
+        <button type="button" className="secondary small" onClick={d.retry} data-testid="dictate-retry">
+          Try again
+        </button>
+        <button
+          type="button"
+          className="ghost small icon-only"
+          onClick={d.dismiss}
+          aria-label="Delete the recording"
+          title="Delete the recording"
+        >
+          <Icon name="x" size={13} />
+        </button>
+      </div>
+    );
+  if (!p) return null;
+  return (
+    <div className="dictate-problem" role="alert" data-testid="dictate-problem">
+      <Icon name="mic" size={15} />
+      <span>{p.message}</span>
+      <button
+        type="button"
+        className="secondary small"
+        onClick={() => {
+          d.dismiss();
+          onFix(p.at);
+        }}
+        data-testid="dictate-setup"
+      >
+        Set it up
+      </button>
+      <button type="button" className="ghost small icon-only" onClick={d.dismiss} aria-label="Dismiss" title="Dismiss">
+        <Icon name="x" size={13} />
+      </button>
+    </div>
+  );
+}
+
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 /** The mic button, and while recording, the time, a dot that follows my voice, and Cancel. */
 export function DictateButton({ d }: { d: Dictation }) {
+  const workingPhase = useLoadingPhase(d.state === 'working');
   if (d.state === 'recording')
     return (
       <span className="dictating" data-testid="dictating">
@@ -192,11 +288,16 @@ export function DictateButton({ d }: { d: Dictation }) {
       className="ghost send-button dictate-button"
       onClick={d.toggle}
       disabled={d.state === 'working'}
+      aria-busy={d.state === 'working' || undefined}
       aria-label={d.state === 'working' ? 'Transcribing' : 'Dictate'}
       title={d.state === 'working' ? 'Turning your words into text...' : 'Dictate (Ctrl+Shift+Space)'}
       data-testid="dictate"
     >
-      {d.state === 'working' ? <span className="dictate-spinner" aria-hidden="true" /> : <Icon name="mic" size={16} />}
+      {workingPhase === 'loader' ? (
+        <span className="dictate-spinner" aria-hidden="true" />
+      ) : (
+        <Icon name="mic" size={16} />
+      )}
     </button>
   );
 }

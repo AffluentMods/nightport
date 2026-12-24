@@ -88,6 +88,18 @@ describe('search', () => {
     expect(searchMessages(db, { query: 'tokenizer', since: '2999-01-01' })).toHaveLength(0);
   });
 
+  it('searches inside one chat, newest first, even a put-away one', () => {
+    const inChat = searchMessages(db, { query: 'zebrafish', chatId: codexChat });
+    expect(inChat.map((h) => h.chatId)).toEqual([codexChat]);
+    expect(searchMessages(db, { query: 'zebrafish tokenizer', chatId: codexChat })).toHaveLength(0);
+    history.addMessage({ chatId: codexChat, author: 'affluent', kind: 'text', text: 'And the zebrafish again?' });
+    const two = searchMessages(db, { query: 'zebrafish', chatId: codexChat });
+    expect(two).toHaveLength(2);
+    expect(two[0]!.messageId).toBeGreaterThan(two[1]!.messageId);
+    store.archiveChat(codexChat);
+    expect(searchMessages(db, { query: 'zebrafish', chatId: codexChat })).toHaveLength(2);
+  });
+
   it('leaves out archived chats', () => {
     store.archiveChat(codexChat);
     expect(searchMessages(db, { query: 'zebrafish', projectId: pA })).toHaveLength(0);

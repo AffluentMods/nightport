@@ -4,13 +4,25 @@
 // Settings, whose keys stay here. A message to another chat goes at once; a Settings tool its
 // server doesn't mark read-only waits for my OK on a card in the chat. Claude does all
 // of this in process. No Electron imports.
-import { ASSISTANT_TOOL, ASSISTANT_TOOL_DESCRIPTION } from './assistant';
+import { ASSISTANT_TOOL, ASSISTANT_TOOL_DESCRIPTION, assistantJsonSchema } from './assistant';
 import { randomUUID } from 'node:crypto';
 import type { ChatEvent, PermissionAnswer } from '../providers/types';
-import { huddleArgs, messageArgs, remindArgs, renameArgs, scheduleArgs, submitArgs, type CrewLink } from './crew';
+import {
+  CREW_TOOLS,
+  askAssistantArgs,
+  huddleArgs,
+  messageArgs,
+  queueArgs,
+  remindArgs,
+  renameArgs,
+  scheduleArgs,
+  submitArgs,
+  type CrewLink,
+} from './crew';
 import { MEMORY_TOOL } from './memory-guard';
+import { TEAM_TOOL, TEAM_TOOL_DEF, teamArgs } from './team-tool';
 import type { CrewBridge } from './crew-bridge';
-import type { McpHub } from '../mcp/hub';
+import { CATALOG_FIND, CATALOG_USE, catalogToolDefs, findTools, foundText, type McpHub } from '../mcp/hub';
 
 /** What a Codex or Gemini chat can reach through Nightport's pipe. */
 export interface PipeAccess {
@@ -32,28 +44,6 @@ export interface PipeToolDef {
   description: string;
   inputSchema: Record<string, unknown>;
 }
-
-/** nightport_do's arguments: an action and whatever it needs (checked by Nightport). */
-const ASSISTANT_SCHEMA = {
-  type: 'object',
-  properties: {
-    action: { type: 'string' },
-    chat: { type: ['number', 'string'] },
-    text: { type: 'string' },
-    wait: { type: 'boolean' },
-    project: { type: 'string' },
-    model: { type: 'string' },
-    title: { type: 'string' },
-    folder: { type: 'string' },
-    message: { type: 'string' },
-    name: { type: 'string' },
-    topic: { type: 'string' },
-    mode: { type: 'string' },
-    minutes: { type: 'number' },
-    page: { type: 'string' },
-  },
-  required: ['action'],
-};
 
 export class ChatSeat {
   private key: string | null = null;
@@ -77,24 +67,47 @@ export class ChatSeat {
   /** The chat's key on the pipe, made on first use; it acts as this chat only. None once closed. */
   register(): string {
     if (!this.open) return '';
-    this.key ??= this.access.bridge.register(this.call);
+    this.key ??= this.access.bridge.register(this.answered);
     return this.key;
   }
 
-  private call = async (tool: string, args: Record<string, unknown>): Promise<string> => {
+  /**
+   * A tool's answer, with a line under it when another chat's message marked read now waits here
+   * (said once): these models have no other way to hear of it before their turn ends.
+   */
+  private answered = async (tool: string, args: Record<string, unknown>, gone?: AbortSignal): Promise<string> => {
+    const out = await this.call(tool, args, gone);
+    if (tool === PIPE_LIST_TOOLS || tool === 'message_queue') return out;
+    const note = this.access.link.tools?.nudge?.(this.chatId);
+    return note ? `${out}\n\n${note}` : out;
+  };
+
+  private call = async (tool: string, args: Record<string, unknown>, gone?: AbortSignal): Promise<string> => {
     if (!this.open) throw new Error('This chat is closed.');
     if (tool === PIPE_LIST_TOOLS) {
       const tools = (await this.access.hub?.tools(this.projectId)) ?? [];
-      const defs: PipeToolDef[] = tools.map((t) => ({
-        name: t.name,
-        description:
-          `[${t.server}] ${t.description}`.slice(0, 1000) +
-          (t.readOnly ? '' : ' (the user approves each use on a card in the chat first.)'),
-        inputSchema: t.inputSchema,
-      }));
+      const ctx = this.access.hub?.profileContext(this.projectId, this.chatId);
+      // Past a few dozen tools (or outside a project profile's own servers) the chat searches a catalog (hub.ts).
+      const defs: PipeToolDef[] = catalogToolDefs(
+        tools,
+        (t) => ({
+          name: t.name,
+          description:
+            `[${t.server}] ${t.description}`.slice(0, 1000) +
+            (t.readOnly ? '' : ' (the user may have to approve it on a card in the chat first.)'),
+          inputSchema: t.inputSchema,
+        }),
+        ctx,
+      );
       // The assistant's chat alone is offered its one tool.
       if (this.access.link.assistantChatId === this.chatId)
-        defs.unshift({ name: ASSISTANT_TOOL, description: ASSISTANT_TOOL_DESCRIPTION, inputSchema: ASSISTANT_SCHEMA });
+        defs.unshift({
+          name: ASSISTANT_TOOL,
+          description: ASSISTANT_TOOL_DESCRIPTION,
+          inputSchema: assistantJsonSchema(),
+        });
+      // A chat on a team gets the team's work list, and no other chat does.
+      if (this.access.link.onTeam?.(this.chatId)) defs.unshift(TEAM_TOOL_DEF as unknown as PipeToolDef);
       return JSON.stringify(defs);
     }
     if (tool === PIPE_CALL_TOOL) {
@@ -105,12 +118,33 @@ export class ChatSeat {
           args.arguments && typeof args.arguments === 'object' ? (args.arguments as Record<string, unknown>) : {};
         return crewNow.assistant(this.chatId, input);
       }
-      return this.settingsTool(args);
+      if (args.name === TEAM_TOOL) {
+        const crewNow = this.access.link.tools;
+        if (!crewNow?.team) throw new Error('This chat is not on a team.');
+        return crewNow.team(this.chatId, teamArgs((args.arguments ?? {}) as Record<string, unknown>));
+      }
+      const inner =
+        args.arguments && typeof args.arguments === 'object' ? (args.arguments as Record<string, unknown>) : {};
+      if (args.name === CATALOG_FIND) {
+        const tools = (await this.access.hub?.tools(this.projectId)) ?? [];
+        const ctx = this.access.hub?.profileContext(this.projectId, this.chatId);
+        return foundText(
+          findTools(
+            tools,
+            typeof inner.query === 'string' ? inner.query.slice(0, 300) : '',
+            typeof inner.server === 'string' ? inner.server.slice(0, 80) : undefined,
+            ctx?.preferredServers,
+          ),
+        );
+      }
+      // The tool it names goes through the same check and the same card as one listed directly.
+      if (args.name === CATALOG_USE) return this.settingsTool({ name: inner.name, arguments: inner.arguments }, gone);
+      return this.settingsTool(args, gone);
     }
     if (tool === 'update_memory') {
       // My about-me or rules: always my OK first, never remembered (memory-guard.ts).
       if (!this.access.editMemory) throw new Error("Nightport can't change memory from this chat.");
-      const answer = await this.ask(MEMORY_TOOL, args, false);
+      const answer = await this.ask(MEMORY_TOOL, args, false, gone);
       if (!answer.allow)
         throw new Error(
           `the user said no to that memory change.${answer.message ? ` They said: ${answer.message}` : ''}`,
@@ -129,17 +163,29 @@ export class ChatSeat {
     if (tool === 'start_huddle') {
       // A huddle spends the other models' time and my plans: I approve each one on a card.
       const input = huddleArgs(args);
-      const answer = await this.ask('mcp__switchboard__start_huddle', input, false);
+      const answer = await this.ask(CREW_TOOLS.huddle, input, false, gone);
       if (!answer.allow)
         throw new Error(`the user said no to the huddle.${answer.message ? ` They said: ${answer.message}` : ''}`);
       return crew.startHuddle(this.chatId, input);
     }
+    if (tool === 'ask_assistant') {
+      // Handing an MCP setup request off to Ask Nightport always asks on a card first.
+      const input = askAssistantArgs(args);
+      const answer = await this.ask(CREW_TOOLS.askAssistant, input, false, gone);
+      if (!answer.allow)
+        throw new Error(
+          `The user said no to asking Ask Nightport.${answer.message ? ` They said: ${answer.message}` : ''}`,
+        );
+      if (!crew.askAssistant) throw new Error('Ask Nightport handoff is not available here.');
+      return crew.askAssistant(this.chatId, input);
+    }
+    if (tool === 'message_queue') return crew.queue(this.chatId, queueArgs(args));
     if (tool !== 'message_chat') throw new Error(`Unknown tool: ${tool}`);
     return crew.message(this.chatId, messageArgs(args));
   };
 
   /** One tool of a Settings server: read-only ones run at once, the rest after my OK. */
-  private async settingsTool(args: Record<string, unknown>): Promise<string> {
+  private async settingsTool(args: Record<string, unknown>, gone?: AbortSignal): Promise<string> {
     const hub = this.access.hub;
     const name = typeof args.name === 'string' ? args.name : '';
     const input =
@@ -150,7 +196,7 @@ export class ChatSeat {
     const gated = t.server === 'browser' || t.server === 'android_device';
     // Android's reading tools go to that rule too: on a phone on USB even looking asks.
     if ((!t.readOnly || t.server === 'android_device') && (gated || !this.toolsAllowed.has(t.name))) {
-      const answer = await this.ask(`mcp__${t.server}__${t.tool}`, input, !gated);
+      const answer = await this.ask(`mcp__${t.server}__${t.tool}`, input, !gated, gone);
       if (!answer.allow)
         throw new Error(`the user said no to ${t.tool}.${answer.message ? ` They said: ${answer.message}` : ''}`);
       if (answer.remember && !gated) this.toolsAllowed.add(t.name);
@@ -160,10 +206,23 @@ export class ChatSeat {
     return r.text;
   }
 
-  private ask(tool: string, input: unknown, canRemember = true): Promise<PermissionAnswer> {
+  /** A card, for as long as the model waits for it: once its call has given up, a yes would do nothing. */
+  private ask(tool: string, input: unknown, canRemember = true, gone?: AbortSignal): Promise<PermissionAnswer> {
     const requestId = randomUUID();
+    if (gone?.aborted) return Promise.resolve({ allow: false });
     return new Promise((resolve) => {
       this.asking.set(requestId, resolve);
+      gone?.addEventListener(
+        'abort',
+        () => {
+          if (!this.answer(requestId, { allow: false })) return;
+          this.onEvent({
+            kind: 'notice',
+            text: `The card for ${tool.split('__').at(-1)} went away: the model stopped waiting for it. Ask it to try again.`,
+          });
+        },
+        { once: true },
+      );
       this.onEvent({
         kind: 'permission',
         request: { requestId, toolUseId: requestId, tool, input, canRemember },

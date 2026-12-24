@@ -21,6 +21,69 @@ import { parseFrontMatter, prop } from './markdown';
 
 export const PLUGIN_NAME = 'vault';
 
+/** How long what was found is believed while nothing is heard of the folder. */
+const LOOK_AGAIN_MS = 30_000;
+/** And how long at most, whatever is heard: a change the watcher never told of doesn't stay unseen for hours. */
+const LOOK_ANYWAY_MS = 5 * 60_000;
+
+/** What the last look at a vault's skills found, so that not every session start goes through all of them. */
+interface Found {
+  /** When it was looked for. */
+  since: number;
+  /** When it was last known to be right: the look itself, or the watcher's last word on something else. */
+  at: number;
+  skills: SkillInfo[] | null;
+  /** What syncSkillsPlugin answered, by plugin folder. */
+  plugins: Map<string, string | null>;
+  /** The skills folder leads elsewhere: a watcher doesn't tell what changes there. */
+  linked: boolean;
+  /** Claude Code's own skills (claudeOwnSkills), which nobody watches. */
+  own: { at: number; dirs: string; skills: OwnSkill[] } | null;
+}
+
+/** By vault, for those whose watcher tells what changes in them (rememberSkills). */
+const found = new Map<string, Found>();
+
+const nothing = (now = performance.now()): Found => ({
+  since: now,
+  at: now,
+  skills: null,
+  plugins: new Map(),
+  linked: true,
+  own: null,
+});
+
+const old = (at: number, ms = LOOK_AGAIN_MS) => performance.now() - at >= ms;
+
+/** Whether the folder has to be looked at again. */
+const isOld = (f: Found) => old(f.at) || old(f.since, LOOK_ANYWAY_MS);
+
+/** From now on what is found in this vault's skills is kept until skillsHeard names something there. */
+export function rememberSkills(root: string): void {
+  found.set(root, nothing());
+}
+
+/**
+ * The vault's watcher named a path ('' when nobody knows which), or Nightport wrote there itself. Its word on
+ * something else counts too: it tells of changes in the order they came, so none in the skills was missed.
+ */
+export function skillsHeard(root: string, rel: string): void {
+  const f = found.get(root);
+  if (!f) return;
+  if (!rel || /^skills(?:\/|$)/i.test(rel)) found.set(root, nothing());
+  else if (!f.linked && !isOld(f)) f.at = performance.now();
+}
+
+/** What is remembered of this vault's skills, empty when it has to be looked at again; null when nothing is kept. */
+function remembered(root: string): Found | null {
+  const f = found.get(root);
+  if (!f) return null;
+  if (!isOld(f)) return f;
+  const fresh = nothing();
+  found.set(root, fresh);
+  return fresh;
+}
+
 /** A skill's folder name: lower case words joined by hyphens, as Claude Code names skills. */
 export const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -51,6 +114,7 @@ export function createSkill(root: string, name: string, description: string): st
     ].join('\n'),
     { flag: 'wx' },
   );
+  skillsHeard(root, VAULT.skills);
   return `${VAULT.skills}/${name}/SKILL.md`;
 }
 
@@ -58,14 +122,30 @@ export function createSkill(root: string, name: string, description: string): st
  * When each skill was last used, by name: Claude's Skill tool (plugin names like vault:x count as x),
  * and any model reading a skill's SKILL.md.
  */
+/** What skillUses has read so far, per database: it reads only tool events newer than these. */
+const usesSeen = new WeakMap<DatabaseSync, { lastId: number; uses: Map<string, { at: string; chatId: number }> }>();
+
 export function skillUses(db: DatabaseSync): Map<string, { at: string; chatId: number }> {
-  const rows = db
-    .prepare(
-      `SELECT chat_id, tool, input, created_at FROM tool_events
-       WHERE tool = 'Skill' OR input LIKE '%SKILL.md%' ORDER BY id DESC LIMIT 5000`,
-    )
-    .all() as { chat_id: number; tool: string; input: string; created_at: string }[];
-  const out = new Map<string, { at: string; chatId: number }>();
+  // The LIKE can't use an index, so the whole table was read each time the Skills page opened. Now
+  // the first call reads the newest 5000 matches and each later one only rows added since.
+  const seen = usesSeen.get(db);
+  const rows = (
+    seen
+      ? db
+          .prepare(
+            `SELECT id, chat_id, tool, input, created_at FROM tool_events
+             WHERE id > ? AND (tool = 'Skill' OR input LIKE '%SKILL.md%') ORDER BY id DESC`,
+          )
+          .all(seen.lastId)
+      : db
+          .prepare(
+            `SELECT id, chat_id, tool, input, created_at FROM tool_events
+             WHERE tool = 'Skill' OR input LIKE '%SKILL.md%' ORDER BY id DESC LIMIT 5000`,
+          )
+          .all()
+  ) as { id: number; chat_id: number; tool: string; input: string; created_at: string }[];
+  const top = (db.prepare('SELECT MAX(id) AS m FROM tool_events').get() as { m: number | null }).m ?? 0;
+  const fresh = new Map<string, { at: string; chatId: number }>();
   for (const r of rows) {
     let name: string | null = null;
     if (r.tool === 'Skill') {
@@ -79,22 +159,47 @@ export function skillUses(db: DatabaseSync): Map<string, { at: string; chatId: n
       const m = /skills[\\/]+([a-z0-9-]+)[\\/]+SKILL\.md/i.exec(r.input);
       name = m ? m[1]!.toLowerCase() : null;
     }
-    if (name && !out.has(name)) out.set(name, { at: r.created_at, chatId: r.chat_id });
+    if (name && !fresh.has(name)) fresh.set(name, { at: r.created_at, chatId: r.chat_id });
   }
-  return out;
+  // Newer uses win over what was read before.
+  const uses = new Map([...(seen?.uses ?? new Map()), ...fresh]);
+  usesSeen.set(db, { lastId: Math.max(seen?.lastId ?? 0, top), uses });
+  return new Map(uses);
 }
 const MAX_FILES = 2000;
 const MAX_BYTES = 50 * 1024 * 1024;
 
 export function listSkills(root: string): SkillInfo[] {
+  const known = remembered(root);
+  if (known?.skills) return [...known.skills];
+  if (known) known.linked = isLink(absOf(root, VAULT.skills));
+  const { skills, sure } = lookForSkills(root);
+  if (known && sure) known.skills = [...skills];
+  return skills;
+}
+
+function isLink(folder: string): boolean {
+  try {
+    return lstatSync(folder).isSymbolicLink();
+  } catch {
+    return true;
+  }
+}
+
+/** Whether there is nothing at a path, and not only something that can't be read just now. */
+const isNone = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException)?.code ?? '');
+
+/** The skills there are. Not `sure`: one could not be read just then (another program had it open), so ask again. */
+function lookForSkills(root: string): { skills: SkillInfo[]; sure: boolean } {
   const dir = absOf(root, VAULT.skills);
   let entries: string[];
   try {
     entries = readdirSync(dir);
-  } catch {
-    return [];
+  } catch (e) {
+    return { skills: [], sure: isNone(e) };
   }
   const out: SkillInfo[] = [];
+  let sure = true;
   for (const name of entries) {
     if (name.startsWith('.')) continue;
     const folder = path.join(dir, name);
@@ -107,11 +212,12 @@ export function listSkills(root: string): SkillInfo[] {
         description: (prop(props, 'description') ?? '').slice(0, 500),
         folder: `${VAULT.skills}/${name}`,
       });
-    } catch {
+    } catch (e) {
       // No SKILL.md: not a skill.
+      if (!isNone(e)) sure = false;
     }
   }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
+  return { skills: out.sort((a, b) => a.name.localeCompare(b.name)), sure };
 }
 
 interface FileEntry {
@@ -150,6 +256,15 @@ const synced = new Map<string, string>();
  * no skills. Copies only when something changed since the last call.
  */
 export function syncSkillsPlugin(root: string, pluginDir: string): string | null {
+  const known = remembered(root);
+  if (known?.plugins.has(pluginDir)) return known.plugins.get(pluginDir)!;
+  const made = copySkills(root, pluginDir);
+  // Only what is known for sure is kept, the list and the copy of it alike.
+  if (known?.skills) known.plugins.set(pluginDir, made);
+  return made;
+}
+
+function copySkills(root: string, pluginDir: string): string | null {
   const skills = listSkills(root);
   const files: FileEntry[] = [];
   for (const s of skills) walk(absOf(root, s.folder), s.folder.slice(VAULT.skills.length + 1), files);
@@ -191,9 +306,18 @@ export interface OwnSkill {
  * Claude Code's user skills (<claude config>\skills\<name>\SKILL.md) in each of the given config
  * folders (my default ~/.claude and each Claude account's), so Codex and Gemini can use them too:
  * they get the list and read a SKILL.md when a task matches. Only SKILL.md files are read; nothing
- * else in those folders is touched.
+ * else in those folders is touched. Remembered for a while where the skills of the vault `root` are.
  */
-export function claudeOwnSkills(configDirs: readonly string[]): OwnSkill[] {
+export function claudeOwnSkills(configDirs: readonly string[], root = ''): OwnSkill[] {
+  const known = remembered(root);
+  if (!known) return lookForOwnSkills(configDirs);
+  const dirs = configDirs.join('\n');
+  if (known.own?.dirs !== dirs || old(known.own.at))
+    known.own = { at: performance.now(), dirs, skills: lookForOwnSkills(configDirs) };
+  return [...known.own.skills];
+}
+
+function lookForOwnSkills(configDirs: readonly string[]): OwnSkill[] {
   const out = new Map<string, OwnSkill>();
   for (const dir of configDirs) {
     const skills = path.join(dir, 'skills');

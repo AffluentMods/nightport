@@ -1,5 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import path from 'node:path';
 
 export interface Migration {
   version: number;
@@ -116,10 +118,68 @@ export function migrate(db: DatabaseSync, migrations: Migration[]): number {
 /** First line of a migration that rebuilds a table: `-- switchboard: rebuild (foreign keys off)`. */
 const REBUILD_HEADER = /^-- switchboard: rebuild \(foreign keys off\)\s*$/m;
 
+/** How many copies made before an update are kept; the oldest go first. */
+const BACKUPS_KEPT = 5;
+const BACKUP_NAME = /^before-update-(\d{3,})-(\d{8}-\d{6})\.db$/;
+
+/** The migrations this database has not had yet. None for a database that is new. */
+function pendingFor(db: DatabaseSync, migrations: Migration[]): Migration[] {
+  const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  if (!has) return [];
+  const rows = db.prepare('SELECT version FROM schema_migrations').all() as unknown as { version: number }[];
+  if (!rows.length) return [];
+  const done = new Set(rows.map((r) => r.version));
+  return migrations.filter((m) => !done.has(m.version));
+}
+
+/**
+ * A whole copy of the database, made before a newer build changes its shape: in `backups` beside
+ * the file, named for the first migration about to run. A copy that can't be made stops the
+ * update, so there is always a way back. Returns the copy's path, or null when none was needed
+ * (a new database, one already up to date, or one in memory).
+ */
+export function backupBeforeMigrating(db: DatabaseSync, file: string, migrations: Migration[]): string | null {
+  if (file === ':memory:' || !file) return null;
+  const pending = pendingFor(db, migrations);
+  if (!pending.length) return null;
+  const dir = path.join(path.dirname(file), 'backups');
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const target = path.join(dir, `before-update-${String(pending[0]!.version).padStart(3, '0')}-${stamp}.db`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    // VACUUM INTO writes a complete, consistent copy, whatever is still in the write-ahead log.
+    db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+  } catch (e) {
+    throw new MigrationError(
+      `Nightport could not copy your data before updating it, so it changed nothing (${(e as Error).message}). ` +
+        `Free some disk space, or check that ${dir} can be written, and start Nightport again.`,
+    );
+  }
+  try {
+    const old = readdirSync(dir)
+      .filter((n) => BACKUP_NAME.test(n))
+      .sort()
+      .reverse()
+      .slice(BACKUPS_KEPT);
+    for (const n of old) rmSync(path.join(dir, n), { force: true });
+  } catch {
+    // Old copies that can't be tidied stay.
+  }
+  return target;
+}
+
 export function openDatabase(file: string, migrations: Migration[] = bundledMigrations()): DatabaseSync {
   const db = new DatabaseSync(file);
   try {
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+    // NORMAL with WAL: a crash of the app loses nothing and a power cut can't damage the file (it may
+    // take the last moment's writes); FULL waits for the disk at every step a chat records.
+    db.exec(
+      'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;',
+    );
+    // 64 MB of pages at the most, in use only once they were read. SQLite's own 2 MB are less than one long
+    // chat, so what was just read came from the disk again.
+    db.exec('PRAGMA cache_size = -65536');
+    backupBeforeMigrating(db, file, migrations);
     migrate(db, migrations);
   } catch (e) {
     db.close();

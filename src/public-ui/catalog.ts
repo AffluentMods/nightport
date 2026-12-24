@@ -23,21 +23,23 @@ export type SettingsSectionId =
   | 'folder'
   | 'safety'
   | 'tools'
+  | 'browser'
   | 'images'
   | 'voice'
   | 'quickask'
   | 'profile'
   | 'phone'
   | 'updates'
+  | 'appearance'
   | 'about';
 
 /** The groups the pages stand in, each under its name in the list. */
-export type SettingsGroupId = 'models' | 'chats' | 'pc' | 'app';
+export type SettingsGroupId = 'models' | 'workspace' | 'app' | 'nightport';
 export const SETTINGS_GROUP_LABELS: Record<SettingsGroupId, string> = {
   models: 'Models',
-  chats: 'Chats',
-  pc: 'You and your devices',
-  app: 'Nightport',
+  workspace: 'Workspace',
+  app: 'App',
+  nightport: 'Nightport',
 };
 
 export interface ProviderUiMeta {
@@ -274,38 +276,38 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Model profiles',
     icon: 'sparkle',
     group: 'models',
-    summary: 'Named models, each with its own shape and color, so every chat is clear at a glance.',
-  },
-  {
-    id: 'crews',
-    label: 'Crews',
-    icon: 'compare',
-    group: 'models',
-    summary: 'Groups of profiles that answer together in folders and huddles.',
-  },
-  {
-    id: 'safety',
-    label: 'Memory and files',
-    icon: 'shield',
-    group: 'chats',
     summary:
-      'What every model knows before your first message, where chats keep their files, and what models may never read.',
+      'Named models, each with its own shape and color, and crews of them that answer together in folders and huddles.',
   },
   {
     id: 'tools',
-    label: 'Tools',
+    label: 'Tools and MCP',
     icon: 'plug',
-    group: 'chats',
-    summary:
-      'More your chats can do: tool servers, plugins, your browser and your homelab. Normal chats need none of it.',
-    privateOnly: true,
+    group: 'workspace',
+    summary: 'More your chats can do: tool servers, plugins and project profiles. Normal chats need none of it.',
+    desktopOnly: true,
+  },
+  {
+    id: 'browser',
+    label: 'Browser',
+    icon: 'external',
+    group: 'workspace',
+    summary: 'Let your chats open, read and use pages in Chrome or Edge, through the Nightport extension.',
+    desktopOnly: true,
+  },
+  {
+    id: 'folder',
+    label: 'Memory and vault',
+    icon: 'book',
+    group: 'workspace',
+    summary: 'Where chats keep their files, and what every model knows before your first message.',
     desktopOnly: true,
   },
   {
     id: 'images',
     label: 'Images and local AI',
     icon: 'image',
-    group: 'chats',
+    group: 'workspace',
     summary: 'Making images with Gemini or ComfyUI, and the local model that takes quick jobs.',
     desktopOnly: true,
   },
@@ -313,22 +315,36 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: 'voice',
     label: 'Voice and Quick Ask',
     icon: 'mic',
-    group: 'chats',
+    group: 'workspace',
     summary: 'Talking instead of typing, and a small prompt you can open from anywhere.',
     desktopOnly: true,
   },
   {
+    id: 'appearance',
+    label: 'Appearance',
+    icon: 'eye',
+    group: 'app',
+    summary: 'How Nightport looks on this computer: its colors and how much fits on the screen.',
+  },
+  {
+    id: 'safety',
+    label: 'Recording and privacy',
+    icon: 'shield',
+    group: 'app',
+    summary: 'Hiding names and paths for screen recordings, and what models may never read or do.',
+  },
+  {
     id: 'phone',
-    label: 'Profile and phone',
+    label: 'Devices and phone',
     icon: 'phone',
-    group: 'pc',
+    group: 'app',
     summary: 'How Nightport shows you, and using it from your phone over your own network.',
   },
   {
     id: 'about',
     label: 'About and updates',
     icon: 'info',
-    group: 'app',
+    group: 'nightport',
     summary: 'This copy of Nightport: its version and updates, the license, your data folder and backups.',
   },
 ] as const;
@@ -348,14 +364,16 @@ export const SETTINGS_ANCHOR_TO_SECTION: Record<string, SettingsSectionId> = {
   'settings-models': 'connections',
   'settings-claude-accounts': 'connections',
   'settings-profiles': 'profiles',
-  'settings-crews': 'crews',
-  'settings-workspace': 'safety',
-  'settings-folder': 'safety',
+  'settings-crews': 'profiles',
+  'settings-workspace': 'folder',
+  'settings-folder': 'folder',
+  'settings-recording': 'safety',
+  'settings-appearance': 'appearance',
   'settings-safety': 'safety',
   'quick-ask-settings': 'voice',
   'mcp-servers': 'tools',
   'lab-for-claude': 'tools',
-  'browser-settings': 'tools',
+  'browser-settings': 'browser',
   'settings-images': 'images',
   'settings-profile': 'phone',
   'settings-phone': 'phone',

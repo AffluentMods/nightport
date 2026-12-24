@@ -1,0 +1,311 @@
+/* The popup, in Nightport's own look: the same colour roles as src/styles.css. */
+:root {
+  color-scheme: dark;
+  --chrome: oklch(0.196 0.012 271);
+  --raised: oklch(0.223 0.016 269);
+  --control: oklch(0.187 0.013 271);
+  --hover: oklch(1 0 0 / 0.07);
+  --line: oklch(0.266 0.011 278);
+  --line-button: oklch(0.33 0.02 271);
+  --line-control: oklch(0.58 0 0);
+  --text: oklch(0.952 0 0);
+  --text-2: oklch(0.79 0 0);
+  --brand: oklch(0.77 0.115 279);
+  --brand-hover: oklch(0.81 0.095 280);
+  --on-brand: oklch(0.181 0.047 277);
+  --ok: oklch(0.8 0.15 155);
+  --warn: oklch(0.82 0.14 75);
+  --danger: oklch(0.8 0.11 25);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 328px;
+  margin: 0;
+  background: var(--chrome);
+  color: var(--text);
+  font:
+    13px/1.5 'Segoe UI Variable Text',
+    'Segoe UI',
+    system-ui,
+    sans-serif;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+h1,
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 0;
+}
+
+header img {
+  width: 24px;
+  height: 24px;
+}
+
+h1 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* ---- What it's doing: one line, and one sentence under it ---- */
+
+#card {
+  padding: 14px 16px 16px;
+}
+
+#line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--line-control);
+}
+
+.ok .dot {
+  background: var(--ok);
+}
+
+.warn .dot {
+  background: var(--warn);
+}
+
+#detail,
+#done {
+  margin-top: 4px;
+  color: var(--text-2);
+}
+
+/* ---- Rows, laid out like Nightport's Settings ---- */
+
+.rows {
+  margin: 0 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 9px 12px 9px 14px;
+}
+
+.row:not([hidden]) ~ .row {
+  border-top: 1px solid var(--line);
+}
+
+.row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.row label {
+  font-weight: 400;
+}
+
+.row small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+input.switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  margin: 0;
+  border: 1px solid var(--line-control);
+  border-radius: 999px;
+  background: var(--control);
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+input.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--text-2);
+  transition: transform 0.15s ease;
+}
+
+input.switch:checked {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+
+input.switch:checked::after {
+  transform: translateX(16px);
+  background: var(--on-brand);
+}
+
+/* ---- Buttons ---- */
+
+button {
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--line-button);
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--hover);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+button.primary {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-weight: 600;
+}
+
+button.primary:hover:enabled {
+  border-color: var(--brand-hover);
+  background: var(--brand-hover);
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+button.quiet {
+  padding-inline: 8px;
+  border-color: transparent;
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+button.quiet:hover {
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* ---- Pairing ---- */
+
+#pairForm {
+  padding: 0 16px 16px;
+}
+
+#pairForm label {
+  font-weight: 600;
+}
+
+#code {
+  width: 100%;
+  height: 38px;
+  margin: 8px 0 10px;
+  padding: 0 11px;
+  border: 1px solid var(--line-control);
+  border-radius: 8px;
+  background: var(--control);
+  color: var(--text);
+  font:
+    12px 'Cascadia Mono',
+    Consolas,
+    ui-monospace,
+    monospace;
+}
+
+#code::placeholder {
+  color: var(--text-2);
+}
+
+#codeHelp {
+  color: var(--text-2);
+}
+
+.pair-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+#pair {
+  flex: 1;
+  min-height: 36px;
+}
+
+#error {
+  margin: 0 0 10px;
+  color: var(--danger);
+}
+
+#error:empty {
+  display: none;
+}
+
+/* ---- The foot: the two things rarely needed ---- */
+
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+}
+
+#sure {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--line);
+}
+
+#sure p {
+  margin-bottom: 10px;
+}
+
+#sure div {
+  display: flex;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

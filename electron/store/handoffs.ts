@@ -9,6 +9,7 @@ import type { History } from './history';
 import { redactText } from './redact';
 import { UserError } from './repo';
 import type { Tiers } from './tiers';
+import { inTransaction } from './transaction';
 
 /** At most this many proposals per model in RATE_WINDOW_MINUTES. */
 export const RATE_LIMIT = 5;
@@ -236,8 +237,7 @@ export class Handoffs {
     const targetTier = this.tiers.get(s.target.provider)?.tier;
     if (targetTier !== h.targetTier)
       throw new UserError(`That chat's model isn't in Tier ${h.targetTier}.`, 'sb_bad_target');
-    this.db.exec('SAVEPOINT handoff_send');
-    try {
+    return inTransaction(this.db, () => {
       const message = this.history.addMessage({
         chatId: s.target.id,
         author: 'affluent',
@@ -255,13 +255,8 @@ export class Handoffs {
         )
         .run(s.target.id, message.type === 'message' ? message.text : text, message.id, s.confirmed ? 1 : 0, id);
       if (done.changes !== 1) throw new UserError('This handoff was decided meanwhile.', 'sb_bad_transition');
-      this.db.exec('RELEASE handoff_send');
       return { handoff: this.get(id), messageId: message.id };
-    } catch (e) {
-      this.db.exec('ROLLBACK TO handoff_send');
-      this.db.exec('RELEASE handoff_send');
-      throw e;
-    }
+    });
   }
 
   reject(id: number, by: Decider): Handoff {

@@ -2,7 +2,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { NightportApi } from '../../electron/shared/types';
-import { launch, tempDir } from './helpers';
+import { launch, tempDir, PUBLIC, NO_KEYRING } from './helpers';
 
 declare global {
   interface Window {
@@ -15,6 +15,8 @@ declare global {
 let app: ElectronApplication;
 let page: Page;
 let userData: string;
+
+test.skip(NO_KEYRING, 'Playwright starts the app without a keyring on Linux');
 
 test.beforeAll(async () => {
   userData = tempDir('np-profiles-');
@@ -66,8 +68,8 @@ test('a connection keeps its key out of the page; profiles and crews build on it
     });
     return { edition, conn: c.data, list, crew, blocked, bad, info: await sb.app.info() };
   });
-  // The build under test: the private one by default, the public one with NIGHTPORT_EDITION=public.
-  expect(out.edition).toEqual({ ok: true, data: process.env.NIGHTPORT_EDITION === 'public' ? 'public' : 'private' });
+  // The build under test (helpers.ts).
+  expect(out.edition).toEqual({ ok: true, data: PUBLIC ? 'public' : 'private' });
   expect(out.conn).toMatchObject({
     kind: 'openai-compatible',
     hasKey: true,

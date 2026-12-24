@@ -1,0 +1,859 @@
+/* The window, as the redesign draws it: one title bar across the top, the sidebar, the page and the
+   right panels under it, and a status bar along the bottom. Settings is a dialog over the window. */
+
+:root {
+  --statusbar-h: 28px;
+  --sidebar-w: 300px;
+}
+
+.app {
+  display: grid;
+  grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h);
+  height: 100%;
+  overflow: hidden;
+}
+
+.app > .layout {
+  height: auto;
+  min-height: 0;
+}
+
+/* ---------- Title bar ---------- */
+
+.window-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  height: var(--titlebar-h);
+  padding: 0 10px;
+  /* Leave room for the Windows caption buttons the window draws on the right. */
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)) + 8px);
+  background: var(--color-chrome);
+  border-bottom: 1px solid var(--color-border-subtle);
+  -webkit-app-region: drag;
+  user-select: none;
+  container: windowbar / inline-size;
+  z-index: 30;
+}
+
+.window-bar button,
+.window-bar input,
+.window-bar select,
+.window-bar a,
+.window-bar label {
+  -webkit-app-region: no-drag;
+}
+
+.window-bar-left,
+.window-bar-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.window-bar-end {
+  justify-content: flex-end;
+}
+
+/* When the bar is full, only the project's name gets shorter: the buttons beside it stay whole and
+   never go under the Ask box. */
+.window-bar-left > * {
+  flex: none;
+}
+
+.window-bar-left > .project-switcher {
+  flex: 0 1 auto;
+  min-width: 64px;
+}
+
+.window-bar .project-switcher-name {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.window-bar .project-switcher .icon {
+  flex: none;
+}
+
+.window-bar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.window-bar button.ghost.icon-only {
+  width: 30px;
+  min-height: 30px;
+  color: var(--color-text-2);
+}
+
+.window-bar button.ghost.icon-only:hover {
+  color: var(--color-text);
+}
+
+.window-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 4px 0 2px;
+  font-weight: 650;
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.window-bar-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin-left: 2px;
+}
+
+/* The project switcher: a quiet button with the project and its profile. */
+.window-bar .project-switcher {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-raised);
+  font-weight: 600;
+}
+
+/* The window-wide buttons on the right: small bordered ones, as in the mockup. */
+.window-bar-end button.tasks-top,
+.window-bar-end button.rec-toggle {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.window-bar-end button.tasks-top:hover,
+.window-bar-end button.rec-toggle:hover {
+  background: var(--color-control);
+  border-color: var(--color-border-button);
+}
+
+.window-bar-end button.rec-toggle .recording-dot {
+  background: var(--color-danger);
+}
+
+.window-bar-end button.recording-pill {
+  margin-right: 0;
+}
+
+/* The sidebar says the project's kind too. */
+@container windowbar (max-width: 1250px) {
+  .window-bar .project-switcher-profile {
+    display: none;
+  }
+}
+
+@container windowbar (max-width: 1100px) {
+  .window-bar-end .btn-label,
+  .window-brand span {
+    display: none;
+  }
+}
+
+@container windowbar (max-width: 820px) {
+  .window-bar-nav {
+    display: none;
+  }
+}
+
+/* ---------- The page's header row ---------- */
+
+.topbar {
+  height: 44px;
+  padding-left: 16px;
+  padding-right: 12px;
+  -webkit-app-region: no-drag;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-page);
+}
+
+/* ---------- Status bar ---------- */
+
+.app-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: var(--statusbar-h);
+  padding: 0 12px;
+  background: var(--color-chrome);
+  border-top: 1px solid var(--color-border-subtle);
+  font-size: 12px;
+  color: var(--color-text-2);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.app-statusbar-left,
+.app-statusbar-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.app-statusbar .sidebar-status {
+  flex-direction: row;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+}
+
+.app-statusbar button.status-item,
+.app-statusbar button.profile-usage {
+  min-height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  color: var(--color-text-2);
+  background: transparent;
+}
+
+.app-statusbar button.status-item:hover,
+.app-statusbar button.profile-usage:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.app-statusbar .status-item.warn {
+  color: var(--color-warn);
+}
+
+.status-quiet,
+.status-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.status-quiet .dot.idle {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-ok);
+}
+
+.status-branch .mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-profile {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-overlay);
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+/* ---------- Sidebar footer: my name, today's tokens, the version ---------- */
+
+span.profile-usage {
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Settings, a dialog over the window ---------- */
+
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Never under the title bar, which stays above the dim. */
+  padding: calc(var(--titlebar-h) + 12px) 20px 20px;
+  background: oklch(0 0 0 / 0.56);
+}
+
+.settings.settings-dialog {
+  position: relative;
+  flex: none;
+  width: 100%;
+  max-width: 980px;
+  height: min(84vh, 100%);
+  max-height: 780px;
+  overflow: hidden;
+  display: flex;
+  background: var(--color-chrome);
+  border: 1px solid var(--color-border-button);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px oklch(0 0 0 / 0.58);
+  outline: none;
+}
+
+.settings-dialog .settings-layout {
+  grid-template-columns: 225px minmax(0, 1fr);
+}
+
+.settings-dialog .settings-nav {
+  padding: 16px 10px 14px;
+  background: var(--color-page);
+}
+
+.settings-nav-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 10px;
+}
+
+.settings-dialog .settings-nav h1 {
+  padding: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.settings-version {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-overlay);
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-dialog .settings-search .text-input {
+  min-height: 30px;
+  font-size: 12.5px;
+}
+
+/* Group names in sentence case at the 12px floor, not tiny capitals. */
+.settings-dialog .settings-nav-group {
+  padding: 14px 8px 4px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+/* Help text under a setting: never under 12px. */
+.settings-dialog small {
+  font-size: var(--text-xs);
+}
+
+.settings-dialog button.settings-nav-item {
+  min-height: 32px;
+  padding: 0 9px;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.settings-dialog button.settings-nav-item.active {
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+  font-weight: 600;
+}
+
+.settings-dialog button.settings-nav-item.active .settings-nav-icon {
+  color: var(--color-brand-text);
+}
+
+.settings-dialog .settings-content {
+  background: var(--color-chrome);
+}
+
+.settings-dialog .page {
+  max-width: none;
+  padding: 16px 24px 48px;
+}
+
+.settings-dialog .settings-page-head.sticky {
+  margin: -16px -24px 18px;
+  padding: 16px 56px 0 24px;
+  background: var(--color-chrome);
+}
+
+.settings-dialog .page h2.settings-page-title {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.settings-dialog .settings-page-desc {
+  margin-top: 2px;
+  font-size: 12.5px;
+}
+
+.settings-dialog .settings-page-head.sticky .settings-page-desc {
+  padding-bottom: 10px;
+}
+
+button.settings-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 5;
+  width: 30px;
+  min-height: 30px;
+  color: var(--color-text-2);
+}
+
+button.settings-close:hover {
+  color: var(--color-text);
+}
+
+.settings-dialog.settings-onboarding-host {
+  overflow-y: auto;
+}
+
+@media (max-width: 760px) {
+  .settings-backdrop {
+    padding: var(--titlebar-h) 0 0;
+  }
+  .settings.settings-dialog {
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+  }
+  .settings-dialog .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- Project mode in the sidebar ---------- */
+
+.scope-header .scope-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin: 4px 0 8px;
+  padding: 8px 10px 10px;
+}
+
+.scope-card button.scope-back {
+  min-height: 28px;
+  padding: 2px 4px;
+  margin-bottom: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-2);
+  background: transparent;
+}
+
+.scope-card button.scope-back:hover {
+  color: var(--color-text);
+  background: transparent;
+}
+
+.scope-card-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.scope-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+
+.scoped-agents .section-title h2 {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--color-text-3);
+}
+
+.agent-state {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.agent-state.is-working {
+  color: var(--color-brand-text);
+}
+
+.agent-state.is-waiting {
+  color: var(--color-warn);
+}
+
+.agent-state.is-idle {
+  color: var(--color-text-3);
+}
+
+/* Idle agents get a quiet dot too, so every row in the list shows its state the same way. */
+.agent-state.is-idle::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--color-text-3);
+  opacity: 0.6;
+  vertical-align: middle;
+}
+
+.scope-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 10px 2px 4px;
+}
+
+.scope-actions button.small {
+  min-height: 30px;
+  justify-content: center;
+  font-weight: 600;
+}
+
+/* ---------- The device panel, as the mockup's inspector ---------- */
+
+.device-pane.inspector {
+  gap: 0;
+  padding: 0;
+  background: var(--color-chrome);
+  overflow-y: auto;
+}
+
+.device-pane.inspector > * {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.inspector-head.device-head {
+  flex-wrap: nowrap;
+  min-height: 44px;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.inspector-head .device-head-title strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.inspector-head button.ghost.icon-only {
+  width: 28px;
+  min-height: 28px;
+  color: var(--color-text-2);
+}
+
+.device-pane.inspector .device-toolbar {
+  gap: 8px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.device-pane.inspector .device-row.device-pick {
+  flex-wrap: nowrap;
+}
+
+.device-pane.inspector .device-pick .device-select {
+  flex: 1 1 auto;
+}
+
+.device-pane.inspector button.icon-only.small {
+  width: 30px;
+  padding: 0;
+}
+
+/* The screen sits in a phone's frame on a dark stage. */
+.device-pane.inspector .device-stage.phone-frame {
+  flex: none;
+  height: clamp(300px, 46vh, 420px);
+  margin: 0;
+  padding: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  background: oklch(0.16 0 0);
+}
+
+.device-stage.phone-frame .device-canvas {
+  border: 6px solid oklch(0.3 0 0);
+  border-radius: 26px;
+  box-shadow: 0 0 0 1px oklch(0.4 0 0);
+  background: oklch(0.12 0.01 265);
+}
+
+.device-stage.phone-frame .device-canvas.portrait {
+  height: 100%;
+}
+
+.device-stage.phone-frame .device-overlay {
+  background: oklch(0.16 0 0 / 0.86);
+}
+
+.device-send {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding-top: 10px;
+  padding-bottom: 8px;
+}
+
+.device-send button.small {
+  justify-content: center;
+  min-height: 30px;
+}
+
+.device-pane.inspector .device-controls {
+  gap: 2px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.device-pane.inspector .device-controls .segmented button {
+  min-height: 26px;
+}
+
+.inspector-tabs {
+  display: flex;
+  gap: 4px;
+  padding-top: 2px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.inspector-tabs button {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.inspector-tabs button:hover {
+  background: transparent;
+  color: var(--color-text);
+}
+
+.inspector-tabs button.on {
+  color: var(--color-text);
+  border-bottom-color: var(--color-brand);
+  font-weight: 600;
+}
+
+.device-pane.inspector .device-note,
+.device-pane.inspector .device-logcat,
+.device-pane.inspector .device-empty {
+  margin: 10px 12px 0;
+  padding: 8px;
+}
+
+.device-pane.inspector .device-logcat {
+  max-height: none;
+  min-height: 160px;
+  margin-bottom: 12px;
+  background: var(--color-page);
+}
+
+.device-pane.inspector .log-line.lvl-e,
+.device-pane.inspector .log-line.lvl-f {
+  padding: 6px 8px;
+  border: 1px solid color-mix(in oklch, var(--color-danger) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--color-danger-soft);
+}
+
+/* While Settings is open the title bar stays above the dim (the window can still be dragged), shown
+   dimmed; a click on one of its controls closes Settings first (TitleBar.tsx). */
+.app:has(> .settings-backdrop) > .window-bar {
+  position: relative;
+  z-index: 71;
+}
+
+.app:has(> .settings-backdrop) > .window-bar > * {
+  opacity: 0.45;
+}
+
+/* An error while Settings is open shows over it, at the top. */
+.app:has(> .settings-backdrop) .main > .banner[role='alert'] {
+  position: fixed;
+  top: calc(var(--titlebar-h) + 10px);
+  left: 50%;
+  z-index: 80;
+  width: min(640px, calc(100vw - 40px));
+  margin: 0;
+  transform: translateX(-50%);
+  background: color-mix(in oklch, var(--color-danger) 14%, var(--color-chrome));
+  box-shadow: var(--shadow-overlay);
+}
+
+/* ---------- Long chats stay fast ---------- */
+
+/* A message far off screen is not laid out or painted until it comes near the view, so typing,
+   streaming and opening a chat cost the same with 20 messages or 2,000. Its last size is kept, so
+   the scroll bar doesn't jump. One being hovered or used (a menu open in it) is drawn in full, so
+   nothing in it is clipped. */
+.msg:not(.draft),
+.tool-group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+
+.msg:hover,
+.msg:focus-within,
+.tool-group:hover,
+.tool-group:focus-within {
+  content-visibility: visible;
+}
+
+.transcript-earlier {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 12px;
+}
+
+/* A folder row: the arrow shows or hides its chats, the name opens its project. */
+.folder-row .folder-twisty {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-text-3);
+}
+
+.folder-row .folder-twisty:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.folder-row .folder-twisty .folder-chevron {
+  margin-left: 0;
+}
+
+.folder-row .folder-twisty + .row-main {
+  gap: 8px;
+  padding-left: 2px;
+}
+
+/* The open project's folder (it holds the open chat): a thin brand mark on its left edge. */
+.folder-row.is-current {
+  position: relative;
+}
+
+.folder-row.is-current::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-brand);
+}
+
+/* An open folder's name goes into its project's Overview: a quiet arrow says so on hover. It takes
+   no room otherwise, so the name keeps the space. */
+.folder-row .folder-go {
+  display: none;
+  flex: none;
+  color: var(--color-text-3);
+}
+
+.folder-row.is-open .row-main:hover .folder-go,
+.folder-row.is-open .row-main:focus-visible .folder-go {
+  display: inline-flex;
+}
+
+/* A folder with an agent at work: the whole row turns blue, so it shows at a glance without the
+   folder leaving its place in the list. Quieter than the open chat's row, and with no outline. */
+.folder-row.is-working {
+  background: var(--color-row-working);
+}
+
+.folder-row.is-working:hover {
+  background: color-mix(in oklch, var(--color-brand) 17%, transparent);
+}
+
+.folder-row.is-working .label,
+.folder-row.is-working .folder-icon {
+  color: var(--color-brand-text);
+}
+
+/* On the open chat's stronger row the quiet words go a step lighter, so they read as well as before. */
+.chat-line.selected .label {
+  color: var(--color-text);
+}
+
+.chat-line.selected .row-note,
+.chat-line.selected .schedule-next,
+.chat-line.selected .bg-running,
+.chat-line.selected .agent-state.is-idle {
+  color: var(--color-text-2);
+}
+
+/* "2 active" in place of the count while an agent works, with a small live dot. */
+.folder-row .row-meta.is-active {
+  color: var(--color-brand-text);
+}
+
+.folder-row .row-meta.is-active::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-radius: 50%;
+  background: var(--color-brand);
+}
+
+/* Pinned, Projects, Direct chats: small sentence-case headings inside Recents. */
+.tree-subhead {
+  padding: 10px 10px 3px;
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  list-style: none;
+}
+
+.tree-subhead:first-child {
+  padding-top: 2px;
+}
+
+/* "Back to Get started" over a page Get started opened: one quiet line, put away with its x. */
+.back-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-chrome);
+}
+
+/* A page with no title and no buttons up here (Assets, Needs you) gets no empty strip either. */
+.topbar:not(:has(.topbar-title)):has(#topbar-slot:empty):has(#topbar-actions:empty) {
+  display: none;
+}

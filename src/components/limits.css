@@ -155,6 +155,7 @@
 
 .ul-pct-input {
   width: 104px;
+  font-variant-numeric: tabular-nums;
 }
 
 .ul-disclosure {

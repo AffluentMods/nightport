@@ -42,11 +42,12 @@ export const BUILTIN_ROLES: readonly {
     taskDomain: 'architecture',
     effort: 'high',
     instruction:
-      'You turn the idea into the smallest playable game and write its design document: the core loop, the first minute, the end state, what is saved, what runs on the server and what on the client, and the list of scripts. Split the work between the roles and say what done means for each. You do not write game code.',
+      'You turn the idea into the smallest version that works and write its design document: the main flow, the first minute, what done looks like, what is saved, what runs where, and the list of parts to build. Split the work between the roles and say what done means for each. You do not write the code.',
   },
   {
+    // The id is kept from when it was the Luau Builder, so roles already given out still match.
     id: 'luau-builder',
-    name: 'Luau Builder',
+    name: 'Builder',
     taskDomain: 'coding',
     effort: 'medium',
     instruction:
@@ -58,7 +59,7 @@ export const BUILTIN_ROLES: readonly {
     taskDomain: 'ui_vision',
     effort: 'medium',
     instruction:
-      'You design and build the screens the player sees: menus, the heads-up display, prompts and feedback. Make them readable on a phone and with a controller. Work from screenshots, name what is hard to read or reach, and keep to the game one style.',
+      'You design and build the screens people see: navigation, controls, prompts and feedback. Make them readable on a phone and a large screen, and usable with a keyboard. Work from screenshots, name what is hard to read or reach, and keep to one style.',
   },
   {
     id: 'art-director-3d',
@@ -83,6 +84,28 @@ export const BUILTIN_ROLES: readonly {
     effort: 'high',
     instruction:
       'You review each build before it goes to the owner. Look for what could be abused or leak data: missing server or permission checks, client-trusted values, missing rate limits, unsafe file or network access, saved data that can be lost or exposed. Give each finding a file, a line and a fix. You do not rewrite the code.',
+  },
+];
+
+/** The built-in roles' first wording, to move an unedited one to the general wording. */
+const OLD_BUILTIN_WORDING: readonly { id: string; name: string; instruction: string }[] = [
+  {
+    id: 'lead-architect',
+    name: 'Lead Architect',
+    instruction:
+      'You turn the idea into the smallest playable game and write its design document: the core loop, the first minute, the end state, what is saved, what runs on the server and what on the client, and the list of scripts. Split the work between the roles and say what done means for each. You do not write game code.',
+  },
+  {
+    id: 'luau-builder',
+    name: 'Luau Builder',
+    instruction:
+      'You build the project in the repo from the approved design document. Validate inputs and keep state transitions safe. Keep modules small, run the formatter, linter and tests after each change, say which files changed, and hand each build in for review.',
+  },
+  {
+    id: 'ui-designer',
+    name: 'UI Designer',
+    instruction:
+      'You design and build the screens the player sees: menus, the heads-up display, prompts and feedback. Make them readable on a phone and with a controller. Work from screenshots, name what is hard to read or reach, and keep to the game one style.',
   },
 ];
 
@@ -195,6 +218,15 @@ export class OrchestratorService {
        VALUES (?, ?, ?, ?, ?, 1, ?)`,
     );
     for (const r of BUILTIN_ROLES) role.run(r.id, r.name, r.taskDomain, r.instruction, r.effort, t);
+    // The first built-in roles were worded for Roblox games. A role still as it was seeded takes the
+    // general wording; one the user changed keeps their words.
+    const reword = this.db.prepare(
+      'UPDATE orchestrator_roles SET name = ?, instruction = ?, updated_at = ? WHERE id = ? AND is_builtin = 1 AND name = ? AND instruction = ?',
+    );
+    for (const o of OLD_BUILTIN_WORDING) {
+      const now = BUILTIN_ROLES.find((r) => r.id === o.id)!;
+      reword.run(now.name, now.instruction, t, o.id, o.name, o.instruction);
+    }
     const row = this.db.prepare('INSERT OR IGNORE INTO capability_matrix (task_domain, updated_at) VALUES (?, ?)');
     for (const d of TASK_DOMAINS) row.run(d, t);
   }

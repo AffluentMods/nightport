@@ -1,3 +1,16 @@
+import { signinCspHeader } from '$lib/csp.js';
+import {
+	DEFAULT_API_BASE,
+	FIREBASE_APP_URL,
+	FIREBASE_AUTH_URL,
+	FIREBASE_CONFIG,
+	normalizeApiBase
+} from '$lib/signin.js';
+
+const SIGNIN_API_ORIGIN =
+	normalizeApiBase(typeof __NIGHTPORT_API_BASE__ === 'string' ? __NIGHTPORT_API_BASE__ : DEFAULT_API_BASE) ??
+	DEFAULT_API_BASE;
+
 /**
  * Security response headers for everything the Worker answers (pages rendered
  * at request time, downloads, latest.json). Prerendered pages and static files
@@ -12,16 +25,29 @@
 export async function handle({ event, resolve }) {
 	const response = await resolve(event);
 	const h = response.headers;
+	const isSignin = event.url.pathname === '/signin';
 	h.set('X-Content-Type-Options', 'nosniff');
-	h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+	h.set('Referrer-Policy', isSignin ? 'no-referrer' : 'strict-origin-when-cross-origin');
 	h.set('X-Frame-Options', 'DENY');
-	h.set('Cross-Origin-Opener-Policy', 'same-origin');
+	// /signin opens a Firebase Auth popup that needs to message back to this tab.
+	h.set('Cross-Origin-Opener-Policy', isSignin ? 'same-origin-allow-popups' : 'same-origin');
 	h.set('Cross-Origin-Resource-Policy', 'same-origin');
 	h.set(
 		'Permissions-Policy',
 		'camera=(), microphone=(), geolocation=(), browsing-topics=(), interest-cohort=()'
 	);
-	if (!h.has('Content-Security-Policy')) {
+	if (isSignin) {
+		h.set('Cache-Control', 'no-store');
+		h.set(
+			'Content-Security-Policy',
+			signinCspHeader(h.get('Content-Security-Policy'), {
+				firebaseAppUrl: FIREBASE_APP_URL,
+				firebaseAuthUrl: FIREBASE_AUTH_URL,
+				authDomain: FIREBASE_CONFIG.authDomain,
+				apiOrigin: SIGNIN_API_ORIGIN
+			})
+		);
+	} else if (!h.has('Content-Security-Policy')) {
 		h.set(
 			'Content-Security-Policy',
 			"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"

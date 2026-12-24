@@ -1,6 +1,5 @@
-// The workflow Nightport uses for local images unless the user picks another in Settings: Qwen-Image
-// 2.1 with its turbo LoRA (8 steps), the graph of the user's own workflow_api_turbo.json, which runs
-// on the models installed in C:\ComfyUI. Prompt, size, seed and file prefix are filled in per image.
+// The workflow Nightport uses for local images unless another is picked in Settings: Qwen-Image
+// 2.1 with its turbo LoRA (8 steps). Its models must be in ComfyUI's folders. Prompt, size, seed and file prefix are filled in per image.
 import type { Workflow } from './comfy';
 
 export const BUILTIN_WORKFLOW_NAME = 'Qwen-Image 2.1 turbo';

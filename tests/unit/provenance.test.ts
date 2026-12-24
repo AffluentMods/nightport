@@ -6,8 +6,10 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -25,7 +27,9 @@ import { PROVENANCE_KEYS, parseFrontMatter } from '../../electron/vault/markdown
 import { Vault } from '../../electron/vault/vault';
 import { VaultIndexer } from '../../electron/vault/indexer';
 import { EXCLUDED_KEY, excludedFolders, isExcludedRel, searchVault } from '../../electron/vault/search';
-import { excludedReadRules } from '../../electron/vault/rules';
+import { keptFromModels, vaultIs } from '../../electron/vault/kept';
+import { excludedReadRules, rulePath } from '../../electron/vault/rules';
+import { DENY_RULES_KEY } from '../../electron/settings';
 import { saveResearch } from '../../electron/vault/research';
 import { conversationMarkdown } from '../../electron/vault/claude-export';
 import { STATUS_FILE, StatusWriter, vaultStatus, type StatusDeps } from '../../electron/vault/status';
@@ -306,6 +310,40 @@ describe('excluded folders', () => {
     expect(searchVaultTool(db, { query: 'quokka' })).not.toContain('library/quokka.md');
     expect(isExcludedRel('Library/x.md', ['library'])).toBe(true);
     expect(isExcludedRel('librarything/x.md', ['library'])).toBe(false);
+  });
+
+  it('and what a read rule covers, by its name anywhere or by its full path, is kept from them too', () => {
+    const state: ServerState = { scope: { projectId, chatId: 1 }, source: 'codex', read: db, write: () => db };
+    const call = (name: string, args: Record<string, unknown>) =>
+      JSON.stringify(handle(state, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }));
+    vaultIs(db, root);
+    for (const rule of ['Read(**/quokka.md)', `Read(${rulePath(root)}/library/**)`, 'Read(library/quokka.md)']) {
+      store.setSetting(DENY_RULES_KEY, []);
+      expect(searchVaultTool(db, { query: 'quokka' })).toContain('library/quokka.md');
+      store.setSetting(DENY_RULES_KEY, [rule]);
+      expect(searchVaultTool(db, { query: 'quokka' }), rule).not.toContain('library/quokka.md');
+      expect(searchVaultTool(db, { query: 'quokka' })).toContain('Journalism/notes.md');
+      for (const p of ['library/quokka.md', 'Library\\Quokka.md'])
+        expect(readNoteTool(db, { path: p }), rule).toMatch(/isn't a note you can read/);
+      expect(call('search_vault', { query: 'quokka' })).not.toContain('library/quokka.md');
+      expect(call('read_note', { path: 'library/quokka.md' })).not.toContain('is happy');
+    }
+    expect(searchVault(db, { query: 'quokka' }).map((h) => h.path)).toContain('library/quokka.md');
+    // Rules against writing or against commands hide nothing, and the ones a new copy starts with hide no note.
+    store.setSetting(DENY_RULES_KEY, ['Edit(**/quokka.md)', 'Bash(rm *)']);
+    expect(readNoteTool(db, { path: 'library/quokka.md' })).toContain('is happy');
+    db.exec("DELETE FROM settings WHERE key = 'denyRules'");
+    expect(readNoteTool(db, { path: 'library/quokka.md' })).toContain('is happy');
+    expect(keptFromModels(db).note('library/.env.local')).toBe(true);
+  });
+
+  it('are known by where the vault really is, when its place is a link', () => {
+    const link = path.join(tmp, 'link');
+    symlinkSync(root, link, 'junction');
+    vaultIs(db, link);
+    store.setSetting(DENY_RULES_KEY, [`Read(${rulePath(realpathSync.native(root))}/library/**)`]);
+    expect(keptFromModels(db).note('library/quokka.md')).toBe(true);
+    expect(keptFromModels(db).note('Journalism/notes.md')).toBe(false);
   });
 
   it('give Claude a rule against reading them', () => {

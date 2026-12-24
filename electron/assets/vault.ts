@@ -1,7 +1,17 @@
 // Local Asset Vault service: installs verified asset pack ZIP bundles, indexes assets in SQLite,
 // serves thumbnails and GLB bytes for 3D preview, and stages assets into project folders with provenance.
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { UserError } from '../store/repo';
@@ -69,6 +79,13 @@ export interface VaultFacets {
 function sha256Hex(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex');
 }
+
+/** A file's bytes, or null when it is gone. A page asks for one with each card on it. */
+const bytesOf = (file: string): Promise<Buffer | null> =>
+  readFile(file).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  });
 
 function resolveInside(rootDir: string, relPath: string): string {
   const safe = sanitizeArchivePath(relPath);
@@ -169,6 +186,25 @@ export function appendProvenanceRow(input: {
   return provenancePath;
 }
 
+/**
+ * Copies a file in under its name, or, where another file already has that name (a second asset called
+ * crate.glb, or one I changed since), under a name of its own: nothing in the project is written over.
+ */
+function copyBeside(src: string, dir: string, fileName: string, assetId: string): string {
+  const bytes = readFileSync(src);
+  const { name, ext } = path.parse(fileName);
+  const own = `${name}-${assetId.slice(assetId.indexOf(':') + 1).replace(/[^a-zA-Z0-9._-]+/g, '_')}`;
+  for (let n = 0; n < 1000; n++) {
+    const dest = resolveInside(dir, `${n === 0 ? name : n === 1 ? own : `${own}-${n}`}${ext}`);
+    if (!existsSync(dest)) {
+      copyFileSync(src, dest);
+      return dest;
+    }
+    if (statSync(dest).size === bytes.length && readFileSync(dest).equals(bytes)) return dest;
+  }
+  throw new UserError(`There are too many files called ${fileName} in ${dir}.`);
+}
+
 export class ArtworkVaultService {
   readonly packsDir: string;
 
@@ -247,6 +283,14 @@ export class ArtworkVaultService {
     // Extract safely into <packsDir>/<packId> via staging folder then swap.
     const installDir = path.join(this.packsDir, manifest.packId);
     const stagingDir = `${installDir}.staging-${Date.now()}`;
+    const previousDir = `${installDir}.previous-${Date.now()}`;
+    /** Undoes a failed install: the new files go and the version that was here comes back. */
+    const putBack = () => {
+      rmSync(stagingDir, { recursive: true, force: true });
+      if (!existsSync(previousDir)) return;
+      rmSync(installDir, { recursive: true, force: true });
+      renameSync(previousDir, installDir);
+    };
     mkdirSync(stagingDir, { recursive: true });
     try {
       for (const [relPath, data] of entries) {
@@ -254,24 +298,12 @@ export class ArtworkVaultService {
         mkdirSync(path.dirname(dest), { recursive: true });
         writeFileSync(dest, data);
       }
-      rmSync(installDir, { recursive: true, force: true });
-      mkdirSync(path.dirname(installDir), { recursive: true });
-      // Copy staged dir into installDir if rename across devices fails, or direct rename.
-      try {
-        // Node fs.renameSync works atomically on same volume.
-        const { renameSync } = require('node:fs') as typeof import('node:fs');
-        renameSync(stagingDir, installDir);
-      } catch {
-        mkdirSync(installDir, { recursive: true });
-        for (const [relPath, data] of entries) {
-          const dest = resolveInside(installDir, relPath);
-          mkdirSync(path.dirname(dest), { recursive: true });
-          writeFileSync(dest, data);
-        }
-        rmSync(stagingDir, { recursive: true, force: true });
-      }
+      // The version already here steps aside until the new one is in the list; both folders are beside
+      // each other, so each step is one rename.
+      if (existsSync(installDir)) renameSync(installDir, previousDir);
+      renameSync(stagingDir, installDir);
     } catch (err) {
-      rmSync(stagingDir, { recursive: true, force: true });
+      putBack();
       throw err;
     }
 
@@ -336,7 +368,15 @@ export class ArtworkVaultService {
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
+      if (existsSync(previousDir)) putBack();
+      else rmSync(installDir, { recursive: true, force: true });
       throw err;
+    }
+    // It is installed; an old folder that can't go now (a file open in Blender) is only left over.
+    try {
+      rmSync(previousDir, { recursive: true, force: true });
+    } catch {
+      // Left on disk.
     }
 
     return this.getPack(manifest.packId)!;
@@ -446,26 +486,26 @@ export class ArtworkVaultService {
     return row ? toAssetRecord(row) : null;
   }
 
-  readThumbnailDataUrl(assetId: string): string | null {
+  async readThumbnailDataUrl(assetId: string): Promise<string | null> {
     const asset = this.getAsset(assetId);
     if (!asset || !asset.thumbRelPath) return null;
     const pack = this.getPack(asset.packId);
     if (!pack) return null;
     const filePath = resolveInside(pack.installDir, asset.thumbRelPath);
-    if (!existsSync(filePath)) return null;
+    const buf = await bytesOf(filePath);
+    if (!buf) return null;
     const ext = path.extname(filePath).toLowerCase();
     const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
-    return `data:${mime};base64,${readFileSync(filePath).toString('base64')}`;
+    return `data:${mime};base64,${buf.toString('base64')}`;
   }
 
-  readModelBase64(assetId: string): { format: AssetFormat; base64: string; byteLength: number } | null {
+  async readModelBase64(assetId: string): Promise<{ format: AssetFormat; base64: string; byteLength: number } | null> {
     const asset = this.getAsset(assetId);
     if (!asset) return null;
     const pack = this.getPack(asset.packId);
     if (!pack) return null;
-    const filePath = resolveInside(pack.installDir, asset.modelRelPath);
-    if (!existsSync(filePath)) return null;
-    const buf = readFileSync(filePath);
+    const buf = await bytesOf(resolveInside(pack.installDir, asset.modelRelPath));
+    if (!buf) return null;
     return { format: asset.format, base64: buf.toString('base64'), byteLength: buf.length };
   }
 
@@ -489,8 +529,7 @@ export class ArtworkVaultService {
     const destDir = path.join(resolvedRepo, 'assets', 'vault', pack.id);
     mkdirSync(destDir, { recursive: true });
     const baseName = path.basename(srcModel);
-    const destPath = resolveInside(destDir, baseName);
-    copyFileSync(srcModel, destPath);
+    const destPath = copyBeside(srcModel, destDir, baseName, asset.id);
 
     const pbrDestPaths: string[] = [];
     for (const [channel, relMap] of Object.entries(asset.pbrMaps)) {
@@ -499,10 +538,8 @@ export class ArtworkVaultService {
       }
       const srcMap = resolveInside(pack.installDir, relMap);
       if (!existsSync(srcMap)) continue;
-      const mapFileName = `${path.parse(baseName).name}_${channel}${path.extname(srcMap)}`;
-      const mapDest = resolveInside(destDir, mapFileName);
-      copyFileSync(srcMap, mapDest);
-      pbrDestPaths.push(mapDest);
+      const mapFileName = `${path.parse(destPath).name}_${channel}${path.extname(srcMap)}`;
+      pbrDestPaths.push(copyBeside(srcMap, destDir, mapFileName, asset.id));
     }
 
     const relDest = path.relative(resolvedRepo, destPath).replace(/\\/g, '/');

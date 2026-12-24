@@ -26,6 +26,8 @@ export interface McpServerView {
   projectIds: number[] | null;
   /** True when a browser OAuth sign-in token is saved for this server. */
   oauthSignedIn?: boolean;
+  /** True when the saved OAuth access token is past its known expiry time. */
+  oauthExpired?: boolean;
 }
 
 /** Whether a chat in this project gets the server. With no project given, only servers for every chat. */

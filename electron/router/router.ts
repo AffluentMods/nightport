@@ -45,9 +45,11 @@ export interface RouterDeps {
   ready(provider: ProviderId): boolean;
   /** In order: the first available one answers. */
   classifiers(): Classifier[];
+  /** Whether a message with no prefix gets a suggested model (off until `/route suggest on`); absent: always. */
+  suggests?: { on(): boolean; set(on: boolean): void };
   log: Logger;
-  /** The Wazuh tool log, when it's on. Gets no message text. */
-  wazuh?(entry: Record<string, unknown>): void;
+  /** The tool log, when it's on. Gets no message text. */
+  toolLog?(entry: Record<string, unknown>): void;
   classifierTimeoutMs?: number;
 }
 
@@ -82,9 +84,9 @@ export class Router {
     if (from && from.projectId === projectId && from.provider === provider) return from;
     const row = this.deps.db
       .prepare(
-        `SELECT c.id FROM chats c LEFT JOIN messages m ON m.chat_id = c.id
-         WHERE c.project_id = ? AND c.provider = ? AND c.archived_at IS NULL AND c.temp = 0
-         GROUP BY c.id ORDER BY MAX(m.id) DESC, c.id DESC LIMIT 1`,
+        `SELECT id FROM chats
+         WHERE project_id = ? AND provider = ? AND archived_at IS NULL AND temp = 0
+         ORDER BY (SELECT MAX(id) FROM messages WHERE chat_id = chats.id) DESC, id DESC LIMIT 1`,
       )
       .get(projectId, provider) as { id: number } | undefined;
     return row ? this.deps.store.getChat(row.id) : null;
@@ -97,6 +99,15 @@ export class Router {
     return { provider, chat: this.chatFor(projectId, provider, from) };
   }
 
+  /** Whether a message with no prefix is read by a small model that may suggest another tier. */
+  get suggesting(): boolean {
+    return this.deps.suggests?.on() ?? true;
+  }
+
+  setSuggesting(on: boolean): void {
+    this.deps.suggests?.set(on);
+  }
+
   setOverride(chatId: number, tier: Tier): void {
     this.overrides.set(chatId, tier);
   }
@@ -104,12 +115,11 @@ export class Router {
   /** Rules 1 to 4, in order. Rule 5 (the classifier) runs after the message is sent: see suggest. */
   decide(from: Chat, text: string): Decision {
     const t = text.trimStart();
-    // 1. A command. Never stored as a message, never seen by a model. Only a / that is the
-    // very first character: start with a space to send a message that begins with a path.
-    if (text.startsWith('/')) {
-      const m = /^\/(\S*)\s*([\s\S]*)$/.exec(t)!;
-      return { kind: 'command', name: m[1]!.toLowerCase(), args: m[2]!.trim() };
-    }
+    // 1. A command. Never stored as a message, never seen by a model. Only a / that is the very
+    // first character, followed by a name that starts with a letter and ends at a space: "// a
+    // note", "/ ", "/2" and a path like "/usr/bin" are messages.
+    const command = /^\/([A-Za-z][\w:.-]*)(?:\s+([\s\S]*))?$/.exec(text);
+    if (command) return { kind: 'command', name: command[1]!.toLowerCase(), args: (command[2] ?? '').trim() };
     // 2. @name: that model's chat, with the name taken off.
     const mention = /^@([a-z]+)\b[\s,:]*/i.exec(t);
     if (mention && MENTIONS[mention[1]!.toLowerCase()]) {
@@ -175,7 +185,7 @@ export class Router {
     return { kind: 'send', rule, text, provider: pick.provider, tier, chat: pick.chat, reason };
   }
 
-  /** Records where a message went, in the database and (without its text) the Wazuh log. */
+  /** Records where a message went, in the database and (without its text) the tool log. */
   record(e: RouteEvent): number {
     const row = this.deps.db
       .prepare(
@@ -211,7 +221,7 @@ export class Router {
       override: Boolean(e.override),
     };
     this.deps.log.info('routed', entry);
-    this.deps.wazuh?.(entry);
+    this.deps.toolLog?.(entry);
     return row.id;
   }
 

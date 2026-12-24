@@ -2,9 +2,11 @@
 // Pure TypeScript (no Three.js or DOM imports) so it is fast, deterministic and unit-testable.
 //
 // The brain's volume is filled with evenly spread points and split into regions, one per project
-// (sized by how many nodes the project has), one for shared and loose notes low in the brain, and
-// the cerebellum for Memory. Inside a region the project sits at the middle, its chats on a ring
-// close around it, docs and notes further out, and changed files as small dots anywhere in it.
+// (sized by how many of its nodes sit inside it: its chats, docs and notes, not its files), one for
+// shared and loose notes low in the brain, and the cerebellum for Memory. Inside a region the
+// project sits at the middle, its chats on a ring close around it, docs and notes further out.
+// Files (changed by chats, or saved assets) are the earned cortex: dots on the brain's surface over
+// their project's region, so the more is built the fuller the brain's surface gets.
 // Everything is seeded by ids, so the same graph lands in the same places on every visit.
 //   +X right hemisphere, -X left hemisphere, +Y up, -Y down, +Z front, -Z back.
 import type { GraphEdgeKind, GraphNode, KnowledgeGraph } from '../../electron/shared/types';
@@ -16,6 +18,10 @@ export interface BrainNode3D {
   x: number;
   y: number;
   z: number;
+  /** Constellation (universe) topology coordinates for smooth 3D morphing. */
+  ux: number;
+  uy: number;
+  uz: number;
   vx: number;
   vy: number;
   vz: number;
@@ -23,6 +29,8 @@ export interface BrainNode3D {
   r: number;
   /** Anatomical region name (for projects) or parent project's region. */
   region: string;
+  /** Region key matching BrainLayout3D.regions[].key (e.g. 'p:1', 'shared', 'memory'). */
+  regionKey: string;
   /** Preferred 3D anchor coordinate. */
   ax: number;
   ay: number;
@@ -382,6 +390,88 @@ export const CEREBELLUM = { cx: 0, cy: -0.49, cz: -0.48, rx: 0.42, ry: 0.18, rz:
 /** How far inside the surface nodes stay: a share of the radius in their direction. */
 const INSIDE = 0.86;
 
+/** A file dot's size: 1x for one edit, up to 1.8x for many. */
+export function cortexSizeOf(edits: number): number {
+  return 1 + Math.min(0.8, Math.log2(Math.max(1, edits)) * 0.16);
+}
+
+/** How fresh a file is: 1 within 15 minutes of its change, easing to 0.25 by a day, and 0.25 after. */
+export function cortexRecency(time: number, now: number): number {
+  if (!time) return 0.25;
+  const age = Math.max(0, now - time);
+  if (age <= 15 * 60_000) return 1;
+  const day = 24 * 3_600_000;
+  if (age >= day) return 0.25;
+  const t = (age - 15 * 60_000) / (day - 15 * 60_000);
+  return 1 - 0.75 * Math.sqrt(t);
+}
+
+/** How far out a file's dot sits: just under the cortex (the hull's radius is already a little inside it), and within the 92% every node keeps to. */
+export const CORTEX_DEPTH = 0.9;
+
+/** How far (radians) a file's dot is turned off the region point it is over, so two never stack. */
+export const CORTEX_JITTER = 0.06;
+
+/**
+ * Where a file's dot sits: on the cortex, in the direction of `toward` from the middle of its half
+ * of the brain (a seeded point of its project's region, so a project's files cover its region's
+ * part of the surface), turned off that direction by a seeded angle up to `spread`. Seeded by the
+ * file's id, so a file always lands in the same place. Never on the inner wall between the halves.
+ */
+export function cortexSpot(id: string, toward: Vec3, hull: BrainHull | null | undefined, spread: number): Vec3 {
+  const side: -1 | 1 = toward.x < 0 ? -1 : 1;
+  const shape = hemisphereShape(hull, side);
+  let dx = toward.x - shape.cx;
+  let dy = toward.y - shape.cy;
+  let dz = toward.z - shape.cz;
+  let len = Math.hypot(dx, dy, dz);
+  if (len < 1e-4) {
+    dx = side;
+    dy = 0;
+    dz = 0;
+    len = 1;
+  }
+  dx /= len;
+  dy /= len;
+  dz /= len;
+  // Two directions at right angles to the project's, to turn round it.
+  const ref = Math.abs(dy) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  let t1x = dy * ref.z - dz * ref.y;
+  let t1y = dz * ref.x - dx * ref.z;
+  let t1z = dx * ref.y - dy * ref.x;
+  const t1l = Math.hypot(t1x, t1y, t1z) || 1;
+  t1x /= t1l;
+  t1y /= t1l;
+  t1z /= t1l;
+  const t2x = dy * t1z - dz * t1y;
+  const t2y = dz * t1x - dx * t1z;
+  const t2z = dx * t1y - dy * t1x;
+  // Spread evenly over the cap round the direction (sqrt keeps the middle from crowding).
+  const ang = Math.sqrt(hashStr(`cortex-a:${id}`)) * spread;
+  const rot = hashStr(`cortex-r:${id}`) * Math.PI * 2;
+  const c = Math.cos(ang);
+  const sn = Math.sin(ang);
+  let ux = c * dx + sn * (Math.cos(rot) * t1x + Math.sin(rot) * t2x);
+  let uy = c * dy + sn * (Math.cos(rot) * t1y + Math.sin(rot) * t2y);
+  let uz = c * dz + sn * (Math.cos(rot) * t1z + Math.sin(rot) * t2z);
+  // Kept on the outer side of the half: the wall facing the other half is never seen.
+  if (ux * side < 0.08) ux = side * 0.08;
+  let spot: Vec3 = { x: 0, y: 0, z: 0 };
+  // On the cerebrum, never the cerebellum below it (that is Memory's): a dot that would land there
+  // is lifted a step at a time.
+  for (let step = 0; step < 8; step++) {
+    const ul = Math.hypot(ux, uy, uz);
+    ux /= ul;
+    uy /= ul;
+    uz /= ul;
+    const R = shape.radius(ux, uy, uz) * CORTEX_DEPTH;
+    spot = { x: shape.cx + ux * R, y: shape.cy + uy * R, z: shape.cz + uz * R };
+    if (!inCerebellum(spot, 1.15)) break;
+    uy += 0.3;
+  }
+  return spot;
+}
+
 /** Seeded random numbers in [0, 1): the same seed gives the same sequence on every visit. */
 export function seeded(seed: string): () => number {
   let a = Math.floor(hashStr(seed) * 4294967296) >>> 0;
@@ -479,14 +569,18 @@ export function splitRegions(
 ): Region[] {
   if (!entries.length || !points.length) return [];
   const seeds: Vec3[] = [];
+  // Each point's distance to its nearest seed so far, brought up to date with only the newest seed
+  // (the same minimum as measuring against every seed again, for one pass over the points per seed).
+  const gaps = new Float64Array(points.length).fill(Infinity);
   for (const e of entries) {
+    const newest = seeds.at(-1);
+    if (newest) for (let i = 0; i < points.length; i++) gaps[i] = Math.min(gaps[i]!, dist3(points[i]!, newest));
     let best = points[0]!;
     let bestScore = -Infinity;
-    for (const p of points) {
-      let gap = Infinity;
-      for (const q of seeds) gap = Math.min(gap, dist3(p, q));
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i]!;
       // The first seed has nothing to keep away from: it goes where `prefer` says, or to the front.
-      const score = (seeds.length ? gap : 0) + (e.prefer ? e.prefer(p) : seeds.length ? 0 : p.z);
+      const score = (seeds.length ? gaps[i]! : 0) + (e.prefer ? e.prefer(p) : seeds.length ? 0 : p.z);
       if (score > bestScore) {
         bestScore = score;
         best = p;
@@ -557,10 +651,15 @@ const KIND_ORDER: GraphNode['type'][] = ['project', 'chat', 'doc', 'note', 'memo
 
 /** Placed nodes, bucketed in a grid so "is this spot free" stays fast for a big graph. */
 class SpotGrid {
-  private cells = new Map<string, { p: Vec3; d: number }[]>();
+  // Number keys: a string key per lookup (27 per check, for every point of every node) was most of
+  // the Brain's opening time.
+  private cells = new Map<number, { p: Vec3; d: number }[]>();
   private readonly size = 0.12;
+  private static key(x: number, y: number, z: number): number {
+    return ((x + 1024) * 2048 + (y + 1024)) * 2048 + (z + 1024);
+  }
   add(p: Vec3, d: number) {
-    const k = `${Math.floor(p.x / this.size)},${Math.floor(p.y / this.size)},${Math.floor(p.z / this.size)}`;
+    const k = SpotGrid.key(Math.floor(p.x / this.size), Math.floor(p.y / this.size), Math.floor(p.z / this.size));
     let list = this.cells.get(k);
     if (!list) this.cells.set(k, (list = []));
     list.push({ p, d });
@@ -571,8 +670,10 @@ class SpotGrid {
     const cz = Math.floor(p.z / this.size);
     for (let x = cx - 1; x <= cx + 1; x++)
       for (let y = cy - 1; y <= cy + 1; y++)
-        for (let z = cz - 1; z <= cz + 1; z++)
-          for (const o of this.cells.get(`${x},${y},${z}`) ?? []) if (dist3(o.p, p) < (d + o.d) / 2) return false;
+        for (let z = cz - 1; z <= cz + 1; z++) {
+          const list = this.cells.get(SpotGrid.key(x, y, z));
+          if (list) for (const o of list) if (dist3(o.p, p) < (d + o.d) / 2) return false;
+        }
     return true;
   }
 }
@@ -588,6 +689,11 @@ function placeRegion(
 ) {
   const rand = seeded(`region:${region.key}`);
   const used = new Set<Vec3>();
+  // Which of the region's points are nearer its own project than any other: worked out once, not
+  // for every point of every chat.
+  // And each point's distance to the hub, which every placement below asks for.
+  const hubDist = region.points.map((p) => dist3(p, region.hub));
+  const nearOwn = region.points.map((p, i) => !otherHubs.some((h) => dist3(p, h) < hubDist[i]!));
   const sorted = [...members].sort(
     (a, b) => KIND_ORDER.indexOf(a.type) - KIND_ORDER.indexOf(b.type) || a.id.localeCompare(b.id),
   );
@@ -603,14 +709,14 @@ function placeRegion(
     let spot: Vec3 | null = null;
     for (let attempt = 0; attempt < 8 && !spot; attempt++, spacing *= 0.75) {
       let bestScore = Infinity;
-      for (const p of region.points) {
-        if (used.has(p) || !grid.free(p, spacing)) continue;
-        if (n.type === 'chat' && otherHubs.some((h) => dist3(p, h) < dist3(p, region.hub))) continue;
+      for (let i = 0; i < region.points.length; i++) {
+        const p = region.points[i]!;
+        if (used.has(p)) continue;
+        if (n.type === 'chat' && !nearOwn[i]) continue;
         const score =
-          ring === undefined
-            ? rand()
-            : Math.abs(dist3(p, region.hub) - ring * region.reach) + rand() * 0.25 * region.reach;
-        if (score < bestScore) {
+          ring === undefined ? rand() : Math.abs(hubDist[i]! - ring * region.reach) + rand() * 0.25 * region.reach;
+        // The grid check costs the most, so only a spot that would win is checked.
+        if (score < bestScore && grid.free(p, spacing)) {
           bestScore = score;
           spot = p;
         }
@@ -624,6 +730,228 @@ function placeRegion(
   }
 }
 
+export interface TimelineRange {
+  min: number;
+  max: number;
+  count: number;
+}
+
+/** Computes the earliest and latest positive timestamps across a graph's nodes. */
+export function computeTimelineRange(nodes: readonly GraphNode[]): TimelineRange | null {
+  let min = Infinity;
+  let max = -Infinity;
+  let count = 0;
+  for (const n of nodes) {
+    if (n.time > 0 && Number.isFinite(n.time)) {
+      if (n.time < min) min = n.time;
+      if (n.time > max) max = n.time;
+      count++;
+    }
+  }
+  if (count < 2 || !Number.isFinite(min) || !Number.isFinite(max) || max <= min) return null;
+  return { min, max, count };
+}
+
+/** Earliest positive timestamp belonging to each project (so timeless project hubs appear with their first node). */
+export function earliestProjectTimes(nodes: readonly GraphNode[]): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const n of nodes) {
+    if (n.project === undefined || n.time <= 0 || !Number.isFinite(n.time)) continue;
+    const prev = out.get(n.project);
+    if (prev === undefined || n.time < prev) out.set(n.project, n.time);
+  }
+  return out;
+}
+
+/** Whether a graph node is visible at a given timeline cutoff timestamp (null means show all). */
+export function isNodeVisibleAtTime(
+  node: GraphNode,
+  cutoffMs: number | null,
+  projectEarliest?: ReadonlyMap<number, number>,
+): boolean {
+  if (cutoffMs === null) return true;
+  if (node.time > 0 && Number.isFinite(node.time)) return node.time <= cutoffMs;
+  if (node.type === 'project' && node.project !== undefined && projectEarliest) {
+    const first = projectEarliest.get(node.project);
+    if (first !== undefined) return first <= cutoffMs;
+  }
+  return true;
+}
+
+/**
+ * Computes deterministic separated 3D nebula cluster coordinates (Constellation view) for every
+ * region and node. Each project gets its own floating cluster with clean dark space around it,
+ * and cross-project bridge nodes sit along the corridors between connected clusters.
+ */
+function buildConstellationLayout(
+  regions: readonly Region[],
+  members: ReadonlyMap<string, GraphNode[]>,
+  bridges: BridgeAnalysis,
+  nodes: readonly GraphNode[],
+): {
+  centers: Map<string, { center: Vec3; radius: number }>;
+  positions: Map<string, Vec3>;
+} {
+  const centers = new Map<string, { center: Vec3; radius: number }>();
+  const positions = new Map<string, Vec3>();
+  const nReg = regions.length;
+  if (nReg === 0) return { centers, positions };
+
+  const radii = regions.map((r) => {
+    const count = members.get(r.key)?.length ?? 1;
+    return 0.21 + Math.min(0.28, Math.sqrt(Math.max(1, count)) * 0.048);
+  });
+
+  // Initial panoramic 3D golden-spiral cluster positions: wide in X/Z, gently tiered in Y.
+  const pts: Vec3[] = regions.map((r, i) => {
+    if (nReg === 1) return { x: 0, y: 0, z: 0 };
+    if (r.key === 'shared') return { x: 0, y: -0.52, z: 0.22 };
+    if (r.key === 'memory') return { x: 0.14, y: -0.62, z: -0.58 };
+    const t = (i + 0.5) / nReg;
+    const angle = i * 2.399963229728653; // golden angle
+    const ring = 0.72 + Math.sqrt(t) * Math.min(0.95, 0.36 + nReg * 0.085);
+    const ySpan = nReg <= 3 ? 0.22 : 0.56;
+    const y = (t * 2 - 1) * ySpan + (hashStr(`cy:${r.key}`) - 0.5) * 0.18;
+    return {
+      x: Math.cos(angle) * ring * 1.18,
+      y,
+      z: Math.sin(angle) * ring * 0.88,
+    };
+  });
+
+  // Deterministic pairwise relaxation so clusters never overlap and keep readable dark corridors.
+  const pad = 0.36;
+  for (let iter = 0; iter < 32; iter++) {
+    for (let i = 0; i < nReg; i++) {
+      for (let j = i + 1; j < nReg; j++) {
+        const a = pts[i]!;
+        const b = pts[j]!;
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let dz = b.z - a.z;
+        let d = Math.hypot(dx, dy, dz);
+        const minD = radii[i]! + radii[j]! + pad;
+        if (d < minD) {
+          if (d < 1e-4) {
+            dx = 1;
+            dy = 0.2;
+            dz = 0.1;
+            d = Math.hypot(dx, dy, dz);
+          }
+          const push = ((minD - d) / d) * 0.52;
+          a.x -= dx * push;
+          a.y -= dy * push * 0.65;
+          a.z -= dz * push;
+          b.x += dx * push;
+          b.y += dy * push * 0.65;
+          b.z += dz * push;
+        }
+      }
+    }
+  }
+
+  // Recenter galaxy around origin so camera framing is always balanced.
+  let mx = 0;
+  let my = 0;
+  let mz = 0;
+  for (const p of pts) {
+    mx += p.x;
+    my += p.y;
+    mz += p.z;
+  }
+  mx /= nReg;
+  my /= nReg;
+  mz /= nReg;
+  for (let i = 0; i < nReg; i++) {
+    const p = pts[i]!;
+    p.x -= mx;
+    p.y -= my;
+    p.z -= mz;
+    centers.set(regions[i]!.key, { center: p, radius: radii[i]! });
+  }
+
+  // Place each region's nodes on luminous 3D concentric shells around its cluster center.
+  for (let i = 0; i < nReg; i++) {
+    const r = regions[i]!;
+    const info = centers.get(r.key)!;
+    const list = [...(members.get(r.key) ?? [])].sort(
+      (a, b) => KIND_ORDER.indexOf(a.type) - KIND_ORDER.indexOf(b.type) || a.id.localeCompare(b.id),
+    );
+    const nonHub = list.filter((n) => n.type !== 'project');
+    const rand = seeded(`constellation:${r.key}`);
+    const total = Math.max(1, nonHub.length);
+
+    let k = 0;
+    for (const n of list) {
+      if (n.type === 'project') {
+        positions.set(n.id, { ...info.center });
+        continue;
+      }
+      // Fibonacci sphere direction + subtle deterministic jitter for an organic star-cluster cloud.
+      const u = (k + 0.5) / total;
+      const phi = Math.acos(Math.max(-1, Math.min(1, 1 - 2 * u)));
+      const theta = k * 2.399963229728653 + hashStr(n.id) * 0.65;
+      const sx = Math.sin(phi) * Math.cos(theta);
+      const sy = Math.cos(phi) * 0.78;
+      const sz = Math.sin(phi) * Math.sin(theta);
+
+      let shellMin = 0.56;
+      let shellMax = 1.0;
+      if (n.type === 'chat') {
+        shellMin = 0.28;
+        shellMax = 0.52;
+      } else if (n.type === 'doc' || n.type === 'note') {
+        shellMin = 0.48;
+        shellMax = 0.82;
+      } else if (n.type === 'memory') {
+        shellMin = 0.25;
+        shellMax = 0.78;
+      }
+      const rad = info.radius * (shellMin + (shellMax - shellMin) * (0.25 + 0.75 * rand()));
+      let px = info.center.x + sx * rad;
+      let py = info.center.y + sy * rad;
+      let pz = info.center.z + sz * rad;
+
+      // Gently pull cross-project bridge nodes toward the corridor between their projects.
+      if (bridges.bridgeNodeIds.has(n.id)) {
+        const ps = [...(bridges.nodeProjects.get(n.id) ?? [])];
+        let bx = 0;
+        let by = 0;
+        let bz = 0;
+        let bc = 0;
+        for (const pid of ps) {
+          const target = centers.get(`p:${pid}`);
+          if (target) {
+            bx += target.center.x;
+            by += target.center.y;
+            bz += target.center.z;
+            bc++;
+          }
+        }
+        if (bc >= 2) {
+          const pull = r.key === 'shared' ? 0.45 : 0.24;
+          px = px * (1 - pull) + (bx / bc) * pull;
+          py = py * (1 - pull) + (by / bc) * pull;
+          pz = pz * (1 - pull) + (bz / bc) * pull;
+        }
+      }
+
+      positions.set(n.id, { x: px, y: py, z: pz });
+      k++;
+    }
+  }
+
+  // Fallback for any node not assigned to a region.
+  for (const n of nodes) {
+    if (!positions.has(n.id)) {
+      const a = hashStr(n.id) * Math.PI * 2;
+      positions.set(n.id, { x: Math.cos(a) * 0.25, y: 0, z: Math.sin(a) * 0.25 });
+    }
+  }
+
+  return { centers, positions };
+}
+
 export class BrainLayout3D {
   nodes: BrainNode3D[] = [];
   edges: BrainEdge3D[] = [];
@@ -633,8 +961,8 @@ export class BrainLayout3D {
   alpha = 0;
   private hull: BrainHull | null = null;
   private graph: Pick<KnowledgeGraph, 'nodes' | 'edges'> | null = null;
-  /** The regions of the last layout: their names, hubs and how many nodes each holds. */
-  regions: { key: string; name: string; hub: Vec3; size: number }[] = [];
+  /** The regions of the last layout: their names, hubs, constellation centers and sizes. */
+  regions: { key: string; name: string; hub: Vec3; clusterCenter: Vec3; clusterRadius: number; size: number }[] = [];
 
   // `prior` is still accepted from callers that pass old positions; the layout is seeded, so it doesn't need them.
   constructor(graph: Pick<KnowledgeGraph, 'nodes' | 'edges'>, _prior?: Map<string, Vec3>, hull?: BrainHull | null) {
@@ -687,7 +1015,8 @@ export class BrainLayout3D {
       .map((p) => ({
         key: projectKey(p.project!),
         name: p.label,
-        weight: 1 + (members.get(projectKey(p.project!))?.length ?? 0),
+        // Files sit on the cortex, not in the region: a project with 500 of them doesn't need the room.
+        weight: 1 + (members.get(projectKey(p.project!))?.filter((n) => n.type !== 'file').length ?? 0),
       }))
       .sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key));
     const shared = members.get('shared') ?? [];
@@ -727,36 +1056,56 @@ export class BrainLayout3D {
     const regionOfNode = new Map<string, Region>();
     for (const r of regions) {
       const list = members.get(r.key) ?? [];
+      // Files go on the cortex over their project, not into the region's inside.
+      const files = list.filter((n) => n.type === 'file');
       placeRegion(
         r,
-        list,
+        files.length ? list.filter((n) => n.type !== 'file') : list,
         grid,
         where,
         regions.filter((o) => o !== r).map((o) => o.hub),
       );
+      // Each file over a seeded point of its own region, so a project's files cover its region's
+      // part of the surface (the back and the lower half too, not just round its hub).
+      for (const f of files) {
+        const toward = r.points.length ? r.points[Math.floor(hashStr(`cortex-p:${f.id}`) * r.points.length)]! : r.hub;
+        where.set(f.id, cortexSpot(f.id, toward, this.hull, CORTEX_JITTER));
+      }
       for (const n of list) regionOfNode.set(n.id, r);
     }
-    this.regions = regions.map((r) => ({
-      key: r.key,
-      name: r.name,
-      hub: r.hub,
-      size: members.get(r.key)?.length ?? 0,
-    }));
+    const constellation = buildConstellationLayout(regions, members, this.bridges, nodes);
+    this.regions = regions.map((r) => {
+      const cluster = constellation.centers.get(r.key) ?? { center: r.hub, radius: 0.24 };
+      return {
+        key: r.key,
+        name: r.name,
+        hub: r.hub,
+        clusterCenter: cluster.center,
+        clusterRadius: cluster.radius,
+        size: members.get(r.key)?.length ?? 0,
+      };
+    });
 
     this.nodes = nodes.map((n) => {
       const p = where.get(n.id) ?? { x: 0, y: 0.08, z: 0 };
+      const u = constellation.positions.get(n.id) ?? p;
       const hemi: -1 | 0 | 1 = inCerebellum(p, 1.1) ? 0 : p.x < 0 ? -1 : 1;
+      const reg = regionOfNode.get(n.id);
       return {
         id: n.id,
         node: n,
         x: p.x,
         y: p.y,
         z: p.z,
+        ux: u.x,
+        uy: u.y,
+        uz: u.z,
         vx: 0,
         vy: 0,
         vz: 0,
         r: radius3DOf(n),
-        region: regionOfNode.get(n.id)?.name ?? '',
+        region: reg?.name ?? '',
+        regionKey: reg?.key ?? '',
         ax: p.x,
         ay: p.y,
         az: p.z,

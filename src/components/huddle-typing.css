@@ -1,0 +1,84 @@
+/* A huddle's typing line, above the message box: the faces of the members writing an answer, a
+   bubble of three dots, and who it is. It keeps its height when empty, so the box doesn't jump. */
+.room-typing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 2px 16px 4px;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.room-typing-faces {
+  display: inline-flex;
+}
+
+.room-typing-faces > * + * {
+  margin-left: -6px;
+}
+
+.room-typing-faces > * {
+  box-shadow: 0 0 0 2px var(--color-page);
+  border-radius: 999px;
+}
+
+.room-typing-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--color-raised);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.room-typing-bubble > span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-text-2);
+  animation: room-typing-dot 1.2s ease-in-out infinite;
+}
+
+.room-typing-bubble > span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.room-typing-bubble > span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.room-typing-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes room-typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-typing-bubble > span {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+/* A huddle chip under the box: who answers in full, then its model, quieter. */
+.room-member-sub {
+  color: var(--color-text-3);
+  font-weight: 400;
+}

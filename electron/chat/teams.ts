@@ -1,0 +1,860 @@
+// A team on a folder: several chats build one project. One chat leads: it puts tasks on the team's work list, and Nightport sends each
+// one to its builder as soon as that chat is free, what it comes after is accepted, and nobody else is in
+// the same files. A builder needs no tool for it: the end of its turn is its report, which goes back to the
+// lead to check. The list is kept in the database; nothing goes out after a restart until I say so.
+// Being on a team grants nothing: every chat keeps its own mode, and what needs me still needs me.
+// The words the models get are in team-words.ts, the tool and its arguments in team-tool.ts. No Electron imports.
+import type { DatabaseSync } from 'node:sqlite';
+import type { Chat, Team, TeamPause, TeamTask, TeamTaskState } from '../shared/types';
+import { UserError } from '../store/repo';
+import type { Answer, TurnEnd } from './answers';
+import { sharedFile, type TaskInput, type TeamArgs } from './team-tool';
+import { cap, isStuck, listText, named, PAUSE_WORDS, resultText, stillText, tally, taskText } from './team-words';
+
+/** Chats that build on one team. */
+export const MAX_BUILDERS = 8;
+/** Tasks not accepted or dropped yet. */
+export const MAX_OPEN_TASKS = 60;
+/** Results a team brings its lead before it waits for a word from me. */
+export const TEAM_LIMIT = 60;
+/** Huddles for ideas a lead opens in a day without asking; past it the card shows again. */
+export const IDEAS_A_DAY = 5;
+/** How long nothing may move before the lead is told that nobody is working. */
+export const STILL_MS = 5000;
+/** Times in a row the lead is told so with nothing coming of it, before the team waits for me. */
+export const MAX_NUDGES = 3;
+/** What is kept of a report on the list (the lead gets all of it). */
+const REPORT_KEPT = 2000;
+
+interface TeamRow {
+  id: number;
+  project_id: number;
+  folder_id: number | null;
+  lead_id: number | null;
+  ideas: number;
+  paused: TeamPause | null;
+}
+interface TaskRow {
+  n: number;
+  title: string;
+  brief: string;
+  files: string;
+  after_tasks: string;
+  chat_id: number | null;
+  state: TeamTaskState;
+  note: string | null;
+  work: string | null;
+}
+
+const OPEN: readonly TeamTaskState[] = ['waiting', 'doing', 'check', 'stuck'];
+export const isOpen = (t: Pick<TeamTask, 'state'>) => OPEN.includes(t.state);
+
+type TaskChange = Partial<
+  Pick<TeamTask, 'title' | 'brief' | 'files' | 'after' | 'chatId' | 'state' | 'note' | 'report'>
+>;
+
+/** The teams, their chats and their work lists, as they are kept. */
+export class TeamStore {
+  constructor(private readonly db: DatabaseSync) {}
+
+  /**
+   * The teams that are going, oldest first. A chat I archived or moved to another project isn't on it any
+   * more. `everywhere` counts the ones of projects I took off the list too.
+   */
+  all(everywhere = false): Team[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.id, t.project_id, t.folder_id, t.ideas, t.paused, c.id AS lead_id
+           FROM teams t
+           JOIN projects p ON p.id = t.project_id
+           LEFT JOIN chats c ON c.id = t.lead_chat_id AND c.archived_at IS NULL AND c.project_id = t.project_id
+          WHERE t.ended_at IS NULL AND (? OR p.archived_at IS NULL)
+          ORDER BY t.id`,
+      )
+      .all(everywhere ? 1 : 0) as unknown as TeamRow[];
+    return rows.map((r) => this.toTeam(r));
+  }
+
+  get(id: number): Team {
+    const team = this.all().find((t) => t.id === id);
+    if (!team) throw new UserError('That team is over.');
+    return team;
+  }
+
+  /** The team a chat is on. */
+  of(chatId: number): Team | null {
+    return this.all().find((t) => t.leadChatId === chatId || t.builders.includes(chatId)) ?? null;
+  }
+
+  private toTeam(r: TeamRow): Team {
+    const builders = this.db
+      .prepare(
+        `SELECT m.chat_id, m.job, m.about FROM team_members m JOIN chats c ON c.id = m.chat_id
+          WHERE m.team_id = ? AND c.archived_at IS NULL AND c.project_id = ? ORDER BY m.ord`,
+      )
+      .all(r.id, r.project_id) as { chat_id: number; job: string | null; about: string | null }[];
+    const tasks = this.db.prepare('SELECT * FROM team_tasks WHERE team_id = ? ORDER BY n').all(r.id);
+    return {
+      id: r.id,
+      projectId: r.project_id,
+      folderId: r.folder_id,
+      leadChatId: r.lead_id,
+      builders: builders.map((b) => b.chat_id),
+      jobs: Object.fromEntries(
+        builders.flatMap((b) => (b.job ? [[b.chat_id, { name: b.job, about: b.about ?? '' }]] : [])),
+      ),
+      ideas: r.ideas === 1,
+      paused: r.paused,
+      tasks: (tasks as unknown as TaskRow[]).map((t) => ({
+        n: t.n,
+        title: t.title,
+        brief: t.brief,
+        files: JSON.parse(t.files) as string[],
+        after: JSON.parse(t.after_tasks) as number[],
+        chatId: t.chat_id,
+        state: t.state,
+        note: t.note,
+        report: t.work,
+        holds: null,
+      })),
+    };
+  }
+
+  create(t: {
+    projectId: number;
+    folderId: number | null;
+    leadChatId: number;
+    builders: number[];
+    ideas: boolean;
+  }): Team {
+    const { id } = this.db
+      .prepare('INSERT INTO teams (project_id, folder_id, lead_chat_id, ideas) VALUES (?, ?, ?, ?) RETURNING id')
+      .get(t.projectId, t.folderId, t.leadChatId, t.ideas ? 1 : 0) as { id: number };
+    for (const b of t.builders) this.addBuilder(id, b);
+    return this.get(id);
+  }
+
+  addBuilder(id: number, chatId: number): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO team_members (team_id, chat_id, ord)
+         VALUES (?, ?, (SELECT COALESCE(MAX(ord), 0) + 1 FROM team_members WHERE team_id = ?))`,
+      )
+      .run(id, chatId, id);
+  }
+
+  removeBuilder(id: number, chatId: number): void {
+    this.db.prepare('DELETE FROM team_members WHERE team_id = ? AND chat_id = ?').run(id, chatId);
+  }
+
+  setJob(id: number, chatId: number, name: string, about: string): void {
+    this.db
+      .prepare('UPDATE team_members SET job = ?, about = ? WHERE team_id = ? AND chat_id = ?')
+      .run(name, about, id, chatId);
+  }
+
+  /** When its lead opened huddles for ideas without asking me, the latest ones. */
+  ideasAt(id: number): number[] {
+    const row = this.db.prepare('SELECT ideas_at FROM teams WHERE id = ?').get(id) as { ideas_at: string } | undefined;
+    return row ? (JSON.parse(row.ideas_at) as number[]) : [];
+  }
+
+  setIdeasAt(id: number, at: readonly number[]): void {
+    this.db.prepare('UPDATE teams SET ideas_at = ? WHERE id = ?').run(JSON.stringify(at), id);
+  }
+
+  setLead(id: number, chatId: number): void {
+    this.db.prepare('UPDATE teams SET lead_chat_id = ? WHERE id = ?').run(chatId, id);
+  }
+
+  setIdeas(id: number, on: boolean): void {
+    this.db.prepare('UPDATE teams SET ideas = ? WHERE id = ?').run(on ? 1 : 0, id);
+  }
+
+  setPaused(id: number, why: TeamPause | null): void {
+    this.db.prepare('UPDATE teams SET paused = ? WHERE id = ?').run(why, id);
+  }
+
+  end(id: number): void {
+    this.db.prepare("UPDATE teams SET ended_at = datetime('now') WHERE id = ?").run(id);
+  }
+
+  addTask(id: number, t: TaskInput): number {
+    const { n } = this.db
+      .prepare(
+        `INSERT INTO team_tasks (team_id, n, title, brief, files, after_tasks, chat_id)
+         VALUES (?, (SELECT COALESCE(MAX(n), 0) + 1 FROM team_tasks WHERE team_id = ?), ?, ?, ?, ?, ?) RETURNING n`,
+      )
+      .get(id, id, t.title, t.brief, JSON.stringify(t.files), JSON.stringify(t.after), t.to) as { n: number };
+    return n;
+  }
+
+  setTask(id: number, n: number, t: TaskChange): void {
+    const set: Record<string, string | number | null> = {};
+    if (t.title !== undefined) set.title = t.title;
+    if (t.brief !== undefined) set.brief = t.brief;
+    if (t.files !== undefined) set.files = JSON.stringify(t.files);
+    if (t.after !== undefined) set.after_tasks = JSON.stringify(t.after);
+    if (t.chatId !== undefined) set.chat_id = t.chatId;
+    if (t.state !== undefined) set.state = t.state;
+    if (t.note !== undefined) set.note = t.note;
+    if (t.report !== undefined) set.work = t.report;
+    const keys = Object.keys(set);
+    if (!keys.length) return;
+    this.db
+      .prepare(
+        `UPDATE team_tasks SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now')
+          WHERE team_id = ? AND n = ?`,
+      )
+      .run(...keys.map((k) => set[k]!), id, n);
+  }
+}
+
+export interface TeamDeps {
+  /** The chat, or null when it's gone or archived. */
+  chat(id: number): Chat | null;
+  /** Nothing going on in it and nothing waiting there: it can take a task. */
+  free(id: number): boolean;
+  /** Sends the task to the builder as the lead's message; the message it became. It throws when it can't. */
+  send(lead: Chat, builder: Chat, text: string): number;
+  /** Calls finished() once the chat's turn on this message is over. */
+  watch(chatId: number, item: number): void;
+  /** The message the chat's latest turn is for, and whether that turn still runs. */
+  turn(chatId: number): { item: number | null; busy: boolean };
+  /** How the turn on a message ended; null while it runs. */
+  ended(item: number): TurnEnd | null;
+  /** Subagents of the chat still work: they wake it when they are done. */
+  helpers(chatId: number): boolean;
+  /** I stopped the chat's last turn, and it has done nothing since. */
+  stopped(chatId: number): boolean;
+  /** Tells the lead something, in its queue; quiet leaves it there without starting a turn. */
+  tellLead(lead: Chat, from: Chat, about: string, text: string, quiet: boolean): void;
+  /** A message of Nightport's own to the lead, which starts a turn. */
+  nudge(lead: Chat, text: string): void;
+  /** Something of the team's I should see: a line in the lead's chat and a Windows notification. */
+  alert(lead: Chat, text: string): void;
+  /** A builder has a new standing job from its lead: it hears of it, and its name follows. */
+  jobGiven(team: Team, chatId: number, was: string | null): void;
+  changed(team: Team): void;
+  log(event: string, data: Record<string, unknown>): void;
+}
+
+const CLOSED_NOTE =
+  'It was cut off halfway, when Nightport or the project was closed. Look at what is there already, then go on from it.';
+const LEFT_NOTE =
+  'Another chat began this and left the team before it was done. Look at what is there already, then go on from it.';
+/** A note with one of these on it once, whatever it said before. */
+const withNote = (note: string | null, add: string) =>
+  [note?.replace(CLOSED_NOTE, '').replace(LEFT_NOTE, '').trim(), add].filter(Boolean).join('\n\n');
+
+/** A task that is out: which one, and the chat that has it. */
+interface Out {
+  team: number;
+  n: number;
+  chatId: number;
+  /** I stopped its turn to say something: how that turn ended waits here until my message has gone. */
+  held?: boolean;
+  answer?: Answer;
+}
+
+/** The list as far as the lead can move it: the same twice means nothing happened in between. */
+const shape = (team: Team) => JSON.stringify(team.tasks.map((t) => [t.n, t.state, t.chatId, t.after]));
+
+/** Hands out the work of every team that's going, one task per builder at a time. */
+export class Teams {
+  readonly store: TeamStore;
+  /** The task each message carried, for when its answer comes. */
+  private readonly sent = new Map<number, Out>();
+  /** Builders that get nothing more for now, and why: their last turn failed, or I stopped it. */
+  private readonly resting = new Map<number, string>();
+  /** The task a builder failed or was stopped on: what I say to it next goes on with that one. */
+  private readonly broke = new Map<number, Out>();
+  /** Results since I last wrote to the team. */
+  private readonly results = new Map<number, number>();
+  /** The list as it stood still, since when, and whether the lead was told about it. */
+  private readonly still = new Map<number, { shape: string; since: number; told: boolean }>();
+  /** Times in a row the lead was told that nobody works, with no result since. */
+  private readonly nudged = new Map<number, number>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(
+    db: DatabaseSync,
+    private readonly d: TeamDeps,
+    private readonly now: () => number = Date.now,
+    private readonly everyMs = 1000,
+  ) {
+    this.store = new TeamStore(db);
+  }
+
+  /** At startup: what was being built when Nightport closed goes back on the list, and nothing goes out until I say so. */
+  recover(): void {
+    for (const team of this.store.all(true)) this.putBack(team);
+  }
+
+  /** Before I take a project off the list, which closes its chats: its team is as it is after a restart. */
+  shelve(projectId: number): void {
+    for (const team of this.store.all()) if (team.projectId === projectId) this.putBack(team);
+  }
+
+  private putBack(team: Team): void {
+    for (const [item, s] of this.sent) if (s.team === team.id) this.sent.delete(item);
+    if (!team.tasks.some(isOpen)) return;
+    for (const t of team.tasks)
+      if (t.state === 'doing')
+        this.store.setTask(team.id, t.n, { state: 'waiting', note: withNote(t.note, CLOSED_NOTE) });
+    if (!team.paused) this.store.setPaused(team.id, 'closed');
+  }
+
+  list(): Team[] {
+    return this.store.all().map((t) => this.withHolds(t));
+  }
+
+  get(id: number): Team {
+    return this.withHolds(this.store.get(id));
+  }
+
+  /** The team a chat is on. */
+  of(chatId: number): Team | null {
+    return this.store.of(chatId);
+  }
+
+  /** The other chats on a chat's team, the lead first. */
+  mates(chatId: number): number[] {
+    const t = this.store.of(chatId);
+    return t ? [...(t.leadChatId === null ? [] : [t.leadChatId]), ...t.builders].filter((c) => c !== chatId) : [];
+  }
+
+  /** The team this chat leads. */
+  ledBy(chatId: number): Team | null {
+    const t = this.store.of(chatId);
+    return t?.leadChatId === chatId ? t : null;
+  }
+
+  // ---------- What I do ----------
+
+  setPaused(id: number, paused: boolean): Team {
+    const team = this.store.get(id);
+    this.store.setPaused(id, paused ? 'me' : null);
+    this.d.log('team_paused', { id, paused });
+    if (!paused) {
+      this.fresh(team);
+      this.start();
+      this.look();
+      // Left with work only the lead can move on: it's told now, not after a while of standing still.
+      const now = this.get(id);
+      if (!now.paused && now.tasks.some(isOpen) && !now.tasks.some((t) => t.state === 'doing'))
+        this.wake(now, 'the user told the team to go on. ');
+    }
+    return this.tell(id);
+  }
+
+  /** I wrote to a chat: on a team, its limit starts over, and one that waited for me goes on. */
+  wrote(chatId: number): void {
+    const rested = this.resting.delete(chatId);
+    const team = this.store.of(chatId);
+    if (!team) return;
+    this.results.delete(team.id);
+    this.nudged.delete(team.id);
+    // One I paused myself stays paused until I press Go on.
+    if (team.leadChatId !== chatId || !team.paused || team.paused === 'me') {
+      if (rested) this.tell(team.id);
+      return;
+    }
+    this.store.setPaused(team.id, null);
+    this.fresh(team);
+    this.start();
+    this.tell(team.id);
+  }
+
+  private fresh(team: Team): void {
+    this.results.delete(team.id);
+    this.nudged.delete(team.id);
+    this.still.delete(team.id);
+    for (const b of team.builders) this.resting.delete(b);
+  }
+
+  setIdeas(id: number, on: boolean): Team {
+    this.store.get(id);
+    this.store.setIdeas(id, on);
+    return this.tell(id);
+  }
+
+  /** Another chat leads from now on. A builder that takes over stops building; the old lead leaves the team. */
+  setLead(id: number, chatId: number): Team {
+    this.store.get(id);
+    this.store.removeBuilder(id, chatId);
+    this.store.setLead(id, chatId);
+    return this.membersChanged(id);
+  }
+
+  addBuilder(id: number, chatId: number): Team {
+    if (this.store.get(id).builders.length >= MAX_BUILDERS)
+      throw new UserError(`A team has up to ${MAX_BUILDERS} builders.`);
+    this.store.addBuilder(id, chatId);
+    return this.membersChanged(id);
+  }
+
+  removeBuilder(id: number, chatId: number): Team {
+    this.store.removeBuilder(id, chatId);
+    return this.membersChanged(id);
+  }
+
+  /**
+   * The open work of a builder that left goes to whoever is free. What it is building this moment it
+   * finishes first (finished() has the rest): two chats would be in the same files otherwise.
+   */
+  membersChanged(id: number): Team {
+    const team = this.store.get(id);
+    for (const t of team.tasks) {
+      if (!isOpen(t) || (t.chatId === null ? t.state !== 'doing' : team.builders.includes(t.chatId))) continue;
+      if (t.state === 'check') this.store.setTask(id, t.n, { chatId: null });
+      else if (t.state !== 'doing') this.store.setTask(id, t.n, { chatId: null, state: 'waiting' });
+      else if (t.chatId === null || !this.d.chat(t.chatId)) this.leave(id, t);
+    }
+    this.start();
+    this.look();
+    return this.tell(id);
+  }
+
+  end(id: number): void {
+    const team = this.store.get(id);
+    this.store.end(id);
+    this.d.log('team_ended', { id });
+    this.d.changed(team);
+  }
+
+  /** A task whose chat is gone, or left the team with it unfinished. */
+  private leave(id: number, t: TeamTask): void {
+    this.store.setTask(id, t.n, { state: 'waiting', chatId: null, note: withNote(t.note, LEFT_NOTE) });
+  }
+
+  /** The lead opens a huddle for ideas: without my card while I allow it and the day's number isn't used up. */
+  mayAskForIdeas(chatId: number): boolean {
+    const team = this.ledBy(chatId);
+    if (!team?.ideas) return false;
+    const day = this.now() - 24 * 3600_000;
+    return this.store.ideasAt(team.id).filter((t) => t > day).length < IDEAS_A_DAY;
+  }
+
+  askedForIdeas(chatId: number): void {
+    const team = this.ledBy(chatId);
+    if (team) this.store.setIdeasAt(team.id, [...this.store.ideasAt(team.id), this.now()].slice(-20));
+  }
+
+  // ---------- The tool ----------
+
+  run(chatId: number, args: TeamArgs): string {
+    const team = this.store.of(chatId);
+    if (!team) throw new UserError("This chat isn't on a team.");
+    if (args.action === 'list')
+      return listText(this.withHolds(team), chatId, (id) => this.d.chat(id), this.stateOf(team));
+    if (team.leadChatId !== chatId)
+      throw new UserError(
+        `Only the team's lead${team.leadChatId === null ? '' : ` (chat ${team.leadChatId})`} changes the work list. ` +
+          'Put what you found in your report, or message_chat the lead.',
+      );
+    if (args.action === 'hand_out') return this.handOut(team, args.tasks);
+    if (args.action === 'job') {
+      this.builder(team, args.to);
+      this.store.setJob(team.id, args.to, args.name, args.about);
+      this.d.jobGiven(this.store.get(team.id), args.to, team.jobs[args.to]?.name ?? null);
+      this.tell(team.id);
+      return `Chat ${args.to} is your ${args.name} now. It hears of it with its next message.`;
+    }
+    const t = this.task(team, args.task);
+    const doing = t.state === 'doing';
+    switch (args.action) {
+      case 'accept':
+        if (doing || t.state === 'waiting')
+          throw new UserError(`${cap(named(t))} isn't finished: it is ${doing ? 'being built' : 'waiting'}.`);
+        this.store.setTask(team.id, t.n, { state: 'done', note: null });
+        return this.after(team, `Accepted ${named(t)}.`);
+      case 'send_back':
+        if (doing)
+          throw new UserError(`${cap(named(t))} is being built right now: message_chat chat ${t.chatId} instead.`);
+        if (t.chatId !== null) this.resting.delete(t.chatId);
+        this.store.setTask(team.id, t.n, { state: 'waiting', note: args.note });
+        return this.after(team, `${cap(named(t))} goes back with your note.`);
+      case 'drop': {
+        if (doing)
+          throw new UserError(
+            `${cap(named(t))} is being built right now: message_chat chat ${t.chatId} to stop it first.`,
+          );
+        if (t.state === 'done') throw new UserError(`${cap(named(t))} is accepted already.`);
+        const next = team.tasks.filter((o) => isOpen(o) && o.after.includes(t.n)).map((o) => o.n);
+        this.store.setTask(team.id, t.n, { state: 'dropped' });
+        return this.after(
+          team,
+          `Dropped ${named(t)}.${next.length ? ` What came after it (${next.join(', ')}) no longer waits for it.` : ''}`,
+        );
+      }
+      case 'change': {
+        if (t.state !== 'waiting' && t.state !== 'stuck')
+          throw new UserError(
+            `${cap(named(t))} has gone out already: message_chat its builder, or send it back once it reports.`,
+          );
+        const { to, ...rest } = args.change;
+        if (to) this.builder(team, to);
+        if (rest.after) this.checkAfter(team.tasks, t.n, rest.after);
+        const goesTo = to ?? t.chatId;
+        if (goesTo !== null) this.resting.delete(goesTo);
+        this.store.setTask(team.id, t.n, { ...rest, ...(to ? { chatId: to } : {}), state: 'waiting' });
+        return this.after(team, `Changed ${named({ n: t.n, title: rest.title ?? t.title })}.`);
+      }
+    }
+  }
+
+  private handOut(team: Team, tasks: TaskInput[]): string {
+    if (!team.builders.length)
+      throw new UserError('This team has no builders left. the user can add one on the Crew page.');
+    if (team.tasks.filter(isOpen).length + tasks.length > MAX_OPEN_TASKS)
+      throw new UserError(`The list holds ${MAX_OPEN_TASKS} open tasks. Accept or drop some first.`);
+    const first = Math.max(0, ...team.tasks.map((t) => t.n)) + 1;
+    // Everything is checked before the first one is written, so a slip in the last leaves no half a plan.
+    tasks.forEach((t, i) => {
+      if (t.to !== null) this.builder(team, t.to);
+      const wrong = t.after.find((n) => n >= first + i || (n < first && !team.tasks.some((o) => o.n === n)));
+      if (wrong !== undefined)
+        throw new UserError(
+          `"${t.title}" would be task ${first + i}, so it can't come after ${wrong}: after takes tasks before it on ` +
+            `the list. New ones here start at ${first}. Nothing was handed out.`,
+        );
+    });
+    const made = tasks.map((t) => this.store.addTask(team.id, t));
+    this.d.log('team_handed_out', { id: team.id, tasks: made.length });
+    return this.after(team, `On the list: ${made.map((n, i) => `${n} "${tasks[i]!.title}"`).join(', ')}.`);
+  }
+
+  private builder(team: Team, chatId: number): void {
+    if (!team.builders.includes(chatId))
+      throw new UserError(
+        `Chat ${chatId} doesn't build on this team. Its builders are ${team.builders.join(', ') || 'none'}.`,
+      );
+  }
+
+  private task(team: Team, n: number): TeamTask {
+    const t = team.tasks.find((x) => x.n === n);
+    if (!t) throw new UserError(`There is no task ${n} on the list.`);
+    if (t.state === 'dropped') throw new UserError(`${cap(named(t))} was dropped.`);
+    return t;
+  }
+
+  /** What a task comes after: tasks on the list, and never in a circle. */
+  private checkAfter(tasks: readonly TeamTask[], n: number, after: readonly number[]): void {
+    const seen = new Set<number>();
+    const walk = (x: number): void => {
+      if (x === n) throw new UserError(`Task ${n} can't come after itself.`);
+      if (seen.has(x)) return;
+      seen.add(x);
+      const t = tasks.find((o) => o.n === x);
+      if (!t) throw new UserError(`There is no task ${x} on the list.`);
+      t.after.forEach(walk);
+    };
+    after.forEach(walk);
+  }
+
+  /** What the lead hears after a change: what went out because of it, and how the list stands. */
+  private after(team: Team, said: string): string {
+    const before = new Set(team.tasks.filter((t) => t.state === 'doing').map((t) => t.n));
+    this.start();
+    this.look();
+    const now = this.tell(team.id);
+    const out = now.tasks.filter((t) => t.state === 'doing' && !before.has(t.n));
+    return [
+      said,
+      out.length ? `Sent, and being built now: ${out.map((t) => `${t.n} by chat ${t.chatId}`).join(', ')}.` : '',
+      now.paused ? PAUSE_WORDS[now.paused] : '',
+      `The list: ${tally(now.tasks)}.`,
+      now.tasks.some((t) => t.state === 'doing')
+        ? 'Reports come to you here as messages: go on with your own part, or end your turn.'
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
+
+  // ---------- Handing out ----------
+
+  /** Why a chat gets nothing for now: I paused it or stopped it, or its last turn failed. */
+  private off(chatId: number): string | null {
+    return this.d.chat(chatId)?.pausedAt ? 'its chat is paused' : (this.resting.get(chatId) ?? null);
+  }
+
+  /** Why a waiting task can't go out yet. `offs`: the builders that get nothing for now. */
+  private holds(team: Team, t: TeamTask, offs: ReadonlyMap<number, string | null>): string | null {
+    if (team.leadChatId === null) return 'the team has no lead';
+    if (this.d.chat(team.leadChatId)?.pausedAt) return 'the lead is paused';
+    const open = t.after.filter((n) => team.tasks.some((o) => o.n === n && isOpen(o)));
+    if (open.length) return `after ${open.join(' and ')}`;
+    for (const o of team.tasks) {
+      const shared = o.state === 'doing' ? sharedFile(t.files, o.files) : null;
+      if (shared) return `${o.n} is in ${shared === '.' ? 'the same files' : shared}`;
+    }
+    // Meant for a chat that left the team meanwhile: whoever is free takes it.
+    if (t.chatId === null || !offs.has(t.chatId))
+      return [...offs.values()].every((why) => why !== null) ? 'no builder can take work now' : null;
+    return (
+      offs.get(t.chatId) ??
+      (team.tasks.some((o) => o.state === 'doing' && o.chatId === t.chatId) ? 'its chat is on another task' : null)
+    );
+  }
+
+  private offs(team: Team): Map<number, string | null> {
+    return new Map(team.builders.map((b) => [b, this.off(b)]));
+  }
+
+  private withHolds(team: Team): Team {
+    if (!team.tasks.some((t) => t.state === 'waiting')) return team;
+    const offs = this.offs(team);
+    return {
+      ...team,
+      tasks: team.tasks.map((t) => (t.state === 'waiting' ? { ...t, holds: this.holds(team, t, offs) } : t)),
+    };
+  }
+
+  /** What each builder is at, for the list. */
+  private stateOf(team: Team): (chatId: number) => string {
+    return (id) => {
+      const t = team.tasks.find((o) => o.state === 'doing' && o.chatId === id);
+      if (t) return `on ${t.n}`;
+      return this.off(id) ?? (this.d.free(id) ? 'free' : 'busy with something else');
+    };
+  }
+
+  private start(): void {
+    this.timer ??= setInterval(() => {
+      try {
+        this.look();
+      } catch (e) {
+        // The next look tries again (a chat deleted this very moment, say).
+        this.d.log('team_look_failed', { error: e instanceof Error ? e.message : String(e) });
+      }
+    }, this.everyMs);
+    this.timer.unref?.();
+  }
+
+  close(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /** Sends what can go out, and tells a lead whose team stands still. Looked at once a second while work is open. */
+  look(): void {
+    let going = false;
+    for (const team of this.store.all()) {
+      if (team.paused || !team.tasks.some(isOpen)) continue;
+      going = true;
+      const lead = team.leadChatId === null ? null : this.d.chat(team.leadChatId);
+      if (!lead || lead.pausedAt) continue;
+      if (this.sendWhatCan(team, lead)) this.tell(team.id);
+      this.checkStill(team.id, lead);
+    }
+    if (!going) this.close();
+  }
+
+  /** What came back to its builder goes first, then the list in its order. */
+  private sendWhatCan(team: Team, lead: Chat): boolean {
+    let any = false;
+    const offs = this.offs(team);
+    const waiting = team.tasks
+      .filter((t) => t.state === 'waiting')
+      .sort((a, b) => Number(b.note !== null) - Number(a.note !== null) || a.n - b.n);
+    for (const t of waiting) {
+      if (this.holds(team, t, offs)) continue;
+      const busy = new Set(team.tasks.flatMap((o) => (o.state === 'doing' && o.chatId !== null ? [o.chatId] : [])));
+      const to = (t.chatId !== null && offs.has(t.chatId) ? [t.chatId] : team.builders)
+        .filter((b) => !busy.has(b) && !offs.get(b) && this.d.free(b))
+        .map((b) => this.d.chat(b))
+        .find((b) => b !== null);
+      if (!to) continue;
+      try {
+        const item = this.d.send(
+          lead,
+          to,
+          taskText(
+            t,
+            lead,
+            team.tasks.filter((o) => o.state === 'doing'),
+          ),
+        );
+        this.broke.delete(to.id);
+        this.track(to.id, item, { team: team.id, n: t.n });
+        // The list in hand follows, so the next one sees who has what now.
+        t.state = 'doing';
+        t.chatId = to.id;
+        this.store.setTask(team.id, t.n, { state: 'doing', chatId: to.id });
+        this.d.log('team_task_sent', { id: team.id, task: t.n, chatId: to.id });
+        any = true;
+      } catch (e) {
+        // A budget that is used up, a folder that is gone: the next one would run into it too.
+        const why = e instanceof Error ? e.message : String(e);
+        this.d.log('team_send_failed', { id: team.id, task: t.n, chatId: to.id, error: why });
+        this.store.setPaused(team.id, 'error');
+        this.d.alert(lead, `The team stopped: "${to.title}" couldn't be given ${named(t)}. ${why}`);
+        return true;
+      }
+    }
+    return any;
+  }
+
+  /** Which task a turn is for, and that its end is waited for. */
+  private track(chatId: number, item: number, t: Pick<Out, 'team' | 'n'>): void {
+    this.sent.set(item, { team: t.team, n: t.n, chatId });
+    this.d.watch(chatId, item);
+  }
+
+  /**
+   * Nobody builds, the lead is idle and work is left: it hears so, once until the list changes. Not one I
+   * stopped (it stays stopped until I write to it), and not for ever: each time is a turn on my plan.
+   */
+  private checkStill(id: number, lead: Chat): void {
+    const team = this.store.get(id);
+    if (team.paused) return;
+    const now = shape(team);
+    const was = this.still.get(id);
+    const told = was?.shape === now && was.told;
+    if (
+      !was ||
+      was.shape !== now ||
+      team.tasks.some((t) => t.state === 'doing') ||
+      !this.d.free(lead.id) ||
+      this.d.stopped(lead.id)
+    ) {
+      this.still.set(id, { shape: now, since: this.now(), told });
+      return;
+    }
+    if (told || this.now() - was.since < STILL_MS) return;
+    const n = (this.nudged.get(id) ?? 0) + 1;
+    if (n <= MAX_NUDGES) {
+      this.nudged.set(id, n);
+      this.wake(this.withHolds(team), '');
+      return;
+    }
+    this.store.setPaused(id, 'limit');
+    this.d.alert(
+      lead,
+      `The team isn't getting on: ${MAX_NUDGES} times in a row the lead changed the list and nobody could build. It waits ` +
+        'for you. Look at the list, then press Go on, or write to it here.',
+    );
+    this.tell(id);
+  }
+
+  private wake(team: Team, why: string): void {
+    const lead = team.leadChatId === null ? null : this.d.chat(team.leadChatId);
+    if (!lead) return;
+    this.still.set(team.id, { shape: shape(team), since: this.now(), told: true });
+    this.d.nudge(lead, stillText(team.tasks.filter(isOpen), why));
+    this.d.log('team_nudged', { id: team.id });
+  }
+
+  // ---------- Results ----------
+
+  /** A turn that carried a task is over: the list and the lead hear of it. */
+  finished(item: number, a: Answer): void {
+    const was = this.sent.get(item);
+    if (!was) return;
+    if (was.held) {
+      was.answer = a;
+      return;
+    }
+    this.sent.delete(item);
+    const team = this.store.all().find((t) => t.id === was.team);
+    const t = team?.tasks.find((x) => x.n === was.n);
+    // The team is over, or someone else has the task by now: what was said stays in that chat.
+    if (!team || !t || t.state !== 'doing' || t.chatId !== was.chatId) return;
+    const turn = this.d.turn(was.chatId);
+    // Another message went in while its subagents still work on the task: what they bring back comes after it.
+    if (a.end === 'done' && turn.item !== null && turn.item !== item && this.d.helpers(was.chatId)) {
+      this.track(was.chatId, turn.item, was);
+      return;
+    }
+    const by = this.d.chat(was.chatId);
+    const on = team.builders.includes(was.chatId);
+    const ok = a.end === 'done' && Boolean(a.text) && !isStuck(a.text!);
+    this.d.log('team_task_over', { id: team.id, task: t.n, chatId: was.chatId, end: a.end, ok, on });
+    this.nudged.delete(team.id);
+    if (!by || (!on && !ok)) {
+      this.leave(team.id, t);
+      this.look();
+      this.tell(team.id);
+      return;
+    }
+    // Nothing more for a chat that failed or was stopped, or the whole list would run into the same wall.
+    if (a.end === 'stopped') this.resting.set(by.id, 'its chat was stopped');
+    if (a.end === 'error') this.resting.set(by.id, "its chat's last turn failed");
+    if (a.end !== 'done') this.broke.set(by.id, was);
+    const lead = team.leadChatId === null ? null : this.d.chat(team.leadChatId);
+    // It leads by now, and finished what it was building before: there is nobody else to check it.
+    const own = lead?.id === by.id;
+    this.store.setTask(team.id, t.n, {
+      state: own ? 'done' : ok ? 'check' : 'stuck',
+      note: null,
+      report: (a.text ?? a.error ?? '').slice(0, REPORT_KEPT) || null,
+    });
+    const n = (this.results.get(team.id) ?? 0) + 1;
+    this.results.set(team.id, n);
+    if (n >= TEAM_LIMIT && !team.paused) {
+      this.store.setPaused(team.id, 'limit');
+      if (lead)
+        this.d.alert(
+          lead,
+          `The team has brought ${n} results since you last wrote to it, so it waits for you. Press Go on, or write to it here.`,
+        );
+    }
+    const now = this.store.get(team.id);
+    if (lead && !own)
+      this.d.tellLead(lead, by, `${t.n}. ${t.title}`, resultText(t, by, a, ok, now.tasks), now.paused !== null);
+    this.look();
+    this.tell(team.id);
+  }
+
+  /**
+   * A message of mine has a chat's turn now (I steered it, tried again, or wrote after I stopped it): the task
+   * it was on goes on with that message, and its report is what comes of it.
+   */
+  follow(chatId: number): void {
+    const { item, busy } = this.d.turn(chatId);
+    if (item === null || !busy || this.sent.has(item)) return;
+    const old = [...this.sent].find(([, s]) => s.chatId === chatId);
+    const was = old?.[1] ?? this.broke.get(chatId);
+    if (!was) return;
+    // It had finished the task by itself: that report counts, and what I say now is about something new.
+    if (old && this.d.ended(old[0]) === 'done') return;
+    const team = this.store.all().find((t) => t.id === was.team);
+    const t = team?.tasks.find((x) => x.n === was.n);
+    if (!team || !t || t.chatId !== chatId || (t.state !== 'doing' && t.state !== 'stuck')) return;
+    if (old) this.sent.delete(old[0]);
+    this.broke.delete(chatId);
+    this.resting.delete(chatId);
+    if (t.state === 'stuck') this.store.setTask(team.id, t.n, { state: 'doing', report: null });
+    this.track(chatId, item, was);
+    this.d.log('team_task_followed', { id: team.id, task: t.n, chatId });
+    this.start();
+    this.tell(team.id);
+  }
+
+  /** I stop a chat to say something at once: that is no reason to take its task for stopped (follow). */
+  async steered<T>(chatId: number, say: () => Promise<T>): Promise<T> {
+    const [item, out] = [...this.sent].find(([, s]) => s.chatId === chatId) ?? [];
+    if (out) out.held = true;
+    try {
+      return await say();
+    } finally {
+      if (out) out.held = false;
+      this.follow(chatId);
+      // It never went, or it had finished by itself: how that turn ended counts after all.
+      if (item !== undefined && out?.answer && this.sent.get(item) === out) this.finished(item, out.answer);
+    }
+  }
+
+  /** The window reads the teams of a project again: it came back on the list, or a chat of it did. */
+  back(projectId: number): void {
+    for (const team of this.store.all()) if (team.projectId === projectId) this.tell(team.id);
+  }
+
+  private tell(id: number): Team {
+    const team = this.get(id);
+    this.d.changed(team);
+    return team;
+  }
+}

@@ -39,13 +39,16 @@ export function ConnectAIsSection({
   const [paste, setPaste] = useState<SetupPasteText | null>(null);
   const [copied, setCopied] = useState<'prompt' | 'cmd' | null>(null);
 
-  const refresh = useCallback(() => {
-    setLoading(true);
-    void unwrap(api.setup.detectClients())
-      .then(setClients)
-      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setLoading(false));
-  }, [onError]);
+  const refresh = useCallback(
+    (again = false) => {
+      setLoading(true);
+      void unwrap(api.setup.detectClients({ again }))
+        .then(setClients)
+        .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+        .finally(() => setLoading(false));
+    },
+    [onError],
+  );
 
   useEffect(() => {
     refresh();
@@ -83,7 +86,7 @@ export function ConnectAIsSection({
 
   const pasteGroup = (
     <SettingsGroup
-      title="Paste into any external AI to connect Nightport"
+      title="External MCP"
       description="Copy this prompt and paste it into Claude Code, Codex, Gemini CLI, Cursor, or any AI that supports MCP tools. Everything stays on this computer."
     >
       <div className="connect-paste-tabs" role="tablist" aria-label="Target AI">
@@ -173,7 +176,7 @@ export function ConnectAIsSection({
                 : 'Nightport checks for Claude Code, Codex, Gemini/Antigravity, and local Ollama models. Link any of them now or change them later.'
             }
             actions={
-              <button type="button" className="secondary small" disabled={loading} onClick={refresh}>
+              <button type="button" className="secondary small" disabled={loading} onClick={() => refresh(true)}>
                 <Icon name="refresh" size={13} />
                 {loading ? 'Checking...' : 'Check again'}
               </button>

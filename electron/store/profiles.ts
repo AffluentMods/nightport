@@ -33,6 +33,8 @@ interface ConnectionRow {
   created_at: number;
 }
 
+export type BareConnection = Omit<Connection, 'hasKey'>;
+
 interface ProfileRow {
   id: string;
   name: string;
@@ -136,31 +138,44 @@ export class Profiles {
 
   // ---- Connections ----
 
-  private toConnection(r: ConnectionRow): Connection {
+  /** Without a look at its key: that is asked only where someone wants to know it. */
+  private toBare(r: ConnectionRow): BareConnection {
     return {
       id: r.id,
       kind: r.kind as ConnectionKind,
       label: r.label,
       baseUrl: r.base_url,
-      hasKey: this.hasKey(r.id),
       check: r.check_at === null ? null : { ok: r.check_ok === 1, detail: r.check_detail ?? '', at: r.check_at },
       createdAt: r.created_at,
     };
   }
 
-  /** Every connection this edition can use (a private kind left in a public build's data is skipped). */
-  listConnections(): Connection[] {
+  private withKey(c: BareConnection): Connection {
+    return { ...c, hasKey: this.hasKey(c.id) };
+  }
+
+  private bareConnections(): BareConnection[] {
     const kinds = kindsFor(this.edition);
     return (this.db.prepare('SELECT * FROM connections ORDER BY created_at, id').all() as unknown as ConnectionRow[])
       .filter((r) => (kinds as readonly string[]).includes(r.kind))
-      .map((r) => this.toConnection(r));
+      .map((r) => this.toBare(r));
+  }
+
+  /** Every connection this edition can use (a private kind left in a public build's data is skipped). */
+  listConnections(): Connection[] {
+    return this.bareConnections().map((c) => this.withKey(c));
   }
 
   getConnection(id: string): Connection {
+    return this.withKey(this.bareConnection(id));
+  }
+
+  /** A connection as it is saved, for what a chat asks at every step: no key is read for it. */
+  bareConnection(id: string): BareConnection {
     const r = this.db.prepare('SELECT * FROM connections WHERE id = ?').get(id) as unknown as ConnectionRow | undefined;
     if (!r || !(kindsFor(this.edition) as readonly string[]).includes(r.kind))
       throw new UserError('That connection no longer exists.');
-    return this.toConnection(r);
+    return this.toBare(r);
   }
 
   private checkKind(kind: unknown): ConnectionKind {
@@ -190,7 +205,7 @@ export class Profiles {
 
   /** Refused while a profile uses it, so no chat is left on a connection that's gone. */
   removeConnection(id: string): void {
-    this.getConnection(id);
+    this.bareConnection(id);
     const used = this.db.prepare('SELECT name FROM model_profiles WHERE connection_id = ?').all(id) as {
       name: string;
     }[];
@@ -233,7 +248,7 @@ export class Profiles {
 
   /** Profiles on a connection this edition can use, in my order. */
   listProfiles(): ModelProfile[] {
-    const usable = new Set(this.listConnections().map((c) => c.id));
+    const usable = new Set(this.bareConnections().map((c) => c.id));
     return (this.db.prepare('SELECT * FROM model_profiles ORDER BY ord, created_at').all() as unknown as ProfileRow[])
       .filter((r) => usable.has(r.connection_id))
       .map((r) => this.toProfile(r));
@@ -247,7 +262,7 @@ export class Profiles {
 
   private checkProfile(input: ModelProfileInput): Omit<ModelProfileInput, 'order'> {
     const name = textOf(input.name, 'name', 40);
-    this.getConnection(input.connectionId);
+    this.bareConnection(input.connectionId);
     const model = textOf(input.model, 'model', 120);
     if (!(PROFILE_ICONS as readonly string[]).includes(input.icon)) throw new UserError('Pick one of the icons.');
     if (!isProfileColor(input.color)) throw new UserError('Pick a color.');
@@ -320,7 +335,10 @@ export class Profiles {
 
   // ---- Crews ----
 
-  private parseCrewRoles(raw: string | null, profileIds: readonly string[]): Record<string, CrewMemberRole> | undefined {
+  private parseCrewRoles(
+    raw: string | null,
+    profileIds: readonly string[],
+  ): Record<string, CrewMemberRole> | undefined {
     if (!raw) return undefined;
     try {
       const parsed = JSON.parse(raw) as unknown;
@@ -398,7 +416,9 @@ export class Profiles {
     }
     const id = randomUUID();
     this.db
-      .prepare('INSERT INTO crews (id, name, profile_ids, roles, lead_profile_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .prepare(
+        'INSERT INTO crews (id, name, profile_ids, roles, lead_profile_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
       .run(id, name, JSON.stringify(ids), rolesJson, leadProfileId, this.now());
     return this.listCrews().find((c) => c.id === id)!;
   }

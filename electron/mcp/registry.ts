@@ -33,7 +33,8 @@ function isPrivateOrLocalHost(hostname: string): boolean {
   }
   if (ipKind === 6) {
     if (h === '::1' || h === '::' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
-    if (h.startsWith('::ffff:')) return isPrivateOrLocalHost(h.slice(7));
+    // An IPv4 address written as IPv6 (Node spells it in hex): never needed by a public server.
+    if (h.startsWith('::ffff:')) return true;
     return false;
   }
   return false;
@@ -68,16 +69,15 @@ function pinNpmPackage(rawId: string, fallbackVersion: string): string | null {
   const { pkg, ver } = splitNameAndVersion(rawId, '@');
   if (!SAFE_NPM_NAME.test(pkg) || pkg.includes('..')) return null;
   const chosen = ver ?? (fallbackVersion || null);
-  if (chosen && !SAFE_VERSION.test(chosen)) return ver ? null : pkg;
-  return chosen ? `${pkg}@${chosen}` : pkg;
+  // Without one exact version, whatever its author publishes later would run at the next start.
+  return chosen && SAFE_VERSION.test(chosen) ? `${pkg}@${chosen}` : null;
 }
 
 function pinPypiPackage(rawId: string, fallbackVersion: string): string | null {
   const { pkg, ver } = splitNameAndVersion(rawId, '==');
   if (!SAFE_PYPI_NAME.test(pkg) || pkg.includes('..')) return null;
   const chosen = ver ?? (fallbackVersion || null);
-  if (chosen && !SAFE_PYPI_VERSION.test(chosen)) return ver ? null : pkg;
-  return chosen ? `${pkg}==${chosen}` : pkg;
+  return chosen && SAFE_PYPI_VERSION.test(chosen) ? `${pkg}==${chosen}` : null;
 }
 
 interface RawRegistryItem {
@@ -121,10 +121,8 @@ export function parseRegistryRecord(raw: unknown): (McpRegistryEntry & { fullNam
   const name = mcpName(shortPart) || mcpName(rawName);
   if (!name) return null;
 
-  const title =
-    typeof s.title === 'string' && s.title.trim() ? s.title.trim().slice(0, 80) : shortPart.slice(0, 80);
-  const description =
-    typeof s.description === 'string' ? s.description.replace(/\s+/g, ' ').trim().slice(0, 220) : '';
+  const title = typeof s.title === 'string' && s.title.trim() ? s.title.trim().slice(0, 80) : shortPart.slice(0, 80);
+  const description = typeof s.description === 'string' ? s.description.replace(/\s+/g, ' ').trim().slice(0, 220) : '';
   const version = typeof s.version === 'string' ? s.version.trim().slice(0, 40) : '';
   const repoUrl =
     s.repository && typeof s.repository.url === 'string' ? safePublicHttpsUrl(s.repository.url.trim()) : null;
@@ -190,7 +188,9 @@ export function parseRegistryRecord(raw: unknown): (McpRegistryEntry & { fullNam
         environmentVariables?: unknown;
         environment_variables?: unknown;
       };
-      const kind = String(rec.registryType ?? rec.registry_type ?? '').trim().toLowerCase();
+      const kind = String(rec.registryType ?? rec.registry_type ?? '')
+        .trim()
+        .toLowerCase();
       const pkg = String(rec.identifier ?? rec.name ?? '').trim();
       const pkgVer = typeof rec.version === 'string' ? rec.version.trim() : version;
       if (!pkg) continue;

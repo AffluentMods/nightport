@@ -4,6 +4,8 @@
 // instant search (/ or Ctrl+K), Obsidian hover spotlighting, lenses (Network / Bridges / Activity),
 // and a universal node inspector.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useRecording } from '../recording';
+import { maskDetail, maskGraph } from './maskGraph';
 import type {
   GraphEdgeKind,
   GraphNeighbor,
@@ -15,13 +17,19 @@ import type {
 import { analyzeBridges, describeBridgeItems, type ProjectBridge } from '../../electron/shared/bridges';
 import { api, unwrap } from '../api';
 import { FullView, fileSize } from '../components/FilesPane';
-import { Icon, ModelIcon } from '../components/Icon';
+import { LinkFromContext } from '../components/snippetContext';
+import { Icon, MODEL_NAMES, ModelIcon, isModelId } from '../components/Icon';
 import { Markdown } from '../components/Markdown';
-import { colorOf, lobeColorOf } from '../graph/draw';
-import { BrainTabs } from './BrainTabs';
+import { MODEL_COLORS, colorOf, lobeColorOf } from '../graph/draw';
+import { computeTimelineRange, earliestProjectTimes, isNodeVisibleAtTime } from './brainLayout';
 import { labelWidth, placeLabels as placeLabels2D, type LabelItem } from './labelPlace';
-import { NeuralCore, type CoreLens, type ShellMode } from './NeuralCore';
+import { NeuralCore, type CoreLens, type CoreTopology } from './NeuralCore';
+import { FILE_KIND_WORD, FileCard, fileLine } from './FileCard';
+import { agoWords } from './ago';
+import { addToComposer, composerRoom } from '../components/Composer';
+import { isRemote } from '../remote/bridge';
 import './brain.css';
+import './brain-glow.css';
 
 interface Props {
   busyChatIds: number[];
@@ -29,11 +37,17 @@ interface Props {
   onOpenChat(chatId: number): void;
   onOpenNote(path: string): void;
   onError(message: string): void;
-  onShowMap(): void;
-  /** To the cards: my Markdown notes as a table. */
-  onShowCards?(): void;
   /** The Brain's voice assistant docked below the core. */
   assistant?: ReactNode;
+}
+
+/** One line of the live caption: a model read or changed something the Brain shows. */
+interface LiveTouch {
+  key: string;
+  provider: string;
+  kind: 'read' | 'write';
+  label: string;
+  at: number;
 }
 
 interface ProjectSummary {
@@ -44,14 +58,28 @@ interface ProjectSummary {
   notes: GraphNode[];
   files: GraphNode[];
   memories: GraphNode[];
+  totalCount: number;
   bridges: ProjectBridge[];
   busy: boolean;
   waiting: boolean;
+  /** Its chats working now, and waiting on me: the tag's second line. */
+  working?: number;
+  needsYou?: number;
 }
 
 const HIDDEN_PROJECTS_KEY = 'nightport.core.hiddenProjects';
 const HIDDEN_TYPES_KEY = 'nightport.core.hiddenTypes';
-const SHELL_KEY = 'nightport.core.shell';
+/** The left panel (projects and what to show) hidden, so the Brain has the whole width. */
+const SIDE_HIDDEN_KEY = 'nightport.core.sideHidden';
+const TOPOLOGY_KEY = 'nightport.core.topology';
+
+function formatTimelineDate(ms: number, spanDays: number): string {
+  const d = new Date(ms);
+  if (spanDays > 120) {
+    return d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  }
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
 
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
@@ -81,6 +109,26 @@ const EDGE_WORDS: Record<GraphEdgeKind, [string, string]> = {
 };
 
 /** The four Show switches in the left panel, and the kinds each one shows or hides. */
+/** Which chats are named on the brain: none (projects only), the ones working or waiting on me, or all. */
+type NamesMode = 'few' | 'active' | 'all';
+const NAMES_KEY = 'nightport.brain.names';
+const NAMES: { id: NamesMode; label: string; title: string }[] = [
+  { id: 'few', label: 'Projects', title: 'Name only the projects' },
+  { id: 'active', label: 'Active', title: 'Name projects, and chats that are working or need you' },
+  { id: 'all', label: 'All', title: 'Name every chat that fits' },
+];
+
+/** A project tag's second line: "6 chats · 2 working". */
+/** How much of the right edge a picked node's card takes. */
+const CARD_ROOM = 410;
+
+function tagLine(s: { chats: GraphNode[]; working?: number; needsYou?: number }): string {
+  const parts = [`${s.chats.length} chat${s.chats.length === 1 ? '' : 's'}`];
+  if (s.working) parts.push(`${s.working} working`);
+  if (s.needsYou) parts.push(`${s.needsYou} need${s.needsYou === 1 ? 's' : ''} you`);
+  return parts.join(' · ');
+}
+
 const SHOW_SWITCHES: { key: string; label: string; types: GraphNodeType[] }[] = [
   { key: 'chats', label: 'Chats', types: ['chat'] },
   { key: 'notes', label: 'Notes and docs', types: ['note', 'doc', 'tag', 'folder'] },
@@ -88,14 +136,7 @@ const SHOW_SWITCHES: { key: string; label: string; types: GraphNodeType[] }[] = 
   { key: 'memory', label: 'Memory', types: ['memory'] },
 ];
 
-const ago = (t: number) => {
-  if (!t) return '';
-  const d = (Date.now() - t) / 864e5;
-  if (d < 1 / 24) return 'now';
-  if (d < 1) return `${Math.round(d * 24)}h`;
-  if (d < 45) return `${Math.round(d)}d`;
-  return new Date(t).toLocaleDateString();
-};
+const ago = (t: number) => agoWords(t, Date.now(), true);
 
 /** Compact 14-day synaptic activity sparkline. */
 function Trace({ data, color }: { data: number[]; color: string }) {
@@ -151,16 +192,7 @@ interface SatDomCache {
   hidden: boolean;
 }
 
-export function BrainView({
-  busyChatIds,
-  waitingChatIds,
-  onOpenChat,
-  onOpenNote,
-  onError,
-  onShowMap,
-  onShowCards,
-  assistant,
-}: Props) {
+export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote, onError, assistant }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const core = useRef<NeuralCore | null>(null);
   const projectTagsRef = useRef(new Map<string, HTMLButtonElement>());
@@ -172,14 +204,45 @@ export function BrainView({
   const hoverPosRef = useRef({ x: 0, y: 0 });
   const lastGraphSigRef = useRef('');
 
-  const [graph, setGraph] = useState<KnowledgeGraph | null>(null);
+  // Recording mode: everything below draws from the masked copy.
+  const { redactor: rec, version: recVersion } = useRecording();
+  const [rawGraph, setGraph] = useState<KnowledgeGraph | null>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the masker's state
+  const graph = useMemo(() => maskGraph(rawGraph, rec), [rawGraph, rec, recVersion]);
   const [activity, setActivity] = useState<Record<number, number[]>>({});
+  /** What chats read and changed in the last few seconds, said in words under the brain. */
+  const [touches, setTouches] = useState<LiveTouch[]>([]);
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  const recRef = useRef(rec);
+  recRef.current = rec;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<GraphNodeDetail | null>(null);
+  const [rawDetail, setDetail] = useState<GraphNodeDetail | null>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
+  const detail = useMemo(() => maskDetail(rawDetail, rec), [rawDetail, rec, recVersion]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [hoveredRegionKey, setHoveredRegionKey] = useState<string | null>(null);
   const [activeBridgeKey, setActiveBridgeKey] = useState<string | null>(null);
   const [lens, setLens] = useState<CoreLens>('network');
+  const [topology, setTopology] = useState<CoreTopology>(() => {
+    const t = localStorage.getItem(TOPOLOGY_KEY);
+    return t === 'constellation' ? 'constellation' : 'brain';
+  });
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [timelinePlaying, setTimelinePlaying] = useState(false);
+  const [timelinePos, setTimelinePos] = useState(1);
+  const timelinePosRef = useRef(1);
+  timelinePosRef.current = timelinePos;
+  // Closing the timeline also stops it and shows everything again.
+  const toggleTimeline = () => {
+    if (!timelineOpen) return setTimelineOpen(true);
+    setTimelinePlaying(false);
+    setTimelinePos(1);
+    setTimelineOpen(false);
+  };
+  const toggleTimelineRef = useRef(toggleTimeline);
+  toggleTimelineRef.current = toggleTimeline;
   const [hopDepth, setHopDepth] = useState<1 | 2>(1);
   const [query, setQuery] = useState('');
   const [searchIdx, setSearchIdx] = useState(0);
@@ -191,11 +254,11 @@ export function BrainView({
 
   // The brain holds still: turning on its own kept moving every label (there's no Orbit button now).
   const orbit = false;
-  // The outline is the one saved before (the button that cycled it is gone).
-  const [shell] = useState<ShellMode>(() => {
-    const s = localStorage.getItem(SHELL_KEY);
-    return s === 'plexus' || s === 'off' ? s : 'filigree';
-  });
+  const [sideHidden, setSideHidden] = useState(() => localStorage.getItem(SIDE_HIDDEN_KEY) === '1');
+  useEffect(() => {
+    if (sideHidden) localStorage.setItem(SIDE_HIDDEN_KEY, '1');
+    else localStorage.removeItem(SIDE_HIDDEN_KEY);
+  }, [sideHidden]);
   const [hiddenProjects, setHiddenProjects] = useState<Set<number>>(() => {
     try {
       return new Set(
@@ -205,6 +268,11 @@ export function BrainView({
       return new Set();
     }
   });
+  const [names, setNames] = useState<NamesMode>(() => {
+    const v = localStorage.getItem(NAMES_KEY);
+    return v === 'few' || v === 'all' ? v : 'active';
+  });
+  useEffect(() => localStorage.setItem(NAMES_KEY, names), [names]);
   const [hiddenTypes, setHiddenTypes] = useState<Set<GraphNodeType>>(() => {
     try {
       return new Set(JSON.parse(localStorage.getItem(HIDDEN_TYPES_KEY) ?? '[]') as GraphNodeType[]);
@@ -251,7 +319,10 @@ export function BrainView({
       const mine = p.project !== undefined ? (nodesByProject.get(p.project) ?? []) : [];
       const chats = mine.filter((n) => n.type === 'chat').sort((a, b) => b.time - a.time);
       const docs = mine.filter((n) => n.type === 'doc').sort((a, b) => a.label.localeCompare(b.label));
-      const files = mine.filter((n) => n.type === 'file').sort((a, b) => b.size - a.size || b.time - a.time);
+      // Most changed: files a chat changed. A saved asset no chat touched has no changes to rank.
+      const files = mine
+        .filter((n) => n.type === 'file' && !(n.saved && n.lastChatId === undefined))
+        .sort((a, b) => b.size - a.size || b.time - a.time);
       const chatIds = new Set(chats.map((c) => c.id));
       const noteSeen = new Set<string>();
       const notes: GraphNode[] = [];
@@ -276,15 +347,57 @@ export function BrainView({
         notes,
         files,
         memories,
+        totalCount: 1 + chats.length + docs.length + notes.length + files.length + memories.length,
         bridges: p.project !== undefined ? (bridgeAnalysis.byProject.get(p.project) ?? []) : [],
       };
     });
 
     const counts = new Map<GraphNodeType, number>();
     for (const n of graph.nodes) counts.set(n.type, (counts.get(n.type) ?? 0) + 1);
+    const timelineRange = computeTimelineRange(graph.nodes);
+    const projectEarliest = earliestProjectTimes(graph.nodes);
 
-    return { byId, adj, bridges: bridgeAnalysis, baseSummaries, counts };
+    return { byId, adj, bridges: bridgeAnalysis, baseSummaries, counts, timelineRange, projectEarliest };
   }, [graph]);
+
+  const timelineRange = graphModel?.timelineRange ?? null;
+  const timelineCutoff = useMemo(() => {
+    if (!timelineOpen || !timelineRange) return null;
+    if (timelinePos >= 0.999) return timelineRange.max;
+    return Math.round(timelineRange.min + (timelineRange.max - timelineRange.min) * Math.max(0, timelinePos));
+  }, [timelineOpen, timelineRange, timelinePos]);
+
+  const timelineVisibleCount = useMemo(() => {
+    if (!graph || !timelineOpen || timelineCutoff === null) return graph?.nodes.length ?? 0;
+    let count = 0;
+    for (const n of graph.nodes) {
+      if (isNodeVisibleAtTime(n, timelineCutoff, graphModel?.projectEarliest)) count++;
+    }
+    return count;
+  }, [graph, timelineOpen, timelineCutoff, graphModel?.projectEarliest]);
+
+  // Smooth timeline replay playback loop (9s from earliest to latest timestamp, auto-pauses at end).
+  useEffect(() => {
+    if (!timelinePlaying || !timelineOpen || !timelineRange) return;
+    let rafId = 0;
+    let last = performance.now();
+    const durationMs = 9000;
+    // The position is tracked here, not read back from a state updater (React may run those later).
+    let pos = timelinePosRef.current;
+    const step = (now: number) => {
+      const dt = Math.min(100, now - last);
+      last = now;
+      pos = Math.min(1, pos + dt / durationMs);
+      setTimelinePos(pos);
+      if (pos >= 1) {
+        setTimelinePlaying(false);
+        return;
+      }
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [timelinePlaying, timelineOpen, timelineRange]);
 
   // Attach live busy/waiting status cheaply over the ~16 projects without re-running bridge analysis.
   const model = useMemo(() => {
@@ -293,6 +406,8 @@ export function BrainView({
       ...s,
       busy: s.chats.some((c) => c.chatId !== undefined && busy.has(c.chatId)),
       waiting: s.chats.some((c) => c.chatId !== undefined && waiting.has(c.chatId)),
+      working: s.chats.filter((c) => c.chatId !== undefined && busy.has(c.chatId)).length,
+      needsYou: s.chats.filter((c) => c.chatId !== undefined && waiting.has(c.chatId)).length,
     }));
     const summaryById = new Map(summaries.map((s) => [s.project.id, s]));
     return {
@@ -490,6 +605,7 @@ export function BrainView({
     busy: new Set<number>(),
     waiting: new Set<number>(),
     lens: 'network' as CoreLens,
+    names: 'active' as NamesMode,
   });
   hudStateRef.current = {
     summaries: model?.summaries ?? [],
@@ -505,6 +621,7 @@ export function BrainView({
     busy,
     waiting,
     lens,
+    names,
   };
 
   /** Moves the hover tooltip purely on the GPU compositor thread (zero React state updates). */
@@ -549,21 +666,35 @@ export function BrainView({
       }
     };
 
-    // Every node on screen is something a label must not cover.
+    const spotlight = st.activeBridgeNodes ?? st.litIds ?? st.matchIdSet;
+    // Project only nodes that matter for labels or obstacles: projecting thousands of tiny changed
+    // file dots on every orbit frame stalled dragging. Keep selected/hovered/spotlight files.
     const shownIds: string[] = [];
     for (const n of st.byId.values()) {
       if (st.hiddenTypes.has(n.type)) continue;
       if (n.project !== undefined && st.hiddenProjects.has(n.project)) continue;
+      if (
+        n.type === 'file' &&
+        n.id !== st.selectedId &&
+        n.id !== st.hoveredId &&
+        n.id !== st.focusedId &&
+        !spotlight?.has(n.id)
+      ) {
+        continue;
+      }
       shownIds.push(n.id);
     }
     const onScreen = c.projectIds(shownIds);
-    const rOf = (t: GraphNodeType) => (t === 'project' ? 10 : t === 'chat' ? 6 : t === 'file' ? 2.5 : 5);
-    const obstacles = onScreen.map((p) => ({ id: p.id, x: p.x, y: p.y, r: rOf(p.type) }));
+    const least = (t: GraphNodeType) => (t === 'project' ? 10 : t === 'chat' ? 6 : t === 'file' ? 2.5 : 5);
+    // As big as it is drawn: a node close to the camera is far bigger than its smallest size, and the
+    // picked one has its rings around it.
+    const rOf = (p: { id: string; type: GraphNodeType; r: number }) =>
+      Math.max(least(p.type), p.r * (p.id === st.selectedId ? 1.7 : p.type === 'project' ? 1.25 : 1));
+    const obstacles = onScreen.map((p) => ({ id: p.id, x: p.x, y: p.y, r: rOf(p) }));
 
     // What gets a label, in order: the selected or hovered node, projects, chats that need the
     // user, chats that are working, the rest of the chats, then docs, notes and memory. Changed
     // files never do. With a selection, focus or search, only the lit nodes besides projects.
-    const spotlight = st.activeBridgeNodes ?? st.litIds ?? st.matchIdSet;
     const items: LabelItem[] = [];
     const short = (t: string) => (t.length > 28 ? `${t.slice(0, 27)}…` : t);
     for (const p of onScreen) {
@@ -574,6 +705,12 @@ export function BrainView({
       // Docs, notes and memory are named only when lit (a selection, a focus or a search) or
       // hovered: a dozen README.md labels say nothing from afar.
       if (n.type !== 'project' && n.type !== 'chat' && !key && !spotlight?.has(p.id)) continue;
+      // Chats: by the Names choice, so the brain isn't a wall of titles. A picked, hovered or lit
+      // chat is always named.
+      if (n.type === 'chat' && !key && !spotlight?.has(p.id) && n.chatId !== undefined) {
+        const active = st.busy.has(n.chatId) || st.waiting.has(n.chatId);
+        if (st.names === 'few' || (st.names === 'active' && !active)) continue;
+      }
       const chatState =
         n.type === 'chat' && n.chatId !== undefined
           ? st.waiting.has(n.chatId)
@@ -588,15 +725,18 @@ export function BrainView({
         id: p.id,
         x: p.x,
         y: p.y,
-        r: rOf(n.type),
-        w: isProject ? Math.min(160, 34 + n.label.length * 7) : labelWidth(short(n.label)),
-        h: isProject ? 22 : 18,
+        r: rOf(p),
+        // The picked project's tag is a card with a second line; the others are their name alone.
+        w: isProject
+          ? Math.min(210, p.id === st.selectedId ? 34 + Math.max(n.label.length * 7, 92) : 34 + n.label.length * 7.2)
+          : labelWidth(short(n.label)) + 8,
+        h: isProject ? (p.id === st.selectedId ? 38 : 22) : 20,
         priority,
         must: isProject,
       });
     }
-    // The card for a selected node stands over the right edge (about 410px): no labels under it.
-    const right = st.selectedId ? W - 420 : W - 8;
+    // No labels under the picked node's card.
+    const right = st.selectedId ? W - CARD_ROOM - 10 : W - 8;
     const placed = placeLabels2D(items, obstacles, { left: 8, top: 8, right, bottom: H - 8 }, 40);
     const at = new Map(placed.map((p) => [p.id, p]));
 
@@ -694,6 +834,11 @@ export function BrainView({
     }
   }, [openNode, selectNode]);
 
+  // A new Names choice re-places the labels at once, without waiting for the camera to move.
+  useEffect(() => {
+    placeLabels();
+  }, [names, placeLabels]);
+
   // Mount WebGL NeuralCore engine once.
   useEffect(() => {
     if (!host.current) return;
@@ -721,6 +866,16 @@ export function BrainView({
           return;
         }
         const n = hudStateRef.current.byId.get(id);
+        if (n?.type === 'file') {
+          // A file opens in its own app (or shows in its folder), and the brain stays where it is.
+          // A phone opens nothing on the PC: there it is only picked.
+          setSelectedId(id);
+          if (isRemote) return;
+          void unwrap(api.graph.open({ id })).catch((e: unknown) =>
+            onError(e instanceof Error ? e.message : String(e)),
+          );
+          return;
+        }
         if (n && (n.type === 'chat' || n.type === 'note') && hudStateRef.current.selectedId === id) {
           openNode(n);
         } else {
@@ -735,6 +890,8 @@ export function BrainView({
       },
     });
     core.current = engine;
+    // The stage element holds its engine, so an end-to-end test can find where a node is drawn.
+    (host.current as HTMLDivElement & { brainCore?: NeuralCore }).brainCore = engine;
     engine.setAutoRotate(orbit);
     return () => {
       engine.dispose();
@@ -743,22 +900,30 @@ export function BrainView({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The card for a picked node stands over the right edge: the picture centres in what is left.
+  const cardOpen = selectedId !== null;
+  useEffect(() => {
+    core.current?.setInset(cardOpen ? CARD_ROOM : 0);
+  }, [cardOpen]);
+
   // Push graph data into the 3D engine.
   useEffect(() => {
     if (!graph || !core.current) return;
     core.current.setGraph(graph);
   }, [graph]);
 
-  // Push live visual state (filters, lens, spotlight, hover, selection, activity) to the 3D engine.
+  // Push live visual state (filters, lens, topology, timeline, spotlight, hover, selection, activity) to the 3D engine.
   useEffect(() => {
     core.current?.setVisualState({
       hiddenTypes,
       hiddenProjects,
       lens,
-      shell,
+      topology,
       selectedId,
       focusedId,
       hoveredId,
+      hoveredRegionKey,
+      timelineCutoff,
       litIds,
       matchIds: matchIdSet,
       activeBridgeNodes,
@@ -769,10 +934,12 @@ export function BrainView({
     hiddenTypes,
     hiddenProjects,
     lens,
-    shell,
+    topology,
     selectedId,
     focusedId,
     hoveredId,
+    hoveredRegionKey,
+    timelineCutoff,
     litIds,
     matchIdSet,
     activeBridgeNodes,
@@ -785,8 +952,8 @@ export function BrainView({
   }, [orbit]);
 
   useEffect(() => {
-    localStorage.setItem(SHELL_KEY, shell);
-  }, [shell]);
+    localStorage.setItem(TOPOLOGY_KEY, topology);
+  }, [topology]);
 
   useEffect(() => {
     localStorage.setItem(HIDDEN_PROJECTS_KEY, JSON.stringify([...hiddenProjects]));
@@ -796,7 +963,8 @@ export function BrainView({
     localStorage.setItem(HIDDEN_TYPES_KEY, JSON.stringify([...hiddenTypes]));
   }, [hiddenTypes]);
 
-  // Obsidian-grade keyboard shortcuts: / or Ctrl+K search, Esc clear, F/R reset, B bridges lens, 1/2 hop depth.
+  // Obsidian-grade keyboard shortcuts: / or Ctrl+K search, Esc clear, F/R reset, B bridges lens, 1/2 hop
+  // depth, [ hides or shows the left panel.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing =
@@ -819,6 +987,13 @@ export function BrainView({
           core.current?.reset();
         } else if (k === 'b') {
           setLens((cur) => (cur === 'bridges' ? 'network' : 'bridges'));
+        } else if (k === 'u') {
+          setTopology((cur) => (cur === 'brain' ? 'constellation' : 'brain'));
+        } else if (k === 't' && timelineRange) {
+          toggleTimelineRef.current();
+        } else if (e.key === '[') {
+          e.preventDefault();
+          setSideHidden((h) => !h);
         } else if (k === '1') {
           setHopDepth(1);
         } else if (k === '2') {
@@ -828,7 +1003,7 @@ export function BrainView({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeBridgeKey, focusedId, focusNode, selectNode]);
+  }, [activeBridgeKey, focusedId, focusNode, selectNode, timelineRange]);
 
   // Clipboard helpers for AI handoff.
   const flashCopied = (kind: 'brief' | 'subgraph' | 'id') => {
@@ -912,6 +1087,31 @@ export function BrainView({
   }, [detail]);
 
   const selNode = selectedId ? (detail?.node ?? model?.byId.get(selectedId)) : undefined;
+
+  /**
+   * Puts a file in the message box of the chat that changed it last, then opens that chat. Its room
+   * is checked first, so a full box copies nothing, and a file already waiting there isn't copied again.
+   */
+  const attachFile = async (n: GraphNode) => {
+    const chatId = n.lastChatId;
+    if (!chatId) return;
+    try {
+      const { room, names } = await composerRoom(chatId);
+      if (names.includes(n.label)) {
+        onOpenChat(chatId);
+        return;
+      }
+      if (!room) {
+        onError("That chat's message box already holds as many files as a message can take.");
+        return;
+      }
+      const { attachment } = await unwrap(api.graph.attach({ id: n.id, chatId }));
+      await addToComposer(chatId, attachment);
+      onOpenChat(chatId);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const selProject = selNode?.type === 'project' ? model?.summaryById.get(selNode.id) : undefined;
   const hoveredNode = hoveredId && hoveredId !== selectedId ? model?.byId.get(hoveredId) : undefined;
   const hoveredProjects = hoveredNode ? model?.bridges.nodeProjects.get(hoveredNode.id) : undefined;
@@ -935,15 +1135,67 @@ export function BrainView({
       return next;
     });
 
+  // Live: what chats read and change lights that spot in the model's color, a few times a second.
+  useEffect(() => {
+    let last = Date.now() - 4000;
+    let stopped = false;
+    let running = false;
+    const tick = async () => {
+      if (stopped || running || document.hidden) return;
+      running = true;
+      try {
+        const r = await api.graph.watchActivity();
+        if (stopped || !r.ok) return;
+        const fresh = r.data.filter((e) => e.timestamp > last);
+        if (fresh.length === 0) return;
+        last = Math.max(...fresh.map((e) => e.timestamp));
+        const said: LiveTouch[] = [];
+        for (const e of fresh.slice(-24)) {
+          const color = MODEL_COLORS[e.provider] ?? '#a8a8a8';
+          const lit = core.current?.touchNode(e.nodes, color, e.kind);
+          const node = lit ? graphRef.current?.nodes.find((n) => n.id === lit) : undefined;
+          // A file the Brain doesn't show yet (new to it) still gets its name said, masked when recording.
+          const named = node && node.type !== 'chat' && node.type !== 'project';
+          const file = !/^[a-z]+:/.test(e.target) ? e.target.split('/').pop() : undefined;
+          const label = named ? node.label : file ? recRef.current.path(file) : null;
+          if (!label) continue;
+          said.push({
+            key: `${e.timestamp}:${e.chatId}:${e.target}`,
+            provider: e.provider,
+            kind: e.kind,
+            label,
+            at: Date.now(),
+          });
+        }
+        // The same model doing the same to the same thing again is one line, kept fresh.
+        const same = (a: LiveTouch, b: LiveTouch) =>
+          a.provider === b.provider && a.kind === b.kind && a.label === b.label;
+        if (said.length)
+          setTouches((t) => {
+            let next = t;
+            for (const x of said) next = [...next.filter((y) => !same(x, y)), x];
+            return next.slice(-3);
+          });
+      } finally {
+        running = false;
+      }
+    };
+    const timer = setInterval(() => void tick(), 1200);
+    const fade = setInterval(
+      () =>
+        setTouches((t) => (t.some((x) => Date.now() - x.at > 6000) ? t.filter((x) => Date.now() - x.at <= 6000) : t)),
+      1000,
+    );
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      clearInterval(fade);
+    };
+  }, []);
+
   return (
     <section className="core-pane" data-testid="core-pane" aria-label="Brain">
       <header className="core-bar">
-        <BrainTabs
-          current="core"
-          onPick={{ graph: onShowMap, ...(onShowCards ? { cards: onShowCards } : {}) }}
-          testIdPrefix="core"
-        />
-
         <div className="core-search">
           <Icon name="search" size={13} />
           <input
@@ -984,7 +1236,93 @@ export function BrainView({
           )}
         </div>
 
+        <div className="core-seg" role="group" aria-label="3D layout" data-testid="core-topology">
+          <button
+            type="button"
+            className={topology === 'brain' ? 'on' : ''}
+            onClick={() => setTopology('brain')}
+            aria-pressed={topology === 'brain'}
+            title="Cortical brain view (U)"
+            data-testid="core-mode-brain"
+          >
+            Brain
+          </button>
+          <button
+            type="button"
+            className={topology === 'constellation' ? 'on' : ''}
+            onClick={() => setTopology('constellation')}
+            aria-pressed={topology === 'constellation'}
+            title="Separated project clusters (U)"
+            data-testid="core-mode-constellation"
+          >
+            Clusters
+          </button>
+        </div>
+
+        <div className="core-seg" role="group" aria-label="Highlight lens" data-testid="core-lenses">
+          <button
+            type="button"
+            className={lens === 'network' ? 'on' : ''}
+            onClick={() => setLens('network')}
+            aria-pressed={lens === 'network'}
+            data-testid="core-lens-network"
+          >
+            All
+          </button>
+          <button
+            type="button"
+            className={lens === 'bridges' ? 'on' : ''}
+            onClick={() => setLens('bridges')}
+            aria-pressed={lens === 'bridges'}
+            title="Highlight cross-project links (B)"
+            data-testid="core-lens-bridges"
+          >
+            Bridges
+            {(model?.bridges.bridges.length ?? 0) > 0 && (
+              <span className="core-pill-count">{model!.bridges.bridges.length}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className={lens === 'activity' ? 'on' : ''}
+            onClick={() => setLens('activity')}
+            aria-pressed={lens === 'activity'}
+            title="Highlight active and recent work"
+            data-testid="core-lens-activity"
+          >
+            Active
+          </button>
+        </div>
+
         <span className="spacer" />
+
+        {timelineRange && (
+          <button
+            type="button"
+            className={`core-btn ${timelineOpen ? 'on' : ''}`}
+            onClick={() => {
+              toggleTimeline();
+            }}
+            aria-pressed={timelineOpen}
+            title="Replay graph growth over time (T)"
+            data-testid="core-timeline-toggle"
+          >
+            <Icon name="clock" size={13} />
+            Timeline
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="core-btn"
+          aria-pressed={!sideHidden}
+          onClick={() => setSideHidden((h) => !h)}
+          title={sideHidden ? 'Show the left panel ([)' : 'Hide the left panel, so the Brain has the whole width ([)'}
+          data-testid="core-side-toggle"
+        >
+          <Icon name="sidebar" size={13} />
+          {sideHidden ? 'Show panel' : 'Hide panel'}
+        </button>
 
         <button
           type="button"
@@ -996,7 +1334,7 @@ export function BrainView({
             setQuery('');
             core.current?.reset();
           }}
-          title="Show the whole brain again (R)"
+          title="Show the whole view again (R)"
           data-testid="core-fit"
         >
           <Icon name="fit" size={13} />
@@ -1006,15 +1344,23 @@ export function BrainView({
 
       <div className="core-body">
         {/* Left panel: the projects, and what to show */}
-        <aside className="core-side" aria-label="What to show" data-testid="core-side">
+        <aside className="core-side" aria-label="What to show" data-testid="core-side" hidden={sideHidden}>
           <h4>Projects</h4>
           <ul className="core-lobes">
             {(model?.summaries ?? []).map((s) => {
               const pid = s.project.project;
               const isHidden = pid !== undefined && hiddenProjects.has(pid);
               const isSelected = selectedId === s.project.id;
+              const rKey = pid !== undefined ? `p:${pid}` : null;
               return (
-                <li key={s.project.id} className={isSelected ? 'selected' : ''}>
+                <li
+                  key={s.project.id}
+                  className={isSelected ? 'selected' : ''}
+                  onMouseEnter={() => {
+                    if (rKey && !isHidden) setHoveredRegionKey(rKey);
+                  }}
+                  onMouseLeave={() => setHoveredRegionKey((cur) => (cur === rKey ? null : cur))}
+                >
                   <button
                     type="button"
                     className={`core-lobe-name ${isHidden ? 'off' : ''}`}
@@ -1026,6 +1372,7 @@ export function BrainView({
                     <span className="core-lobe-label">{s.project.label}</span>
                     {s.busy && <span className="core-led on small" title="Working" />}
                     {!s.busy && s.waiting && <span className="core-led wait small" title="Needs you" />}
+                    <span className="core-lobe-count">{s.totalCount}</span>
                   </button>
                   {pid !== undefined && (
                     <button
@@ -1042,31 +1389,63 @@ export function BrainView({
               );
             })}
           </ul>
-          <h4>Show</h4>
+          <h4>Layers</h4>
           <div className="core-shows" data-testid="core-kinds">
             {SHOW_SWITCHES.map((sw) => {
               const on = !sw.types.every((t) => hiddenTypes.has(t));
+              const count = sw.types.reduce((sum, t) => sum + (model?.counts.get(t) ?? 0), 0);
               return (
-                <label key={sw.label} className="core-show">
-                  <span>{sw.label}</span>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    checked={on}
-                    onChange={() => setShown(sw.types, !on)}
-                    data-testid={`core-show-${sw.key}`}
-                  />
+                <label key={sw.label} className={`core-show ${on ? 'is-on' : ''}`}>
+                  <span className="core-show-left">
+                    <input
+                      type="checkbox"
+                      className="core-show-check"
+                      checked={on}
+                      onChange={() => setShown(sw.types, !on)}
+                      data-testid={`core-show-${sw.key}`}
+                    />
+                    <span>{sw.label}</span>
+                  </span>
+                  <span className="core-show-count">{count}</span>
                 </label>
               );
             })}
           </div>
-          <p className="core-side-hint">
-            Drag to turn, scroll to zoom. Click a dot for its card; double-click to open it.
-          </p>
+          <h4>Names</h4>
+          <div className="core-names" role="radiogroup" aria-label="Names on the brain" data-testid="core-names">
+            {NAMES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                role="radio"
+                aria-checked={names === m.id}
+                className={names === m.id ? 'on' : ''}
+                title={m.title}
+                onClick={() => setNames(m.id)}
+                data-testid={`core-names-${m.id}`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
         </aside>
 
         <div className="core-main">
           <div className="core-stage" ref={host} data-testid="core-stage" />
+          {touches.length > 0 && (
+            <ul className="core-live" aria-live="polite" data-testid="core-live">
+              {touches.map((t) => (
+                <li key={t.key}>
+                  <span className="core-live-dot" style={{ background: MODEL_COLORS[t.provider] ?? '#a8a8a8' }} />
+                  <span>
+                    {isModelId(t.provider) ? MODEL_NAMES[t.provider] : 'A chat'}{' '}
+                    {t.kind === 'write' ? 'changed' : 'read'}{' '}
+                  </span>
+                  <span className="core-live-name">{t.label}</span>
+                </li>
+              ))}
+            </ul>
+          )}
 
           {/* Featherweight 3D project anchor micro-tags (zero wall of cards!) */}
           {(model?.summaries ?? []).map((s) => (
@@ -1083,7 +1462,10 @@ export function BrainView({
               data-testid={`core-card-${s.project.id}`}
             >
               <span className="core-card-dot" style={{ background: s.color }} />
-              <span className="core-card-name">{s.project.label}</span>
+              <span className="core-card-words">
+                <span className="core-card-name">{s.project.label}</span>
+                <span className="core-card-sub">{tagLine(s)}</span>
+              </span>
               {s.busy && <span className="core-led on small" aria-label="Working" />}
               {!s.busy && s.waiting && <span className="core-led wait small" aria-label="Needs you" />}
             </button>
@@ -1107,13 +1489,20 @@ export function BrainView({
                 <span className="core-tip-type">
                   {hoveredNode.type === 'chat' && hoveredNode.provider
                     ? `Chat · ${hoveredNode.provider}`
-                    : TYPE_WORD[hoveredNode.type]}
+                    : hoveredNode.type === 'file' && hoveredNode.fileKind
+                      ? FILE_KIND_WORD[hoveredNode.fileKind]
+                      : TYPE_WORD[hoveredNode.type]}
                 </span>
-                <span className="core-tip-deg">{hoveredNode.degree ?? 0} links</span>
+                {hoveredNode.type !== 'file' && <span className="core-tip-deg">{hoveredNode.degree ?? 0} links</span>}
               </div>
               <div className="core-tip-label">{hoveredNode.label}</div>
-              {hoveredNode.sub && hoveredNode.sub !== hoveredNode.label && (
-                <div className="core-tip-sub">{hoveredNode.sub}</div>
+              {hoveredNode.type === 'file' ? (
+                <div className="core-tip-sub" data-testid="core-tip-file">
+                  {fileLine(hoveredNode, model?.byId ?? new Map())}
+                </div>
+              ) : (
+                hoveredNode.sub &&
+                hoveredNode.sub !== hoveredNode.label && <div className="core-tip-sub">{hoveredNode.sub}</div>
               )}
               {hoveredNode.gist && <div className="core-tip-gist">{hoveredNode.gist}</div>}
               {hoveredProjects && hoveredProjects.size >= 2 && (
@@ -1139,7 +1528,9 @@ export function BrainView({
                     <span>
                       {selNode.type === 'chat' && selNode.provider
                         ? `Chat · ${selNode.provider}`
-                        : TYPE_WORD[selNode.type]}
+                        : selNode.type === 'file' && selNode.fileKind
+                          ? FILE_KIND_WORD[selNode.fileKind]
+                          : TYPE_WORD[selNode.type]}
                     </span>
                   </div>
                   <h3>{selNode.label}</h3>
@@ -1151,105 +1542,119 @@ export function BrainView({
 
               {selNode.sub && selNode.sub !== selNode.label && <p className="core-path">{selNode.sub}</p>}
 
-              <div className="core-actions">
-                <button
-                  type="button"
-                  className={`core-btn ${focusedId === selNode.id ? 'on' : ''}`}
-                  onClick={() => focusNode(focusedId === selNode.id ? null : selNode.id)}
-                  data-testid="core-fly"
-                >
-                  <Icon name={focusedId === selNode.id ? 'fit' : 'eye'} size={13} />
-                  {focusedId === selNode.id ? 'Back out' : 'Focus'}
-                </button>
-                <div className="core-hops" role="group" aria-label="Neighborhood depth">
+              {selNode.type === 'file' && (
+                <FileCard
+                  node={selNode}
+                  detail={detail?.node.id === selNode.id ? detail : null}
+                  byId={model?.byId ?? new Map()}
+                  onOpenChat={onOpenChat}
+                  onError={onError}
+                  remote={isRemote}
+                  onAttach={() => void attachFile(selNode)}
+                />
+              )}
+
+              {selNode.type !== 'file' && (
+                <div className="core-actions">
                   <button
                     type="button"
-                    className={hopDepth === 1 ? 'on' : ''}
-                    onClick={() => setHopDepth(1)}
-                    title="1-hop links (key 1)"
+                    className={`core-btn ${focusedId === selNode.id ? 'on' : ''}`}
+                    onClick={() => focusNode(focusedId === selNode.id ? null : selNode.id)}
+                    data-testid="core-fly"
                   >
-                    1-hop
+                    <Icon name={focusedId === selNode.id ? 'fit' : 'eye'} size={13} />
+                    {focusedId === selNode.id ? 'Back out' : 'Focus'}
+                  </button>
+                  <div className="core-hops" role="group" aria-label="Neighborhood depth">
+                    <button
+                      type="button"
+                      className={hopDepth === 1 ? 'on' : ''}
+                      onClick={() => setHopDepth(1)}
+                      title="1-hop links (key 1)"
+                    >
+                      1-hop
+                    </button>
+                    <button
+                      type="button"
+                      className={hopDepth === 2 ? 'on' : ''}
+                      onClick={() => setHopDepth(2)}
+                      title="2-hop web (key 2)"
+                    >
+                      2-hop
+                    </button>
+                  </div>
+                  {(selNode.type === 'chat' || selNode.type === 'note') && (
+                    <button type="button" className="core-btn" onClick={() => openNode(selNode)}>
+                      <Icon name="external" size={13} />
+                      {selNode.type === 'chat' ? 'Open chat' : 'Open note'}
+                    </button>
+                  )}
+                  {detail?.absPath && (
+                    <>
+                      <button
+                        type="button"
+                        className="core-btn"
+                        onClick={() =>
+                          void navigator.clipboard
+                            .writeText(detail.absPath!)
+                            .then(() => {
+                              setCopied('path');
+                              setTimeout(() => setCopied((c) => (c === 'path' ? null : c)), 1400);
+                            })
+                            .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+                        }
+                        title="Copy full file path"
+                        data-testid="core-copy-path"
+                      >
+                        <Icon name={copied === 'path' ? 'check' : 'copy'} size={13} />
+                        {copied === 'path' ? 'Copied' : 'Copy path'}
+                      </button>
+                      <button
+                        type="button"
+                        className="core-btn"
+                        onClick={() =>
+                          void unwrap(api.graph.reveal({ id: selNode.id })).catch((e: unknown) =>
+                            onError(e instanceof Error ? e.message : String(e)),
+                          )
+                        }
+                      >
+                        <Icon name="folder" size={13} />
+                        Reveal
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="core-btn"
+                    onClick={() => copyBrief(selNode.id)}
+                    title="Copy the exact context pack AI models receive"
+                    data-testid="core-brief"
+                  >
+                    <Icon name={copied === 'brief' ? 'check' : 'sparkle'} size={13} />
+                    {copied === 'brief' ? 'Copied' : 'Copy for AI'}
                   </button>
                   <button
                     type="button"
-                    className={hopDepth === 2 ? 'on' : ''}
-                    onClick={() => setHopDepth(2)}
-                    title="2-hop web (key 2)"
+                    className="core-btn"
+                    onClick={() => copySubgraphForAI(selNode)}
+                    title="Copy this node's connected graph neighborhood with node IDs"
                   >
-                    2-hop
+                    <Icon name={copied === 'subgraph' ? 'check' : 'branch'} size={13} />
+                    {copied === 'subgraph' ? 'Copied' : 'Subgraph'}
                   </button>
+                  {selNode.type !== 'project' && (
+                    <button
+                      type="button"
+                      className="core-btn mono"
+                      onClick={() => copyId(selNode.id)}
+                      title="Copy graph node id"
+                    >
+                      <Icon name={copied === 'id' ? 'check' : 'copy'} size={12} />
+                      {selNode.id.length > 20 ? `${selNode.id.slice(0, 19)}…` : selNode.id}
+                    </button>
+                  )}
                 </div>
-                {(selNode.type === 'chat' || selNode.type === 'note') && (
-                  <button type="button" className="core-btn" onClick={() => openNode(selNode)}>
-                    <Icon name="external" size={13} />
-                    {selNode.type === 'chat' ? 'Open chat' : 'Open note'}
-                  </button>
-                )}
-                {detail?.absPath && (
-                  <>
-                    <button
-                      type="button"
-                      className="core-btn"
-                      onClick={() =>
-                        void navigator.clipboard
-                          .writeText(detail.absPath!)
-                          .then(() => {
-                            setCopied('path');
-                            setTimeout(() => setCopied((c) => (c === 'path' ? null : c)), 1400);
-                          })
-                          .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
-                      }
-                      title="Copy full file path"
-                      data-testid="core-copy-path"
-                    >
-                      <Icon name={copied === 'path' ? 'check' : 'copy'} size={13} />
-                      {copied === 'path' ? 'Copied' : 'Copy path'}
-                    </button>
-                    <button
-                      type="button"
-                      className="core-btn"
-                      onClick={() =>
-                        void unwrap(api.graph.reveal({ id: selNode.id })).catch((e: unknown) =>
-                          onError(e instanceof Error ? e.message : String(e)),
-                        )
-                      }
-                    >
-                      <Icon name="folder" size={13} />
-                      Reveal
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="core-btn"
-                  onClick={() => copyBrief(selNode.id)}
-                  title="Copy the exact context pack AI models receive"
-                  data-testid="core-brief"
-                >
-                  <Icon name={copied === 'brief' ? 'check' : 'sparkle'} size={13} />
-                  {copied === 'brief' ? 'Copied' : 'Copy for AI'}
-                </button>
-                <button
-                  type="button"
-                  className="core-btn"
-                  onClick={() => copySubgraphForAI(selNode)}
-                  title="Copy this node's connected graph neighborhood with node IDs"
-                >
-                  <Icon name={copied === 'subgraph' ? 'check' : 'branch'} size={13} />
-                  {copied === 'subgraph' ? 'Copied' : 'Subgraph'}
-                </button>
-                {selNode.type !== 'project' && (
-                  <button
-                    type="button"
-                    className="core-btn mono"
-                    onClick={() => copyId(selNode.id)}
-                    title="Copy graph node id"
-                  >
-                    <Icon name={copied === 'id' ? 'check' : 'copy'} size={12} />
-                    {selNode.id.length > 20 ? `${selNode.id.slice(0, 19)}…` : selNode.id}
-                  </button>
-                )}
-              </div>
+              )}
 
               {/* Project-specific overview: 14-day trace, cross-project bridges, chats, docs, hot files */}
               {selProject ? (
@@ -1394,13 +1799,13 @@ export function BrainView({
                     </>
                   )}
                 </>
-              ) : (
-                /* Universal non-project node inspector (Chats, Docs, Notes, Files, Memories, Tags, Folders) */
+              ) : selNode.type === 'file' ? null : (
+                /* Universal non-project node inspector (Chats, Docs, Notes, Memories, Tags, Folders) */
                 <>
                   <p className="core-node-meta">
                     {[
                       ago(selNode.time),
-                      selNode.type === 'file' ? `${selNode.size} edits` : selNode.size ? `${selNode.size} words` : '',
+                      selNode.size ? `${selNode.size} words` : '',
                       `${selNode.degree ?? detail?.neighbors.length ?? 0} links`,
                     ]
                       .filter(Boolean)
@@ -1484,7 +1889,9 @@ export function BrainView({
                       {detail.preview.kind === 'markdown' &&
                         (!rawPreview ? (
                           <div className="core-file-md">
-                            <Markdown text={detail.preview.text} />
+                            <LinkFromContext.Provider value={detail.absPath}>
+                              <Markdown text={detail.preview.text} />
+                            </LinkFromContext.Provider>
                           </div>
                         ) : (
                           <pre className="core-file-code">{detail.preview.text}</pre>
@@ -1536,6 +1943,67 @@ export function BrainView({
                 </>
               )}
             </aside>
+          )}
+
+          {/* Bottom floating Timeline / Replay scrubber pill */}
+          {timelineOpen && timelineRange && (
+            <div className="core-timeline" role="region" aria-label="Timeline replay" data-testid="core-timeline">
+              <button
+                type="button"
+                className="core-tl-play"
+                onClick={() => {
+                  if (timelinePlaying) {
+                    setTimelinePlaying(false);
+                  } else {
+                    if (timelinePos >= 0.995) setTimelinePos(0);
+                    setTimelinePlaying(true);
+                  }
+                }}
+                aria-label={timelinePlaying ? 'Pause timeline replay' : 'Play timeline replay'}
+                data-testid="core-timeline-play"
+              >
+                <Icon name={timelinePlaying ? 'pause' : 'play'} size={13} />
+              </button>
+              <span className="core-tl-date" data-testid="core-timeline-date">
+                {formatTimelineDate(
+                  timelineCutoff ?? timelineRange.max,
+                  (timelineRange.max - timelineRange.min) / 864e5,
+                )}
+              </span>
+              <input
+                type="range"
+                className="core-tl-slider"
+                min={0}
+                max={1000}
+                value={Math.round(timelinePos * 1000)}
+                onChange={(e) => {
+                  setTimelinePlaying(false);
+                  setTimelinePos(Number(e.target.value) / 1000);
+                }}
+                aria-label="Timeline position"
+                data-testid="core-timeline-slider"
+              />
+              <span className="core-tl-count" data-testid="core-timeline-count">
+                {timelineVisibleCount} nodes
+              </span>
+              <button
+                type="button"
+                className="core-x"
+                aria-label="Close timeline"
+                onClick={() => {
+                  setTimelinePlaying(false);
+                  setTimelinePos(1);
+                  setTimelineOpen(false);
+                }}
+              >
+                <Icon name="x" size={13} />
+              </button>
+            </div>
+          )}
+          {!timelineOpen && (
+            <div className="core-bottom-hint" data-testid="core-bottom-hint">
+              Drag to orbit · Scroll to zoom · Click a node to inspect
+            </div>
           )}
         </div>
       </div>

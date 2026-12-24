@@ -6,9 +6,19 @@ import { neutralWordsPlugin } from './scripts/release/neutral-words.mjs';
 
 const ROOT = import.meta.dirname;
 const PRIVATE_LAYER = path.join(ROOT, 'electron', 'private', 'layer.ts');
+const PRIVATE_RUNTIME = path.join(ROOT, 'electron', 'private', 'runtime-packages.json');
 
 export const EDITION: 'public' | 'private' =
   process.env.NIGHTPORT_EDITION === 'public' || !existsSync(PRIVATE_LAYER) ? 'public' : 'private';
+
+/**
+ * True for official release builds produced by scripts/release/build-*.{ps1,sh}
+ * (NIGHTPORT_OFFICIAL=1), and for the private edition, which only the user builds for their own use and
+ * whose MCP sign-ins rely on the hosted client document. Community and source builds of the public
+ * edition are false and never contact Affluent Labs servers (no update checks, no hosted OAuth
+ * client metadata URL).
+ */
+export const OFFICIAL_BUILD: boolean = process.env.NIGHTPORT_OFFICIAL === '1' || EDITION === 'private';
 
 /** For the public build: the person the app works for is "the user", never a name (scripts/release/neutral-words.mjs). */
 export const EDITION_PLUGINS = EDITION === 'public' ? [neutralWordsPlugin()] : [];
@@ -43,7 +53,11 @@ function findPackageDir(startDir: string, name: string): string | null {
  * local node_modules only hold Vite/Vitest caches still copy the real SDKs from the repo root, and
  * throws if any required root package is missing instead of silently shipping a broken build.
  */
-export function resolveRuntimePackages(root: string, roots: readonly string[]): Map<string, string> {
+export function resolveRuntimePackages(
+  root: string,
+  roots: readonly string[],
+  skip: (name: string) => boolean = () => false,
+): Map<string, string> {
   const resolved = new Map<string, string>();
   const queue: { name: string; fromDir: string; required: boolean }[] = roots.map((name) => ({
     name,
@@ -52,7 +66,7 @@ export function resolveRuntimePackages(root: string, roots: readonly string[]): 
   }));
   while (queue.length) {
     const item = queue.shift()!;
-    if (resolved.has(item.name)) continue;
+    if (resolved.has(item.name) || (!item.required && skip(item.name))) continue;
     const pkgDir = findPackageDir(item.fromDir, item.name) ?? findPackageDir(root, item.name);
     if (!pkgDir) {
       if (item.required) {
@@ -73,3 +87,24 @@ export function resolveRuntimePackages(root: string, roots: readonly string[]): 
   }
   return new Map([...resolved.entries()].sort(([a], [b]) => a.localeCompare(b)));
 }
+
+/**
+ * Packages the main process loads from node_modules at run time instead of bundling: the SDKs find
+ * their native programs relative to their own folders. Both editions ship the Codex SDK. Only the
+ * private edition ships the packages listed in electron/private/runtime-packages.json (the Claude
+ * Agent SDK, which is not open source); the public edition drives Claude Code with its own client
+ * (electron/subscriptions/claude-cli.ts).
+ */
+export const RUNTIME_PACKAGES: readonly string[] = [
+  '@openai/codex-sdk',
+  ...(EDITION === 'private' && existsSync(PRIVATE_RUNTIME)
+    ? (JSON.parse(readFileSync(PRIVATE_RUNTIME, 'utf8')) as string[])
+    : []),
+];
+
+/**
+ * The programs the SDKs run: the private build ships them; the public build runs the ones the
+ * person installed (electron/subscriptions/exe.ts), so it ships only the Codex SDK's own code.
+ */
+export const isCliProgram = (name: string) =>
+  name === '@openai/codex' || (name.startsWith('@openai/codex-') && name !== '@openai/codex-sdk');

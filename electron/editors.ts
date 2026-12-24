@@ -27,8 +27,8 @@ export function setEditor(store: SettingStore, provider: EditorProvider, canEdit
 
 /** Whether a chat on this AI may change files and run commands. */
 /**
- * Claude, Gemini and Codex all change files and run commands (the user, 2026-12-03: "remove the
- * 'who can edit' gate"); Ollama and Claude through the API only answer.
+ * Claude, Gemini and Codex all change files and run commands; Ollama and Claude through the API
+ * only answer.
  */
 export function canEdit(_store: SettingStore, provider: ProviderId): boolean {
   return isEditorProvider(provider);

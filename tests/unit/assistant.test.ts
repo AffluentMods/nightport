@@ -18,7 +18,7 @@ import {
 import { runSetupCommand } from '../../electron/chat/assistant-run';
 
 describe("Nightport's assistant: what it can be asked to do", () => {
-  it('offers actions that add or arrange, three that wait for an accept, and nothing that deletes', () => {
+  it('offers actions that orchestrate, add or arrange, a few that wait for an accept, and nothing that deletes', () => {
     expect([...ASSISTANT_ACTIONS].sort()).toEqual(
       [
         'list_plugins',
@@ -39,6 +39,9 @@ describe("Nightport's assistant: what it can be asked to do", () => {
         'tool_server',
         'reminders',
         'schedule_chat',
+        'delegate',
+        'set_role',
+        'save_note',
       ].sort(),
     );
     for (const gone of ['delete', 'archive', 'remove', 'set_setting', 'run', 'push'])
@@ -95,6 +98,53 @@ describe("Nightport's assistant: what it can be asked to do", () => {
     expect(chatIdOf('#44')).toBe(44);
     expect(chatIdOf(-1)).toBeNull();
     expect(chatIdOf('12; drop')).toBeNull();
+  });
+
+  it('hands work to an agent by role, gives roles and proposes notes', () => {
+    expect(parseAssistantCall({ action: 'delegate', task: ' Build the shop ', role: 'UI Designer' })).toEqual({
+      action: 'delegate',
+      task: 'Build the shop',
+      role: 'UI Designer',
+      project: null,
+    });
+    expect(parseAssistantCall({ action: 'delegate', task: 'Fix it', project: 'Harbor' })).toMatchObject({
+      role: null,
+      project: 'Harbor',
+    });
+    expect(() => parseAssistantCall({ action: 'delegate', role: 'Playtester' })).toThrow(/task is needed/);
+    expect(parseAssistantCall({ action: 'set_role', chat: '9', role: 'Playtester' })).toEqual({
+      action: 'set_role',
+      chat: 9,
+      role: 'Playtester',
+    });
+    expect(parseAssistantCall({ action: 'set_role', chat: 9, role: '' })).toMatchObject({ role: '' });
+    expect(() => parseAssistantCall({ action: 'set_role', role: 'Playtester' })).toThrow(/chat id/);
+    expect(parseAssistantCall({ action: 'save_note', text: 'Tabs, not spaces.', project: 'Harbor' })).toEqual({
+      action: 'save_note',
+      text: 'Tabs, not spaces.',
+      project: 'Harbor',
+    });
+    expect(() => parseAssistantCall({ action: 'save_note', text: 'x' })).toThrow(/project is needed/);
+    expect(() => parseAssistantCall({ action: 'save_note', text: 'x'.repeat(2001), project: 'H' })).toThrow(
+      /text is needed/,
+    );
+    expect(
+      assistantDid(
+        { action: 'delegate', task: 'x', role: null, project: null },
+        { chat: 'Docks', folder: 'Playtester' },
+      ),
+    ).toBe('Handed a task to "Docks" (Playtester)');
+    expect(assistantDid({ action: 'set_role', chat: 3, role: 'ui' }, { chat: 'Docks', folder: 'UI Designer' })).toBe(
+      'Made "Docks" the UI Designer',
+    );
+    expect(assistantDid({ action: 'set_role', chat: 3, role: '' }, { chat: 'Docks' })).toBe(
+      'Took the role off "Docks"',
+    );
+    expect(assistantDid({ action: 'save_note', text: 'x', project: 'harbor' }, { project: 'Harbor' })).toBe(
+      'Proposed a note for Harbor',
+    );
+    expect(ASSISTANT_BRIEF).toContain('orchestrator');
+    expect(parseAssistantCall({ action: 'open', page: 'notes' })).toMatchObject({ page: 'notes' });
   });
 
   it("lets its own chat use Nightport's tools and nothing else", () => {
@@ -258,4 +308,41 @@ describe("Nightport's assistant: what waits for my Accept", () => {
     const slow = await runSetupCommand('node -e "setTimeout(() => {}, 60000)"', { timeoutMs: 500 });
     expect(slow).toMatchObject({ code: null, timedOut: true });
   }, 30_000);
+});
+
+describe("Nightport's assistant: its tool's schema lets every argument through", () => {
+  // Claude's Agent SDK drops any argument the tool's schema doesn't name: a field read by an action
+  // but missing from ASSISTANT_FIELDS never arrives ("Provide either plugin or url", 11 Dec).
+  it('names every argument an action reads', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { ASSISTANT_FIELDS } = await import('../../electron/chat/assistant');
+    const read = new Set<string>();
+    const src = (f: string) => readFileSync(new URL(`../../electron/chat/${f}`, import.meta.url), 'utf8');
+    const parser = src('assistant.ts').split('export function parseAssistantCall')[1]!.split('\nexport ')[0]!;
+    const cadence = src('schedules.ts').split('export function parseCadence')[1]!.split('\nexport ')[0]!;
+    for (const body of [parser, cadence]) {
+      for (const m of body.matchAll(/\ba\.([a-z_]+)/gi)) read.add(m[1]!);
+      for (const m of body.matchAll(/need\('([a-z_]+)'/g)) read.add(m[1]!);
+    }
+    read.add('value'); // change_settings with one setting: the call itself is the {setting, value}
+    expect(read.size).toBeGreaterThan(25);
+    expect([...read].filter((k) => !(k in ASSISTANT_FIELDS))).toEqual([]);
+  });
+
+  it("Claude's shape keeps a plugin setup card's arguments, and the pipe's schema names them too", async () => {
+    const { z } = await import('zod');
+    const { assistantZodShape } = await import('../../electron/subscriptions/claude');
+    const { assistantJsonSchema, parseAssistantCall } = await import('../../electron/chat/assistant');
+    const args = { action: 'propose_plugin', plugin: 'elevenlabs', url: 'https://mcp.example.test/mcp', auth: 'oauth' };
+    const passed = z.object(assistantZodShape()).parse(args) as Record<string, unknown>;
+    expect(passed).toMatchObject(args);
+    expect(parseAssistantCall(passed)).toMatchObject({ action: 'propose_plugin', plugin: 'elevenlabs' });
+    const settings = z.object(assistantZodShape()).parse({
+      action: 'change_settings',
+      changes: [{ setting: 'theme', value: 'dark' }],
+    }) as Record<string, unknown>;
+    expect(settings.changes).toEqual([{ setting: 'theme', value: 'dark' }]);
+    const props = (assistantJsonSchema() as { properties: Record<string, unknown> }).properties;
+    for (const k of ['plugin', 'url', 'query', 'changes', 'setup', 'command', 'every']) expect(props).toHaveProperty(k);
+  });
 });
