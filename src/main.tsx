@@ -9,6 +9,7 @@ import { RecordingProvider } from './recording';
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import { App } from './App';
+import { PageBoundary } from './components/PageBoundary';
 import { QuickAskOverlay } from './components/QuickAskOverlay';
 import { SnipOverlay } from './components/SnipOverlay';
 import { ProfilesProvider } from './public-ui/profilesStore';
@@ -45,13 +46,15 @@ createRoot(root).render(
         </RecordingProvider>
       </ProfilesProvider>
     ) : (
-      <RemoteGate>
-        <ProfilesProvider>
-          <RecordingProvider>
-            <App />
-          </RecordingProvider>
-        </ProfilesProvider>
-      </RemoteGate>
+      <PageBoundary whole>
+        <RemoteGate>
+          <ProfilesProvider>
+            <RecordingProvider>
+              <App />
+            </RecordingProvider>
+          </ProfilesProvider>
+        </RemoteGate>
+      </PageBoundary>
     )}
   </StrictMode>,
 );

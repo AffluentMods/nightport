@@ -104,7 +104,8 @@ export function conversationMarkdown(c: Conversation, chat: ChatRef | null): str
     const names = [...(m.attachments ?? []), ...(m.files ?? [])].map((f) => f.file_name).filter(Boolean);
     if (!text && !names.length) continue;
     const when = toDate(m.created_at);
-    lines.push(`## ${m.sender === 'human' ? 'affluent' : 'Claude'}`, '');
+    const who = m.sender === 'human' ? 'the user' : 'Claude'; // shown: the heading above a message
+    lines.push(`## ${who}`, '');
     if (when) lines.push(`*${localStamp(when)}*`, '');
     if (text) lines.push(inertMarkdown(redactText(text).value), '');
     if (names.length) lines.push(`*Attached: ${names.join(', ')}*`, '');

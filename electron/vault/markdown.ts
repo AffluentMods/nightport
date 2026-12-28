@@ -47,7 +47,7 @@ export function modelAuthor(provider: string): { author: string; kind: AuthorKin
 }
 
 export const SYSTEM_AUTHOR = { author: 'switchboard', kind: 'system' as const };
-export const MY_AUTHOR = { author: 'affluent', kind: 'human' as const };
+export const MY_AUTHOR = { author: 'the user', kind: 'human' as const }; // shown: in a note's properties
 
 /** A properties block. Empty values and empty lists are left out. Ends with a blank line. */
 export function frontMatter(props: Record<string, PropValue>): string {

@@ -130,8 +130,8 @@ the phone app never uses it.
 ### Principles
 
 - **No server in between.** The phone talks straight to the desktop, on the LAN or over the user's
-  own Tailscale. There is no purchase or licence check anywhere in the link. (The optional relay for
-  Pro, below, carries the same calls sealed end to end.)
+  own Tailscale. There is no purchase or licence check anywhere in the link. (The optional relay,
+  free with an account, below, carries the same calls sealed end to end.)
 - **Always TLS, pinned.** The desktop serves the link over HTTPS with its own self-signed
   certificate (ECDSA P-256, made once and kept in the OS's encrypted storage). The QR code carries
   the certificate's SHA-256 fingerprint, and the phone accepts that certificate and nothing else.
@@ -206,7 +206,7 @@ The desktop also shows the same values as text, for a phone that can't scan.
 | `POST /api/v1/chats/:id/send` | `{ text, attachmentIds?, clientId? }`, text 1 to 20,000 characters, at most 10 attachments, `clientId` the phone's own id for the message (8 to 64 letters, digits, `-` or `_`): asked again with the same one, the first answer comes back and nothing is sent twice | `{ chatId, queued }`. `chatId` is where it went (a message can be routed to another chat, as on the desktop), and `queued` is true if that chat was working, so it waits its turn. My message itself comes back on the event stream |
 | `GET /api/v1/chats/:id/queue` | none | the messages waiting in the chat, in the order they go: `{ id, text, attachments, held, createdAt }[]`. One another chat left (from 1.2.89) also has `from: { title, provider }`, `priority` (`now`, `normal` or `later`), and `topic` and `editedAt` when it has them |
 | `POST /api/v1/chats/:id/stop` | none | `null` |
-| `POST /api/v1/chats/:id/permission` | `{ requestId, allow }` | `null` |
+| `POST /api/v1/chats/:id/permission` | `{ requestId, allow, message? }`, `message` the reason for a no | `null`. A yes to a card marked `answerOnPc` (from 1.4.0) is `403 forbidden` with a sentence for the phone to show; a no is always taken |
 | `POST /api/v1/chats` | `{ projectId, title? }` with `profileId` or `provider` (`claude`, `codex` or `gemini`), one of the two | `ChatSummary`, a new chat on the desktop: a model-profile chat, or one of its own |
 | `POST /api/v1/attachments?chatId=&name=` | raw bytes, `content-type` one of `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf`, `text/plain`, `text/markdown`, `application/json`, `text/csv`; at most 20 MB. The bytes must be that type (checked by their first bytes, or UTF-8 for text). `name` gets the type's extension if it has another (`photo.heic` sent as PNG is stored as `photo.heic.png`); Windows device names and a trailing dot or space are refused | `{ attachmentId, name, mime, bytes }`, `name` as stored |
 | `GET /api/v1/huddles` | none | `HuddleSummary[]` |
@@ -229,7 +229,9 @@ ChatSummary  { id, projectId, title, kind: 'profile' | 'subscription' | 'local',
                profileId: string | null, provider: string, busy: boolean,
                waitingOnMe: boolean, updatedAt: number,
                model: string | null, effort: string | null, permissionMode: string | null,
-               listFolderId: string | null, starred: boolean, queueCount: number }
+               listFolderId: string | null, starred: boolean, queueCount: number,
+               paused: boolean,   // since 1.2.97: it keeps what it gets and starts nothing until I resume it
+               helper: boolean }  // since 1.2.97: another chat's helper; not one to send a queued message to
 Message      { id, chatId, author: 'me' | 'model' | 'app', name: string, profileId: string | null,
                text: string, attachments: { id, name, mime }[], at: number }
 HuddleSummary{ id, topic, status: 'running' | 'paused' | 'ended', chatIds: string[], round: number,
@@ -254,7 +256,9 @@ Antigravity; the phone shows them like the others and never needs to know more.
 - `event` is a section 2 stream event, with what leaves the PC filtered:
   - `tool-start`'s `input` and `permission`'s `request.input` are cut to what a permission card
     shows: an absolute path on the PC becomes its folder and name (`src/app.ts`), a value under a
-    name like `token`, `key` or `env` and any text that looks like a key becomes `[hidden]`, one
+    name like `token`, `key` or `env` and any text that looks like a key becomes `[hidden]`, and so
+    does what a string has behind a name like `password` (`PASSWORD=x`, `"token": "x"`), unless it
+    could be a part of a command that does something: a card never hides that. One
     string is at most 2,000 characters, and the whole input at most 4,000 as JSON (beyond that it
     is `{ "summary": "..." }`).
   - `tool-end`'s `output` is filtered the same way and is at most 4,000 characters.
@@ -284,8 +288,8 @@ Antigravity; the phone shows them like the others and never needs to know more.
 
 ### Version 2 (added calls; everything in v1 stands)
 
-`hello` says which a PC speaks: `contracts: { profiles: 1, events: 1, pairing: 1, relay: 1, link: 3 }`
-(3 since the calls of version 3, below).
+`hello` says which a PC speaks: `contracts: { profiles: 1, events: 1, pairing: 1, relay: 1, link: 4 }`
+(4 since the calls of version 4, below).
 It also carries `recording: true | false`: whether the desktop's Recording mode is on, so the phone
 masks names the same way. The salt the masking is made with is never sent.
 
@@ -339,6 +343,102 @@ masks names the same way. The salt the masking is made with is never sent.
   `POST /api/v1/chats/:id/queue/send-next`: the messages waiting in a chat.
 
 The shapes are in `electron/link/service.ts`.
+
+### Version 4 (added calls; everything before stands)
+
+- `GET /api/v1/chats/:id/usage`: what the ring beside the desktop's message box shows.
+  **200** is `{ inputTokens, outputTokens, contextUsed, contextMax, cost, model, plan }`:
+  - `contextUsed` and `contextMax` are tokens, null while the model hasn't said. A `usage` event on the
+    stream carries the newer numbers after each turn.
+  - `cost` is one plain sentence, for an AI with no plan to show.
+  - `model` is what the chat's session reports, for a chat that names no model itself; null before it.
+  - `plan` is that AI's plan, on the chat's own account (a Claude or a Codex account): `{ name, windows }`,
+    each window `{ id, title, short, usedPercent, resetsAt }` (`resetsAt` an ISO time or null). Null when it
+    has none. No account name or address is in it.
+  - `planPending` is true when the plan gave no answer within 8 seconds: `plan` is null then too, and the
+    phone keeps what it had and asks again in a moment.
+- `POST /api/v1/chats/:id/options` also takes `ultra: true | false`: Ultracode in a Claude chat, Ultra in
+  a Codex chat. No other AI has one (400). Codex's is its highest effort, so picking an effort or another
+  model turns it off.
+- `ChatSummary` has `ultra: boolean`, and `account`: a short mark that differs between two accounts of the
+  same AI and says nothing else of them; null for the AI's own sign-in. When it changes, a phone's limits
+  for that chat are another account's.
+- `GET /api/v1/chats/:id/tasks`: what the chat is working on now.
+  **200** is `{ now, turn, running, finished }`:
+  - Every time is in milliseconds on the PC's clock, and `now` is that clock: a phone counts from the
+    difference, so its own clock may be off.
+  - `turn` is null while the chat is idle, else `{ doing, startedAt }`, `doing` in words ("Running a command").
+  - `running` is the chat's tasks, at most 40, each `{ id, kind, title, background, startedAt, doing,
+    toolUses, tokens, agents }`. `kind` is `shell`, `agent`, `workflow` or `other`; `doing` is what it is on
+    right now, or null; `agents` is `{ done, total }` for a workflow. A command a subagent or a workflow's
+    agent waits for is not listed: it is what that one is doing.
+  - `finished` is what ended since the chat's last turn began, newest first, at most 12, each
+    `{ id, kind, title, startedAt, endedAt, outcome, answered }`, `outcome` one of `done`, `stopped`, `error`.
+    A subagent sent on again ends more than once under the same `id`. `answered` is true once the PC has what
+    it said at its end, which can come a moment after the end: a phone showing it without a `result` reads
+    `.../tasks/detail` again then. An older PC leaves it out.
+  - Claude Code reports its subagents, commands and workflows. Codex and Gemini report none: their chats
+    have a `turn` only.
+- `GET /api/v1/chats/:id/tasks/detail?id=<task id>`: one task in full: the fields of its row, and `now,
+  endedAt, outcome, asked, command, steps, agents, result`. `asked` is what a subagent was asked, `command`
+  a shell task's command, `steps` its latest 40 steps as `{ at, text }` (oldest first), `agents` a workflow's
+  as `{ n, label, phase, state, asked, result, doing, tokens, toolUses, startedAt, endedAt }` (`state` one of
+  `waiting`, `running`, `done`, `stopped`, `error`), at most 100 of them in the workflow's own order
+  (those at work, then the latest that ended), `n` its number in the whole workflow from 0 (which ones are
+  sent changes as it goes on), and `agentsLeftOut` how many more there are; `result` what it said at its
+  end. **404** `not_found` once the PC no longer knows it (it keeps the last 60, until it closes).
+- `POST /api/v1/chats/:id/tasks/stop` `{ taskId }` stops one. **200** is the list again.
+- Two stream events that have **no `seq`** and are not sent again to a phone that comes back:
+  - `tasks`: the list above, whenever it changes, at most once a second per chat. After a reconnect, ask
+    `GET .../tasks` for the chats on screen.
+  - `notice` `{ text }`: a sentence the PC shows in that chat, such as why Ultracode can't run there.
+- `GET /api/v1/models` says of each model `{ id, name, efforts, ultra, isDefault, resolvedModel }`: the
+  efforts it takes, whether it has Ultra, whether a chat that names no model is on it, and the id an alias
+  stands for (or null). It also lists `claude-api`.
+
+### Announced in hello (added calls; everything before stands)
+
+Each of these is there when `hello` says so with `true`. A phone hides what isn't announced.
+
+- `projectPinned`: `GET /api/v1/projects` carries `pinned`, and `POST /api/v1/projects/:id/pin` takes `{ pinned }`.
+- `changes`: `GET /api/v1/chats/:id/changes` is what isn't committed in the folder the chat works in:
+  `{ branch, base, ahead, behind, isWorktree, files, total, truncated, hiddenCount, note? }`, each file
+  `{ path, name, kind, added, removed, origPath? }` with `kind` one of `new`, `changed`, `deleted`, `renamed`.
+  Without `isWorktree` it is the project's own folder, and the changes aren't all this chat's.
+  `GET /api/v1/chats/:id/changes/diff?path=` is one of those files:
+  `{ path, diff, binary, truncated, untracked, lineCount, cleaned }`. `cleaned: true`: paths or keys were taken out.
+  Only a file git lists as changed is answered. One that may hold a key or a sign-in, by its name now or the one it
+  had, is only counted in `hiddenCount`, and its diff is a 403. The rules are in `electron/link/phone-changes.ts`.
+- `queueReorder`: `POST /api/v1/chats/:id/queue/reorder` takes `{ ids }` and answers with the queue. Ids it doesn't
+  know are passed over, and messages not named come after.
+- `skills`: `GET /api/v1/skills`: `[{ name, title, description, group, mode, uses }]`, without those switched off.
+  A skill is used by starting a message with `/name`.
+- `accountUsage`: `GET /api/v1/usage/accounts`, with `?refresh=1` to ask anew: `{ checkedAt, accounts }`, one for each
+  connected account with its plan's windows as in version 4. No folder or address is in it.
+- `actOnce`: a new chat, a broadcast, a new huddle and `huddles/:id/say` take a `clientId` too, as `send` does since
+  1.2.88 (8 to 64 letters, digits, `-` or `_`): asked again with the same one, the first answer comes back and nothing
+  is done twice. One that failed can be tried again with the same id.
+- `guestApprovals`: each huddle in `GET /api/v1/huddles` and `huddle` stream events carries `waiting`: open
+  permission cards from its chats (including guest chats not in `GET /api/v1/chats`), each
+  `{ chatId, name, provider, profileId, request }` with `request` cleaned by `phonePermission`. Guest chat
+  `permission` and `permission-resolved` events arrive on the stream under the guest `chatId`, and
+  `POST /api/v1/chats/:id/permission` answers them under the same rules as an ordinary chat (including
+  `approveRemote` and PC-only "always" / browser-site answers). Once a huddle is over, only its guests' cards are
+  listed: what its lead chat asks is that chat's own. Temporary chats outside a huddle never reach a phone: no event
+  of theirs is sent, and every call with their id is a `404`.
+- `huddleProviders`: `POST /api/v1/chats/:id/huddle` also takes `providers` (a list of `claude`, `codex`, `gemini`)
+  alongside optional `profileIds` (1 to 7 in all; `profileIds` alone keeps working for older phones), and optional
+  `mode` (`talk` or `plan`). The PC's own `huddle:startChat` checks decide what is allowed.
+- `huddleProject`: each huddle in `GET /api/v1/huddles`, `POST /api/v1/chats/:id/huddle` and `huddle` stream events
+  carries `projectId` (or null), so "Build it in a new chat" starts in the huddle's project even when the huddle ran
+  in stand-in chats.
+- `taskPlan`: `GET /api/v1/chats/:id/tasks` and `tasks` stream events carry `plan`: `{ steps, left }` (or null) for
+  the running turn's plan steps (`TodoWrite` / `TaskCreate` / `TaskUpdate`), each step `{ text, doing, status, id? }`
+  with `status` one of `pending`, `in_progress`, `completed`, cleaned through `phoneText`. A phone joining mid-turn
+  gets the steps right away instead of waiting for another tool event. A `TaskUpdate` counts once it went through.
+- An approval card (from 1.4.0) has room for 20,000 characters in one text and 40,000 in all; a step in the transcript
+  keeps the shorter limits above. A card that still doesn't fit whole has `answerOnPc: true`, unless it writes a file
+  (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`), whose name and purpose are on it: the phone shows no yes for it.
 
 ### The same calls over the relay (protocol 1)
 

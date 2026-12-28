@@ -123,9 +123,15 @@ export function createSkill(root: string, name: string, description: string): st
  * and any model reading a skill's SKILL.md.
  */
 /** What skillUses has read so far, per database: it reads only tool events newer than these. */
-const usesSeen = new WeakMap<DatabaseSync, { lastId: number; uses: Map<string, { at: string; chatId: number }> }>();
+export interface SkillUse {
+  at: string;
+  chatId: number;
+  count: number;
+}
+const usesSeen = new WeakMap<DatabaseSync, { lastId: number; uses: Map<string, SkillUse> }>();
+const SKILLS_TOOL = 'mcp__switchboard__skills';
 
-export function skillUses(db: DatabaseSync): Map<string, { at: string; chatId: number }> {
+export function skillUses(db: DatabaseSync): Map<string, SkillUse> {
   // The LIKE can't use an index, so the whole table was read each time the Skills page opened. Now
   // the first call reads the newest 5000 matches and each later one only rows added since.
   const seen = usesSeen.get(db);
@@ -134,23 +140,25 @@ export function skillUses(db: DatabaseSync): Map<string, { at: string; chatId: n
       ? db
           .prepare(
             `SELECT id, chat_id, tool, input, created_at FROM tool_events
-             WHERE id > ? AND (tool = 'Skill' OR input LIKE '%SKILL.md%') ORDER BY id DESC`,
+             WHERE id > ? AND (tool IN ('Skill', '${SKILLS_TOOL}') OR input LIKE '%SKILL.md%') ORDER BY id DESC`,
           )
           .all(seen.lastId)
       : db
           .prepare(
             `SELECT id, chat_id, tool, input, created_at FROM tool_events
-             WHERE tool = 'Skill' OR input LIKE '%SKILL.md%' ORDER BY id DESC LIMIT 5000`,
+             WHERE tool IN ('Skill', '${SKILLS_TOOL}') OR input LIKE '%SKILL.md%' ORDER BY id DESC LIMIT 5000`,
           )
           .all()
   ) as { id: number; chat_id: number; tool: string; input: string; created_at: string }[];
   const top = (db.prepare('SELECT MAX(id) AS m FROM tool_events').get() as { m: number | null }).m ?? 0;
-  const fresh = new Map<string, { at: string; chatId: number }>();
+  const fresh = new Map<string, SkillUse>();
   for (const r of rows) {
     let name: string | null = null;
-    if (r.tool === 'Skill') {
+    if (r.tool === 'Skill' || r.tool === SKILLS_TOOL) {
       try {
-        const v = (JSON.parse(r.input) as { skill?: unknown; command?: unknown }).skill ?? null;
+        // The skills tool's `name` is a skill read; its `query` is only a search.
+        const given = JSON.parse(r.input) as { skill?: unknown; name?: unknown };
+        const v = (r.tool === 'Skill' ? given.skill : given.name) ?? null;
         if (typeof v === 'string') name = v.replace(/^\//, '').split(':').pop() ?? null;
       } catch {
         name = null;
@@ -159,10 +167,15 @@ export function skillUses(db: DatabaseSync): Map<string, { at: string; chatId: n
       const m = /skills[\\/]+([a-z0-9-]+)[\\/]+SKILL\.md/i.exec(r.input);
       name = m ? m[1]!.toLowerCase() : null;
     }
-    if (name && !fresh.has(name)) fresh.set(name, { at: r.created_at, chatId: r.chat_id });
+    if (!name) continue;
+    const had = fresh.get(name);
+    // Newest first: the first seen is the last use.
+    if (had) had.count += 1;
+    else fresh.set(name, { at: r.created_at, chatId: r.chat_id, count: 1 });
   }
-  // Newer uses win over what was read before.
-  const uses = new Map([...(seen?.uses ?? new Map()), ...fresh]);
+  // Newer uses win over what was read before, and add to its count.
+  const uses = new Map(seen?.uses ?? []);
+  for (const [name, u] of fresh) uses.set(name, { ...u, count: u.count + (uses.get(name)?.count ?? 0) });
   usesSeen.set(db, { lastId: Math.max(seen?.lastId ?? 0, top), uses });
   return new Map(uses);
 }
@@ -205,8 +218,10 @@ function lookForSkills(root: string): { skills: SkillInfo[]; sure: boolean } {
     const folder = path.join(dir, name);
     try {
       if (!lstatSync(folder).isDirectory()) continue;
-      const text = readFileSync(path.join(folder, 'SKILL.md'), 'utf8');
-      const props = parseFrontMatter(text).props;
+      const file = path.join(folder, 'SKILL.md');
+      // A link could lead anywhere on this PC, and what it leads to would go to a model.
+      if (!lstatSync(file).isFile()) continue;
+      const props = parseFrontMatter(readFileSync(file, 'utf8')).props;
       out.push({
         name: prop(props, 'name') ?? name,
         description: (prop(props, 'description') ?? '').slice(0, 500),
@@ -249,28 +264,35 @@ function walk(dir: string, rel: string, out: FileEntry[]): void {
   }
 }
 
+/** Skills from elsewhere for the plugin folder, and the vault's that stay out of it. */
+export interface PluginExtras {
+  files: { rel: string; text: string }[];
+  skip: ReadonlySet<string>;
+}
+const NO_EXTRAS: PluginExtras = { files: [], skip: new Set() };
+
 const synced = new Map<string, string>();
 
 /**
  * Brings the plugin folder in step with the vault's skills and returns it, or null when there are
  * no skills. Copies only when something changed since the last call.
  */
-export function syncSkillsPlugin(root: string, pluginDir: string): string | null {
+export function syncSkillsPlugin(root: string, pluginDir: string, extras: PluginExtras = NO_EXTRAS): string | null {
   const known = remembered(root);
   if (known?.plugins.has(pluginDir)) return known.plugins.get(pluginDir)!;
-  const made = copySkills(root, pluginDir);
+  const made = copySkills(root, pluginDir, extras);
   // Only what is known for sure is kept, the list and the copy of it alike.
   if (known?.skills) known.plugins.set(pluginDir, made);
   return made;
 }
 
-function copySkills(root: string, pluginDir: string): string | null {
-  const skills = listSkills(root);
+function copySkills(root: string, pluginDir: string, extras: PluginExtras): string | null {
+  const skills = listSkills(root).filter((s) => !extras.skip.has(s.folder.slice(VAULT.skills.length + 1)));
   const files: FileEntry[] = [];
   for (const s of skills) walk(absOf(root, s.folder), s.folder.slice(VAULT.skills.length + 1), files);
-  const signature = JSON.stringify(files);
+  const signature = JSON.stringify([files, extras.files]);
   const skillsDir = path.join(pluginDir, 'skills');
-  if (!skills.length) {
+  if (!skills.length && !extras.files.length) {
     rmSync(skillsDir, { recursive: true, force: true });
     synced.delete(pluginDir);
     return null;
@@ -289,6 +311,11 @@ function copySkills(root: string, pluginDir: string): string | null {
     const dest = path.join(skillsDir, ...f.rel.split('/'));
     mkdirSync(path.dirname(dest), { recursive: true });
     copyFileSync(absOf(root, `${VAULT.skills}/${f.rel}`), dest);
+  }
+  for (const f of extras.files) {
+    const dest = path.join(skillsDir, ...f.rel.split('/'));
+    mkdirSync(path.dirname(dest), { recursive: true });
+    writeFileSync(dest, f.text);
   }
   synced.set(pluginDir, signature);
   return pluginDir;

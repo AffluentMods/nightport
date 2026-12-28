@@ -1,4 +1,4 @@
-// A tool server the assistant filled in, on its way to Settings, Tools: the Add dialog opens with it
+// A tool server the assistant filled in, on its way to Settings, Tools and MCP: the Add dialog opens with it
 // for me to check, add my key and save. Held here only until that page takes it.
 
 export interface ToolServerOffer {

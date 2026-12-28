@@ -23,7 +23,7 @@
 }
 
 body {
-  width: 328px;
+  width: 380px;
   margin: 0;
   background: var(--chrome);
   color: var(--text);
@@ -48,7 +48,7 @@ header {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 16px 0;
+  padding: 14px 16px;
 }
 
 header img {
@@ -64,16 +64,15 @@ h1 {
 /* ---- What it's doing: one line, and one sentence under it ---- */
 
 #card {
-  padding: 14px 16px 16px;
+  padding: 0 16px 16px;
 }
 
 #line {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.35;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--text-2);
 }
 
 .dot {
@@ -94,7 +93,6 @@ h1 {
 
 #detail,
 #done {
-  margin-top: 4px;
   color: var(--text-2);
 }
 
@@ -130,7 +128,8 @@ h1 {
 
 .row small {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 400;
   color: var(--text-2);
 }
 
@@ -227,6 +226,216 @@ button.quiet:hover {
   outline-offset: 2px;
 }
 
+button.wide {
+  width: 100%;
+  min-height: 38px;
+}
+
+button[aria-pressed='true'] {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+/* ---- Connected: This page, Watch, Sites ---- */
+
+#paused {
+  padding: 0 16px 16px;
+}
+
+#paused button {
+  width: 100%;
+  min-height: 38px;
+}
+
+#tablist {
+  display: flex;
+  gap: 4px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+#tablist button {
+  min-height: 38px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--text-2);
+}
+
+#tablist button[aria-selected='true'] {
+  border-bottom-color: var(--brand);
+  color: var(--text);
+}
+
+#main [role='tabpanel'] {
+  padding: 14px 16px 16px;
+}
+
+#main .rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#main .rows:empty {
+  display: none;
+}
+
+#main .rows .row > div,
+#pageTitle,
+#pickedText {
+  overflow-wrap: anywhere;
+}
+
+.box {
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+}
+
+#pageTitle {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+#pageNote,
+.note {
+  color: var(--text-2);
+}
+
+#picked {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+#wholePage {
+  margin: 4px 0 0 -8px;
+}
+
+#askForm label {
+  display: block;
+  margin: 12px 0 6px;
+  font-weight: 600;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+textarea,
+select {
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--line-control);
+  border-radius: 8px;
+  background: var(--control);
+  color: var(--text);
+  font: inherit;
+}
+
+textarea {
+  display: block;
+  resize: vertical;
+}
+
+select {
+  min-height: 38px;
+}
+
+#ask {
+  margin-top: 12px;
+}
+
+#askError {
+  margin-top: 10px;
+  color: var(--danger);
+}
+
+#askError:empty,
+#siteNote:empty {
+  display: none;
+}
+
+#askSure {
+  margin-top: 12px;
+}
+
+#askSure p {
+  margin-bottom: 10px;
+}
+
+#askSure:not([hidden]) ~ #ask {
+  display: none;
+}
+
+#reply {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+h2,
+h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#replyState {
+  color: var(--text-2);
+}
+
+#replyText {
+  max-height: 220px;
+  margin: 8px 0 12px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+#replyText > * + * {
+  margin-top: 8px;
+}
+
+#replyText ul,
+#replyText ol {
+  margin-bottom: 0;
+  padding-left: 20px;
+}
+
+#replyText code,
+#replyText pre {
+  font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+}
+
+#replyText pre {
+  margin-bottom: 0;
+  white-space: pre-wrap;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  margin: 16px 0 6px;
+}
+
+#panel-sites .note + .note,
+#panel-sites .rows,
+#allowSite,
+#siteNote {
+  margin-top: 12px;
+}
+
 /* ---- Pairing ---- */
 
 #pairForm {
@@ -247,7 +456,7 @@ button.quiet:hover {
   background: var(--control);
   color: var(--text);
   font:
-    12px 'Cascadia Mono',
+    13px 'Cascadia Mono',
     Consolas,
     ui-monospace,
     monospace;

@@ -13,6 +13,7 @@ import {
 import { toolGraph } from '../graph/current';
 import { READS_GRAPH, callGraphTool, type GraphToolName } from '../graph/tools';
 import { vaultIs } from '../vault/kept';
+import { skillsFromDb, skillsTool } from '../skills/guide';
 import { type Op, named } from '../slices';
 
 import { proposeSetupTool, setupStateText } from '../setup/bridge';
@@ -25,7 +26,7 @@ export interface ServerCommand {
 /** The memory tools bound to the app's database, plus how to start them as a stdio MCP server. */
 export interface MemoryService {
   search(scope: MemoryScope, args: { query: string; all_projects?: boolean }): string;
-  getChat(scope: MemoryScope, args: { chat_id: number; from?: number; to?: number }): string;
+  getChat(scope: MemoryScope, args: { chat_id: number; title?: string; from?: number; to?: number }): string;
   propose(scope: MemoryScope, args: { text: string }, source: string): string;
   /** get_setup_state: what is set up, without a key in it. */
   setupState(): Promise<string>;
@@ -35,6 +36,8 @@ export interface MemoryService {
   readNote(args: { path: string; offset?: number }): string;
   /** The knowledge graph tools (graph_map, graph_find, graph_node, project_brief). */
   graph(name: GraphToolName, args: Record<string, unknown>): Promise<string>;
+  /** skills: finds a skill for a task, or reads one. */
+  skills(args: { query?: string; name?: string }): string;
   /** update_memory and save_skill: my memory and skills, changed when I ask a chat to. */
   editMemory(name: 'update_memory' | 'save_skill', args: Record<string, unknown>): string;
   /** null when the system Node or the server script is missing. */
@@ -88,6 +91,8 @@ export function createMemoryService(opts: {
     proposeSetup: (args, source) => proposeSetupTool(opts.db, args, source, path.dirname(opts.dbFile)),
     searchVault: (args) => named(opts.op, 'tool:search_vault', () => searchVaultTool(opts.db, args)),
     readNote: (args) => readNoteTool(opts.db, args),
+    skills: (args) =>
+      opts.vaultRoot ? skillsTool(skillsFromDb(opts.db, opts.vaultRoot), args) : 'The Nightport folder is not set up.',
     editMemory: (name, args) =>
       opts.vaultRoot ? memoryEditTool(opts.vaultRoot, name, args) : 'The Nightport folder is not set up.',
     graph: async (name, args) => {

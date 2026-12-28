@@ -1,4 +1,4 @@
-// Create: my own Tripo3D, Meshy and ElevenLabs behind a hard daily USD spend cap and
+// Make: a picture is asked of a chat; models and sounds go to my own Tripo3D, Meshy and ElevenLabs, behind a hard daily USD spend cap and
 // a confirmation in the main process before anything runs. A status bar at the top shows each
 // provider (a click connects one in a small popover) and the day's spend; then the prompt and its
 // controls, waiting approvals, and the recent runs. Opened in a project, it saves there by default.
@@ -14,8 +14,32 @@ import { api, unwrap } from '../api';
 import { MAKER as SHORT, kindOf, makerOf, stateOf } from '../createWords';
 import { useRedactor } from '../recording';
 import { NO_LIVE_TOOLS, toolConnection, type Connection, type LiveTools } from '../getStarted/liveStatus';
+import { Select } from './Select';
 
 type Detail = 'low_poly' | 'mid_poly' | 'high_poly';
+
+/** What is made: a picture is a chat's job, a model or a sound goes to one of the services. */
+type MakeKind = 'picture' | '3d' | 'sound';
+
+/** The page opened to make another one like a file. */
+export interface MakeStart {
+  kind: MakeKind;
+  prompt: string;
+  /** Another number each time, so the page starts over. */
+  key: number;
+}
+
+const KINDS: readonly (readonly [MakeKind, string])[] = [
+  ['picture', 'Picture'],
+  ['3d', '3D model'],
+  ['sound', 'Sound'],
+];
+
+const EXAMPLE: Record<MakeKind, string> = {
+  picture: 'Describe a picture: a small wooden harbor lantern at dusk, warm light, plain background',
+  '3d': 'Describe one 3D model: a small wooden harbor lantern, low detail, warm light',
+  sound: 'Describe a sound effect: a short wooden door creak, no music',
+};
 
 const DETAIL: Record<Detail, string> = {
   low_poly: 'Low detail (up to 2,000 triangles)',
@@ -58,12 +82,18 @@ function ChipPopover({ label, onClose, children }: { label: string; onClose(): v
 export function CreateStudioPane({
   projectId = null,
   scopedId = null,
+  start = null,
+  onAsk,
   onError,
 }: {
   /** The project open in the shell: new runs save there by default. */
   projectId?: number | null;
   /** Set: only this project's runs show, and only it is offered as the target. */
   scopedId?: number | null;
+  /** Asked for from a file's details: the kind and the words it was made from. */
+  start?: MakeStart | null;
+  /** A new chat in a project with these words in its box, not sent. */
+  onAsk(projectId: number, words: string): void;
   onError(message: string): void;
 }) {
   const rec = useRedactor();
@@ -78,11 +108,13 @@ export function CreateStudioPane({
   const [keyDraft, setKeyDraft] = useState('');
   const [capDraft, setCapDraft] = useState('5.00');
 
-  const [provider, setProvider] = useState<CreateProvider>('tripo3d');
+  const [kind, setKind] = useState<MakeKind>(start?.kind ?? '3d');
+  const [modelMaker, setModelMaker] = useState<Exclude<CreateProvider, 'elevenlabs'>>('tripo3d');
+  const provider: CreateProvider = kind === 'sound' ? 'elevenlabs' : modelMaker;
   const [polyTier, setPolyTier] = useState<Detail>('low_poly');
   // The open project, or the Vault folder; never whichever project sorts first.
   const [gameId, setGameId] = useState<string>(projectId != null ? String(projectId) : '');
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(start?.prompt ?? '');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -256,11 +288,25 @@ export function CreateStudioPane({
     <section className="assets-page-wrap" data-testid="create-studio-pane">
       <div className="assets-page create-page">
         <header className="create-head">
-          <h1>Create</h1>
+          <h2>Make something</h2>
           <p className="page-intro">
-            Describe a 3D model or a sound effect. Nothing is sent or charged until you approve it.
+            Say what you need and it lands in your project&apos;s assets. Nothing is sent or charged until you approve
+            it.
           </p>
         </header>
+        <div className="segmented create-kinds" role="group" aria-label="What to make">
+          {KINDS.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={kind === id}
+              onClick={() => setKind(id)}
+              data-testid={`create-kind-${id}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div
           className="create-status-bar"
           role="toolbar"
@@ -387,28 +433,29 @@ export function CreateStudioPane({
             rows={3}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder={provider === 'elevenlabs' ? 'Describe a sound effect...' : 'Describe one 3D model...'}
+            placeholder={EXAMPLE[kind]}
             aria-label="What to make"
             data-testid="create-prompt-input"
           />
           <div className="create-select-grid">
-            <label className="create-field">
-              <span>Made with</span>
-              <select
-                className="text-input"
-                value={provider}
-                onChange={(e) => setProvider(e.target.value as CreateProvider)}
-                aria-label="Generation provider"
-              >
-                <option value="tripo3d">Tripo3D (3D model)</option>
-                <option value="meshy">Meshy (3D model)</option>
-                <option value="elevenlabs">ElevenLabs (sound effect)</option>
-              </select>
-            </label>
-            {provider !== 'elevenlabs' && (
+            {kind === '3d' && (
+              <label className="create-field">
+                <span>Made with</span>
+                <Select
+                  className="text-input"
+                  value={modelMaker}
+                  onChange={(e) => setModelMaker(e.target.value as typeof modelMaker)}
+                  aria-label="Which service makes it"
+                >
+                  <option value="tripo3d">Tripo3D</option>
+                  <option value="meshy">Meshy</option>
+                </Select>
+              </label>
+            )}
+            {kind === '3d' && (
               <label className="create-field">
                 <span>Detail</span>
-                <select
+                <Select
                   className="text-input"
                   value={polyTier}
                   onChange={(e) => setPolyTier(e.target.value as Detail)}
@@ -419,46 +466,67 @@ export function CreateStudioPane({
                       {DETAIL[d]}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
             <label className="create-field">
-              <span>Save to</span>
-              <select
+              <span>{kind === 'picture' ? 'Ask in' : 'Save to'}</span>
+              <Select
                 className="text-input"
                 value={gameId}
                 onChange={(e) => setGameId(e.target.value)}
                 aria-label="Target project"
                 data-testid="create-target"
               >
-                {scopedId == null && <option value="">Save to the Vault folder</option>}
+                {scopedId == null && (
+                  <option value="">{kind === 'picture' ? 'Choose a project' : 'Save to the Vault folder'}</option>
+                )}
                 {targets.map((p) => (
                   <option key={p.id} value={String(p.id)}>
                     Project: {rec.name(p.name)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
           <div className="create-form-foot">
             <span className="muted">
-              {chosen && !chosen.configured
-                ? viaMcp(chosen.provider)
-                  ? `${SHORT[chosen.provider]} works in your chats through its MCP server: ask a chat to make this, or add a key above to queue it here.`
-                  : `${SHORT[chosen.provider]} isn't connected yet: use its button above.`
-                : chosen
-                  ? `About $${chosen.estimateUsd.toFixed(2)} on your ${SHORT[chosen.provider]} account. Nothing is sent until you approve it.`
-                  : 'Nothing is sent until you approve it.'}
+              {kind === 'picture'
+                ? 'A chat makes pictures, with what you set up in Settings, Images and local AI. It opens with your words in its box.'
+                : chosen && !chosen.configured
+                  ? viaMcp(chosen.provider)
+                    ? `${SHORT[chosen.provider]} works in your chats through its MCP server: ask a chat to make this, or add a key above to queue it here.`
+                    : `${SHORT[chosen.provider]} isn't connected yet: use its button above.`
+                  : chosen
+                    ? `About $${chosen.estimateUsd.toFixed(2)} on your ${SHORT[chosen.provider]} account. Nothing is sent until you approve it.`
+                    : 'Nothing is sent until you approve it.'}
             </span>
-            <button
-              type="button"
-              className="primary"
-              disabled={busy || !prompt.trim() || !chosen?.configured}
-              onClick={() => void handleRequestJob()}
-              data-testid="request-create-job-btn"
-            >
-              Queue for approval
-            </button>
+            {kind === 'picture' ? (
+              <button
+                type="button"
+                className="primary"
+                disabled={!prompt.trim() || !gameId}
+                onClick={() =>
+                  onAsk(
+                    Number(gameId),
+                    `Make this picture and save it in the project's assets folder: ${prompt.trim()}`,
+                  )
+                }
+                data-testid="create-ask-chat"
+              >
+                Open a chat with this
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || !prompt.trim() || !chosen?.configured}
+                onClick={() => void handleRequestJob()}
+                data-testid="request-create-job-btn"
+              >
+                Queue for approval
+              </button>
+            )}
           </div>
         </div>
 

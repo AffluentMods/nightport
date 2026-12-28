@@ -13,7 +13,6 @@ import {
   ASSISTANT_MODELS,
   AssistantError,
   assistantClient,
-  spentThisMonth,
   type AssistantClient,
   type AssistantModel,
 } from './assistant';
@@ -37,9 +36,24 @@ export interface DistillDeps {
   key: string | null;
   client?: (key: string) => AssistantClient;
   model?: AssistantModel;
-  /** The API key's spend this month outside the assistant, and the cap in Settings. */
-  budget: { spentElsewhere: number; cap: number | null };
-  monthStart: string;
+  /** All the API's spend this month, the Brain's own included, and the cap on the Usage page. */
+  budget: { spent: number; cap: number | null };
+}
+
+/**
+ * The key a card is distilled with: the first Anthropic connection's, which Settings shows and can
+ * change, else the one from before there were connections.
+ */
+export function distillKey(
+  oldKey: string | null,
+  connections: { id: string; kind: string; hasKey: boolean }[],
+  keyOf: (id: string) => string | null,
+): string | null {
+  for (const c of connections) {
+    const key = c.kind === 'anthropic' && c.hasKey ? keyOf(c.id) : null;
+    if (key) return key;
+  }
+  return oldKey;
 }
 
 const MAX_SOURCE_CHARS = 24_000;
@@ -146,11 +160,13 @@ export function readChatSource(db: DatabaseSync, chatId: number): string {
 
 /** Generates a draft card from a chat or raw text. Never writes to disk. */
 export async function distillDraft(deps: DistillDeps, input: DistillSourceInput): Promise<DistillDraft> {
-  if (!deps.key) throw new AssistantError('Add your Claude API key in Settings to distill cards.');
-  const before = spentThisMonth(deps.db, deps.monthStart);
-  if (deps.budget.cap !== null && deps.budget.spentElsewhere + before >= deps.budget.cap) {
+  if (!deps.key)
     throw new AssistantError(
-      `This month's Claude API cap ($${deps.budget.cap.toFixed(2)}) is used up. Raise it in Settings to continue.`,
+      'This needs a Claude API key. Add an Anthropic API connection in Settings, AIs and accounts.',
+    );
+  if (deps.budget.cap !== null && deps.budget.spent >= deps.budget.cap) {
+    throw new AssistantError(
+      `This month's Claude API cap ($${deps.budget.cap.toFixed(2)}) is used up. Raise it on the Usage page (Ctrl+K, "Usage: tokens and cost by model") to go on.`,
     );
   }
 

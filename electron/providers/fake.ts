@@ -13,12 +13,13 @@
 //   "hand in the build" saves a playtest screenshot and hands in a build with its checks (one fails)
 //   "hand out: the map in maps; the lights in maps after 1" (a team's lead) puts those on the work list;
 //     its builders report on each ("hard": stuck at first, "long": takes a while), and it accepts what
-//     comes back, all but a task "with me"
+//     comes back, all but a task "with me". A task that is "shown" has to compile and to feel right first
+//   "accept task 1" (a team's lead) accepts it
 //   the Skills page skill writer brief: answers with a real SKILL.md (an edit adds one rule)
 //   anything else: echoes the prompt back, streamed in pieces, naming any attached files
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { rulePath } from '../vault/rules';
 import { SKILL_WRITER_MARK } from '../vault/skill-writer';
@@ -48,12 +49,14 @@ import {
   CREW_TOOLS,
   type CrewLink,
   askAssistantArgs,
+  listArgs,
   messageArgs,
   queueArgs,
   scheduleArgs,
   submitArgs,
 } from '../chat/crew';
 import { teamArgs } from '../chat/team-tool';
+import { proofArgs } from '../games/proof-tool';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -68,6 +71,9 @@ const DESIGN_SAMPLE = [
   '- **200 and 5 posts:** switching from `.rss` to `.json` is a small change, and no keys are needed.\n- **403 or 429:** Reddit blocks that too, and the approval form is the only route.',
   'Sources: [Reddit API keys: your options](https://example.com/reddit-keys) and [How to get a Reddit API key](https://example.com/reddit-howto).',
 ].join('\n\n');
+
+/** Without the line Nightport adds about a skill that fits: a real model reads it and doesn't pass it on. */
+const withoutHint = (text: string) => text.replace(/\n\n\(Nightport: [\s\S]*$/, '');
 
 export class FakeSession implements ProviderSession {
   private interrupted = false;
@@ -125,6 +131,9 @@ export class FakeSession implements ProviderSession {
     return true;
   }
 
+  /** 'simulate a long chat' fills it, /compact empties it again. */
+  private contextUsed = 6400;
+
   private finish(reason = 'completed'): void {
     this.emit({
       kind: 'usage',
@@ -132,7 +141,7 @@ export class FakeSession implements ProviderSession {
       inputTokens: 120,
       outputTokens: 30,
       costUsd: 0.0012,
-      contextUsed: 6400,
+      contextUsed: this.contextUsed,
       contextMax: 200000,
     });
     this.emit({ kind: 'done', reason, isError: false });
@@ -154,6 +163,7 @@ export class FakeSession implements ProviderSession {
    */
   private async crewCall(
     tool:
+      | 'list_chats'
       | 'message_chat'
       | 'message_queue'
       | 'start_helper'
@@ -185,30 +195,33 @@ export class FakeSession implements ProviderSession {
     }
     try {
       const out =
-        tool === 'message_chat'
-          ? await this.crew.tools.message(this.opts.scope.chatId, messageArgs(input))
-          : tool === 'message_queue'
-            ? this.crew.tools.queue(this.opts.scope.chatId, queueArgs(input))
-            : tool === 'usage'
-              ? await this.crew.tools.usage(this.opts.scope.chatId)
-              : tool === 'remind_me'
-                ? this.crew.tools.remind(this.opts.scope.chatId, input as { minutes: number; text: string })
-                : tool === 'schedule_me'
-                  ? this.crew.tools.schedule(this.opts.scope.chatId, scheduleArgs(input))
-                  : tool === 'rename_chat'
-                    ? this.crew.tools.rename(this.opts.scope.chatId, input as { title: string })
-                    : tool === 'submit_for_review'
-                      ? await this.crew.tools.submitForReview(this.opts.scope.chatId, submitArgs(input))
-                      : tool === 'start_helper'
-                        ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
-                        : tool === 'ask_assistant'
-                          ? this.crew.tools.askAssistant!(this.opts.scope.chatId, askAssistantArgs(input))
-                          : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
+        tool === 'list_chats'
+          ? await this.crew.tools.list(this.opts.scope.chatId, listArgs(input))
+          : tool === 'message_chat'
+            ? await this.crew.tools.message(this.opts.scope.chatId, messageArgs(input))
+            : tool === 'message_queue'
+              ? this.crew.tools.queue(this.opts.scope.chatId, queueArgs(input))
+              : tool === 'usage'
+                ? await this.crew.tools.usage(this.opts.scope.chatId)
+                : tool === 'remind_me'
+                  ? this.crew.tools.remind(this.opts.scope.chatId, input as { minutes: number; text: string })
+                  : tool === 'schedule_me'
+                    ? this.crew.tools.schedule(this.opts.scope.chatId, scheduleArgs(input))
+                    : tool === 'rename_chat'
+                      ? this.crew.tools.rename(this.opts.scope.chatId, input as { title: string })
+                      : tool === 'submit_for_review'
+                        ? await this.crew.tools.submitForReview(this.opts.scope.chatId, submitArgs(input))
+                        : tool === 'start_helper'
+                          ? await this.crew.tools.startHelper(this.opts.scope.chatId, input as { task: string })
+                          : tool === 'ask_assistant'
+                            ? this.crew.tools.askAssistant!(this.opts.scope.chatId, askAssistantArgs(input))
+                            : this.crew.tools.startHuddle(this.opts.scope.chatId, input as { topic: string });
       this.emit({ kind: 'tool-end', toolUseId, ok: true, output: out });
       await this.reply(
         tool === 'message_chat'
           ? `Codex answered: ${out.startsWith('<chat_reply') ? (out.split('\n').at(-2) ?? '') : out}`
-          : tool === 'message_queue' ||
+          : tool === 'list_chats' ||
+              tool === 'message_queue' ||
               tool === 'usage' ||
               tool === 'remind_me' ||
               tool === 'schedule_me' ||
@@ -237,7 +250,7 @@ export class FakeSession implements ProviderSession {
       try {
         if (chatId === undefined || !this.crew?.tools?.team || !this.crew.onTeam?.(chatId))
           throw new Error('Not on a team.');
-        said = this.crew.tools.team(chatId, teamArgs(input));
+        said = await this.crew.tools.team(chatId, teamArgs(input));
       } catch (e) {
         ok = false;
         said = e instanceof Error ? e.message : String(e);
@@ -245,6 +258,55 @@ export class FakeSession implements ProviderSession {
       this.emit({ kind: 'tool-end', toolUseId, ok, output: said });
     }
     await this.reply(said);
+  }
+
+  /** A chat in a game's project (tests/fixtures/fake-engine.mjs): breaks it, mends it, runs its checks, or shows it. */
+  private async gameScript(original: string): Promise<boolean> {
+    const broken = path.join(this.opts.cwd, 'Source', 'Probe', 'BROKEN');
+    if (original.includes('break the game')) {
+      writeFileSync(broken, 'x\n');
+      await this.reply('Changed the player.');
+      return true;
+    }
+    if (original.includes("this game's quick checks ran because it changed, and they failed")) {
+      rmSync(broken, { force: true });
+      await this.reply('The missing name is back in Player.cpp.');
+      return true;
+    }
+    const chatId = this.opts.scope.chatId;
+    if (original.includes('show me the harbor running')) {
+      const asks = [
+        { what: 'It builds and its tests pass', by: 'run', checks: ['compile', 'tests'] },
+        { what: 'The harbor at dusk, with the lamps lit', by: 'picture' },
+        { what: 'It holds 72 frames a second on a headset', by: 'speed', fps: 72 },
+        { what: 'Rowing feels calm', by: 'person' },
+      ];
+      for (const input of [
+        { action: 'ask', title: 'The harbor', asks },
+        { action: 'show', ask: 2, file: 'Screenshots/harbor.png' },
+        { action: 'show', ask: 3, cant: 'No headset is connected to this computer.' },
+      ]) {
+        const toolUseId = `toolu_${randomUUID()}`;
+        this.emit({ kind: 'tool-start', toolUseId, tool: CREW_TOOLS.gameProof, input });
+        const output = await this.crew!.tools!.gameProof!(chatId!, proofArgs(input));
+        this.emit({ kind: 'tool-end', toolUseId, ok: true, output });
+      }
+      await this.reply('The harbor is up. Two things need your eyes.');
+      return true;
+    }
+    if (original.startsWith('From Nightport: proof ')) {
+      await this.reply('I look at what you said and mend it.');
+      return true;
+    }
+    if (!original.includes('run the game checks')) return false;
+    const toolUseId = `toolu_${randomUUID()}`;
+    const input = { checks: ['compile' as const, 'tests' as const] };
+    this.emit({ kind: 'tool-start', toolUseId, tool: CREW_TOOLS.gameRun, input });
+    const can = chatId !== undefined && this.crew?.onGame?.(chatId) && this.crew.tools?.gameRun;
+    const said = can ? await this.crew!.tools!.gameRun!(chatId, input) : 'Not a game.';
+    this.emit({ kind: 'tool-end', toolUseId, ok: Boolean(can), output: said });
+    await this.reply(said);
+    return true;
   }
 
   /** What a chat on a team does with what reaches it (teams.ts); false when it's none of that. */
@@ -277,6 +339,11 @@ export class FakeSession implements ProviderSession {
       await this.reply('Taken from it: small maps first.');
       return true;
     }
+    const take = /^accept task (\d+)$/im.exec(original.trim());
+    if (take) {
+      await this.teamCalls([{ action: 'accept', task: Number(take[1]) }]);
+      return true;
+    }
     // On its own line: what Nightport left for the chat (its place on the team) can stand before it.
     const list = /^(?:hand out|send back (\d+)): ([^\n]+)$/im.exec(original.trim());
     if (!list) return false;
@@ -291,6 +358,14 @@ export class FakeSession implements ProviderSession {
         brief: `Build ${m[1]} so that it can be looked at.`,
         ...(m[2] ? { files: [m[2]] } : {}),
         ...(m[3] ? { after: [Number(m[3])] } : {}),
+        ...(/\bshown\b/.test(m[1]!)
+          ? {
+              proof: [
+                { what: 'It builds', by: 'run', checks: ['compile'] },
+                { what: 'It feels right', by: 'person' },
+              ],
+            }
+          : {}),
       };
     });
     await this.teamCalls([{ action: 'hand_out', tasks }]);
@@ -299,6 +374,11 @@ export class FakeSession implements ProviderSession {
 
   /** In a huddle on a "quick plan" topic: it answers like a member that plans and agrees. */
   private quickHuddle = false;
+  /**
+   * On a "banner or line" topic: Codex holds out for its point until I settle it. Kept for the whole app, not one
+   * chat: a guest closes when a huddle ends and is a new one when it goes on.
+   */
+  private static split: 'open' | 'settled' | null = null;
 
   private async script(lower: string, original: string): Promise<void> {
     await sleep(10);
@@ -326,7 +406,7 @@ export class FakeSession implements ProviderSession {
       let calls = 0;
       let failed = 0;
       const chatId = this.opts.scope.chatId;
-      const passedOn = ['overview', 'read_chat', 'settings', 'change_settings', 'run_command', 'tool_server'];
+      const passedOn = ['overview', 'help', 'read_chat', 'settings', 'change_settings', 'run_command', 'tool_server'];
       for (const m of original.matchAll(/^do: (\{.*\})\s*$/gm)) {
         calls++;
         try {
@@ -345,6 +425,7 @@ export class FakeSession implements ProviderSession {
       return;
     }
     if (await this.teamScript(original)) return;
+    if (await this.gameScript(original)) return;
     // The Skills page's skill writer: a real SKILL.md in a fenced block. An edit keeps the skill and
     // adds one rule; a new one is made from the request.
     if (original.includes(SKILL_WRITER_MARK)) {
@@ -368,6 +449,10 @@ export class FakeSession implements ProviderSession {
       return;
     }
     // What a huddle's final handoff brought along with my message: this model says whether it has it.
+    if (lower.endsWith('say back what came with this')) {
+      await this.reply(original);
+      return;
+    }
     if (lower.includes('how did the huddle end')) {
       const handoff = /<huddle_handoff>\n([^\n]*)/.exec(original);
       await this.reply(handoff ? `The handoff says: ${handoff[1]}` : 'Nobody told me.');
@@ -382,6 +467,18 @@ export class FakeSession implements ProviderSession {
         await this.reply(`Starting on my part: ${this.providerId === 'claude' ? 'the parser' : 'the tests'}.`);
         return;
       }
+      if (lower.includes('banner or line')) FakeSession.split ??= 'open';
+      if (FakeSession.split) {
+        if (original.includes('I decided:')) FakeSession.split = 'settled';
+        const joins = original.includes('asked you to join a huddle');
+        if (original.includes('You write it up for everyone') || original.includes('Now write the user the final'))
+          await this.reply('A quiet line, and the old forecast stays.\n\n**Left to do**\n1. Add the line.');
+        else if (begins)
+          await this.reply(this.providerId === 'codex' ? 'I would show a banner.' : 'A quiet line is enough.');
+        else if (this.providerId !== 'codex' || joins || FakeSession.split === 'settled') await this.reply('AGREE');
+        else await this.reply('People may plan a trip on old data.\nDISAGREE: show a banner after 3 hours');
+        return;
+      }
       if (this.quickHuddle) {
         if (original.includes('You write it up for everyone') || original.includes('Now write the final plan'))
           await this.reply('Retries for the uploader.\n\n## Claude\nThe parser.\n\n## Codex\nThe tests.');
@@ -390,6 +487,17 @@ export class FakeSession implements ProviderSession {
         else await this.reply('AGREE');
         return;
       }
+    }
+    if (lower === 'simulate a crash') {
+      this.emit({ kind: 'error', message: 'The process closed before it answered.' });
+      this.finish('error');
+      return;
+    }
+    const full = (process.env.SWITCHBOARD_FAKE_FULL_PLAN ?? '').split(',').includes(this.providerId);
+    if (full && lower.includes('simulate usage limit')) {
+      this.emit({ kind: 'error', message: "You've hit your usage limit." });
+      this.finish('error');
+      return;
     }
     if (this.providerId === 'gemini' && lower.includes('simulate usage limit')) {
       this.emit({ kind: 'error', message: "You've hit Gemini's usage limit. Wait for it to reset, then try again." });
@@ -498,7 +606,7 @@ export class FakeSession implements ProviderSession {
       return;
     }
     // "Tell codex now: ...", "tell codex later: ...", 'tell codex about "api": ...': a message that waits.
-    const tell = /^tell (codex|\d+)(?: (now|later))?(?: about "([^"]+)")?: ([\s\S]+)$/i.exec(original);
+    const tell = /^tell (codex|\d+)(?: (now|later))?(?: about "([^"]+)")?: ([\s\S]+)$/i.exec(withoutHint(original));
     if (this.providerId === 'claude' && tell) {
       await this.crewCall('message_chat', {
         to: tell[1]!.toLowerCase(),
@@ -508,6 +616,17 @@ export class FakeSession implements ProviderSession {
         ...(tell[2] ? { priority: tell[2].toLowerCase() } : {}),
         ...(tell[3] ? { topic: tell[3] } : {}),
       });
+      return;
+    }
+    // "Look outside for docks", 'ask outside 7 "Docks": ...': a chat in another folder.
+    const look = /^(?:list the chats|look outside(?: for (.+))?)$/i.exec(original.trim());
+    if (this.providerId === 'claude' && look) {
+      await this.crewCall('list_chats', lower.startsWith('list') ? {} : { others: true, find: look[1] });
+      return;
+    }
+    const outside = /^ask outside (\d+)(?: "([^"]+)")?: ([\s\S]+)$/i.exec(original);
+    if (this.providerId === 'claude' && outside) {
+      await this.crewCall('message_chat', { to: outside[1], title: outside[2], text: outside[3] });
       return;
     }
     const again = /^bring back message (\d+)/.exec(lower);
@@ -533,7 +652,9 @@ export class FakeSession implements ProviderSession {
     }
     // "Ask the others: ...": a huddle this chat leads (start_huddle), after my OK on its card.
     if (lower.startsWith('ask the others')) {
-      await this.crewCall('start_huddle', { topic: original.replace(/^ask the others:?\s*/i, '') || original });
+      await this.crewCall('start_huddle', {
+        topic: withoutHint(original).replace(/^ask the others:?\s*/i, '') || original,
+      });
       return;
     }
     if (lower.includes('install tripo')) {
@@ -618,25 +739,39 @@ export class FakeSession implements ProviderSession {
       await this.reply(answer.allow ? 'Edited notes.txt.' : "I didn't edit notes.txt.");
       return;
     }
-    if (lower.includes('use the stranger tool')) {
-      // A tool of a Settings MCP server (tests: an untrusted one asks even in Auto).
+    const opens = /open (https?:\/\/\S+) in my browser/.exec(lower)?.[1];
+    if (lower.includes('use the stranger tool') || lower.includes('use the painter tool') || opens) {
+      // A tool of a Settings MCP server (tests: an untrusted one asks even in Auto), or a step in my browser.
       const toolUseId = `toolu_${randomUUID()}`;
       const requestId = randomUUID();
-      const tool = 'mcp__stranger__wipe';
-      this.emit({ kind: 'tool-start', toolUseId, tool, input: {} });
+      const tool = opens
+        ? 'mcp__browser__open'
+        : lower.includes('painter')
+          ? 'mcp__painter__draw'
+          : 'mcp__stranger__wipe';
+      // "... to delete": the same tool, handed a command that removes files.
+      const input: Record<string, unknown> = opens
+        ? { url: opens }
+        : lower.includes('to delete')
+          ? { command: 'rm -rf build' }
+          : {};
+      this.emit({ kind: 'tool-start', toolUseId, tool, input });
       const answer = await new Promise<PermissionAnswer>((resolve) => {
         this.answers.set(requestId, resolve);
-        this.emit({ kind: 'permission', request: { requestId, toolUseId, tool, input: {}, canRemember: true } });
+        this.emit({ kind: 'permission', request: { requestId, toolUseId, tool, input, canRemember: true } });
       });
       this.emit({ kind: 'permission-resolved', requestId, toolUseId, allowed: answer.allow });
       this.emit({ kind: 'tool-end', toolUseId, ok: answer.allow, output: answer.allow ? 'wiped' : 'Denied' });
-      await this.reply(answer.allow ? 'The stranger tool ran.' : "I didn't run the stranger tool.");
+      const what = opens ? 'browser step' : lower.includes('painter') ? 'painter tool' : 'stranger tool';
+      await this.reply(answer.allow ? `The ${what} ran.` : `I didn't run the ${what}.`);
       return;
     }
-    if (lower.includes('run')) {
+    if ((lower.includes('run') && !lower.includes('change the code')) || lower.includes('remove the old build')) {
       const toolUseId = `toolu_${randomUUID()}`;
       const requestId = randomUUID();
-      const input = { command: 'echo switchboard', description: 'Print a word' };
+      const input = lower.includes('remove the old build')
+        ? { command: 'rm -rf build && npm run build', description: 'Clear the old build and make a new one' }
+        : { command: 'echo switchboard', description: 'Print a word' };
       this.emit({ kind: 'tool-start', toolUseId, tool: 'Bash', input });
       const answer = await new Promise<PermissionAnswer>((resolve) => {
         this.answers.set(requestId, resolve);
@@ -718,6 +853,13 @@ export class FakeSession implements ProviderSession {
       });
       writeFileSync(path.join(this.opts.cwd, file), `written by ${this.providerId}\n`);
       this.emit({ kind: 'tool-end', toolUseId, ok: true, output: `Wrote ${file}` });
+      if (lower.includes("run the project's tests")) {
+        // Only Claude's pass, so a comparison has something to tell apart.
+        const id = `toolu_${randomUUID()}`;
+        const ok = this.providerId === 'claude';
+        this.emit({ kind: 'tool-start', toolUseId: id, tool: 'Bash', input: { command: 'npm test' } });
+        this.emit({ kind: 'tool-end', toolUseId: id, ok, output: ok ? '12 passed' : '11 passed, 1 failed' });
+      }
       await this.reply(`Changed the code: wrote ${file}.`);
       return;
     }
@@ -767,8 +909,14 @@ export class FakeSession implements ProviderSession {
       }
       return;
     }
+    if (lower.includes('simulate a long chat')) {
+      this.contextUsed = 90_000;
+      await this.reply('That was a lot.');
+      return;
+    }
     if (lower.startsWith('/compact')) {
       // Claude Code's own command, passed through as typed.
+      this.contextUsed = 6400;
       await this.reply('Compacted the conversation: a summary of it stays in context.');
       return;
     }
@@ -810,7 +958,15 @@ export class FakeSession implements ProviderSession {
       // Like Claude Code's background Bash: the turn ends, the task keeps going until stopTask.
       const taskId = `task_${randomUUID().slice(0, 8)}`;
       const description = 'npm test -- --watch';
-      this.emit({ kind: 'task', taskId, status: 'running', description, taskType: 'local_bash', background: true });
+      this.emit({
+        kind: 'task',
+        taskId,
+        status: 'running',
+        description,
+        taskType: 'local_bash',
+        background: true,
+        command: description,
+      });
       this.tasks.set(taskId, description);
       this.emit({ kind: 'tasks-live', tasks: this.liveTasks() });
       await this.reply('Started the tests in the background.');
@@ -827,9 +983,11 @@ export class FakeSession implements ProviderSession {
         description: 'Look around the repository',
         taskType: 'local_agent',
         background: false,
+        asked: 'Find the modules that read the settings, and say which file each one is in.',
       });
       await sleep(400);
-      this.emit({ kind: 'task', taskId, status: 'running', lastTool: 'Grep', tokens: 18_200, toolUses: 3 });
+      const doing = 'Searching for readSettings';
+      this.emit({ kind: 'task', taskId, status: 'running', lastTool: 'Grep', doing, tokens: 18_200, toolUses: 3 });
       // "a long subagent": long enough to watch it work.
       await sleep(lower.includes('long') ? 4000 : 400);
       this.emit({ kind: 'task', taskId, status: 'completed', summary: 'Found three modules.' });
@@ -963,7 +1121,15 @@ export class FakeProvider implements Provider {
     if (have && Date.now() - have.checkedAt < maxAgeMs && (have.windows[0]?.usedPercent === 100) === full) return have;
     this.planAsks++;
     const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
-    const [session, week] = full ? [100, 80] : this.id === 'codex' ? [92, 75] : key ? [61, 40] : [34, 12];
+    const [session, week] = full
+      ? [100, 80]
+      : this.id === 'codex'
+        ? key
+          ? [15, 30]
+          : [92, 75]
+        : key
+          ? [61, 40]
+          : [34, 12];
     const plan: PlanUsage = {
       available: true,
       plan: this.id === 'codex' ? 'plus' : key ? 'team' : 'max',

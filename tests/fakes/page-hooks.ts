@@ -59,11 +59,18 @@ function useEffect(run: () => (() => void) | void, deps?: readonly unknown[]): v
   });
 }
 
+function useSyncExternalStore<T>(subscribe: (changed: () => void) => () => void, get: () => T): T {
+  const [, look] = useState(get);
+  useEffect(() => subscribe(() => look(get)), [subscribe]);
+  return get();
+}
+
 export const hooks = {
   useState,
   useMemo,
   useEffect,
   useLayoutEffect: useEffect,
+  useSyncExternalStore,
   useRef: <T>(first: T) => now().slot(() => ({ value: { current: first } })).value as { current: T },
   useCallback: <T>(fn: T, deps: readonly unknown[]) => useMemo(() => fn, deps),
   useContext: <T>(ctx: unknown) => (ctx as { _currentValue: T })._currentValue,

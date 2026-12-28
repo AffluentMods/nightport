@@ -44,6 +44,13 @@ describe("the City's feed", () => {
     expect(titles).not.toContain('Assistant');
   });
 
+  it('says which model profile a chat is on, so Home can call it by its name', () => {
+    const own = chat(a, 'Changelog', 'api');
+    chat(a, 'Parser', 'claude');
+    db.prepare('UPDATE chats SET profile_id = ? WHERE id = ?').run('p1', own);
+    expect(cityWork(db).chats.map((c) => c.profileId)).toEqual(['p1', null]);
+  });
+
   it('sizes every chat by its words and messages, and dates it by its last message', () => {
     const c = chat(a, 'Plan', 'claude');
     say(c, 'the secret plan is here', '2026-11-02 10:00:00');

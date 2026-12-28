@@ -339,6 +339,7 @@ describe('what leaves the PC for a phone', () => {
           input: { file_path: 'C:\\Users\\demo\\projects\\harbor\\a.txt', content: 'hello' },
           description: 'Write C:\\Users\\demo\\projects\\harbor\\a.txt',
           canRemember: true,
+          risk: { label: 'Deletes files', once: true },
           file: 'C:\\Users\\demo\\projects\\harbor\\a.txt',
         },
         home,
@@ -350,8 +351,32 @@ describe('what leaves the PC for a phone', () => {
       input: { file_path: 'harbor/a.txt', content: 'hello' },
       description: 'Write harbor/a.txt',
       canRemember: true,
+      risk: { label: 'Deletes files', once: true },
       file: 'harbor/a.txt',
     });
+  });
+
+  it("a card has room for a long command, and one that still doesn't fit is the PC's to allow", () => {
+    const card = (tool: string, input: unknown) =>
+      phonePermission({ requestId: 'r1', toolUseId: 't1', tool, input, canRemember: false }, home) as {
+        input: { command?: string };
+        answerOnPc?: boolean;
+      };
+    const end = ' && rm -rf build';
+    const long = card('Bash', { command: `echo ${'y '.repeat(8000)}${end}` });
+    expect(long.input.command).toContain(end);
+    expect(long.answerOnPc).toBeUndefined();
+    // Its end isn't on the card: a yes to it from the phone would be to something nobody read.
+    const longer = card('Bash', { command: `echo ${'y '.repeat(12_000)}${end}` });
+    expect(longer.input.command).not.toContain(end);
+    expect(longer.answerOnPc).toBe(true);
+    // So is a tool server's call with more names, items or levels than fit.
+    const many = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`n${i}`, i]));
+    expect(card('mcp__demo__run', many)).toMatchObject({ answerOnPc: true, input: { '...': '[1 more]' } });
+    expect(card('mcp__demo__run', { steps: Array(101).fill('go') }).answerOnPc).toBe(true);
+    expect(card('mcp__demo__run', { a: { b: { c: { d: { e: { f: { g: 1 } } } } } } }).answerOnPc).toBe(true);
+    // A long file says what it does without all of its text.
+    expect(card('Write', { file_path: 'a.txt', content: 'y '.repeat(12_000) }).answerOnPc).toBeUndefined();
   });
 });
 

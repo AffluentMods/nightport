@@ -1,18 +1,22 @@
 // Git for the changes pane and worktree chats. Every call runs git directly (no shell) with settings
 // that stop a repository from making the app run code: no fsmonitor, no external diff or textconv
-// drivers, and no hooks on commits and merges the app makes. The app never pushes.
+// drivers, and no hooks on commits, merges and pushes the app makes. It pushes one branch, and only when I press
+// the button for it (electron/pull-requests.ts).
 import { mkdirSync } from 'node:fs';
-import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readFile, readlink, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runGit } from './git';
 import { isThere } from './providers/find';
 import { UserError } from './store/repo';
-import type { FileDiff, GitCommit, GitFile, GitStatus } from './shared/types';
+import type { FileDiff, GitCommit, GitFile, GitStatus, SavePoint } from './shared/types';
 
 export type { FileDiff, GitCommit, GitFile, GitStatus };
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const MAX_DIFF = 2 * 1024 * 1024;
+/** Settings that name a program git starts for a push. */
+const RUNS_ON_PUSH =
+  '^(core\\.(sshcommand|askpass|gitproxy)|credential\\.(.*\\.)?helper|remote\\..*\\.(receivepack|vcs|proxy)|push\\.gpgsign|gpg\\..*program)$';
 
 export class GitError extends Error {
   override name = 'GitError';
@@ -24,6 +28,21 @@ export class GitError extends Error {
     super(message);
   }
 }
+
+/** Where the kept states of chats' copies are, out of sight of branches and tags. */
+const SAVES = 'refs/nightport/saved';
+/** How a copy was before each message, kept by itself: the newest few, and never a reason to hold on to a copy. */
+const TURNS = 'refs/nightport/turns';
+const TURNS_KEPT = 15;
+/** A message waits no longer than this for its checkpoint. */
+export const TURN_MS = 5000;
+
+/**
+ * Goes before a git command that is given a file's name: git takes names for patterns, so `x[12].txt` would mean
+ * `x1.txt` too, and discarding one file would throw away what changed in the other. A switch of the one command,
+ * not the environment of all: a repository's own hooks may use patterns.
+ */
+const BY_NAME = '--literal-pathspecs';
 
 export class GitOps {
   /** `hooksDir` is an empty folder used as core.hooksPath for commits and merges. */
@@ -44,10 +63,15 @@ export class GitOps {
     'diff.external=',
   ];
 
-  async run(cwd: string, args: string[], opts: { noHooks?: boolean; allowFail?: boolean } = {}): Promise<string> {
+  async run(
+    cwd: string,
+    args: string[],
+    opts: { noHooks?: boolean; allowFail?: boolean; env?: Record<string, string> } = {},
+  ): Promise<string> {
     const full = [...GitOps.SAFE, ...(opts.noHooks ? ['-c', `core.hooksPath=${this.hooksDir}`] : []), ...args];
     const { error, stdout, stderr } = await runGit(full, {
       cwd,
+      ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
       timeout: 60_000,
       maxBuffer: 64 * 1024 * 1024,
     });
@@ -59,9 +83,9 @@ export class GitOps {
     return stdout;
   }
 
-  private async tryRun(cwd: string, args: string[]): Promise<string | null> {
+  private async tryRun(cwd: string, args: string[], env?: Record<string, string>): Promise<string | null> {
     try {
-      return (await this.run(cwd, args)).trim();
+      return (await this.run(cwd, args, env ? { env } : {})).trim();
     } catch {
       return null;
     }
@@ -77,6 +101,41 @@ export class GitOps {
 
   async hasHead(cwd: string): Promise<boolean> {
     return (await this.tryRun(cwd, ['rev-parse', '--verify', '-q', 'HEAD'])) !== null;
+  }
+
+  /**
+   * Files and folders git ignores in `cwd`, repo-relative (with a trailing `/` for ignored directories).
+   * Uses `status --ignored=matching` so ignored directories like `node_modules/` are reported as one
+   * entry without listing intermediate parent folders or descending into tens of thousands of files.
+   * Returns null when git cannot list them, so callers that must not delete unknown files leave them alone.
+   */
+  async ignoredFiles(cwd: string): Promise<string[] | null> {
+    try {
+      const out = await this.run(cwd, [
+        '--no-optional-locks',
+        'status',
+        '--porcelain=v1',
+        '--ignored=matching',
+        '--untracked-files=all',
+        '-z',
+      ]);
+      const ignored: string[] = [];
+      const parts = out.split('\0');
+      for (let i = 0; i < parts.length; i++) {
+        const entry = parts[i];
+        if (!entry || entry.length < 4) continue;
+        const index = entry[0]!;
+        const worktree = entry[1]!;
+        if (index === 'R' || index === 'C') {
+          i++;
+          continue;
+        }
+        if (index === '!' && worktree === '!') ignored.push(entry.slice(3));
+      }
+      return ignored;
+    } catch {
+      return null;
+    }
   }
 
   async createWorktree(repo: string, dir: string, branch: string, base: string): Promise<void> {
@@ -220,11 +279,11 @@ export class GitOps {
   async diff(cwd: string, rel: string): Promise<FileDiff> {
     this.inside(cwd, rel);
     const since = (commit: string) =>
-      this.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', commit, '--', rel]);
+      this.run(cwd, [BY_NAME, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', commit, '--', rel]);
     // Asked beside whether git has the file: nearly always it does, and there is a commit. Both are waited for,
     // or a git would still be at work in the folder after the answer.
     const [listed, ran] = await Promise.all([
-      this.tryRun(cwd, ['ls-files', '--error-unmatch', '--', rel]),
+      this.tryRun(cwd, [BY_NAME, 'ls-files', '--error-unmatch', '--', rel]),
       since('HEAD').catch((error: unknown) => ({ error })),
     ]);
     if (listed === null) return this.newFileDiff(cwd, rel);
@@ -241,7 +300,9 @@ export class GitOps {
   private async newFileDiff(cwd: string, rel: string): Promise<FileDiff> {
     const full = this.inside(cwd, rel);
     const none = { path: rel, diff: '', binary: false, tooLarge: false, untracked: true };
-    const st = await stat(full).catch(() => null);
+    const st = await lstat(full).catch(() => null);
+    // Of a link git keeps where it points, never what is there.
+    if (st?.isSymbolicLink()) return { ...none, diff: `@@ -0,0 +1,1 @@\n+${await readlink(full).catch(() => '')}` };
     if (!st?.isFile()) return none;
     if (st.size > MAX_DIFF) return { ...none, tooLarge: true };
     let buf: Buffer;
@@ -260,21 +321,21 @@ export class GitOps {
 
   async stage(cwd: string, paths: string[], stage: boolean): Promise<void> {
     for (const p of paths) this.inside(cwd, p);
-    if (stage) await this.run(cwd, ['add', '--', ...paths]);
-    else if (await this.hasHead(cwd)) await this.run(cwd, ['restore', '--staged', '--', ...paths]);
-    else await this.run(cwd, ['rm', '--cached', '-q', '--', ...paths]);
+    if (stage) await this.run(cwd, [BY_NAME, 'add', '--', ...paths]);
+    else if (await this.hasHead(cwd)) await this.run(cwd, [BY_NAME, 'restore', '--staged', '--', ...paths]);
+    else await this.run(cwd, [BY_NAME, 'rm', '--cached', '-q', '--', ...paths]);
   }
 
   async discard(cwd: string, rel: string): Promise<void> {
     const full = this.inside(cwd, rel);
-    const tracked = (await this.tryRun(cwd, ['ls-files', '--error-unmatch', '--', rel])) !== null;
+    const tracked = (await this.tryRun(cwd, [BY_NAME, 'ls-files', '--error-unmatch', '--', rel])) !== null;
     if (!tracked) {
       await rm(full, { recursive: true, force: true });
       return;
     }
     if (!(await this.hasHead(cwd)))
       throw new UserError("This file isn't in any commit yet, so there's nothing to restore it to.");
-    await this.run(cwd, ['restore', '--source=HEAD', '--staged', '--worktree', '--', rel]);
+    await this.run(cwd, [BY_NAME, 'restore', '--source=HEAD', '--staged', '--worktree', '--', rel]);
   }
 
   async commit(cwd: string, message: string, all: boolean): Promise<GitCommit> {
@@ -314,6 +375,270 @@ export class GitOps {
     let out = await this.run(cwd, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', against, '--']);
     if (!out.trim()) out = await this.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', against, '--']);
     return out.length > max ? `${out.slice(0, max)}\n[diff cut at ${max} characters]` : out;
+  }
+
+  /**
+   * Keeps how a chat's copy is now (its commits, its changed and its new files, not the ignored ones)
+   * as a commit nothing points at but our own ref. The folder, its index and its branch stay as they are.
+   */
+  async savePoint(cwd: string, chatId: number, label: string, now = Date.now()): Promise<SavePoint> {
+    await this.run(cwd, ['update-ref', `${SAVES}/${chatId}/${now}`, await this.stateOf(cwd, chatId, label, now)]);
+    return { id: now, label };
+  }
+
+  /**
+   * The same before a message goes out, for the AIs that keep nothing to go back to themselves. Null when nothing
+   * changed since the last one; 'late' when it took so long that the message went without it, so that the answer's
+   * own first changes may be in it.
+   */
+  async turnPoint(cwd: string, chatId: number, label: string, now = Date.now()): Promise<SavePoint | null | 'late'> {
+    const before = await this.pointsIn(cwd, TURNS, chatId);
+    const sha = await this.stateOf(cwd, chatId, label, now);
+    if (Date.now() - now > TURN_MS) return 'late';
+    // Its files, its commit, and what was staged apart from them.
+    const what = async (rev: string) => {
+      const files = await this.tryRun(cwd, ['rev-parse', `${rev}^{tree}`, `${rev}^`]);
+      return files && `${files} ${(await this.tryRun(cwd, ['rev-parse', '--verify', '-q', `${rev}^2^{tree}`])) ?? ''}`;
+    };
+    const last = before[0] && (await what(`${TURNS}/${chatId}/${before[0].id}`));
+    if (last && last === (await what(sha))) return null;
+    await this.run(cwd, ['update-ref', `${TURNS}/${chatId}/${now}`, sha]);
+    for (const old of before.slice(TURNS_KEPT - 1))
+      await this.run(cwd, ['update-ref', '-d', `${TURNS}/${chatId}/${old.id}`], { allowFail: true });
+    return { id: now, label };
+  }
+
+  private async stateOf(cwd: string, chatId: number, label: string, now: number): Promise<string> {
+    const own = await this.run(cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+    const index = path.join(path.dirname(this.hooksDir), `save-${chatId}-${now}.index`);
+    const env = { GIT_INDEX_FILE: index };
+    try {
+      // Git's own index first: what hasn't changed since isn't read again.
+      const had = await copyFile(own.trim(), index).then(
+        () => true,
+        (e: NodeJS.ErrnoException) => {
+          // A copy with nothing in it yet has none. Anything else would leave what is staged out unseen.
+          if (e.code === 'ENOENT') return false;
+          throw e;
+        },
+      );
+      const who = ['-c', 'user.name=Nightport', '-c', 'user.email=nightport@localhost'];
+      const commit = async (tree: string, ...more: string[]) =>
+        (await this.run(cwd, [...who, 'commit-tree', tree, '-p', 'HEAD', ...more, '-m', label])).trim();
+      // What was staged can differ from the file itself: kept beside it, as a second parent, as git stash does.
+      // In the middle of a merge a file with conflicts has no staged version: both sides are in commits, and what
+      // was made of them so far is in the file. It counts as not staged; what is resolved and staged is kept.
+      const unresolved = had ? await this.run(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'], { env }) : '';
+      if (unresolved) {
+        await writeFile(`${index}.paths`, unresolved);
+        await this.run(cwd, ['reset', '-q', `--pathspec-from-file=${index}.paths`, '--pathspec-file-nul'], {
+          env: { ...env, GIT_LITERAL_PATHSPECS: '1' },
+        });
+      }
+      const staged = had ? (await this.run(cwd, ['write-tree'], { env })).trim() : null;
+      const apart = staged && staged !== (await this.tryRun(cwd, ['rev-parse', 'HEAD^{tree}']));
+      const beside = apart ? ['-p', await commit(staged)] : [];
+      await this.run(cwd, ['add', '-A'], { env });
+      return await commit((await this.run(cwd, ['write-tree'], { env })).trim(), ...beside);
+    } finally {
+      await rm(index, { force: true });
+      await rm(`${index}.lock`, { force: true });
+      await rm(`${index}.paths`, { force: true });
+    }
+  }
+
+  /** Whether anything is kept for a chat that could still be brought back. Throws when git can't say. */
+  async hasSavePoints(cwd: string, chatId: number): Promise<boolean> {
+    return (await this.run(cwd, ['for-each-ref', '--count=1', `${SAVES}/${chatId}/`])).trim() !== '';
+  }
+
+  /**
+   * The checkpoints before a message that hold work which is nowhere else: a file they changed that is as it was
+   * before in the branch, in its base and in the folder (`open`: what isn't committed there). An answer that threw
+   * work away leaves these. One that git can't compare counts. Throws when git can't say which there are.
+   */
+  async lostWork(
+    cwd: string,
+    chatId: number,
+    branch: string,
+    base: string,
+    open: readonly string[] = [],
+  ): Promise<SavePoint[]> {
+    const names = async (from: string, to: string) =>
+      (await this.tryRun(cwd, ['diff', '--name-only', '--no-renames', '-z', from, to, '--']))
+        ?.split('\0')
+        .filter(Boolean);
+    const elsewhere = new Map<string, Promise<Set<string> | null>>();
+    const lost: SavePoint[] = [];
+    for (const p of await this.pointsIn(cwd, TURNS, chatId, true)) {
+      const ref = `${TURNS}/${chatId}/${p.id}`;
+      const from = await this.tryRun(cwd, ['merge-base', `${ref}^`, base]);
+      if (from && !elsewhere.has(from))
+        elsewhere.set(
+          from,
+          Promise.all([names(from, branch), names(from, base)]).then(([a, b]) =>
+            a && b ? new Set([...a, ...b]) : null,
+          ),
+        );
+      const kept = from ? await elsewhere.get(from) : null;
+      const files = from ? await names(from, ref) : null;
+      const apart = await this.tryRun(cwd, ['rev-parse', '--verify', '-q', `${ref}^2`]);
+      const staged = from && apart ? await names(from, apart) : [];
+      const changed = files && staged ? [...files, ...staged] : null;
+      if (!kept || !changed || changed.some((f) => !kept.has(f) && !open.includes(f))) lost.push(p);
+    }
+    return lost;
+  }
+
+  /** What savePoint kept for a chat, the newest first; with `turns`, what turnPoint kept too. */
+  async savePoints(cwd: string, chatId: number, turns = false): Promise<SavePoint[]> {
+    const all = await this.pointsIn(cwd, SAVES, chatId);
+    if (turns) all.push(...(await this.pointsIn(cwd, TURNS, chatId)));
+    return all.sort((a, b) => b.id - a.id);
+  }
+
+  private async pointsIn(cwd: string, where: string, chatId: number, sure = false): Promise<SavePoint[]> {
+    const ask = ['for-each-ref', '--format=%(refname)%09%(subject)', `${where}/${chatId}/`];
+    const out = sure ? await this.run(cwd, ask) : await this.tryRun(cwd, ask);
+    return (out ?? '')
+      .split('\n')
+      .flatMap((l) => {
+        const [ref, ...label] = l.split('\t');
+        const id = Number(ref?.split('/').at(-1));
+        return id ? [{ id, label: label.join('\t') }] : [];
+      })
+      .sort((a, b) => b.id - a.id);
+  }
+
+  async dropSavePoints(cwd: string, chatId: number): Promise<void> {
+    for (const where of [SAVES, TURNS])
+      for (const s of await this.pointsIn(cwd, where, chatId))
+        await this.run(cwd, ['update-ref', '-d', `${where}/${chatId}/${s.id}`], { allowFail: true });
+  }
+
+  /** Makes a chat's copy what `base` is now: its commits and changes go, ignored files stay. */
+  async resetCopy(cwd: string, base: string): Promise<void> {
+    await this.refuseIgnored(cwd, base);
+    await this.clearNewFiles(cwd);
+    await this.run(cwd, ['reset', '-q', '--hard', base, '--'], { noHooks: true });
+  }
+
+  /** Whether something is staged, which the files themselves needn't show. */
+  async anythingStaged(cwd: string): Promise<boolean> {
+    return (await this.run(cwd, ['diff', '--cached', '--name-only', '-z', 'HEAD', '--'])) !== '';
+  }
+
+  /** Puts a kept state back: its commits on the branch, and what wasn't committed as not committed. */
+  async restorePoint(cwd: string, chatId: number, id: number): Promise<void> {
+    let ref: string | null = null;
+    for (const where of [SAVES, TURNS])
+      if (!ref && (await this.tryRun(cwd, ['rev-parse', '--verify', '-q', `${where}/${chatId}/${id}`])))
+        ref = `${where}/${chatId}/${id}`;
+    if (!ref) throw new UserError("That checkpoint isn't there any more.");
+    await this.refuseIgnored(cwd, ref);
+    await this.clearNewFiles(cwd);
+    await this.run(cwd, ['reset', '-q', '--hard', ref, '--'], { noHooks: true });
+    await this.run(cwd, ['reset', '-q', '--mixed', `${ref}^`, '--'], { noHooks: true });
+    // What was staged is staged again, as it was then.
+    if (await this.tryRun(cwd, ['rev-parse', '--verify', '-q', `${ref}^2`])) {
+      await this.run(cwd, ['read-tree', `${ref}^2`]);
+      await this.run(cwd, ['update-index', '-q', '--refresh'], { allowFail: true });
+    }
+  }
+
+  /**
+   * No checkpoint has the files git ignores. Where `rev` has a file at the same place (it was tracked then), putting
+   * it back would overwrite the ignored one for good: that is refused, and the files are named.
+   */
+  private async refuseIgnored(cwd: string, rev: string): Promise<void> {
+    const fold = (f: string) => (process.platform === 'linux' ? f : f.toLowerCase());
+    const list = async (...args: string[]) => (await this.run(cwd, args)).split('\0').filter(Boolean);
+    const known = new Set(
+      [
+        ...(await list('ls-files', '-z')),
+        // These are kept before anything is replaced.
+        ...(await list('ls-files', '--others', '--exclude-standard', '-z')),
+      ].map(fold),
+    );
+    // A tracked file can have become a folder with ignored files in it: those that changed are looked at too.
+    const moved = new Set((await list('ls-files', '--modified', '--deleted', '-z')).map(fold));
+    const there = new Map<string, Promise<'none' | 'folder' | 'file'>>();
+    const what = (rel: string) => {
+      const key = fold(rel);
+      if (!there.has(key))
+        there.set(
+          key,
+          lstat(this.inside(cwd, rel)).then(
+            (s) => (s.isDirectory() ? 'folder' : 'file'),
+            () => 'none',
+          ),
+        );
+      return there.get(key)!;
+    };
+    const inTheWay = new Set<string>();
+    for (const rel of await list('ls-tree', '-r', '-z', '--name-only', '--full-tree', rev)) {
+      if (known.has(fold(rel)) && !moved.has(fold(rel))) continue;
+      const parts = rel.split('/');
+      for (let n = 1; n <= parts.length; n++) {
+        const at = parts.slice(0, n).join('/');
+        const is = await what(at);
+        if (is === 'none') break;
+        if (is === 'file') {
+          if (!known.has(fold(at))) inTheWay.add(at);
+          break;
+        }
+        // A folder where the file goes: only what is ignored in it would be lost.
+        if (n === parts.length)
+          for (const f of await list(
+            BY_NAME,
+            'ls-files',
+            '--others',
+            '--ignored',
+            '--exclude-standard',
+            '-z',
+            '--',
+            at,
+          ))
+            inTheWay.add(f);
+      }
+    }
+    if (!inTheWay.size) return;
+    const named = [...inTheWay].slice(0, 5).join(', ');
+    throw new UserError(
+      `Git ignores ${named}${inTheWay.size > 5 ? ` and ${inTheWay.size - 5} more` : ''} here, so no checkpoint has ${inTheWay.size === 1 ? 'it' : 'them'}, and this would replace ${inTheWay.size === 1 ? 'it' : 'them'}. Move ${inTheWay.size === 1 ? 'it' : 'them'} out of the copy first. Nothing was changed.`,
+    );
+  }
+
+  /**
+   * Deletes the files git doesn't know and doesn't ignore, one by one. Never `git clean`: a folder that is
+   * a link (node_modules to the real one, say) is left alone with what is behind it.
+   */
+  private async clearNewFiles(cwd: string): Promise<void> {
+    const out = await this.run(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
+    for (const rel of out.split('\0').filter((f) => f && !f.endsWith('/'))) {
+      const full = this.inside(cwd, rel);
+      const folders: string[] = [];
+      for (let d = path.dirname(full); d.length > path.resolve(cwd).length; d = path.dirname(d)) folders.push(d);
+      const linked = await Promise.all(
+        folders.map((d) =>
+          lstat(d).then(
+            (s) => s.isSymbolicLink(),
+            () => false,
+          ),
+        ),
+      );
+      if (linked.includes(true)) continue;
+      await rm(full, { force: true });
+      // The folders it leaves empty go too.
+      for (const d of folders)
+        if (
+          !(await rmdir(d).then(
+            () => true,
+            () => false,
+          ))
+        )
+          break;
+    }
   }
 
   /**
@@ -402,8 +727,126 @@ export class GitOps {
     return { files, insertions, deletions };
   }
 
-  async unmergedCommits(repo: string, branch: string, base: string): Promise<GitCommit[]> {
-    return this.log(repo, `${base}..${branch}`);
+  /** Where a push of the checked-out branch goes: git's own order, then origin, then the only remote there is. */
+  private async pushRemote(cwd: string): Promise<string | null> {
+    const branch = await this.tryRun(cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
+    const keys = [
+      ...(branch ? [`branch.${branch}.pushRemote`] : []),
+      'remote.pushDefault',
+      ...(branch ? [`branch.${branch}.remote`] : []),
+    ];
+    const remotes = ((await this.tryRun(cwd, ['remote'])) ?? '').split('\n').filter(Boolean);
+    for (const k of keys) {
+      const r = await this.tryRun(cwd, ['config', '--get', k]);
+      if (r && remotes.includes(r)) return r;
+    }
+    return remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0]! : null;
+  }
+
+  /** The address a push would really go to, or null with no remote, or with several addresses for one. */
+  async pushUrl(cwd: string): Promise<string | null> {
+    const remote = await this.pushRemote(cwd);
+    if (!remote) return null;
+    const urls = ((await this.tryRun(cwd, ['remote', 'get-url', '--push', '--all', remote])) ?? '')
+      .split('\n')
+      .filter(Boolean);
+    return urls.length === 1 ? urls[0]! : null;
+  }
+
+  /** The branch checked out here, or null when on none. */
+  branchName(cwd: string): Promise<string | null> {
+    return this.tryRun(cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
+  }
+
+  headOf(cwd: string): Promise<string | null> {
+    return this.tryRun(cwd, ['rev-parse', '--verify', '-q', 'HEAD']);
+  }
+
+  /** Whether the remote had this branch when git last looked. */
+  async remoteBranch(cwd: string, branch: string): Promise<boolean> {
+    const remote = await this.pushRemote(cwd);
+    if (!remote) return false;
+    return (await this.tryRun(cwd, ['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${branch}`])) !== null;
+  }
+
+  /**
+   * Pushes one branch under its own name: never forced, no tags, no submodules, no hooks. A chat can write a
+   * repository's settings, and some of them name a program that a push would start: those are refused.
+   */
+  async push(cwd: string, branch: string): Promise<void> {
+    const remote = await this.pushRemote(cwd);
+    if (!remote) throw new UserError('This repository has no remote to push to.');
+    const set = (await this.tryRun(cwd, ['config', '--show-scope', '--get-regexp', RUNS_ON_PUSH])) ?? '';
+    const own = set.split('\n').find((l) => /^(local|worktree)\t/.test(l));
+    if (own)
+      throw new UserError(
+        `This repository's own git settings name a program for pushing (${own.split(/[\t ]/)[1]}). Push it from a terminal instead.`,
+      );
+    const { error, stdout, stderr } = await runGit(
+      [
+        ...GitOps.SAFE,
+        ...['-c', `core.hooksPath=${this.hooksDir}`],
+        ...['push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no'],
+        ...[remote, `refs/heads/${branch}:refs/heads/${branch}`],
+      ],
+      { cwd, timeout: 5 * 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+    );
+    if (!error) return;
+    if (/non-fast-forward|fetch first|\[rejected\]/i.test(`${stdout}\n${stderr}`))
+      throw new UserError(
+        `GitHub has commits on ${branch} that this folder lacks. Ask the chat to pull them in, then push again.`,
+      );
+    const said =
+      stderr.split('\n').find((l) => /^(fatal|error|remote: error):/i.test(l)) ?? stderr.trim().split('\n')[0];
+    throw new UserError(
+      `The push failed: ${said || (error.killed ? 'it took longer than five minutes.' : error.message)}`,
+    );
+  }
+
+  /** Where the folder's branch left its base. */
+  private async leftAt(cwd: string, base: string): Promise<string> {
+    return (await this.tryRun(cwd, ['merge-base', base, 'HEAD'])) ?? 'HEAD';
+  }
+
+  /** Every file changed since the branch left its base, committed or not, new files included. */
+  async filesSince(
+    cwd: string,
+    base: string,
+  ): Promise<{ path: string; added: number | null; removed: number | null }[]> {
+    const from = await this.leftAt(cwd, base);
+    const [numstat, changed] = await this.besideStatus(
+      cwd,
+      this.run(cwd, ['diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, '--']),
+    );
+    const n = (s: string) => (s === '-' ? null : Number(s));
+    const files = numstat.split('\0').flatMap((l) => {
+      const m = /^(\d+|-)\t(\d+|-)\t(.+)$/s.exec(l);
+      return m ? [{ path: m[3]!, added: n(m[1]!), removed: n(m[2]!) }] : [];
+    });
+    for (const f of changed.filter((x) => x.untracked)) {
+      const added = await newFileLines(path.join(cwd, f.path));
+      files.push({ path: f.path, added, removed: added === null ? null : 0 });
+    }
+    return files.sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
+
+  /** One file's change since the branch left its base. */
+  async diffSince(cwd: string, base: string, rel: string): Promise<FileDiff> {
+    this.inside(cwd, rel);
+    if ((await this.tryRun(cwd, [BY_NAME, 'ls-files', '--error-unmatch', '--', rel])) === null) {
+      // Not in git now: new, or taken out by a commit since.
+      const fresh = await this.newFileDiff(cwd, rel);
+      if (fresh.diff || fresh.binary || fresh.tooLarge) return fresh;
+    }
+    const from = await this.leftAt(cwd, base);
+    const out = await this.run(cwd, [BY_NAME, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', from, '--', rel]);
+    if (out.length > MAX_DIFF) return { path: rel, diff: '', binary: false, tooLarge: true, untracked: false };
+    return { path: rel, diff: out, binary: /^Binary files /m.test(out), tooLarge: false, untracked: false };
+  }
+
+  /** The branch's commits its base hasn't got, or null when git can't say (the base is gone, say). */
+  async unmergedCommits(repo: string, branch: string, base: string): Promise<GitCommit[] | null> {
+    return this.tryLog(repo, `${base}..${branch}`);
   }
 
   /** Each pair's commits as last read, with where the base and the branch were then. */

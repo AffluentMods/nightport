@@ -127,7 +127,7 @@ export function ChatPeekDrawer({
         <div className="chat-peek-title">
           <strong>{r.name(chat.title)}</strong>
           <span>
-            {r.name(chat.folderLabel)} · {MODEL_NAMES[chat.provider]}
+            {r.name(chat.folderLabel)} · {chat.profileName ?? MODEL_NAMES[chat.provider]}
           </span>
         </div>
         <button type="button" className="secondary small" onClick={() => onOpen(chat)} data-testid="chat-peek-open">
@@ -155,7 +155,9 @@ export function ChatPeekDrawer({
         ) : (
           messages.map((m) => (
             <div key={m.id} className={`chat-peek-msg${m.author === 'affluent' ? ' mine' : ''}`}>
-              <span className="chat-peek-author">{m.author === 'affluent' ? 'You' : MODEL_NAMES[chat.provider]}</span>
+              <span className="chat-peek-author">
+                {m.author === 'affluent' ? 'You' : (chat.profileName ?? MODEL_NAMES[chat.provider])}
+              </span>
               <span>{m.text.length > 360 ? `${m.text.slice(0, 357)}...` : m.text}</span>
             </div>
           ))

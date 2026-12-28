@@ -12,11 +12,13 @@ import type {
   VaultFacets,
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { has3d } from '../has3d';
 import { useRedactor } from '../recording';
 import { confirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
 import { LoadFailed } from './LoadFailed';
 import { SettingsGroup } from './SettingsKit';
+import { Select } from './Select';
 
 const TIER_LABELS: Record<AssetTier, string> = {
   low_poly: 'Low detail (up to 2,000)',
@@ -117,7 +119,15 @@ export function GlbPreviewCanvas({ assetId, load }: { assetId: string; load?: ()
     camera.position.set(2.4, 1.9, 3.2);
     camera.lookAt(0, 0.6, 0);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch (e) {
+      if (has3d()) throw e;
+      setStatus('error');
+      setErrorMsg('A preview needs 3D graphics (WebGL), and this computer has none that Nightport can use.');
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     el.innerHTML = '';
@@ -280,7 +290,8 @@ export function ArtworkVaultPane({
   const [dragging, setDragging] = useState(false);
   const [riggedOnly, setRiggedOnly] = useState(false);
   const [maxTriangles, setMaxTriangles] = useState(20_000);
-  const [showPacks, setShowPacks] = useState(false);
+  /** Only this pack's files ('' for all of them). */
+  const [packId, setPackId] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [inspectAsset, setInspectAsset] = useState<ArtworkAssetRecord | null>(null);
@@ -310,6 +321,7 @@ export function ArtworkVaultPane({
       const list = await unwrap(
         api.artworkVault.search({
           query: query.trim() || undefined,
+          packId: packId || undefined,
           category: category || undefined,
           style: style || undefined,
           tier: tier || undefined,
@@ -323,7 +335,7 @@ export function ArtworkVaultPane({
       setFailed(true);
       fail(e);
     }
-  }, [query, category, style, tier, riggedOnly, maxTriangles, fail]);
+  }, [query, packId, category, style, tier, riggedOnly, maxTriangles, fail]);
 
   useEffect(() => {
     void refreshMeta();
@@ -379,6 +391,7 @@ export function ArtworkVaultPane({
     try {
       await unwrap(api.artworkVault.removePack({ packId: pack.id }));
       setNotice(`Removed "${pack.name}".`);
+      setPackId((id) => (id === pack.id ? '' : id));
       await Promise.all([refreshMeta(), refreshAssets()]);
     } catch (e) {
       fail(e);
@@ -415,14 +428,14 @@ export function ArtworkVaultPane({
       <div className="assets-page vault-page">
         <div className="assets-head">
           <div>
-            <h1>My Local Packs</h1>
+            <h2>Packs on this PC</h2>
             <p className="page-intro">
-              Your own 3D models, materials and audio packs, on this PC. Install a verified ZIP pack once and copy items
-              into a project with their licence notes recorded automatically.
+              Install a pack of models, materials or sounds once, then copy what you need into any project. Each copy
+              brings its licence line along.
             </p>
           </div>
           <div className="assets-head-actions">
-            <select
+            <Select
               className="text-input vault-copy-select"
               value={targetProjectId}
               onChange={(e) => setTargetProjectId(e.target.value)}
@@ -441,12 +454,7 @@ export function ArtworkVaultPane({
                   ))}
                 </>
               )}
-            </select>
-            {facets.packCount > 0 && (
-              <button type="button" className="secondary" onClick={() => setShowPacks((v) => !v)}>
-                Installed packs ({facets.packCount})
-              </button>
-            )}
+            </Select>
             <button
               type="button"
               className="primary"
@@ -462,37 +470,38 @@ export function ArtworkVaultPane({
 
         {notice && <div className="set-card vault-notice">{rec.text(notice)}</div>}
 
-        {showPacks && (
-          <SettingsGroup title="Installed packs">
-            {packs.length === 0 ? (
-              <div className="vault-empty-row muted">
-                No packs installed yet. Use "Install pack from file" to add a verified ZIP asset pack.
-              </div>
-            ) : (
-              <ul className="vault-pack-list">
-                {packs.map((p) => (
-                  <li key={p.id} className="vault-pack-row">
-                    <div>
-                      <strong>
-                        {p.name} <span className="muted">v{p.version}</span>
-                      </strong>
-                      <div className="muted vault-meta-line">
-                        {p.assetCount} assets · {p.license} · by {p.author} ·{' '}
-                        <span className="mono">{p.sha256.slice(0, 12)}</span>
-                      </div>
+        {packs.length > 0 && (
+          <SettingsGroup title={packs.length === 1 ? 'One pack installed' : `${packs.length} packs installed`}>
+            <ul className="vault-pack-list" data-testid="vault-packs">
+              {packs.map((p) => (
+                <li key={p.id} className="vault-pack-row">
+                  <div>
+                    <strong>{p.name}</strong>
+                    <div className="muted vault-meta-line" title={`Version ${p.version}, SHA-256 ${p.sha256}`}>
+                      {p.assetCount === 1 ? 'One asset' : `${p.assetCount} assets`} · {p.license} · by {p.author}
                     </div>
-                    <button
-                      type="button"
-                      className="secondary small"
-                      disabled={busy}
-                      onClick={() => void handleRemovePack(p)}
-                    >
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary small"
+                    aria-pressed={packId === p.id}
+                    onClick={() => setPackId((id) => (id === p.id ? '' : p.id))}
+                    data-testid={`vault-browse-${p.id}`}
+                  >
+                    {packId === p.id ? 'Show every pack' : 'Browse'}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost small"
+                    disabled={busy}
+                    onClick={() => void handleRemovePack(p)}
+                    aria-label={`Remove ${p.name}`}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
           </SettingsGroup>
         )}
 
@@ -508,7 +517,7 @@ export function ArtworkVaultPane({
                 aria-label="Search asset vault"
                 data-testid="vault-search-input"
               />
-              <select
+              <Select
                 className="text-input"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
@@ -520,8 +529,8 @@ export function ArtworkVaultPane({
                     {c}
                   </option>
                 ))}
-              </select>
-              <select
+              </Select>
+              <Select
                 className="text-input"
                 value={style}
                 onChange={(e) => setStyle(e.target.value)}
@@ -533,8 +542,8 @@ export function ArtworkVaultPane({
                     {s}
                   </option>
                 ))}
-              </select>
-              <select
+              </Select>
+              <Select
                 className="text-input"
                 value={tier}
                 onChange={(e) => setTier(e.target.value as AssetTier | '')}
@@ -546,7 +555,7 @@ export function ArtworkVaultPane({
                     {TIER_LABELS[t]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div className="vault-subfilters">

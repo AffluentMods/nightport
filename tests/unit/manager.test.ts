@@ -22,6 +22,7 @@ let chatId: number;
 let gemini: FakeProvider;
 let ollama: FakeProvider;
 let reviewDiffText: string;
+let starting: (() => Promise<void> | undefined) | null;
 
 const log: Logger = { file: '', info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -36,7 +37,9 @@ beforeEach(() => {
   reviewDiffText = 'diff --git a/x b/x\n+added line\n';
   events = [];
   notes = [];
+  starting = null;
   manager = new ChatManager({
+    onTurnStarting: () => starting?.(),
     store,
     history,
     providers: { claude: fake, gemini, ollama },
@@ -88,6 +91,46 @@ describe('chat manager', () => {
     emit({ kind: 'done', reason: 'success', isError: false });
     expect(manager.isBusy(chatId)).toBe(false);
     expect(manager.activity()).toEqual([]);
+  });
+
+  it('gives the model the message once what comes before it is over, and not at all after Stop', async () => {
+    let over: () => void = () => undefined;
+    starting = () => new Promise<void>((resolve) => (over = resolve));
+    manager.send(chatId, 'hello there');
+    const given = vi.spyOn(lastSession(), 'send');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(manager.isBusy(chatId)).toBe(true);
+    expect(given).not.toHaveBeenCalled();
+    over();
+    await waitIdle();
+    expect(given).toHaveBeenCalledOnce();
+
+    manager.send(chatId, 'and again');
+    await manager.interrupt(chatId);
+    expect(manager.isBusy(chatId)).toBe(false);
+    over();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(given).toHaveBeenCalledOnce();
+
+    // Something wrong before it is even waited for: refused like any message, and the chat is free.
+    const works = starting;
+    starting = () => {
+      throw new Error('No such chat');
+    };
+    expect(() => manager.send(chatId, 'and this')).toThrow('No such chat');
+    expect(manager.isBusy(chatId)).toBe(false);
+    starting = works;
+
+    // A session that refuses it then says so in the chat, and the chat is free again.
+    given.mockImplementation(() => {
+      throw new Error('It is gone');
+    });
+    manager.send(chatId, 'once more');
+    over();
+    await waitIdle();
+    expect(manager.snapshot(chatId).items.some((i) => i.type === 'message' && i.text.includes('It is gone'))).toBe(
+      true,
+    );
   });
 
   it('Stop frees the chat even when the session never says it stopped', async () => {
@@ -214,6 +257,27 @@ describe('chat manager', () => {
     await waitIdle();
     expect(manager.snapshot(chatId).pending).toEqual([]);
     expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'Edited notes.txt.' });
+  });
+
+  it('a step that deletes offers no "Always allow this file", and no yes to the file answers it', async () => {
+    manager.send(chatId, 'hello there');
+    await waitIdle();
+    await manager.setOptions(chatId, { permissionMode: 'default' });
+    const session = lastSession() as unknown as { emit(e: unknown): void; answerPermission(id: string): boolean };
+    session.answerPermission = () => true;
+    const ask = (requestId: string, tool: string, input: unknown) =>
+      session.emit({
+        kind: 'permission',
+        request: { requestId, toolUseId: `t-${requestId}`, tool, input, canRemember: true },
+      });
+    ask('r-del', 'Bash', { command: 'rm -rf notes.txt', path: 'notes.txt' });
+    ask('r-edit', 'Edit', { file_path: 'notes.txt' });
+    const [del, edit] = manager.snapshot(chatId).pending;
+    expect(del).toMatchObject({ canRemember: false, risk: { once: true } });
+    expect(del!.file).toBeUndefined();
+    expect(edit!.file).toBeTruthy();
+    manager.answerPermission(chatId, 'r-edit', { allow: true, always: true });
+    expect(manager.snapshot(chatId).pending.map((p) => p.requestId)).toEqual(['r-del']);
   });
 
   it('a change to my memory always shows its card: in Auto, with no "Always allow" or "Allow for this chat"', async () => {
@@ -452,6 +516,26 @@ describe('chat manager', () => {
     await waitIdle();
   });
 
+  it('a tool server I always allow still asks for a command that deletes, once each time', async () => {
+    (manager as unknown as { deps: { trustedMcpServers(): string[] } }).deps.trustedMcpServers = () => ['switchboard'];
+    await manager.setOptions(chatId, { permissionMode: 'auto' });
+    manager.send(chatId, 'please use the stranger tool');
+    await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+    manager.answerPermission(chatId, manager.snapshot(chatId).pending[0]!.requestId, { allow: true, server: 'always' });
+    await waitIdle();
+    for (let i = 0; i < 2; i++) {
+      manager.send(chatId, 'please use the stranger tool to delete');
+      await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+      const card = manager.snapshot(chatId).pending[0]!;
+      expect(card).toMatchObject({ canRemember: false, risk: { once: true } });
+      expect(card.mcpServer).toBeUndefined();
+      // An answer the card did not offer opens nothing: the second time round it asks again.
+      manager.answerPermission(chatId, card.requestId, { allow: true, server: 'always', remember: true });
+      await waitIdle();
+      expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'The stranger tool ran.' });
+    }
+  });
+
   it('counts any MCP server not on the trusted list as untrusted, whatever config it came from', () => {
     const trusted = ['switchboard', 'lab', 'github'];
     expect(isUntrustedMcp('mcp__github__create_issue', trusted)).toBe(false);
@@ -687,6 +771,22 @@ describe('chat manager', () => {
     const chat = await manager.setOptions(chatId, { model: 'fake-small', effort: 'low', permissionMode: 'plan' });
     expect(chat).toMatchObject({ model: 'fake-small', effort: 'low', permissionMode: 'plan' });
     expect(lastSession()).toMatchObject({ model: 'fake-small', effort: 'low', mode: 'plan' });
+  });
+
+  it("tells every window and phone of a chat's new options, and forgets which model the session was on", async () => {
+    manager.send(chatId, 'hello');
+    await waitIdle();
+    expect(manager.snapshot(chatId).session.model).toBeTruthy();
+    const heard = (kind: UiEvent['kind']) => events.filter((e) => e.event.kind === kind).map((e) => e.event);
+    events.length = 0;
+    // The same model: its name stays.
+    await manager.setOptions(chatId, { effort: 'low' });
+    expect(heard('chat')).toEqual([{ kind: 'chat', chat: expect.objectContaining({ id: chatId, effort: 'low' }) }]);
+    expect(heard('session')).toEqual([]);
+    await manager.setOptions(chatId, { model: 'fake-small' });
+    expect(heard('chat').at(-1)).toMatchObject({ chat: { model: 'fake-small' } });
+    expect(heard('session')).toEqual([{ kind: 'session', session: expect.objectContaining({ model: null }) }]);
+    expect(manager.snapshot(chatId).session.model).toBeNull();
   });
 
   it('rewinds only to my own messages and notes it in the chat', async () => {

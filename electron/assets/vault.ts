@@ -2,8 +2,10 @@
 // serves thumbnails and GLB bytes for 3D preview, and stages assets into project folders with provenance.
 import { createHash } from 'node:crypto';
 import {
+  constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -166,6 +168,14 @@ function ensureProvenanceHeader(filePath: string): void {
   );
 }
 
+/** Where a project notes where its assets came from. Never through a link: that would write somewhere else. */
+export function provenanceFile(gameRepoPath: string): string {
+  const file = path.join(path.resolve(gameRepoPath), 'assets', 'provenance.md');
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new UserError("That project's assets/provenance.md is a link to another file, so nothing was added to it.");
+  return file;
+}
+
 export function appendProvenanceRow(input: {
   gameRepoPath: string;
   assetName: string;
@@ -176,7 +186,7 @@ export function appendProvenanceRow(input: {
   sha256: string;
   destRelPath: string;
 }): string {
-  const provenancePath = path.join(path.resolve(input.gameRepoPath), 'assets', 'provenance.md');
+  const provenancePath = provenanceFile(input.gameRepoPath);
   ensureProvenanceHeader(provenancePath);
   const esc = (s: string) => s.replace(/\|/g, '/').replace(/\r?\n/g, ' ').trim();
   const date = new Date().toISOString().slice(0, 10);
@@ -190,15 +200,22 @@ export function appendProvenanceRow(input: {
  * Copies a file in under its name, or, where another file already has that name (a second asset called
  * crate.glb, or one I changed since), under a name of its own: nothing in the project is written over.
  */
-function copyBeside(src: string, dir: string, fileName: string, assetId: string): string {
+export function copyBeside(src: string, dir: string, fileName: string, assetId: string): string {
   const bytes = readFileSync(src);
   const { name, ext } = path.parse(fileName);
   const own = `${name}-${assetId.slice(assetId.indexOf(':') + 1).replace(/[^a-zA-Z0-9._-]+/g, '_')}`;
   for (let n = 0; n < 1000; n++) {
     const dest = resolveInside(dir, `${n === 0 ? name : n === 1 ? own : `${own}-${n}`}${ext}`);
     if (!existsSync(dest)) {
-      copyFileSync(src, dest);
-      return dest;
+      // Nothing to see there can still be a link to a file that is gone: never written through.
+      if (lstatSync(dest, { throwIfNoEntry: false })) continue;
+      try {
+        copyFileSync(src, dest, constants.COPYFILE_EXCL);
+        return dest;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+        continue;
+      }
     }
     if (statSync(dest).size === bytes.length && readFileSync(dest).equals(bytes)) return dest;
   }

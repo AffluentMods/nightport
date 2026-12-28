@@ -410,7 +410,7 @@ function toBytes(data: unknown): Uint8Array {
 function closeReason(code: number): string {
   switch (code) {
     case RELAY_CLOSE.noPro:
-      return 'Using the phone app away from home needs Pro.';
+      return "This relay isn't open to your account.";
     case RELAY_CLOSE.signedOut:
       return 'Signed out. Sign in again to use the phone app away from home.';
     case RELAY_CLOSE.noSuchPc:

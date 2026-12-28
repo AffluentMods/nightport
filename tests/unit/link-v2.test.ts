@@ -140,7 +140,7 @@ describe('the phone API, version 2', () => {
     const hello = await p.get('/api/v1/hello');
     expect(hello.body).toMatchObject({
       ok: true,
-      data: { contracts: { profiles: 1, events: 1, pairing: 1, relay: 1, link: 3 }, recording: true },
+      data: { contracts: { profiles: 1, events: 1, pairing: 1, relay: 1, link: 4 }, recording: true },
     });
     // The switch only: never the salt the masking is made with.
     expect(JSON.stringify(hello.body)).not.toContain('never-sent');

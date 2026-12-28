@@ -669,7 +669,7 @@ export function graphNodeTool(
     if (ends.last)
       out.push(`<graph_text>\nThe last reply (${ends.lastAuthor}):\n${fence(clip(ends.last, 2500))}\n</graph_text>`);
     out.push(
-      `Read the whole chat with get_chat and chat_id ${node.chatId} (chats in this project or sidebar folder), or search_history.`,
+      `Read the whole chat with get_chat and chat_id ${node.chatId} (and its title, when it is outside this project and sidebar folder), or search_history.`,
     );
     // A note without a text was put away since: nothing of it is told, its first words neither.
   } else if (node.gist && node.type !== 'note') out.push(node.gist);

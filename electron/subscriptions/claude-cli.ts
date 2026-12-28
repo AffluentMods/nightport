@@ -115,6 +115,8 @@ export function buildEnv(options: Options): Record<string, string> {
   for (const [k, v] of Object.entries(options.env ?? process.env)) if (typeof v === 'string') env[k] = v;
   // Started from inside a Claude Code terminal, it must not think it runs inside one.
   delete env.CLAUDECODE;
+  // The way in Claude Code knows for a program that speaks this protocol from TypeScript. Its own SDK
+  // says the same, and with another word some answers come in another shape.
   env.CLAUDE_CODE_ENTRYPOINT ??= 'sdk-ts';
   if (options.enableFileCheckpointing) env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING = 'true';
   if (options.cwd) env.PWD = options.cwd;

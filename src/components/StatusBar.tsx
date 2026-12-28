@@ -30,15 +30,23 @@ export function SidebarStatus({
   activity,
   chats,
   tasksRunning,
+  huddles,
+  checking,
   onOpenChat,
   onOpenTasks,
+  onOpenChecks,
 }: {
   activity: Record<number, ChatActivity>;
   chats: Chat[];
   /** Claude Code tasks running now (shell commands, subagents), across chats. */
   tasksRunning: number;
+  /** Huddles that are talking. */
+  huddles: number;
+  /** The name of the game whose checks run. */
+  checking: string | null;
   onOpenChat(chatId: number): void;
   onOpenTasks(): void;
+  onOpenChecks(): void;
 }) {
   const r = useRedactor();
   const entries = Object.entries(activity).map(([id, a]) => ({ id: Number(id), ...a }));
@@ -49,7 +57,8 @@ export function SidebarStatus({
     return title ? r.name(title) : 'A chat';
   };
   const first = waiting[0];
-  if (!first && working.length === 0 && tasksRunning === 0)
+  const going = working.length > 0 || tasksRunning > 0 || huddles > 0;
+  if (!first && !going && !checking)
     return (
       <span className="status-quiet" data-testid="status-quiet">
         <span className="dot idle" aria-hidden="true" />
@@ -72,7 +81,7 @@ export function SidebarStatus({
           </span>
         </button>
       )}
-      {(working.length > 0 || tasksRunning > 0) && (
+      {going && (
         <button
           type="button"
           className="status-item"
@@ -89,39 +98,54 @@ export function SidebarStatus({
                   ? `${working.length} chats are working`
                   : '',
               tasksRunning === 1 ? '1 task running' : tasksRunning > 1 ? `${tasksRunning} tasks running` : '',
+              huddles === 1 ? '1 huddle going' : huddles > 1 ? `${huddles} huddles going` : '',
             ]
               .filter(Boolean)
               .join(', ')}
           </span>
         </button>
       )}
+      {checking && (
+        <button
+          type="button"
+          className="status-item"
+          onClick={onOpenChecks}
+          title="Open its Checks page"
+          data-testid="status-checking"
+        >
+          <span className="dot busy" aria-hidden="true" />
+          <span className="label">Checking {r.name(checking)}</span>
+        </button>
+      )}
     </div>
   );
 }
 
-/** Under my name: the Claude plan's fullest window, or today's tokens. Opens Usage. */
+/**
+ * Above my name: the plan's fullest window, as words and a meter. Opens Usage. Nothing without a
+ * reading: today's tokens are under my name already.
+ */
 export function UsageLine({ usage, onOpenUsage }: { usage: UsageSummary | null; onOpenUsage(): void }) {
   const r = useRedactor();
   if (!usage) return null;
   const top = fullest(usage);
+  if (!top) return null;
   const today = `Today ${compact(usage.today.inputTokens + usage.today.outputTokens)} tokens`;
   // With more than one account, the account's name says whose plan it is: "Work: 61% of 5 hours".
-  const plan = top
-    ? `${usage.account ? `${r.name(usage.account)}:` : 'Claude plan'} ${Math.round(top.usedPercent)}% of ${windowWords(top)}`
-    : null;
+  const plan = `${usage.account ? `${r.name(usage.account)}:` : 'Claude plan'} ${Math.round(top.usedPercent)}% of ${windowWords(top)}`;
+  const tone = top.usedPercent >= 95 ? 'is-danger' : top.usedPercent >= 80 ? 'is-warn' : '';
   return (
     <button
       type="button"
       className="profile-usage"
       onClick={onOpenUsage}
-      title={`${today}${plan ? `. ${plan}` : ''}. Open Account & Usage.`}
+      title={`${today}. ${plan}. Open Account & Usage.`}
       data-testid="status-usage"
     >
-      {top ? (
-        <span className={top.usedPercent >= 95 ? 'is-danger' : top.usedPercent >= 80 ? 'is-warn' : ''}>{plan}</span>
-      ) : (
-        today
-      )}
+      <span className={tone}>{plan}</span>
+      <span className="plan-meter" aria-hidden="true">
+        <span className={tone} style={{ width: `${Math.min(100, Math.max(2, Math.round(top.usedPercent)))}%` }} />
+      </span>
     </button>
   );
 }
@@ -133,7 +157,7 @@ export function TodayTokens({ usage }: { usage: UsageSummary | null }) {
   return (
     // Short, so it stays on one line under my name ("1.19B tokens today"); the exact number is in
     // the tooltip.
-    <span className="profile-usage" title={`${whole(n)} tokens every chat used today`} data-testid="profile-today">
+    <span className="profile-usage" title={`${whole(n)} tokens used today`} data-testid="profile-today">
       {compact2(n)} tokens today
     </span>
   );
@@ -141,19 +165,16 @@ export function TodayTokens({ usage }: { usage: UsageSummary | null }) {
 
 /**
  * The window's status bar, along the bottom: what the chats are doing on the left (a button to the
- * chat that waits, or to Tasks), the open chat's branch, and on the right the project's profile and
- * the plan's fullest window (which opens Account & Usage).
+ * chat that waits, or to Tasks), the open chat's branch, and on the right the project's profile.
  */
 export function AppStatusBar({
   status,
   branch,
   profile,
-  usage,
 }: {
   status: ReactNode;
   branch: string | null;
   profile: string | null;
-  usage: ReactNode;
 }) {
   const r = useRedactor();
   return (
@@ -173,7 +194,6 @@ export function AppStatusBar({
             {profile}
           </span>
         )}
-        {usage}
       </div>
     </footer>
   );

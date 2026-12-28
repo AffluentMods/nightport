@@ -10,18 +10,29 @@ import type {
   Deliverable,
   DiffStat,
   Handoff,
+  HuddleSummary,
   Project,
   ProjectAssetEntry,
   RunningTurn,
+  SavePoint,
+  SkillCardUse,
 } from '../../electron/shared/types';
 import type { ProjectProfileId } from '../../electron/shared/project-profiles';
+import type { GameStatus } from '../../electron/shared/game';
+import { menuLabelForProject } from '../gameStudio/model';
+import type { StudioStatus } from '../gameStudio/types';
 import { api, unwrap } from '../api';
 import { agentLabel } from '../agentLabel';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { useRedactor } from '../recording';
 import { Rested } from '../rested';
+import { formatWhen } from '../format';
 import { activityWords } from '../words';
-import { Icon, ModelIcon } from './Icon';
+import { confirmDialog } from './ConfirmDialog';
+import { ChatMark } from './ChatMark';
+import { Icon } from './Icon';
+import { checksWords } from './ChecksPane';
+import { huddlesOf } from './project-waiting';
 import { shipProgress } from './ShipPane';
 import './project-overview.css';
 
@@ -41,23 +52,31 @@ const POLL_MS = 2500;
 /** How often what changes slowly is read again while I look at the page. */
 const SLOW_POLL_MS = 30_000;
 
-/** "3m ago", "just now". */
-function ago(ms: number, now: number): string {
-  const s = Math.max(0, Math.round((now - ms) / 1000));
-  if (s < 45) return 'just now';
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60);
-  return h < 48 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
-}
-
 /** "2:05" for a turn that has run two minutes and five seconds. */
 function elapsed(ms: number, now: number): string {
   const s = Math.max(0, Math.floor((now - ms) / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** "4 minutes ago", from a time in milliseconds. */
+const ago = (ms: number) => formatWhen(new Date(ms).toISOString().slice(0, 19)).replace(/^Just/, 'just');
+
+/** At most this many chats on their own copy are asked for their checkpoints, and this many are shown. */
+const COPIES_READ = 12;
+const POINTS_SHOWN = 4;
+
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+/** Projects whose offer of a workspace I put away. The button beside "Add agent" stays. */
+const NUDGE_OFF_KEY = 'nightport.workspaceOfferOff';
+const nudgesOff = (): number[] => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NUDGE_OFF_KEY) ?? '[]') as unknown;
+    return Array.isArray(raw) ? raw.filter((id): id is number => typeof id === 'number') : [];
+  } catch {
+    return [];
+  }
+};
 
 export function ProjectOverviewPane({
   project,
@@ -65,11 +84,19 @@ export function ProjectOverviewPane({
   chats,
   folderNames,
   activity,
+  huddles,
   onOpenChat,
+  onOpenHuddle,
   onOpenShip,
+  game,
+  onOpenChecks,
   onOpenAssets,
   onOpenNeeds,
+  onOpenSkills,
   onNewChat,
+  studioStatus,
+  onOpenGameStudio,
+  onDismissStudioUpgrade,
   onError,
 }: {
   project: Project;
@@ -77,14 +104,25 @@ export function ProjectOverviewPane({
   chats: Chat[];
   folderNames: string[];
   activity: Record<number, Activity>;
+  /** The huddles whose rounds are over and that wait for me, in every project. */
+  huddles: HuddleSummary[];
   onOpenChat(chatId: number): void;
+  onOpenHuddle(huddle: HuddleSummary): void;
   onOpenShip(): void;
+  /** The checks of a game project; null for any other. */
+  game: GameStatus | null;
+  onOpenChecks(): void;
   onOpenAssets(): void;
   onOpenNeeds(): void;
+  onOpenSkills(): void;
   onNewChat(): void;
+  studioStatus?: StudioStatus | null;
+  onOpenGameStudio?(): void;
+  onDismissStudioUpgrade?(): void;
   onError(message: string): void;
 }) {
   const r = useRedactor();
+  const [nudgeOff, setNudgeOff] = useState(nudgesOff);
   const { profileById } = useProfilesStore();
   const [now, setNow] = useState(() => Date.now());
   const [turns, setTurns] = useState<RunningTurn[]>([]);
@@ -98,6 +136,9 @@ export function ProjectOverviewPane({
   const [android, setAndroid] = useState<AndroidStatus | null | 'failed'>(null);
   const [capture, setCapture] = useState<{ url: string; at: number } | null>(null);
   const [capturing, setCapturing] = useState(false);
+
+  const [points, setPoints] = useState<{ chat: Chat; point: SavePoint }[]>([]);
+  const [skills, setSkills] = useState<SkillCardUse[]>([]);
 
   const ids = useMemo(() => new Set(chats.map((c) => c.id)), [chats]);
   const names = useMemo(() => [project.name, ...folderNames], [project.name, folderNames]);
@@ -215,6 +256,48 @@ export function ProjectOverviewPane({
       alive = false;
     };
   }, [project.id, working, again]);
+  useEffect(() => {
+    let alive = true;
+    void unwrap(api.skills.list())
+      .then((s) => alive && setSkills(s.cards))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // What the files of chats on their own copy can go back to, one chat after the other.
+  const copies = chats.filter((c) => c.worktreePath && c.branch).slice(0, COPIES_READ);
+  const copyKey = copies.map((c) => c.id).join(',');
+  const [restored, setRestored] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const all: { chat: Chat; point: SavePoint }[] = [];
+      for (const chat of copies) {
+        const list = await unwrap(api.git.checkpoints({ chatId: chat.id })).catch(() => []);
+        if (!alive) return;
+        all.push(...list.map((point) => ({ chat, point })));
+      }
+      setPoints(all.sort((a, b) => b.point.id - a.point.id).slice(0, POINTS_SHOWN));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [copyKey, ended, restored]); // eslint-disable-line react-hooks/exhaustive-deps
+  const goBack = async (chat: Chat, point: SavePoint) => {
+    const ok = await confirmDialog({
+      title: 'Put the files back from this checkpoint?',
+      body: `The copy "${r.name(labelOf(chat))}" works in goes back to how it was ${ago(point.id)}. How it is now is saved as a checkpoint first.`,
+      confirm: 'Put the files back',
+    });
+    if (!ok) return;
+    try {
+      await unwrap(api.git.restorePoint({ chatId: chat.id, id: point.id }));
+      setRestored((n) => n + 1);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
   // Asked for here: nothing else has looked for a phone since Nightport started, or since it was unplugged.
   useEffect(() => {
     if (profile !== 'mobile') return;
@@ -267,7 +350,10 @@ export function ProjectOverviewPane({
   const waitingChats = chats.filter((c) => activity[c.id]?.waiting);
   const ship = profile === 'mobile' || profile === 'game' ? shipProgress(project.id, profile) : null;
   const chatById = new Map(chats.map((c) => [c.id, c]));
-  const approvals = waitingChats.length + deliverables.length + handoffs.length;
+  const talkedOut = huddlesOf(huddles, chats);
+  const approvals = waitingChats.length + deliverables.length + handoffs.length + talkedOut.length;
+  const always = skills.filter((x) => x.mode === 'always');
+  const fits = skills.filter((x) => x.mode === 'fits').length;
   const recentAssets = (assets ?? []).slice(0, 4);
 
   return (
@@ -281,112 +367,127 @@ export function ProjectOverviewPane({
               : chats.length > 0
                 ? 'Every agent is idle'
                 : 'No agents yet'}
-            {approvals > 0 ? `, and ${approvals} ${approvals === 1 ? 'thing needs' : 'things need'} you.` : '.'}
+            .
           </p>
         </div>
-        <button type="button" className="small" onClick={onNewChat} data-testid="ov-new-agent">
-          <Icon name="plus" size={14} />
-          Add agent
-        </button>
+        <div className="gs-ov-head-actions">
+          {onOpenGameStudio && (
+            <button type="button" className="secondary small" onClick={onOpenGameStudio} data-testid="ov-game-studio">
+              <Icon name="sparkle" size={14} />
+              {menuLabelForProject(studioStatus).label}
+            </button>
+          )}
+          <button type="button" className="small" onClick={onNewChat} data-testid="ov-new-agent">
+            <Icon name="plus" size={14} />
+            Add agent
+          </button>
+        </div>
       </header>
 
-      <div className="ov-grid">
-        <div className="ov-col">
-          <section className="ov-card ov-live" data-testid="ov-live">
-            <div className="ov-card-head">
-              <h2>{profile === 'mobile' ? 'Live device' : 'Latest picture'}</h2>
-              {profile === 'mobile' && device && (
-                <button
-                  type="button"
-                  className="secondary small"
-                  disabled={capturing}
-                  onClick={() => void captureScreen()}
-                  data-testid="ov-capture"
-                >
-                  <Icon name="image" size={13} />
-                  {capturing ? 'Capturing...' : 'Capture screen'}
-                </button>
-              )}
-              {profile !== 'mobile' && (
-                <button type="button" className="ghost small" onClick={onOpenAssets} data-testid="ov-open-assets">
-                  Open Assets
-                </button>
-              )}
-            </div>
-            {profile === 'mobile' ? (
-              capture ? (
-                <figure className="ov-frame ov-frame-phone">
-                  <img src={capture.url} alt={`The screen of ${device?.model ?? 'the device'}`} />
-                  <figcaption>
-                    {r.text(device?.model ?? device?.serial ?? 'Device')}, captured {ago(capture.at, now)}
-                  </figcaption>
-                </figure>
-              ) : (
-                <p className="ov-empty" data-testid="ov-device-state">
-                  {android === null
-                    ? 'Checking for a phone or emulator...'
-                    : android === 'failed'
-                      ? "Couldn't check for a phone or emulator. It is tried again in a moment."
-                      : device
-                        ? `${r.text(device.model ?? device.serial)} is connected${device.isEmulator ? ' (emulator)' : ''}. Capture its screen to see where the app is.`
-                        : android.adbFound
-                          ? "No phone or emulator is connected. Start one from a chat's Device panel."
-                          : 'Android tools were not found on this PC, so there is no live device view.'}
-                </p>
-              )
-            ) : picture ? (
-              <figure className="ov-frame">
-                <img src={picture.url} alt={r.name(picture.name)} />
-                <figcaption>{r.name(picture.name)}</figcaption>
-              </figure>
-            ) : (
-              <p className="ov-empty" data-testid="ov-no-picture">
-                {assets === null
-                  ? 'Looking for pictures...'
-                  : "Nothing to show yet. Pictures saved in the project's assets folder show here."}
-              </p>
+      {studioStatus?.state === 'upgrade' && onOpenGameStudio && (
+        <div className="gs-ov-banner" role="status" data-testid="ov-studio-upgrade-banner">
+          <div className="gs-ov-banner-copy">
+            <strong>Workspace upgrade available</strong>
+            <span>
+              {studioStatus.news[0] ||
+                'New specialist playbooks or workspace upgrades are ready. Review changes before applying.'}
+            </span>
+          </div>
+          <div className="row-actions">
+            {onDismissStudioUpgrade && (
+              <button
+                type="button"
+                className="ghost small"
+                onClick={onDismissStudioUpgrade}
+                data-testid="ov-studio-upgrade-later"
+              >
+                Later
+              </button>
             )}
-          </section>
-
-          <section className="ov-card" data-testid="ov-progress">
-            <div className="ov-card-head">
-              <h2>{ship ? (profile === 'game' ? 'Ship to Steam' : 'Ship to the stores') : 'Work in progress'}</h2>
-              {ship && (
-                <button type="button" className="ghost small" onClick={onOpenShip}>
-                  Open checklist
-                </button>
-              )}
-            </div>
-            {ship ? (
-              <>
-                <div
-                  className="ov-bar"
-                  role="progressbar"
-                  aria-valuemin={0}
-                  aria-valuemax={ship.total}
-                  aria-valuenow={ship.done}
-                  aria-label="Checklist done"
-                >
-                  <span style={{ width: `${Math.round((ship.done / ship.total) * 100)}%` }} />
-                </div>
-                <p className="ov-sub" data-testid="ov-ship-count">
-                  {ship.done} of {ship.total} done{ship.next ? `. Next: ${ship.next}.` : '. Ready to ship.'}
-                </p>
-              </>
-            ) : (
-              <p className="ov-sub" data-testid="ov-diff">
-                {diff && diff.files > 0
-                  ? `${diff.files} ${diff.files === 1 ? 'file' : 'files'} changed and not committed yet: +${diff.added} / -${diff.removed} lines.`
-                  : diff === undefined
-                    ? 'Checking what changed...'
-                    : diff === null
-                      ? 'This folder has no Git history yet, so changes are not counted here.'
-                      : 'Nothing changed since the last commit.'}
-              </p>
-            )}
-          </section>
+            <button type="button" className="small" onClick={onOpenGameStudio} data-testid="ov-studio-upgrade-review">
+              Review upgrade
+            </button>
+          </div>
         </div>
+      )}
 
+      {onOpenGameStudio && !nudgeOff.includes(project.id) && (!studioStatus || studioStatus.version === null) && (
+        <div className="gs-ov-nudge" data-testid="ov-workspace-setup-nudge">
+          <div className="gs-ov-banner-copy">
+            <strong>Set up a workspace for {r.name(project.name)}</strong>
+            <span>
+              Nightport sees what kind of work this is and suggests chats with the right jobs and knowledge. You read
+              every change first.
+            </span>
+          </div>
+          <div className="row-actions">
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => {
+                const off = [...nudgeOff, project.id];
+                setNudgeOff(off);
+                localStorage.setItem(NUDGE_OFF_KEY, JSON.stringify(off));
+              }}
+              data-testid="ov-workspace-setup-later"
+            >
+              Not now
+            </button>
+            <button
+              type="button"
+              className="secondary small"
+              onClick={onOpenGameStudio}
+              data-testid="ov-workspace-setup"
+            >
+              Set up workspace
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="ov-strip">
+        <button type="button" className="ov-stat" onClick={onOpenNeeds} data-testid="ov-needs">
+          <span className="ov-stat-name">Needs you</span>
+          <span className={`ov-stat-words${approvals ? ' is-waiting' : ''}`}>
+            {approvals === 0
+              ? 'Nothing is waiting here'
+              : `${approvals} ${approvals === 1 ? 'thing is' : 'things are'} waiting`}
+          </span>
+          <Icon name="chevronRight" size={16} />
+        </button>
+        <div className="ov-stat">
+          <span className="ov-stat-name">Not committed yet</span>
+          <span className="ov-stat-words" data-testid="ov-diff">
+            {diff && diff.files > 0
+              ? `${diff.files} ${diff.files === 1 ? 'file' : 'files'} changed, +${diff.added} -${diff.removed} lines`
+              : diff === undefined
+                ? 'Checking what changed...'
+                : diff === null
+                  ? 'No Git history here yet'
+                  : 'Nothing changed since the last commit'}
+          </span>
+        </div>
+        {game?.info && game.info.engine !== 'roblox' && (
+          <button type="button" className="ov-stat" onClick={onOpenChecks} data-testid="ov-checks">
+            <span className="ov-stat-name">Game checks</span>
+            <span className={`ov-stat-words${checksWords(game).tone === 'bad' ? ' is-waiting' : ''}`}>
+              {checksWords(game).text}
+            </span>
+            <Icon name="chevronRight" size={16} />
+          </button>
+        )}
+        {ship && (
+          <button type="button" className="ov-stat" onClick={onOpenShip} data-testid="ov-progress">
+            <span className="ov-stat-name">{profile === 'game' ? 'Ship to Steam' : 'Ship to the stores'}</span>
+            <span className="ov-stat-words" data-testid="ov-ship-count">
+              {ship.done} of {ship.total} done{ship.next ? `. Next: ${ship.next}` : '. Ready to ship'}
+            </span>
+            <Icon name="chevronRight" size={16} />
+          </button>
+        )}
+      </div>
+
+      <div className="ov-grid">
         <div className="ov-col">
           <section className="ov-card" data-testid="ov-agents">
             <div className="ov-card-head">
@@ -402,7 +503,7 @@ export function ProjectOverviewPane({
                   const state = c.pausedAt ? 'Paused' : waiting ? 'Needs you' : t ? activityWords(t.activity) : 'Idle';
                   return (
                     <li key={c.id} className="ov-row" data-testid={`ov-agent-${c.id}`}>
-                      <ModelIcon provider={c.provider} account={c.claudeAccount} size={15} />
+                      <ChatMark chat={c} />
                       <span className="ov-row-main">
                         <span className="ov-row-title">{r.name(labelOf(c))}</span>
                         <span className={`ov-row-sub ${waiting ? 'is-waiting' : t ? 'is-working' : ''}`}>
@@ -430,18 +531,11 @@ export function ProjectOverviewPane({
             )}
           </section>
 
-          <section className="ov-card" data-testid="ov-approvals">
-            <div className="ov-card-head">
-              <h2>Needs your approval</h2>
-              {approvals > 0 && (
-                <button type="button" className="ghost small" onClick={onOpenNeeds}>
-                  Open Needs you
-                </button>
-              )}
-            </div>
-            {approvals === 0 ? (
-              <p className="ov-empty">Nothing in this project is waiting on you.</p>
-            ) : (
+          {approvals > 0 && (
+            <section className="ov-card" data-testid="ov-approvals">
+              <div className="ov-card-head">
+                <h2>Waiting for you</h2>
+              </div>
               <ul className="ov-rows">
                 {waitingChats.map((c) => (
                   <li key={`w${c.id}`} className="ov-row">
@@ -476,9 +570,20 @@ export function ProjectOverviewPane({
                     </button>
                   </li>
                 ))}
+                {talkedOut.map((h) => (
+                  <li key={`t${h.id}`} className="ov-row" data-testid={`ov-huddle-${h.id}`}>
+                    <span className="ov-row-main">
+                      <span className="ov-row-title">{r.text(h.topic)}</span>
+                      <span className="ov-row-sub is-waiting">A huddle is done talking and waits for you</span>
+                    </span>
+                    <button type="button" className="secondary small" onClick={() => onOpenHuddle(h)}>
+                      Open huddle
+                    </button>
+                  </li>
+                ))}
               </ul>
-            )}
-          </section>
+            </section>
+          )}
 
           <section className="ov-card" data-testid="ov-changes">
             <div className="ov-card-head">
@@ -500,7 +605,7 @@ export function ProjectOverviewPane({
                               {r.text(base(e.target))}
                             </span>
                             <span className="ov-row-sub">
-                              {c ? r.name(labelOf(c)) : e.provider}, {ago(e.timestamp, now)}
+                              {c ? r.name(labelOf(c)) : e.provider}, {ago(e.timestamp)}
                             </span>
                           </span>
                         </li>
@@ -522,6 +627,118 @@ export function ProjectOverviewPane({
               </>
             )}
           </section>
+        </div>
+
+        <div className="ov-col">
+          <section className="ov-card ov-live" data-testid="ov-live">
+            <div className="ov-card-head">
+              <h2>{profile === 'mobile' ? 'Live device' : 'Latest picture'}</h2>
+              {profile === 'mobile' && device && (
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled={capturing}
+                  onClick={() => void captureScreen()}
+                  data-testid="ov-capture"
+                >
+                  <Icon name="image" size={13} />
+                  {capturing ? 'Capturing...' : 'Capture screen'}
+                </button>
+              )}
+              {profile !== 'mobile' && (
+                <button type="button" className="ghost small" onClick={onOpenAssets} data-testid="ov-open-assets">
+                  Open Assets
+                </button>
+              )}
+            </div>
+            {profile === 'mobile' ? (
+              capture ? (
+                <figure className="ov-frame ov-frame-phone">
+                  <img src={capture.url} alt={`The screen of ${device?.model ?? 'the device'}`} />
+                  <figcaption>
+                    {r.text(device?.model ?? device?.serial ?? 'Device')}, captured {ago(capture.at)}
+                  </figcaption>
+                </figure>
+              ) : (
+                <p className="ov-empty" data-testid="ov-device-state">
+                  {android === null
+                    ? 'Checking for a phone or emulator...'
+                    : android === 'failed'
+                      ? "Couldn't check for a phone or emulator. It is tried again in a moment."
+                      : device
+                        ? `${r.text(device.model ?? device.serial)} is connected${device.isEmulator ? ' (emulator)' : ''}. Capture its screen to see where the app is.`
+                        : android.adbFound
+                          ? "No phone or emulator is connected. Start one from a chat's Device panel."
+                          : 'Android tools were not found on this PC, so there is no live device view.'}
+                </p>
+              )
+            ) : picture ? (
+              <figure className="ov-frame">
+                <img src={picture.url} alt={r.name(picture.name)} />
+                <figcaption>{r.name(picture.name)}</figcaption>
+              </figure>
+            ) : (
+              <p className="ov-empty" data-testid="ov-no-picture">
+                {assets === null
+                  ? 'Looking for pictures...'
+                  : "Nothing to show yet. Pictures saved in the project's assets folder show here."}
+              </p>
+            )}
+          </section>
+
+          <section className="ov-card" data-testid="ov-skills">
+            <div className="ov-card-head">
+              <h2>Skills</h2>
+              <button type="button" className="ghost small" onClick={onOpenSkills}>
+                Manage skills
+              </button>
+            </div>
+            <p className="ov-sub">
+              {always.length > 0
+                ? `Always ready in new chats here${fits > 0 ? `. ${fits} more are read when what you ask fits them` : ''}.`
+                : fits > 0
+                  ? `${fits} skills are read when what you ask fits them.`
+                  : 'No skill is on.'}
+            </p>
+            {always.length > 0 && (
+              <ul className="ov-tags">
+                {always.map((x) => (
+                  <li key={x.name} title={x.does || x.description}>
+                    {x.title}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {points.length > 0 && (
+            <section className="ov-card" data-testid="ov-checkpoints">
+              <div className="ov-card-head">
+                <h2>Checkpoints</h2>
+              </div>
+              <ul className="ov-rows">
+                {points.map(({ chat, point }) => (
+                  <li key={`${chat.id}-${point.id}`} className="ov-row">
+                    <span className="ov-row-main">
+                      <span className="ov-row-title">{r.text(point.label)}</span>
+                      <span className="ov-row-sub">
+                        {r.name(labelOf(chat))}, {ago(point.id)}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="secondary small"
+                      disabled={activity[chat.id]?.busy}
+                      title={activity[chat.id]?.busy ? 'Wait for the chat to finish' : undefined}
+                      onClick={() => void goBack(chat, point)}
+                    >
+                      Put back
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
       </div>
     </section>

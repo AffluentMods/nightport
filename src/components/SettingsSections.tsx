@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppInfo, Result, UpdateStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { updateNote } from '../updateNote';
-import { useRedactor } from '../recording';
+import { installLabel, setUpdateStatus, useUpdates } from '../updates';
 import { COPYRIGHT_LINE } from '../public-ui/catalog';
 import { hasDesktopBridge, type ProfilesStoreValue } from '../public-ui/profilesStore';
 import { AccountsSettings } from './AccountsSettings';
@@ -21,6 +21,7 @@ import { QuickAskSettings } from './QuickAskSettings';
 import { SettingsEditors } from './SettingsEditors';
 import { AlwaysOn, SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { ExcludedFolders, VaultSettings } from './VaultSettings';
+import { UpdateDialog } from './UpdateDialog';
 import { WhatsNewDialog } from './WhatsNewDialog';
 
 export function SubscriptionsSection({ onError }: { onError(message: string): void }) {
@@ -155,36 +156,21 @@ export function PhoneSection({ store, onError }: { store: ProfilesStoreValue; on
 
 export function UpdatesSection({ info }: { info: AppInfo | null }) {
   const desktop = hasDesktopBridge();
-  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const status = useUpdates();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
-  const working = status?.state === 'checking' || status?.state === 'downloading';
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const working = status?.state === 'checking' || status?.state === 'downloading' || status?.state === 'installing';
 
-  const run = useCallback((call: () => Promise<Result<UpdateStatus>>) => {
+  const run = (call: () => Promise<Result<UpdateStatus>>) => {
     setBusy(true);
     setError(null);
     unwrap(call())
-      .then(setStatus)
+      .then(setUpdateStatus)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false));
-  }, []);
-
-  useEffect(() => {
-    if (!desktop) return;
-    run(() => api.update.status());
-  }, [desktop, run]);
-
-  // While it checks or downloads, the card follows along.
-  useEffect(() => {
-    if (!working) return;
-    const t = setInterval(() => {
-      unwrap(api.update.status())
-        .then(setStatus)
-        .catch(() => undefined);
-    }, 1000);
-    return () => clearInterval(t);
-  }, [working]);
+  };
 
   const version = status?.version ?? info?.version;
   const offer = status?.offer ?? null;
@@ -199,7 +185,7 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
         title="This version"
         description={
           status?.available
-            ? 'Nightport checks once a day. A release is downloaded only when its signature, size and SHA-256 match, and nothing is installed until you choose Install. Nothing about this computer is sent.'
+            ? 'Nightport checks every six hours. A release is kept only when its signature, size and SHA-256 match. Nothing about this computer is sent.'
             : undefined
         }
       >
@@ -210,7 +196,7 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
                 Nightport {version ?? '...'}
                 {status?.state === 'up-to-date' && <span className="pub-badge pub-badge-ok">Up to date</span>}
                 {status?.state === 'ready' && offer && (
-                  <span className="pub-badge pub-badge-accent">{offer.version} ready to install</span>
+                  <span className="pub-badge pub-badge-accent">{offer.version} is ready</span>
                 )}
               </span>
             }
@@ -247,10 +233,10 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => run(() => api.update.install())}
+                    onClick={() => setUpdateOpen(true)}
                     data-testid="update-install"
                   >
-                    Install {offer?.version}
+                    {installLabel(status.way)}
                   </button>
                 )}
               </>
@@ -258,20 +244,41 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
           </SettingRow>
 
           {status?.available && updateNote(status) && (
-            <SettingNote testId="update-notes">{updateNote(status)}</SettingNote>
+            <SettingNote testId="update-notes">
+              <span className="up-notes">{updateNote(status)}</span>
+            </SettingNote>
           )}
-          {status?.available && status.state === 'ready' && (
-            <SettingNote>
-              {status.platform === 'windows'
-                ? 'The installer opens and Nightport closes so it can update.'
-                : status.platform === 'macos'
-                  ? 'The disk image opens. Drag Nightport to Applications to replace this copy.'
-                  : 'The new AppImage is shown in its folder, ready to run in place of this one.'}
+          {status?.failed && (
+            <SettingNote tone="bad" testId="update-failed-note">
+              {status.failed.version} didn&apos;t install{status.failed.atQuit ? ' as Nightport closed' : ''}, so this
+              is still {status.version}. {status.failed.atQuit && 'It is not tried again by itself.'}
             </SettingNote>
           )}
           {status?.available && status.error && <SettingNote tone="bad">{status.error}</SettingNote>}
           {error && <SettingNote tone="bad">{error}</SettingNote>}
         </div>
+
+        {desktop && status && status.atQuit !== null && (
+          <SettingRow
+            label="Install updates when I quit"
+            hint="A downloaded update goes in after Nightport has closed. Nightport never restarts by itself."
+            htmlFor="update-at-quit"
+          >
+            <input
+              id="update-at-quit"
+              type="checkbox"
+              role="switch"
+              className="switch"
+              checked={status.atQuit}
+              disabled={busy}
+              onChange={(e) => {
+                const on = e.target.checked;
+                run(() => api.update.setAtQuit({ on }));
+              }}
+              data-testid="update-at-quit"
+            />
+          </SettingRow>
+        )}
 
         <SettingRow label="What's new" hint={`See what changed in Nightport ${version ?? ''} and earlier releases.`}>
           <button
@@ -287,26 +294,14 @@ export function UpdatesSection({ info }: { info: AppInfo | null }) {
       </SettingsGroup>
 
       <WhatsNewDialog open={whatsNewOpen} currentVersion={version} onClose={() => setWhatsNewOpen(false)} />
+      {updateOpen && status?.offer && <UpdateDialog status={status} onClose={() => setUpdateOpen(false)} />}
     </div>
   );
 }
 
-export function AboutSection({
-  store,
-  info,
-  backup,
-  onOpenDataFolder,
-  onBackup,
-}: {
-  store: ProfilesStoreValue;
-  info: AppInfo | null;
-  backup: string | null;
-  onOpenDataFolder(): void;
-  onBackup(): void;
-}) {
+export function AboutSection({ store, info }: { store: ProfilesStoreValue; info: AppInfo | null }) {
   const desktop = hasDesktopBridge();
   const infoPhase = useLoadingPhase(!info);
-  const r = useRedactor();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimerRef = useRef<number | null>(null);
 
@@ -386,34 +381,6 @@ export function AboutSection({
         </dl>
       </SettingsGroup>
 
-      {info && (
-        <SettingsGroup title="Your data">
-          <SettingRow label="Data folder" hint={<span className="mono">{r.path(info.userData)}</span>}>
-            {desktop && (
-              <button type="button" className="secondary" onClick={onOpenDataFolder} data-testid="open-data-folder">
-                <Icon name="folder" size={14} />
-                Open folder
-              </button>
-            )}
-          </SettingRow>
-          <SettingRow
-            label="Database"
-            hint={
-              <>
-                <span className="mono">{r.path(info.database)}</span>
-                {backup && <div data-testid="backup-path">Saved a copy to {r.path(backup)}</div>}
-              </>
-            }
-          >
-            {desktop && (
-              <button type="button" className="secondary" onClick={onBackup} data-testid="backup">
-                Back up
-              </button>
-            )}
-          </SettingRow>
-        </SettingsGroup>
-      )}
-
       <SettingsGroup title="Diagnostics">
         <SettingRow
           label="Debug bundle"
@@ -429,6 +396,18 @@ export function AboutSection({
             {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy debug bundle'}
           </button>
         </SettingRow>
+        {desktop && info?.officialBuild && (
+          <SettingRow label="Ask a person" hint="Opens Nightport's website. Paste the debug bundle into your message.">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => void api.app.openSupport()}
+              data-testid="open-support"
+            >
+              Support page
+            </button>
+          </SettingRow>
+        )}
       </SettingsGroup>
 
       <p className="pub-copyright">{COPYRIGHT_LINE}</p>

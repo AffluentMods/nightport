@@ -27,6 +27,7 @@ import { useFormEscape } from './useFormEscape';
 import { Icon } from './Icon';
 import { useLoadingPhase } from './loadingPhase';
 import { ProfileChip, ProfileGlyph } from './ProfileGlyph';
+import { Select } from './Select';
 
 const EFFORT_CHOICES: readonly { value: ModelProfile['effort']; label: string }[] = [
   { value: null, label: 'Default' },
@@ -312,7 +313,7 @@ export function ProfileEditor({ store, onGoToConnections }: { store: ProfilesSto
           <p className="muted">Model profiles point to a saved API key or Ollama connection.</p>
           <div className="row-actions">
             <button type="button" className="primary" onClick={onGoToConnections}>
-              Go to Connections
+              Open AIs and accounts
             </button>
           </div>
         </div>
@@ -388,7 +389,7 @@ export function ProfileEditor({ store, onGoToConnections }: { store: ProfilesSto
               <label className="pub-label" htmlFor={`${baseId}-conn`}>
                 Connection
               </label>
-              <select
+              <Select
                 id={`${baseId}-conn`}
                 className="select"
                 value={draft.connectionId}
@@ -400,7 +401,7 @@ export function ProfileEditor({ store, onGoToConnections }: { store: ProfilesSto
                     {c.label} ({shortKindLabel(c.kind)})
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -417,7 +418,7 @@ export function ProfileEditor({ store, onGoToConnections }: { store: ProfilesSto
                 )}
               </div>
               {!customModelMode && modelOptions.length > 0 ? (
-                <select
+                <Select
                   id={`${baseId}-model`}
                   className="select mono"
                   value={draft.model}
@@ -432,7 +433,7 @@ export function ProfileEditor({ store, onGoToConnections }: { store: ProfilesSto
                       {m.name !== m.id ? `${m.name} (${m.id})` : m.id}
                     </option>
                   ))}
-                </select>
+                </Select>
               ) : (
                 <input
                   id={`${baseId}-model`}

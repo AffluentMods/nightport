@@ -7,6 +7,7 @@ import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { isRemote } from '../remote/bridge';
 import { useRedactor } from '../recording';
 import { useLoadingPhase } from './loadingPhase';
+import { Select } from './Select';
 
 /** What stands in for one of this PC's addresses while recording mode is on (a documentation address). */
 const STAND_IN_HOST = '192.0.2.10';
@@ -39,7 +40,7 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
   const [busyPair, setBusyPair] = useState(false);
   const [pairedNotice, setPairedNotice] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [copiedField, setCopiedField] = useState<'code' | 'fingerprint' | null>(null);
+  const [copiedField, setCopiedField] = useState<'link' | 'code' | 'fingerprint' | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const r = useRedactor();
   // Shown only: the select's values and what is copied stay the real ones.
@@ -114,7 +115,7 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
     );
   }
 
-  const copyValue = (field: 'code' | 'fingerprint', value: string) => {
+  const copyValue = (field: 'link' | 'code' | 'fingerprint', value: string) => {
     if (!navigator.clipboard?.writeText) return;
     void navigator.clipboard
       .writeText(value)
@@ -211,7 +212,7 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
                   ) : undefined
                 }
               >
-                <select
+                <Select
                   id="link-listen"
                   value={status.listen ?? ''}
                   onChange={(e) => setListen(e.target.value || null)}
@@ -230,7 +231,7 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
                     </option>
                   ))}
                   <option value="all">All networks</option>
-                </select>
+                </Select>
               </SettingRow>
             )}
 
@@ -349,8 +350,20 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
                         </p>
                       </>
                     )}
-                    <p className="muted small-label">Or enter these details by hand on your phone:</p>
+                    <p className="muted small-label">
+                      Can't scan it? Copy the link and paste it in the phone app, or type what is below there.
+                    </p>
                     <div className="row-actions">
+                      {!expired && (
+                        <button
+                          type="button"
+                          className="secondary small"
+                          onClick={() => copyValue('link', pairing.data.url)}
+                          data-testid="link-copy-url"
+                        >
+                          {copiedField === 'link' ? 'Copied' : 'Copy link'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="secondary small"
@@ -435,7 +448,7 @@ export function DesktopLinkSettings({ onError }: { onError(message: string): voi
               <span className="pub-badge">Always free</span>
             </SettingRow>
             <SettingRow
-              label="Away-from-home E2EE relay (Pro)"
+              label="Away-from-home relay, end-to-end encrypted"
               hint="Zero chat content is stored on the relay. If the relay is unreachable, local Nightport and your own-network link keep working."
             >
               <button type="button" className="secondary small" disabled data-testid="cloud-sync-signin">

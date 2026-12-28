@@ -4,6 +4,7 @@ import { assistantMayUse } from './assistant';
 import type { OwnedTurnHandle, OwnedTurnOutcome } from './broadcast';
 import { canEdit } from '../editors';
 import { formatTeamRole } from './roles';
+import type { SessionStart } from './project-lead';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -18,18 +19,21 @@ import type {
   SessionSkills,
 } from '../providers/types';
 import type { Tier2ToolDeps } from '../providers/tier2';
-import { PROVIDER_NAMES, authorOf, isReplyAuthor } from '../shared/types';
+import { fullAutoAsks, riskOf } from '../shared/risk';
+import { PROVIDER_NAMES, authorOf, isAutoMode, isReplyAuthor } from '../shared/types';
 import type {
   Chat,
   HistoryItem,
   ChatPermissionMode,
   ChatSnapshot,
+  ChatWork,
   EffortLevel,
   PermissionRequest,
   ProviderId,
   QueuedMessage,
   RewindPreview,
   SessionInfo,
+  TaskDetail,
   TasksSnapshot,
   UiEvent,
 } from '../shared/types';
@@ -100,6 +104,8 @@ interface Live {
   androidAsks: Map<string, string>;
   /** The model's last reply in this turn, for a Tier 2 PROPOSE_HANDOFF line. */
   lastReply?: { id: number; text: string };
+  /** Its turn waits for onTurnStarting: the model hasn't had the message yet. */
+  starting?: object;
   /** I pressed Stop during this turn, so it ended "stopped" however the provider reports it. */
   stopRequested?: boolean;
   /** This Stop's own deadline (a later Stop, in a later turn, has its own). */
@@ -130,16 +136,26 @@ export interface ManagerDeps {
   emit(chatId: number, event: UiEvent): void;
   /** In a huddle now: its turns there end without a notification each (the huddle says when it's over). */
   inHuddle?(chatId: number): boolean;
+  /** Where a chat sits when it's outside another's folder (crew-reach.ts); null when they're together. */
+  outside?(fromChatId: number, toChatId: number): string | null;
   /** A Windows notification, when Nightport isn't in front; a click on it opens the chat it is about. */
   notify(title: string, body: string, chatId?: number): void;
-  /** A message as the model gets it: a go-ahead's ticket swapped for this chat's code (go-ahead.ts). */
-  forModel?(chatId: number, text: string): string;
+  /** A message ([itemId]) as the model gets it: a go-ahead's ticket swapped for this chat's code (go-ahead.ts). */
+  forModel?(chatId: number, text: string, itemId: number): string;
+  /** A chat was cut back to before this message of it: what forModel put in front of what's gone is unsaid. */
+  onCut?(chatId: number, messageId: number): void;
+  /** A chat is about to go to another model. */
+  onModelChanges?(chatId: number): void;
   /** I typed this text into the chat myself (go-ahead.ts), so words in it may count as asked by me. */
   typedByMe?(chatId: number, text: string): boolean;
   /** The assistant's scratch chat: it may use Nightport's own tools and nothing else. */
   isAssistant?(chatId: number): boolean;
   /** What a chat on a team is told when its session starts (teams.ts); '' for the rest. */
   teamNote?(chatId: number): string;
+  /** Its job in its project's game studio, if any. */
+  studioNote?(chatId: number): string;
+  /** Whether it leads its project, or which chat does (project-lead.ts). */
+  leadNote?(chatId: number, start: SessionStart): string;
   /** A team's lead I allowed to open huddles for ideas on its own: that one tool needs no card there. */
   mayHuddle?(chatId: number): boolean;
   /** A guest of such a huddle: nobody said yes to it on a card, so it only reads (teams.ts). */
@@ -161,6 +177,11 @@ export interface ManagerDeps {
   budgetGuard?(chatId: number): string | null;
   /** Called when a chat's turn ends or is stopped (releases per-turn resource locks). */
   onTurnEnded?(chatId: number, stopped: boolean): void;
+  /**
+   * A turn is about to start, for the stored message `itemId`. The model gets the message once the promise is
+   * over, however it ends; with none it gets it at once.
+   */
+  onTurnStarting?(chatId: number, itemId: number): Promise<void> | undefined;
   /** A tool server from Settings by name, for what a yes to it covers (mcp-grants.ts). */
   toolServer?(
     name: string,
@@ -179,7 +200,7 @@ export interface ManagerDeps {
   chatsDir?(): string;
   /**
    * MCP servers Auto may answer for: Nightport's own and the Settings servers I've trusted. Any
-   * other server's tool (mcp__<server>__<tool>, from Settings, Claude's own config or a project's
+   * other server's tool (mcp__<server>__<tool>, from the app's Settings, from Claude's own config or a project's
    * .mcp.json) waits for me, Auto included. Left out (tests): no MCP rule.
    */
   trustedMcpServers?(): string[];
@@ -187,7 +208,19 @@ export interface ManagerDeps {
    * A step that acts on a page in my browser (mcp__browser__click and the like): whether its site
    * lets it go without a card, and what the card says. Null for every other tool.
    */
-  browserAct?(tool: string, input: unknown): { allowed: boolean; description: string } | null;
+  browserAct?(
+    tool: string,
+    input: unknown,
+  ): {
+    allowed: boolean;
+    description: string;
+    site?: string;
+    guarded?: boolean;
+    upload?: boolean;
+    risky?: boolean;
+  } | null;
+  /** Adds a non-guarded browser host to browserAllowedSites when the user clicks "Always allow <site>". */
+  allowBrowserSite?(site: string): void;
   /**
    * An Android emulator or USB device step (mcp__android_device__*): null for every other tool;
    * else read (no card), a card (never remembered; on Auto only a phone on USB asks, once each) or a refusal.
@@ -211,6 +244,8 @@ export interface ManagerDeps {
   preamble(projectId: number, provider: ProviderId): string;
   /** My other projects' folders, which this chat's model may read. */
   projectFolders?(chat: Chat): string[];
+  /** Shared inside Assets (shared-media.ts). */
+  sharedMedia?(): string;
   /** The answer tier's tools for a chat whose model is in Tier 1 (Ollama; Claude through the API). */
   tier2Tools?(chat: Chat): Tier2ToolDeps | undefined;
   /** The sign-in folder of a Claude chat's account, or null for the default sign-in. */
@@ -366,13 +401,29 @@ export class ChatManager {
     this.board = new TaskBoard((chatId) => this.deps.emit(chatId, { kind: 'tasks' }));
   }
 
-  /** Every running turn and Claude Code task, and what finished today (11.3). */
+  /** Every running turn and Claude Code task, what finished today (11.3), and the messages that wait. */
   tasks(): TasksSnapshot {
-    return this.board.snapshot();
+    const waiting = (this.deps.queue?.all() ?? []).map((q) => ({
+      ...q,
+      // A line of each is shown: the whole of a long one stays with its chat.
+      text: q.text.slice(0, 300),
+      ...this.shownSender(q),
+      ...(this.heldQueue.has(q.id) ? { held: true } : {}),
+    }));
+    return { ...this.board.snapshot(), waiting };
   }
 
   clearFinished(): void {
     this.board.clearFinished();
+  }
+
+  /** One chat's turn and tasks, and everything known about one of them. */
+  work(chatId: number): ChatWork {
+    return this.board.chat(chatId);
+  }
+
+  taskDetail(chatId: number, taskId: string): TaskDetail | null {
+    return this.board.detail(chatId, taskId);
   }
 
   /** Stops one of a chat's Claude Code tasks (a shell command or a subagent). */
@@ -395,9 +446,11 @@ export class ChatManager {
     return chat.worktreePath ?? this.deps.store.getProject(chat.projectId).path;
   }
 
-  /** `reach`: a message the page must hold, however far back it is (a search result I opened). */
-  snapshot(chatId: number, tail?: number, reach?: number): ChatSnapshot {
+  /** `reach` / `reachTool`: a message or tool step the page must hold, however far back it is (Search / Ctrl+F). */
+  snapshot(chatId: number, tail?: number, reach?: number, reachTool?: number): ChatSnapshot {
     if (tail !== undefined && reach !== undefined) tail = Math.max(tail, this.deps.history.reachOf(chatId, reach) ?? 0);
+    if (tail !== undefined && reachTool !== undefined)
+      tail = Math.max(tail, this.deps.history.reachOfTool(chatId, reachTool) ?? 0);
     const chat = this.deps.store.getChat(chatId);
     const live = this.live.get(chatId);
     const hist =
@@ -463,6 +516,7 @@ export class ChatManager {
         );
     }
     const removed = this.deps.history.cutFrom(chatId, target.ord);
+    this.deps.onCut?.(chatId, messageId);
     this.closeChat(chatId);
     this.branches.set(chatId, { resumeAt });
     // The message sent next starts the model's new session.
@@ -502,6 +556,8 @@ export class ChatManager {
   private readonly heldTimers = new Map<number, ReturnType<typeof setTimeout>>();
   /** Chats whose turn ended while the next message was held: it goes once I let go of it. */
   private sendWhenReleased = new Set<number>();
+  /** Chats whose turn just ended, with the timer that sends what goes next. */
+  private readonly goingOn = new Map<number, NodeJS.Timeout>();
 
   private queueChanged(chatId: number): void {
     this.deps.emit(chatId, { kind: 'queue', queue: this.queued(chatId) });
@@ -542,7 +598,15 @@ export class ChatManager {
 
   /** Waiting messages from other chats, with what's needed to say who sent each. */
   private asWaiting(items: QueuedMessage[]): Waiting[] {
-    return items.map((item) => ({ item, from: this.senderOf(item), goAhead: this.queue.goAhead(item.id) }));
+    return items.map((item) => {
+      const from = this.senderOf(item);
+      return {
+        item,
+        from,
+        goAhead: this.queue.goAhead(item.id),
+        outside: from ? (this.deps.outside?.(from.id, item.chatId) ?? null) : null,
+      };
+    });
   }
 
   /** What the model gets for these: mine as I wrote it, other chats' with who sent each and when. */
@@ -591,6 +655,30 @@ export class ChatManager {
     if (!held) this.releaseQueue(item.chatId);
   }
 
+  /**
+   * The window's page is gone (it crashed), and with it the edit or the choice that held a message. The message
+   * is free again, but nothing goes out by itself: I may not have wanted it sent as it was. A phone's hold ends
+   * on its own.
+   */
+  dropHolds(): void {
+    for (const id of [...this.heldQueue]) {
+      if (this.heldTimers.has(id)) continue;
+      this.heldQueue.delete(id);
+      try {
+        const chatId = this.chatOfQueued(id);
+        // Its turn ended this very moment: what goes next was to skip this one, so it waits now too.
+        if (this.goingOn.has(chatId)) {
+          clearTimeout(this.goingOn.get(chatId));
+          this.goingOn.delete(chatId);
+          this.sendWhenReleased.add(chatId);
+        }
+        this.queueChanged(chatId);
+      } catch {
+        // Gone from the queue already.
+      }
+    }
+  }
+
   private releaseQueue(chatId: number): void {
     // Another one still open for editing puts the chat back on the list (sendNext).
     if (this.sendWhenReleased.delete(chatId) && !this.isBusy(chatId)) this.sendNext(chatId);
@@ -631,6 +719,9 @@ export class ChatManager {
     else this.asked(this.send(toChatId, this.queuedText([item]), ids), toChatId, [item]);
     this.queue.take(id);
     this.heldQueue.delete(id);
+    // The other chat has its own copy: a pasted original here belongs to no message, so nothing would ever sweep it.
+    for (const a of folders?.attachments.unsentOf(item.chatId, item.attachmentIds) ?? [])
+      if (a.path.startsWith('temp/')) folders!.removeAttachment(a.id);
     this.queueChanged(item.chatId);
     this.releaseQueue(item.chatId);
     return { queued };
@@ -785,6 +876,14 @@ export class ChatManager {
     this.releaseQueue(item.chatId);
   }
 
+  reorderQueued(chatId: number, ids: readonly number[]): QueuedMessage[] {
+    this.deps.store.getChat(chatId);
+    this.queue.reorder(chatId, ids);
+    const updated = this.queued(chatId);
+    this.deps.emit(chatId, { kind: 'queue', queue: updated });
+    return updated;
+  }
+
   /**
    * What goes next: one of mine, or everything other chats left, read together. Ones I have open for
    * editing stay behind. Messages marked read later never start a turn by themselves, unless I asked.
@@ -819,6 +918,7 @@ export class ChatManager {
       for (const q of next) {
         this.deps.queue.take(q.id);
         this.nudged.delete(q.id);
+        this.noteSent(q.id, sent.id);
       }
       this.queueChanged(chatId);
     } catch (e) {
@@ -873,8 +973,21 @@ export class ChatManager {
     this.queue.take(id);
     this.nudged.delete(id);
     this.heldQueue.delete(id);
+    this.noteSent(id, sent.id);
     this.queueChanged(chatId);
     return sent;
+  }
+
+  /** What the last waiting messages became when they were sent: queue id to message id. */
+  private readonly sentAs = new Map<number, number>();
+  private noteSent(queuedId: number, messageId: number): void {
+    this.sentAs.set(queuedId, messageId);
+    if (this.sentAs.size > 500) this.sentAs.delete(this.sentAs.keys().next().value!);
+  }
+
+  /** The message a queued one became, or null: it still waits, or it was removed or moved. */
+  sentFromQueue(queuedId: number): number | null {
+    return this.sentAs.get(queuedId) ?? null;
   }
 
   /** Every chat working right now, with how many of its cards wait for me: the sidebar's dots. */
@@ -1059,7 +1172,7 @@ export class ChatManager {
         configDir:
           chat.provider === 'claude' || chat.provider === 'codex' ? (this.deps.claudeConfigDir?.(chat) ?? null) : null,
         denyRules: this.deps.denyRules(),
-        // Who may change files is my choice per AI (Settings > Who can edit).
+        // Who may change files is settled per AI (`editors` in the settings).
         readOnly: !canEdit(this.deps.store, chat.provider) || (this.deps.onlyReads?.(chatId) ?? false),
         lookOnly: this.deps.onlyReads?.(chatId) ?? false,
         tier2: this.deps.tier2Tools?.(chat),
@@ -1070,15 +1183,23 @@ export class ChatManager {
         goAheadCode: this.deps.goAheadCode?.(chatId),
         teamRoleNote:
           // On a team a role of its own counts; a bare name ("Builder 2", or the job its lead gave it) is in the team's note.
-          (this.deps.teamNote?.(chatId)
-            ? [
-                chat.teamRolePrompt?.trim() ? formatTeamRole(chat.teamRoleName, chat.teamRolePrompt) : '',
-                this.deps.teamNote(chatId),
-              ]
-            : [formatTeamRole(chat.teamRoleName, chat.teamRolePrompt)]
-          )
+          [
+            ...(this.deps.teamNote?.(chatId)
+              ? [
+                  chat.teamRolePrompt?.trim() ? formatTeamRole(chat.teamRoleName, chat.teamRolePrompt) : '',
+                  this.deps.teamNote(chatId),
+                ]
+              : [formatTeamRole(chat.teamRoleName, chat.teamRolePrompt)]),
+            this.deps.studioNote?.(chatId) ?? '',
+            // Codex and Gemini get these only when a conversation begins.
+            this.deps.leadNote?.(
+              chatId,
+              !resume ? 'new' : chat.provider === 'codex' || chat.provider === 'gemini' ? 'unheard' : 'on',
+            ) ?? '',
+          ]
             .filter(Boolean)
             .join('\n\n') || undefined,
+        sharedMedia: this.deps.sharedMedia?.(),
         projectFolders: this.deps.projectFolders?.(chat),
         scope: { projectId: chat.projectId, chatId },
         preamble,
@@ -1193,19 +1314,40 @@ export class ChatManager {
     if (live.mcpOnceTimer) clearTimeout(live.mcpOnceTimer);
     this.setBusy(live, true, ownedTurnId);
     this.deps.store.setRunning(live.chatId, true);
-    try {
+    const give = () =>
       live.session.send(
-        this.deps.forModel?.(live.chatId, text) ?? text,
+        this.deps.forModel?.(live.chatId, text, itemId) ?? text,
         messageId,
         files,
         // Only in my own words, before anything is added to them: never another chat's, a reminder's or a huddle's.
         ULTRA_WORD.test(text) && (this.deps.typedByMe?.(live.chatId, text) ?? false),
       );
+    let first: Promise<void> | undefined;
+    try {
+      first = this.deps.onTurnStarting?.(live.chatId, itemId);
+      if (!first) give();
     } catch (e) {
       live.activeTurnError = e instanceof Error ? e.message : String(e);
       this.setBusy(live, false);
       this.deps.store.setRunning(live.chatId, false);
       throw e;
+    }
+    if (first) {
+      const token = {};
+      live.starting = token;
+      const go = () => {
+        // Stopped or closed meanwhile: the model never gets it.
+        if (live.starting !== token) return;
+        live.starting = undefined;
+        if (this.closed || this.live.get(live.chatId) !== live) return;
+        try {
+          give();
+        } catch (e) {
+          this.onEvent(live, { kind: 'error', message: e instanceof Error ? e.message : String(e) });
+          this.onEvent(live, { kind: 'done', reason: 'error', isError: true });
+        }
+      };
+      void first.then(go, go);
     }
   }
 
@@ -1288,6 +1430,10 @@ export class ChatManager {
         size: a.size,
       })),
     );
+    folders?.sentNow(
+      chatId,
+      held.flatMap((m) => m.attachments ?? []),
+    );
     const live = this.ensure(chatId);
     const text = held.map((m) => m.text).join('\n\n');
     // Still held if the session refuses it (a pasted picture since swept away, say).
@@ -1363,6 +1509,12 @@ export class ChatManager {
     const live = this.live.get(chatId);
     if (!live?.busy) return;
     live.stopRequested = true;
+    if (live.starting) {
+      // The model hasn't had the message yet, so there is nothing to stop there.
+      live.starting = undefined;
+      this.onEvent(live, { kind: 'done', reason: 'interrupted', isError: false });
+      return;
+    }
     // Stop always frees the chat: a session that never says it stopped (a stuck process, a turn the
     // model started itself and never ended) counts as stopped after STOP_GRACE_MS. The deadline starts
     // before the interrupt, which may itself never return.
@@ -1396,9 +1548,24 @@ export class ChatManager {
     live.mcpOnceTimer.unref?.();
   }
 
-  answerPermission(chatId: number, requestId: string, answer: PermissionAnswer): void {
+  /** What I answered lately, the newest first: Needs you lists it. In memory only. */
+  private answered: { chatId: number; request: PermissionRequest; answer: PermissionAnswer; at: number }[] = [];
+
+  answeredCards(): readonly { chatId: number; request: PermissionRequest; answer: PermissionAnswer; at: number }[] {
+    return this.answered;
+  }
+
+  answerPermission(chatId: number, requestId: string, given: PermissionAnswer): void {
     const live = this.live.get(chatId);
     const asked = live?.pending.get(requestId);
+    // A yes covers only what the card offered, whatever sent it: no "for this chat" where it wasn't on it.
+    const answer: PermissionAnswer = {
+      ...given,
+      remember: asked?.canRemember ? given.remember : undefined,
+      always: asked?.file ? given.always : undefined,
+      server: asked?.mcpServer ? given.server : undefined,
+      browserSite: asked?.browserSite ? given.browserSite : undefined,
+    };
     const studioDecide = live?.studioDecide.get(requestId);
     live?.studioDecide.delete(requestId);
     if (studioDecide) studioDecide(Boolean(answer.allow));
@@ -1424,6 +1591,7 @@ export class ChatManager {
         toolUseId: asked?.toolUseId,
         allowed: Boolean(answer.allow),
       });
+    if (asked) this.answered = [{ chatId, request: asked, answer, at: Date.now() }, ...this.answered].slice(0, 50);
     live.androidAsks.delete(requestId);
     if (phone && answer.allow) {
       // Auto: that yes opened this phone for this chat. Its other cards waiting for the same phone go too.
@@ -1478,6 +1646,20 @@ export class ChatManager {
         }
       }
     }
+    if (answer.allow && answer.browserSite && asked?.browserSite) {
+      const site = asked.browserSite;
+      this.deps.allowBrowserSite?.(site);
+      this.deps.log.info('browser_site_always_allowed', { chatId });
+      // Other browser cards waiting on that exact same non-guarded site, in any chat, are a yes too.
+      for (const other of this.live.values())
+        for (const p of [...other.pending.values()])
+          if (p.browserSite === site)
+            try {
+              this.answerPermission(other.chatId, p.requestId, { allow: true });
+            } catch {
+              // That one had already ended; its card is gone.
+            }
+    }
     if (answer.allow && answer.always && asked?.file) {
       addAlwaysAllowed(this.deps.store, asked.file);
       this.deps.log.info('permission_always_allowed', { chatId, tool: asked.tool });
@@ -1513,7 +1695,7 @@ export class ChatManager {
       const before = this.deps.store.getChat(chatId);
       if (before.provider !== 'gemini') {
         throw new UserError(
-          'Only Gemini chats have an editing switch. Claude asks per change; Codex plans and reviews but never edits; Tier 1 never acts.',
+          'Only Gemini chats have an editing switch. Claude and Codex go by the mode under the message box; Tier 1 never acts.',
           'sb_never_edits',
         );
       }
@@ -1524,11 +1706,20 @@ export class ChatManager {
         this.deps.log.info('allow_edits_changed', { chatId, allowEdits });
       }
     }
+    const was = this.deps.store.getChat(chatId).model;
     const chat = this.deps.store.setChatOptions(chatId, rest);
+    this.deps.emit(chatId, { kind: 'chat', chat });
+    // What the session said of its model was the last one's: nothing is known until it answers on this one.
+    const session = this.sessions.get(chatId);
+    if (chat.model !== was && session?.model) {
+      const next = { ...session, model: null };
+      this.sessions.set(chatId, next);
+      this.deps.emit(chatId, { kind: 'session', session: next });
+    }
     const live = this.live.get(chatId);
-    // Off Auto: what I had opened for this chat is closed again: tool servers (mcp-grants.ts), my browser,
+    // Off Auto/Full auto: what I had opened for this chat is closed again: tool servers (mcp-grants.ts), my browser,
     // my phones. A card still waiting then answers for its own step only.
-    if (opts.permissionMode !== undefined && opts.permissionMode !== 'auto') {
+    if (opts.permissionMode !== undefined && !isAutoMode(opts.permissionMode)) {
       forgetChatServers(this.deps.store, chatId);
       this.grants.delete(chatId);
       if (live) {
@@ -1560,10 +1751,12 @@ export class ChatManager {
   setProfile(chatId: number, profileId: string): Chat {
     const before = this.deps.store.getChat(chatId);
     if (before.provider !== 'api') throw new UserError('Only model-profile chats have a profile.');
-    const chat = this.deps.store.setChatProfile(chatId, profileId);
-    this.deps.store.setChatOptions(chatId, { model: null });
+    this.deps.onModelChanges?.(chatId);
+    this.deps.store.setChatProfile(chatId, profileId);
+    const chat = this.deps.store.setChatOptions(chatId, { model: null });
     this.restartWhenFree(chatId);
-    return { ...chat, model: null };
+    this.deps.emit(chatId, { kind: 'chat', chat });
+    return chat;
   }
 
   async rewind(chatId: number, messageId: number, dryRun: boolean): Promise<RewindPreview> {
@@ -1663,8 +1856,10 @@ export class ChatManager {
     this.closeChat(chatId);
     this.sessions.delete(chatId);
     this.deps.history.clearProviderSessions(chatId);
+    this.deps.history.forgetContext(chatId);
     const last = this.deps.history.listTail(chatId, 1).items.at(-1);
     if (last) this.deps.store.setSessionFromOrd(chatId, last.ord + 1);
+    this.deps.onModelChanges?.(chatId);
     const next = this.deps.store.retargetChat(chatId, { projectId: chat.projectId, ...to });
     if (last && was !== next.provider)
       this.note(
@@ -1672,6 +1867,7 @@ export class ChatManager {
         `Switched from ${PROVIDER_NAMES[was]} to ${PROVIDER_NAMES[next.provider]}, which reads this chat with your next message.`,
       );
     this.deps.emit(chatId, { kind: 'chat', chat: next });
+    this.deps.emit(chatId, { kind: 'usage', usage: this.deps.history.usage(chatId) });
     this.deps.log.info('chat_switched', { chatId, from: was, to: next.provider });
     return next;
   }
@@ -1928,9 +2124,9 @@ export class ChatManager {
       live.activeTurnId = undefined;
       const errReason = live.activeTurnError;
       live.activeTurnError = undefined;
-      this.board.turnEnded(live.chatId, live.stopRequested ? 'stopped' : 'done');
-      if (wasBusy)
-        this.turnOver(live.chatId, live.stopRequested ? 'stopped' : errReason ? 'error' : 'done', errReason ?? null);
+      const outcome = live.stopRequested ? 'stopped' : errReason ? 'error' : 'done';
+      this.board.turnEnded(live.chatId, outcome, errReason);
+      if (wasBusy) this.turnOver(live.chatId, outcome, errReason ?? null);
       if (finishedId) {
         const waiter = live.turnWaiters.get(finishedId);
         if (waiter) {
@@ -2008,6 +2204,8 @@ export class ChatManager {
           input: e.input,
         });
         this.flushDraft(live);
+        this.board.toolUsed(chatId);
+        this.board.planToolStart(chatId, e.tool, e.input, e.toolUseId);
         this.board.activity(chatId, { kind: 'tool', tool: e.tool });
         if (e.tool === 'CronCreate' || e.tool === 'ScheduleWakeup') live.hasTimer = true;
         const item = h.addToolEvent({ chatId, provider, toolUseId: e.toolUseId, tool: e.tool, input: e.input });
@@ -2016,6 +2214,7 @@ export class ChatManager {
       }
       case 'tool-end': {
         this.deps.toolEvent?.({ chatId, provider, event: 'tool_end', toolUseId: e.toolUseId, ok: e.ok });
+        this.board.planToolEnd(chatId, e.toolUseId, e.ok, e.output);
         this.board.activity(chatId, { kind: 'thinking' });
         const item = h.updateToolEvent(chatId, e.toolUseId, { result: e.output, ok: e.ok });
         if (item) emit({ kind: 'item', item });
@@ -2107,11 +2306,9 @@ export class ChatManager {
                 return;
               }
               if (g.kind === 'card') {
-                // Auto means Auto: only a few things ask, once, at their start. Android emulator
-                // steps go without a card. A phone on USB asks once per chat, at its
-                // first step; my yes covers the chat's later steps on that same phone until it closes or
-                // leaves Auto (the same rule as my browser). Off Auto, every one of these cards asks.
-                const onAuto = this.deps.store.getChat(chatId).permissionMode === 'auto';
+                // A phone on USB asks once per chat, on Full auto too: unlike a page in my browser,
+                // nothing says whether its screen shows my bank. An emulator goes without a card.
+                const onAuto = isAutoMode(this.deps.store.getChat(chatId).permissionMode);
                 const { phone } = g;
                 if (!onAuto) live.androidPhones.clear();
                 if (onAuto && (!phone || live.androidPhones.has(phone))) {
@@ -2157,11 +2354,12 @@ export class ChatManager {
           return;
         }
         // Acting on a page in my browser, as me: never "Always allow this file". It goes without a
-        // card on a site I allowed (never on mail, money or sign-in pages). A chat on Auto asks once,
-        // at its first browser step; after my yes its browser steps go, on any page.
-        // Closing its tab group ends that.
+        // card on a site I allowed (never on mail, money or sign-in pages). Auto asks once at its
+        // first browser step; Full auto skips the card on non-guarded pages (still asks on guarded
+        // pages and file uploads). Closing its tab group ends browser access.
         const browser = memory || huddle ? null : (this.deps.browserAct?.(e.request.tool, e.request.input) ?? null);
-        const auto = chat.permissionMode === 'auto';
+        const fullAuto = chat.permissionMode === 'fullAuto';
+        const auto = isAutoMode(chat.permissionMode);
         if (!auto) live.browserOpen = false;
         // Asked only for a server's tool: most steps are the model's own Bash, Edit or Write.
         const trusted = e.request.tool.startsWith('mcp__') ? this.deps.trustedMcpServers?.() : undefined;
@@ -2169,38 +2367,54 @@ export class ChatManager {
         // Auto and a tool server I added: it asks once per chat (mcp-grants.ts). Allow once opens it
         // until the job is done, Always allow for good; leaving Auto closes an Allow once.
         if (!auto) live.mcpOnce.clear();
-        const server = !memory && !huddle && !browser && untrusted && auto ? mcpServerOf(e.request.tool) : null;
+        const server =
+          !memory && !huddle && !browser && untrusted && auto && !fullAuto ? mcpServerOf(e.request.tool) : null;
         const key = server ? serverKey(server, this.deps.toolServer?.(server)) : null;
+        // What may be impossible to take back is asked each time: no "for this chat", and no yes I gave a
+        // whole tool server or a file covers it. Full auto also asks on destructive or publishing commands.
+        const risk = riskOf(e.request.input);
+        const once = risk?.once === true;
+        const dangerous = fullAutoAsks(e.request.tool, e.request.input);
         const serverOpen = Boolean(
           key && (live.mcpOnce.has(key) || isServerAlwaysAllowed(this.deps.store, chatId, key)),
         );
         // An untrusted server's tool never rides on a file I said "Always allow" for.
         const file =
           memory || huddle || untrusted || browser ? undefined : (requestFile(e.request.input, cwd) ?? undefined);
-        // Auto: every other card is a yes (the deny rules still refuse before any card). A file I
-        // said "Always allow" for: a yes in any mode. Answered just after, once the session waits.
+        // Full auto skips browser (non-guarded, non-upload), MCP and normal tool cards, while still
+        // stopping on destructive/publishing commands, memory changes, huddles, guarded pages and uploads.
         const why =
           memory || huddle
             ? null
             : browser
-              ? browser.allowed
+              ? browser.allowed && !browser.risky
                 ? 'site'
-                : auto && live.browserOpen
-                  ? 'browser'
-                  : null
-              : chat.permissionMode === 'auto' && !untrusted
-                ? 'auto'
-                : serverOpen
-                  ? 'server'
-                  : file && isAlwaysAllowed(this.deps.store, file)
-                    ? 'file'
-                    : null;
+                : fullAuto && !browser.guarded && !browser.upload && !browser.risky
+                  ? 'full-auto-browser'
+                  : !fullAuto && auto && live.browserOpen
+                    ? 'browser'
+                    : null
+              : fullAuto
+                ? dangerous
+                  ? null
+                  : untrusted
+                    ? 'full-auto-mcp'
+                    : 'full-auto'
+                : chat.permissionMode === 'auto' && !untrusted
+                  ? 'auto'
+                  : serverOpen && !once
+                    ? 'server'
+                    : file && !once && isAlwaysAllowed(this.deps.store, file)
+                      ? 'file'
+                      : null;
         if (why) {
           this.deps.log.info('permission_auto_allowed', { chatId, tool: e.request.tool, why });
           queueMicrotask(() => live.session.answerPermission(e.request.requestId, { allow: true }));
           return;
         }
-        const request = memory
+        const browserSite =
+          browser && !browser.guarded && !browser.upload && !browser.risky && !once ? browser.site : undefined;
+        const asks = memory
           ? {
               ...e.request,
               canRemember: false,
@@ -2209,29 +2423,37 @@ export class ChatManager {
           : huddle
             ? { ...e.request, canRemember: false }
             : browser
-              ? // Never "Allow for this chat" outside Auto: it would let every later click through.
+              ? // Never "Allow for this chat" on browser steps; non-guarded sites offer "Always allow <site>".
                 {
                   ...e.request,
                   canRemember: false,
-                  description: auto
-                    ? `${browser.description} This chat is on Auto: say yes and it won't ask again for your browser, on any page, files it sends there included, until the chat closes. Close Nightport's tab group to stop it.`
-                    : browser.description,
+                  ...(browserSite ? { browserSite } : {}),
+                  description:
+                    auto && !fullAuto
+                      ? `${browser.description} This chat is on Auto: say yes and it won't ask again for your browser, on any page, files it sends there included, until the chat closes. Close Nightport's tab group to stop it.`
+                      : fullAuto
+                        ? `${browser.description} Full auto still asks on mail, money and sign-in pages, before it sends a file, and before a click that buys, pays, deletes or publishes.`
+                        : browser.description,
                 }
-              : server
+              : server && !once
                 ? { ...e.request, canRemember: false, mcpServer: server, description: mcpAskText(server) }
-                : file
+                : // A step that may only be allowed once carries no file: a yes to that file would answer it too.
+                  file && !once
                   ? { ...e.request, file }
-                  : e.request;
+                  : fullAuto && dangerous
+                    ? { ...e.request, canRemember: false }
+                    : e.request;
+        const request: PermissionRequest = risk ? { ...asks, risk, canRemember: asks.canRemember && !once } : asks;
         live.pending.set(request.requestId, request);
-        if (browser && auto) live.browserAsks.add(request.requestId);
-        if (key) live.mcpAsks.set(request.requestId, key);
+        if (browser && auto && !fullAuto) live.browserAsks.add(request.requestId);
+        if (key && !once) live.mcpAsks.set(request.requestId, key);
         this.deps.log.info('permission_asked', { chatId, tool: request.tool });
         this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
         emit({ kind: 'permission', request });
         const title = chat.title;
         this.deps.notify(
           'Nightport needs your OK',
-          `${title}: ${PROVIDER_NAMES[provider]} wants to use ${e.request.tool.replace(/^mcp__(.+?)__(.+)$/, '$2 ($1)')}.`,
+          `${title}: ${PROVIDER_NAMES[provider]} wants to use ${e.request.tool.replace(/^mcp__(.+?)__(.+)$/, '$2 ($1)')}.${risk ? ` ${risk.label}.` : ''}`,
           chatId,
         );
         return;
@@ -2346,7 +2568,7 @@ export class ChatManager {
         if (stopped) live.stopRequested = true;
         else if (e.isError) {
           if (!live.activeTurnError) live.activeTurnError = e.reason ?? 'The model stopped with an error.';
-          this.board.turnEnded(chatId, 'error');
+          this.board.turnEnded(chatId, 'error', live.activeTurnError);
         }
         this.setBusy(live, false);
         this.deps.store.setRunning(chatId, false);
@@ -2369,9 +2591,13 @@ export class ChatManager {
         // The next queued message, once this turn has fully wound down. Not after a stop or an error:
         // then the queue waits for me.
         if (!e.isError && !stopped)
-          setTimeout(() => {
-            if (!this.closed) this.sendNext(chatId);
-          }, 0);
+          this.goingOn.set(
+            chatId,
+            setTimeout(() => {
+              this.goingOn.delete(chatId);
+              if (!this.closed) this.sendNext(chatId);
+            }, 0),
+          );
         return;
       }
     }

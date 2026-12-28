@@ -162,6 +162,22 @@ async function pairPhone(): Promise<string> {
 }
 
 describe('Desktop link server', () => {
+  it('keeps a quiet connection longer than any phone does, so it never hangs up on a call being sent', async () => {
+    const agent = new https.Agent({ keepAlive: true });
+    const kept = await new Promise<string>((resolve, reject) => {
+      const o = { host: '127.0.0.1', port, path: '/api/v1/hello', agent, rejectUnauthorized: false };
+      https
+        .get({ ...o, checkServerIdentity: () => undefined }, (res) => {
+          res.resume();
+          res.on('end', () => resolve(String(res.headers['keep-alive'])));
+        })
+        .on('error', reject);
+    });
+    agent.destroy();
+    // The phone app lets go after 4 seconds, and before 1.4.0 after 15.
+    expect(Number(/timeout=(\d+)/.exec(kept)?.[1])).toBeGreaterThan(15);
+  });
+
   it('offers a QR link with every field, served over the pinned certificate', async () => {
     const offer = server.offer(['192.168.1.20', '100.64.0.7'], port);
     const u = new URL(offer.url);

@@ -1,9 +1,8 @@
 // Home: calm overview of what is running, what needs you, one place to start a chat, and the
 // chats you were last in. Restrained and flat, using only the app's own tokens from src/styles.css.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from 'react';
 import type {
   AppInfo,
-  UsageSummary,
   CityApprovals,
   CityWork,
   CityWorkChat,
@@ -14,19 +13,26 @@ import type {
   PendingCards,
   Project,
   ProviderId,
+  Schedule,
 } from '../../electron/shared/types';
 import { RELEASE_NOTES, whatsNewAfterUpdate } from '../../electron/shared/release-notes';
 import { api, unwrap } from '../api';
 import { atMostEvery } from '../atMostEvery';
+import { STARTERS, startedWith } from '../starters';
 import { appendToDraft, chatDraftKey, useDraft } from './useDraft';
 import { isRemote } from '../remote/bridge';
 import { useRedactor } from '../recording';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { getStartedDone, markGetStartedDone } from './GetStartedPane';
 import { HomeSide } from './HomeSide';
+import { useModelName } from './ChatMark';
 import { Icon } from './Icon';
+import { PermissionCard } from './PermissionCard';
+import { topicLine } from './project-waiting';
+import { useCardGuard } from './useCardGuard';
 import { WhatsNewCard, WhatsNewDialog } from './WhatsNewDialog';
 import './home.css';
+import { Select } from './Select';
 
 interface Props {
   projects: Project[];
@@ -34,36 +40,32 @@ interface Props {
   newChatProject: Project | null;
   /** Changes when a chat is made, renamed, archived or deleted, so Home reloads. */
   chatsKey: string;
-  /** Tokens used today, in and out; null until known. */
-  todayTokens: number | null;
-  /** The plan's windows for Usage and limits (the open chat's account), or null. */
-  usage?: UsageSummary | null;
-  onOpenUsage?(): void;
+  /** What runs on its own later: the next ones show beside the page. */
+  schedules: readonly Schedule[];
+  onOpenSchedules(): void;
+  onOpenSkills(): void;
   busyChatIds: number[];
   waitingChatIds: number[];
   onNewHivemind?(): void;
   onOpenConnectAIs?(): void;
   /** Opens Get Started; Home offers it on a first launch, before any chat. */
   onOpenGetStarted?(): void;
-  onAddProject(): void;
+  /** Picks a folder and adds it as a project; tells which one it became. */
+  onAddProject(added?: (projectId: number) => void): void;
+  /** The one minute tour, while it hasn't been seen or put away. */
+  onTour?(): void;
+  onHideTour?(): void;
   onSearch(): void;
   onOpenChat(id: number): void;
   onOpenNotes(): void;
   onOpenApprovals(): void;
   /** The huddles waiting for me, and the way into one. */
   huddles: readonly HuddleSummary[];
+  /** The project a huddle is in, or null. */
+  huddleProject(huddle: HuddleSummary): number | null;
   onOpenHuddle(h: HuddleSummary): void;
   onError(message: string): void;
 }
-
-const MODEL_NAMES: Record<ProviderId, string> = {
-  claude: 'Claude',
-  'claude-api': 'Claude (API)',
-  codex: 'Codex',
-  gemini: 'Gemini',
-  ollama: 'Ollama',
-  api: 'Model profile',
-};
 
 const DELIVERABLE_LABELS: Record<Deliverable['kind'], string> = {
   design_doc: 'Design doc',
@@ -177,6 +179,8 @@ export interface HomeNeedItem {
   title: string;
   detail: string;
   sinceMs: number | null;
+  /** The tool request it is about, answered right here. */
+  request?: { chatId: number; requestId: string };
   target:
     | { kind: 'chat'; chatId: number }
     | { kind: 'approvals' }
@@ -191,12 +195,15 @@ export function buildHomeNeeds(input: {
   notes: readonly NoteItem[];
   /** Huddles waiting for me: their rounds are over. */
   huddles?: readonly HuddleSummary[];
+  huddleProject?(huddle: HuddleSummary): number | null;
   waitingChatIds: ReadonlySet<number>;
   chatsById: ReadonlyMap<number, CityWorkChat>;
   projectName(id: number): string;
+  /** Only what is about this project; null or absent for all of them. */
+  projectId?: number | null;
   maxItems?: number;
 }): { items: HomeNeedItem[]; total: number; notes: number } {
-  const items: HomeNeedItem[] = [];
+  const all: (HomeNeedItem & { projectId: number | null })[] = [];
   const cardChatIds = new Set<number>();
 
   for (const group of input.cards) {
@@ -208,7 +215,9 @@ export function buildHomeNeeds(input: {
           ? (req.input as { command: string }).command.trim().slice(0, 80)
           : '';
       const detailText = req.title || req.description || cmd || req.tool;
-      items.push({
+      all.push({
+        projectId: group.projectId,
+        request: { chatId: group.chatId, requestId: req.requestId },
         key: `perm-${group.chatId}-${req.requestId}`,
         provider: group.provider,
         title: `${group.chatTitle} wants to ${toolLabel}`,
@@ -223,7 +232,8 @@ export function buildHomeNeeds(input: {
     if (cardChatIds.has(chatId)) continue;
     const c = input.chatsById.get(chatId);
     if (!c) continue;
-    items.push({
+    all.push({
+      projectId: c.projectId,
       key: `wait-${c.id}`,
       provider: c.provider,
       title: `${c.title} is waiting for your OK`,
@@ -234,11 +244,12 @@ export function buildHomeNeeds(input: {
   }
 
   for (const h of input.huddles ?? []) {
-    items.push({
+    all.push({
+      projectId: input.huddleProject?.(h) ?? null,
       key: `huddle-${h.id}`,
       provider: 'huddle',
       title: 'A huddle is done talking',
-      detail: `${h.topic.replace(/\s+/g, ' ').trim().slice(0, 80)}. End it for the write-up, or keep talking`,
+      detail: `${topicLine(h.topic)} End it for the write-up, or keep talking`,
       sinceMs: null,
       target: { kind: 'huddle', huddle: h },
     });
@@ -246,7 +257,8 @@ export function buildHomeNeeds(input: {
 
   for (const h of input.handoffs) {
     if (h.status !== 'draft') continue;
-    items.push({
+    all.push({
+      projectId: h.projectId,
       key: `handoff-${h.id}`,
       provider: h.proposer,
       title: `${h.chatTitle} asks for a stronger model`,
@@ -258,7 +270,8 @@ export function buildHomeNeeds(input: {
 
   for (const d of input.deliverables) {
     if (d.status !== 'pending') continue;
-    items.push({
+    all.push({
+      projectId: d.projectId,
       key: `deliv-${d.id}`,
       provider: d.provider,
       title: `${DELIVERABLE_LABELS[d.kind]} to review: ${d.title}`,
@@ -271,7 +284,8 @@ export function buildHomeNeeds(input: {
   for (const n of input.notes) {
     if (n.status !== 'pending') continue;
     const quote = n.text.length > 80 ? `${n.text.slice(0, 77)}...` : n.text;
-    items.push({
+    all.push({
+      projectId: n.projectId,
       key: `note-${n.id}`,
       provider: 'claude',
       title: 'A note to approve',
@@ -281,6 +295,8 @@ export function buildHomeNeeds(input: {
     });
   }
 
+  const only = input.projectId ?? null;
+  const items = all.filter((i) => only === null || i.projectId === only);
   const max = input.maxItems ?? 4;
   return {
     items: items.slice(0, max),
@@ -297,22 +313,26 @@ export default function HomePane({
   projects,
   newChatProject,
   chatsKey,
-  todayTokens,
-  usage,
-  onOpenUsage,
+  schedules,
+  onOpenSchedules,
+  onOpenSkills,
   busyChatIds,
   waitingChatIds,
   onAddProject,
+  onTour,
+  onHideTour,
   onOpenChat,
   onOpenNotes,
   onOpenApprovals,
   huddles,
+  huddleProject,
   onOpenHuddle,
   onOpenGetStarted,
   onError,
 }: Props) {
   const promptId = useId();
   const store = useProfilesStore();
+  const modelName = useModelName();
   const r = useRedactor();
   const [work, setWork] = useState<CityWork | null>(null);
   const [approvals, setApprovals] = useState<CityApprovals>({ handoffs: 0, permissions: 0, notes: 0 });
@@ -324,6 +344,8 @@ export default function HomePane({
   const [prompt, setPrompt] = useDraft('nightport:draft:home');
   const [getStartedHidden, setGetStartedHidden] = useState(getStartedDone);
   const [starting, setStarting] = useState(false);
+  const [only, setOnly] = useState<number | null>(null);
+  const promptBox = useRef<HTMLTextAreaElement>(null);
   const [pickedProject, setPickedProject] = useState<string | null>(null);
   const [pickedModel, setPickedModel] = useState<string>('');
   const [pretend, setPretend] = useState<{ busy: number[]; waiting: number[] } | null>(null);
@@ -418,8 +440,19 @@ export default function HomePane({
   const busy = useMemo(() => new Set(pretend?.busy ?? busyChatIds), [busyChatIds, pretend]);
   const waiting = useMemo(() => new Set(pretend?.waiting ?? waitingChatIds), [waitingChatIds, pretend]);
   const withChats = useMemo(() => new Set(chats.map((c) => c.projectId)).size, [chats]);
-  const working = useMemo(() => [...busy].filter((id) => byId.has(id)).length, [busy, byId]);
-  const recent = useMemo(() => [...chats].sort((a, b) => b.lastAt - a.lastAt).slice(0, 6), [chats]);
+  const working = useMemo(
+    () => [...busy].filter((id) => byId.has(id) && !waiting.has(id)).length,
+    [busy, waiting, byId],
+  );
+  const latest = useMemo(() => [...chats].sort((a, b) => b.lastAt - a.lastAt), [chats]);
+  // The projects I was in last, to look at one of them alone. One that is gone since shows all again.
+  const lately = useMemo(() => [...new Set(latest.map((c) => c.projectId))].slice(0, 3), [latest]);
+  const shownProject = only !== null && lately.includes(only) ? only : null;
+  const inView = useCallback(
+    (c: CityWorkChat) => shownProject === null || c.projectId === shownProject,
+    [shownProject],
+  );
+  const recent = useMemo(() => latest.filter(inView).slice(0, 6), [latest, inView]);
 
   const needs = useMemo(
     () =>
@@ -428,12 +461,15 @@ export default function HomePane({
         deliverables,
         handoffs,
         notes,
+        huddles,
+        huddleProject,
         waitingChatIds: waiting,
         chatsById: byId,
         projectName,
+        projectId: shownProject,
         maxItems: 4,
       }),
-    [cards, deliverables, handoffs, notes, huddles, waiting, byId, projectName],
+    [cards, deliverables, handoffs, notes, huddles, huddleProject, waiting, byId, projectName, shownProject],
   );
 
   // What waits on me in Needs you, the same count as its sidebar badge: notes to approve are
@@ -445,7 +481,7 @@ export default function HomePane({
       huddles.length,
   );
 
-  const defaultProject = projects.find((p) => p.id === recent[0]?.projectId) ?? newChatProject ?? projects[0] ?? null;
+  const defaultProject = projects.find((p) => p.id === latest[0]?.projectId) ?? newChatProject ?? projects[0] ?? null;
   const activeProjectValue =
     pickedProject !== null && (pickedProject === '' || projects.some((p) => String(p.id) === pickedProject))
       ? pickedProject
@@ -466,8 +502,9 @@ export default function HomePane({
       label: p.name,
       provider: 'api' as ProviderId,
     }));
-    return [...builtIn, ...profiles];
-  }, [store.profiles]);
+    // The same first choice as New chat: with model profiles in the public edition, the first of them.
+    return store.edition === 'public' ? [...profiles, ...builtIn] : [...builtIn, ...profiles];
+  }, [store.profiles, store.edition]);
 
   const activeModel = modelOptions.some((o) => o.value === pickedModel)
     ? pickedModel
@@ -522,6 +559,32 @@ export default function HomePane({
     }
   };
 
+  /** Puts a skill's name at the start of what I am writing, in place of another one there. */
+  const startWith = (skill: string) => {
+    setPrompt(startedWith(skill, prompt));
+    promptBox.current?.focus();
+  };
+
+  const answer = async (
+    chatId: number,
+    requestId: string,
+    a: Parameters<ComponentProps<typeof PermissionCard>['onAnswer']>[0],
+  ) => {
+    try {
+      await unwrap(api.chats.answerPermission({ chatId, requestId, ...a }));
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+    loads.ask();
+  };
+  const requestOf = (item: HomeNeedItem) => {
+    const chat = item.request && cards.find((c) => c.chatId === item.request!.chatId);
+    const request = chat?.pending.find((p) => p.requestId === item.request!.requestId);
+    return chat && request ? { chat, request } : null;
+  };
+
+  const settling = useCardGuard(needs.items.map((item) => item.key));
+
   const openNeed = (item: HomeNeedItem) => {
     if (item.target.kind === 'chat') onOpenChat(item.target.chatId);
     else if (item.target.kind === 'notes') onOpenNotes();
@@ -555,6 +618,21 @@ export default function HomePane({
                 )}
                 {summary.tail}
               </p>
+              {lately.length > 1 && (
+                <div className="hm-projects" role="group" aria-label="Show">
+                  {[null, ...lately].map((id) => (
+                    <button
+                      key={id ?? 'all'}
+                      type="button"
+                      aria-pressed={shownProject === id}
+                      onClick={() => setOnly(id)}
+                      data-testid={`home-show-${id ?? 'all'}`}
+                    >
+                      {id === null ? 'All projects' : r.name(projectName(id))}
+                    </button>
+                  ))}
+                </div>
+              )}
             </header>
 
             {onOpenGetStarted && work !== null && chats.length === 0 && !getStartedHidden && (
@@ -582,6 +660,28 @@ export default function HomePane({
               </div>
             )}
 
+            {onTour && work !== null && (getStartedHidden || chats.length > 0) && (
+              <div className="hm-getstarted" data-testid="home-tour">
+                <Icon name="book" size={16} />
+                <span className="hm-getstarted-text">
+                  <strong>See where everything is</strong>
+                  <span>A one minute tour of this window. It stays in Help for later.</span>
+                </span>
+                <button type="button" className="small" onClick={onTour} data-testid="home-tour-start">
+                  Take the tour
+                </button>
+                <button
+                  type="button"
+                  className="ghost icon-only"
+                  aria-label="Hide the tour"
+                  onClick={onHideTour}
+                  data-testid="home-tour-hide"
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
+            )}
+
             {whatsNewEntry && (
               <WhatsNewCard
                 entry={whatsNewEntry}
@@ -596,6 +696,7 @@ export default function HomePane({
               </label>
               <textarea
                 id={promptId}
+                ref={promptBox}
                 value={prompt}
                 placeholder="What do you want to work on?"
                 disabled={starting}
@@ -613,10 +714,14 @@ export default function HomePane({
                   <label className="hm-picker">
                     <Icon name="folder" size={14} />
                     <span className="visually-hidden">Project</span>
-                    <select
+                    <Select
                       value={activeProjectValue}
                       disabled={starting}
-                      onChange={(e) => setPickedProject(e.target.value)}
+                      onChange={(e) => {
+                        if (e.target.value !== 'add') return setPickedProject(e.target.value);
+                        e.target.value = activeProjectValue;
+                        onAddProject((id) => setPickedProject(String(id)));
+                      }}
                       data-testid="home-project-select"
                     >
                       <option value="">No project</option>
@@ -625,13 +730,14 @@ export default function HomePane({
                           {r.name(p.name)}
                         </option>
                       ))}
-                    </select>
+                      <option value="add">Add a project folder...</option>
+                    </Select>
                   </label>
                 ) : (
                   <button
                     type="button"
                     className="secondary small"
-                    onClick={onAddProject}
+                    onClick={() => onAddProject((id) => setPickedProject(String(id)))}
                     data-testid="home-add-project"
                   >
                     <Icon name="folder" size={14} />
@@ -643,7 +749,7 @@ export default function HomePane({
                   <label className="hm-picker">
                     <span className={dotClass(activeProvider)} aria-hidden="true" />
                     <span className="visually-hidden">Model</span>
-                    <select
+                    <Select
                       value={activeModel}
                       disabled={starting}
                       onChange={(e) => setPickedModel(e.target.value)}
@@ -654,7 +760,7 @@ export default function HomePane({
                           {o.label}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 )}
 
@@ -671,6 +777,24 @@ export default function HomePane({
                 </button>
               </div>
             </div>
+            <div className="hm-starters" role="group" aria-label="Start with a skill">
+              {STARTERS.map((s) => (
+                <button
+                  key={s.skill}
+                  type="button"
+                  className="hm-link"
+                  title={`Starts your message with /${s.skill}`}
+                  disabled={starting}
+                  onClick={() => startWith(s.skill)}
+                  data-testid={`home-skill-${s.skill}`}
+                >
+                  {s.label}
+                </button>
+              ))}
+              <button type="button" className="hm-link" onClick={onOpenSkills} data-testid="home-skills">
+                All skills
+              </button>
+            </div>
           </div>
 
           {needs.items.length > 0 && (
@@ -683,25 +807,39 @@ export default function HomePane({
               </div>
               <div className="hm-card">
                 <ul className="hm-list">
-                  {needs.items.map((item) => (
-                    <li key={item.key}>
-                      <button
-                        type="button"
-                        className="hm-row"
-                        onClick={() => openNeed(item)}
-                        data-testid={`home-need-${item.key}`}
-                      >
-                        <span className={dotClass(item.provider)} aria-hidden="true" />
-                        <span className="hm-row-text">
-                          <span className="hm-row-title">
-                            <strong>{r.text(item.title)}</strong>
+                  {needs.items.map((item) => {
+                    const asked = requestOf(item);
+                    return (
+                      <li key={item.key}>
+                        <button
+                          type="button"
+                          className="hm-row"
+                          onClick={() => openNeed(item)}
+                          data-testid={`home-need-${item.key}`}
+                        >
+                          <span className={dotClass(item.provider)} aria-hidden="true" />
+                          <span className="hm-row-text">
+                            <span className="hm-row-title">
+                              <strong>{r.text(item.title)}</strong>
+                            </span>
+                            <span className="hm-row-sub">{r.text(item.detail)}</span>
                           </span>
-                          <span className="hm-row-sub">{r.text(item.detail)}</span>
-                        </span>
-                        <span className="hm-when need">{homeWaitingFor(item.sinceMs)}</span>
-                      </button>
-                    </li>
-                  ))}
+                          <span className="hm-when need">{homeWaitingFor(item.sinceMs)}</span>
+                        </button>
+                        {/* The whole request, as in its chat and in Needs you: what would run is always on show. */}
+                        {asked && (
+                          <fieldset className="hm-ask" disabled={settling}>
+                            <PermissionCard
+                              request={asked.request}
+                              providerName={modelName(asked.chat)}
+                              cwd={asked.chat.cwd}
+                              onAnswer={(a) => void answer(asked.chat.chatId, asked.request.requestId, a)}
+                            />
+                          </fieldset>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             </section>
@@ -737,7 +875,7 @@ export default function HomePane({
                               {isWaiting && <span className="hm-pill waiting">Waiting</span>}
                             </span>
                             <span className="hm-row-sub">
-                              {r.name(projectName(c.projectId))} · {MODEL_NAMES[c.provider]}
+                              {r.name(projectName(c.projectId))} · {modelName(c)}
                               {c.messages > 0 && ` · ${plural(c.messages, 'message')}`}
                             </span>
                           </span>
@@ -751,7 +889,16 @@ export default function HomePane({
             </div>
           </section>
         </div>
-        <HomeSide usage={usage ?? null} todayTokens={todayTokens} onOpenUsage={onOpenUsage} onError={onError} />
+        <HomeSide
+          working={latest.filter((c) => busy.has(c.id) && !waiting.has(c.id) && inView(c))}
+          coming={schedules.filter((s) => {
+            const chat = byId.get(s.chatId);
+            return s.enabled && !s.waiting && (shownProject === null || chat?.projectId === shownProject);
+          })}
+          projectName={projectName}
+          onOpenChat={onOpenChat}
+          onOpenSchedules={onOpenSchedules}
+        />
         {whatsNewDialogOpen && (
           <WhatsNewDialog
             open={whatsNewDialogOpen}

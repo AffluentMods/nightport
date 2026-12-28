@@ -14,7 +14,12 @@ import {
   releaseNoteFor,
   whatsNewAfterUpdate,
 } from '../../electron/shared/release-notes';
-import { officialUpdateManifestUrl, parseManifest, UPDATE_MANIFEST_URL } from '../../electron/update/manifest';
+import {
+  officialSupportUrl,
+  officialUpdateManifestUrl,
+  parseManifest,
+  UPDATE_MANIFEST_URL,
+} from '../../electron/update/manifest';
 import { COMMUNITY_BUILD_UPDATE_REASON, Updater, type UpdaterDeps } from '../../electron/update/updater';
 // @ts-expect-error plain ESM site module
 import { loadChangelog } from '../../site/src/lib/server/changelog.js';
@@ -208,6 +213,8 @@ describe('official build flag and community-build network gating', () => {
   it('gates the update manifest URL and stops Updater from making any request on community builds', async () => {
     expect(officialUpdateManifestUrl(false)).toBeNull();
     expect(officialUpdateManifestUrl(true)).toBe(UPDATE_MANIFEST_URL);
+    expect(officialSupportUrl(false)).toBeNull();
+    expect(officialSupportUrl(true)).toMatch(/^https:.*\/support$/);
 
     const { publicKey } = generateKeyPairSync('ed25519');
     const pubBase64 = Buffer.from(publicKey.export({ format: 'jwk' }).x!, 'base64url').toString('base64');

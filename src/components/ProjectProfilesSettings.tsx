@@ -9,6 +9,7 @@ import { offerToolServer } from '../toolServerHandoff';
 import { SettingNote, SettingsGroup } from './SettingsKit';
 import './project-profiles.css';
 import { useLoadingPhase } from './loadingPhase';
+import { Select } from './Select';
 
 /**
  * Per-project workspace profiles (Mobile app, Game / Steam, Web and software).
@@ -75,9 +76,8 @@ export function ProjectProfilesSettings({ onError }: { onError(message: string):
             <div className="pp-toolbar">
               <label className="pp-project-label" htmlFor="pp-project-select">
                 <span>Project</span>
-                <select
+                <Select
                   id="pp-project-select"
-                  className="select-input"
                   value={selectedId ?? ''}
                   onChange={(e) => setSelectedId(Number(e.target.value))}
                   data-testid="project-profile-project"
@@ -90,7 +90,7 @@ export function ProjectProfilesSettings({ onError }: { onError(message: string):
                       </option>
                     );
                   })}
-                </select>
+                </Select>
               </label>
               <span className="pp-catalog-pill" data-testid="project-profile-catalog-note">
                 Catalog Mode: schemas loaded on demand

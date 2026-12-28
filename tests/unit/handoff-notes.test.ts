@@ -20,6 +20,21 @@ describe("a huddle's handoff, left for the members that didn't write it", () => 
     expect(after.withMessage(4, 'Again')).toBe('Again');
   });
 
+  it('waits again when the message it went along with is edited or tried again', () => {
+    const store = settings();
+    const notes = new HandoffNotes(store);
+    notes.leave(4, 'The handoff.');
+    expect(notes.withMessage(4, 'Hi', 10)).toBe('The handoff.\n\nHi');
+    notes.leave(4, 'A second.');
+    // A later message is taken back: nothing went along with that one.
+    new HandoffNotes(store).cut(4, 12);
+    new HandoffNotes(store).cut(5, 10);
+    expect(notes.withMessage(4, 'Go on', 12)).toBe('A second.\n\nGo on');
+    new HandoffNotes(store).cut(4, 10);
+    expect(notes.withMessage(4, 'Hello', 10)).toBe('The handoff.\n\nA second.\n\nHello');
+    expect(notes.withMessage(4, 'Again', 11)).toBe('Again');
+  });
+
   it('a slash command goes alone, and the handoff waits for the message after it', () => {
     const notes = new HandoffNotes(settings());
     notes.leave(4, 'The handoff.');

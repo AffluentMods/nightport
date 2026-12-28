@@ -339,7 +339,10 @@ describe('the numbers on Home', () => {
     used(chat, 20);
     db.prepare("UPDATE usage_events SET created_at = '2020-01-01 00:00:00' WHERE input_tokens = 100").run();
     expect(usageToday(db)).toMatchObject({ messages: 1, inputTokens: 20 });
-    expect(usageToday(db)).toEqual(usageReport(db).periods.find((p) => p.key === 'today')!.total);
+    // The report also counts what was read again from the cache, which the title bar doesn't show.
+    const { cachedTokens, ...total } = usageReport(db).periods.find((p) => p.key === 'today')!.total;
+    expect(cachedTokens).toBe(0);
+    expect(usageToday(db)).toEqual(total);
     expect(asked(() => usageToday(db))).toHaveLength(1);
   });
 });

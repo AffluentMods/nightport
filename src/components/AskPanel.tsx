@@ -3,6 +3,7 @@ import type { ProviderId } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { Icon, MODEL_NAMES } from './Icon';
 import { useDraft } from './useDraft';
+import { Select } from './Select';
 
 const NAMES: Record<ProviderId, string> = MODEL_NAMES;
 
@@ -50,7 +51,7 @@ export function AskPanel({ chatId, chatProvider, onError, onClose }: Props) {
   return (
     <div className="ask-panel" data-testid="ask-panel">
       <Icon name="opinion" />
-      <select
+      <Select
         value={mode}
         onChange={(e) => setMode(e.target.value as 'review' | 'ask')}
         data-testid="ask-mode"
@@ -58,9 +59,9 @@ export function AskPanel({ chatId, chatProvider, onError, onClose }: Props) {
       >
         <option value="review">Review the changes</option>
         <option value="ask">Ask a question</option>
-      </select>
+      </Select>
       <span className="muted">with</span>
-      <select
+      <Select
         value={provider}
         onChange={(e) => setProvider(e.target.value as ProviderId)}
         data-testid="ask-provider"
@@ -71,7 +72,7 @@ export function AskPanel({ chatId, chatProvider, onError, onClose }: Props) {
             {NAMES[p]}
           </option>
         ))}
-      </select>
+      </Select>
       {mode === 'ask' && (
         <input
           className="text-input ask-question"

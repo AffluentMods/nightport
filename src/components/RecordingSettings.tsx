@@ -1,8 +1,11 @@
 import { useRecording } from '../recording';
+import { useKeybindings } from '../keybindings';
 import { SettingRow, SettingsGroup } from './SettingsKit';
+import { Select } from './Select';
 
 /** Settings for recording mode: the switch, and how names are disguised. On this computer only. */
 export function RecordingSettings({ onError }: { onError(message: string): void }) {
+  const keys = useKeybindings();
   const { state, set } = useRecording();
   const change = (c: Parameters<typeof set>[0]) =>
     void set(c).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
@@ -18,7 +21,7 @@ export function RecordingSettings({ onError }: { onError(message: string): void 
         hint={
           state.on
             ? 'On. The top bar says so the whole time; one click there turns it off.'
-            : 'Off. Also in the command palette (Ctrl+K, "Recording mode").'
+            : `Off. Also in the command palette (${keys.palette}, "Recording mode").`
         }
         htmlFor="recording-on"
       >
@@ -41,7 +44,7 @@ export function RecordingSettings({ onError }: { onError(message: string): void 
         }
         htmlFor="recording-level"
       >
-        <select
+        <Select
           id="recording-level"
           value={state.level}
           onChange={(e) => change({ level: e.target.value === 'layout' ? 'layout' : 'strict' })}
@@ -49,7 +52,7 @@ export function RecordingSettings({ onError }: { onError(message: string): void 
         >
           <option value="strict">Unrelated words</option>
           <option value="layout">Shape of the name</option>
-        </select>
+        </Select>
       </SettingRow>
     </SettingsGroup>
   );

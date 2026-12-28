@@ -31,7 +31,8 @@ const zero = (): UsageTotals => ({ messages: 0, inputTokens: 0, outputTokens: 0,
 /**
  * What every model used, per period. `costUsd` is what the provider reported (for Claude Code, the
  * API price of its tokens, which my plan covers); `spentUsd` is money actually charged: only the rows
- * the Anthropic API reported exactly (Tier 2 and the router on a key).
+ * the Anthropic API reported exactly (Tier 2 and the router on a key). What the Brain is asked and
+ * distils runs on that API too, outside any chat, and counts there.
  */
 export function usageReport(db: DatabaseSync, now = new Date(), only?: UsagePeriod['key']): Omit<UsageReport, 'tier2'> {
   const starts = periodStarts(now);
@@ -41,7 +42,10 @@ export function usageReport(db: DatabaseSync, now = new Date(), only?: UsagePeri
       .prepare(
         `SELECT provider, COUNT(*) AS n, SUM(input_tokens) AS i, SUM(output_tokens) AS o, SUM(cost_usd) AS c,
                 SUM(CASE WHEN exact = 1 THEN cost_usd ELSE 0 END) AS s, MIN(exact) AS allExact
-         FROM usage_events WHERE created_at >= ? GROUP BY +provider ORDER BY SUM(input_tokens + output_tokens) DESC`,
+         FROM (SELECT provider, input_tokens, output_tokens, cost_usd, exact FROM usage_events WHERE created_at >= ?1
+               UNION ALL
+               SELECT 'claude-api', input_tokens, output_tokens, cost_usd, 1 FROM assistant_usage WHERE created_at >= ?1)
+         GROUP BY +provider ORDER BY SUM(input_tokens + output_tokens) DESC`,
       )
       .all(sqlTime(starts[key])) as {
       provider: string;
@@ -61,9 +65,23 @@ export function usageReport(db: DatabaseSync, now = new Date(), only?: UsagePeri
       spentUsd: r.s,
       exact: r.allExact === 1,
     }));
+    // Apart, and only for the page: the quick total for the title bar is asked for after every turn.
+    if (!only) {
+      const cached = new Map(
+        (
+          db
+            .prepare(
+              `SELECT provider, SUM(cache_read_tokens) AS k FROM usage_events WHERE created_at >= ? GROUP BY provider`,
+            )
+            .all(sqlTime(starts[key])) as { provider: string; k: number }[]
+        ).map((r) => [r.provider, r.k]),
+      );
+      for (const r of out) r.cachedTokens = cached.get(r.provider) ?? 0;
+    }
     const total = out.reduce((t, r) => {
       t.messages += r.messages;
       t.inputTokens += r.inputTokens;
+      if (r.cachedTokens !== undefined) t.cachedTokens = (t.cachedTokens ?? 0) + r.cachedTokens;
       t.outputTokens += r.outputTokens;
       t.costUsd += r.costUsd;
       t.spentUsd += r.spentUsd;

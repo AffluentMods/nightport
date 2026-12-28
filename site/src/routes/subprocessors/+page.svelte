@@ -22,7 +22,7 @@
 		<p class="lead">
 			The companies whose services this website, the Nightport account and the relay rely on, what
 			each one does, and what it sees. Apart from checking this site for updates and downloading them,
-			Nightport on your computer uses none of them unless you sign in or buy Pro.
+			Nightport on your computer uses none of them unless you sign in.
 		</p>
 
 		<h2 id="ours">Working for us</h2>
@@ -70,6 +70,7 @@
 		<h2 id="changes">Changes</h2>
 		<p>A new service is added to this page before it is used.</p>
 		<ul>
+			<li><strong>24 December 2026:</strong> Cloudflare Email Routing added, for AI answers reported in the phone app.</li>
 			<li><strong>13 December 2026:</strong> this list published.</li>
 		</ul>
 	</article>

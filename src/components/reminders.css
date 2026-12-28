@@ -101,10 +101,6 @@
   min-height: 32px;
 }
 
-.rem-hint {
-  margin-top: 16px;
-}
-
 @media (max-width: 640px) {
   .rem-row {
     flex-wrap: wrap;
@@ -126,7 +122,7 @@
 
 .rem-form-row {
   display: grid;
-  grid-template-columns: 1fr 220px;
+  grid-template-columns: 1fr 240px;
   gap: 12px;
 }
 
@@ -155,31 +151,58 @@
   }
 }
 
-/* Schedules and reminders side by side on a wide window. */
+/* When and what in one box, what it was read as under it, and examples to start from. */
 .reminders > .page {
-  max-width: 1120px;
+  max-width: 880px;
 }
-.rem-cols {
+.rem-add {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px 28px;
-  align-items: start;
+  gap: 10px;
+  margin-top: 20px;
 }
-@container settings (min-width: 980px) {
-  .rem-cols {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
+.rem-add-box {
+  display: flex;
+  gap: 8px;
+}
+.rem-add-box .text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  font-size: var(--text-base);
+}
+.rem-add-box > button {
+  flex: none;
+  min-height: 44px;
+  padding-inline: 20px;
+}
+.rem-read {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+.rem-read.is-warn {
+  color: var(--color-warn);
+}
+.rem-lists {
+  display: grid;
+  gap: 12px;
 }
 .rem-col {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
 }
-/* Quick starts in an empty list: one click opens it filled in, to change before saving. */
-.rem-quick {
-  display: grid;
-  gap: 10px;
+.rem-what {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
 }
 .rem-pills {
   display: flex;

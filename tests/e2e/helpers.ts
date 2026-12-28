@@ -58,6 +58,8 @@ export async function launch(
   extraEnv: Record<string, string> = {},
   /** Chromium switches (a fake microphone, say). */
   extraArgs: string[] = [],
+  /** How the sidebar lists the work: my folders with every chat, or (as it is for me at first) the projects. */
+  view: 'folders' | 'projects' = 'folders',
 ): Promise<{ app: ElectronApplication; page: Page }> {
   // The test app opens without stealing focus (SWITCHBOARD_E2E_QUIET) and runs below normal priority,
   // so tests running on this PC never get in the way of what I'm doing on it.
@@ -80,7 +82,17 @@ export async function launch(
   // The window never takes focus (above), so the page is told it has focus instead: without it,
   // key presses (Ctrl+K and the like) were dropped whenever another app on this PC was in front.
   await emulateFocus(page);
+  if (view === 'folders') await listFolders(page);
   return { app, page };
+}
+
+/** The sidebar's other list, with my folders and every chat in them, as its button switches to. */
+async function listFolders(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const key = 'nightport:sidebar-view';
+    localStorage.setItem(key, 'folders');
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+  });
 }
 
 /** The page acts focused (key events, :focus, document.hasFocus) without its window taking focus. */
@@ -115,6 +127,12 @@ async function lowerPriority(app: ElectronApplication): Promise<void> {
 }
 
 /** Nightport's confirm dialog: waits for it, returns what it says, and picks its action. */
+/** Picks something under the arrow beside New chat, by its test id: a team, a huddle, Compare, Broadcast. */
+export async function startNew(page: Page, testId: string): Promise<void> {
+  await page.getByTestId('nav-new-menu').click();
+  await page.getByTestId(testId).click();
+}
+
 export async function acceptDialog(page: Page): Promise<string> {
   const dialog = page.getByTestId('confirm-dialog');
   await expect(dialog).toBeVisible();

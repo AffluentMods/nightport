@@ -1,15 +1,24 @@
-// Setting up a team in the New Hivemind dialog: who leads, who builds (new chats, or ones that are here
-// already), and what it should build. The dialog keeps the draft and creates it.
+// Setting up a team in the New team dialog: who leads, who does what (new chats, or ones that are here
+// already), and how they work. The dialog keeps the draft and creates it.
 import type { Chat } from '../../electron/shared/types';
 import type { ModelChoice } from '../modelChoices';
 import { useRedactor } from '../recording';
-import { MAX_BUILDERS, canJoin, chatSeat, newSeat, type SeatKey } from '../teams';
-import { Icon, MODEL_NAMES, ModelIcon } from './Icon';
+import { GAME_ROLES, MAX_BUILDERS, TEAM_ROLES, canJoin, chatSeat, newSeat, roleOf, type SeatKey } from '../teams';
+import { useModelName } from './ChatMark';
+import { Icon, ModelIcon } from './Icon';
 import './team.css';
+import { Select } from './Select';
 
 export interface TeamDraft {
   lead: SeatKey;
-  builders: SeatKey[];
+  /** `role`: one of TEAM_ROLES or GAME_ROLES. */
+  builders: { seat: SeatKey; role: string }[];
+}
+
+export interface TeamRulesDraft {
+  planFirst: boolean;
+  ideas: boolean;
+  stopAt: number | null;
 }
 
 /** A chat by its title, and its job when the title doesn't say it. */
@@ -42,6 +51,7 @@ export function SeatSelect({
   testId?: string;
 }) {
   const r = useRedactor();
+  const modelName = useModelName();
   const model = choices.find((c) => newSeat(c.key) === value);
   const chat = chats.find((c) => chatSeat(c.id) === value);
   const provider = model?.provider ?? chat?.provider;
@@ -54,7 +64,7 @@ export function SeatSelect({
           <Icon name="plus" size={14} />
         )}
       </span>
-      <select
+      <Select
         id={id}
         aria-label={label}
         value={value}
@@ -83,12 +93,12 @@ export function SeatSelect({
                   value={chatSeat(c.id)}
                   disabled={chatSeat(c.id) !== value && taken.includes(chatSeat(c.id))}
                 >
-                  {seatName(c, r.name(c.title))} ({MODEL_NAMES[c.provider]})
+                  {seatName(c, r.name(c.title))} ({modelName(c)})
                 </option>
               ))}
           </optgroup>
         )}
-      </select>
+      </Select>
     </span>
   );
 }
@@ -96,93 +106,88 @@ export function SeatSelect({
 export function TeamSetup({
   draft,
   onDraft,
-  goal,
-  onGoal,
-  ideas,
-  onIdeas,
   choices,
   connected,
   chats,
 }: {
   draft: TeamDraft;
   onDraft(next: TeamDraft): void;
-  goal: string;
-  onGoal(text: string): void;
-  ideas: boolean;
-  onIdeas(on: boolean): void;
   choices: readonly ModelChoice[];
   connected: Record<string, boolean>;
   chats: readonly Chat[];
 }) {
-  const taken = [draft.lead, ...draft.builders];
-  const set = (i: number, key: SeatKey) =>
-    onDraft({ ...draft, builders: draft.builders.map((b, j) => (j === i ? key : b)) });
+  const taken = [draft.lead, ...draft.builders.map((b) => b.seat)];
+  const change = (i: number, part: Partial<TeamDraft['builders'][number]>) =>
+    onDraft({ ...draft, builders: draft.builders.map((b, j) => (j === i ? { ...b, ...part } : b)) });
   // One more of what the last one is, unless that is a chat of mine.
-  const last = draft.builders.at(-1);
+  const last = draft.builders.at(-1)?.seat;
   const more = last?.startsWith('new:')
     ? last
     : draft.lead.startsWith('new:')
       ? draft.lead
       : newSeat(choices.find((c) => canJoin(c.provider) && connected[c.key] !== false)?.key ?? '');
   return (
-    <>
-      <div className="hivemind-section">
-        <label htmlFor="team-goal" className="hivemind-label">
-          What should it build? (optional)
-        </label>
-        <textarea
-          id="team-goal"
-          rows={3}
-          value={goal}
-          onChange={(e) => onGoal(e.target.value)}
-          placeholder="Goes to the lead as your first message. You can also write to it later."
-          maxLength={20000}
-          data-testid="team-goal"
-        />
+    <section className="hivemind-section" aria-labelledby="team-who">
+      <div className="hivemind-models-head">
+        <h3 id="team-who">Who is on it</h3>
+        <button
+          type="button"
+          className="secondary small"
+          disabled={draft.builders.length >= MAX_BUILDERS || more === newSeat('')}
+          onClick={() => onDraft({ ...draft, builders: [...draft.builders, { seat: more, role: 'builder' }] })}
+          data-testid="team-add-builder"
+        >
+          <Icon name="plus" size={13} />
+          Add someone
+        </button>
       </div>
-
-      <div className="hivemind-section">
-        <label htmlFor="team-lead" className="hivemind-label">
-          Lead
-        </label>
-        <SeatSelect
-          id="team-lead"
-          value={draft.lead}
-          onPick={(lead) => onDraft({ ...draft, lead })}
-          choices={choices}
-          connected={connected}
-          chats={chats}
-          taken={taken}
-          testId="team-lead"
-        />
-        <span className="field-hint">Keeps the plan, hands out the work and checks what comes back.</span>
-      </div>
-
-      <div className="hivemind-section" role="group" aria-labelledby="team-builders-label">
-        <div className="hivemind-models-head">
-          <span className="hivemind-label" id="team-builders-label">
-            Builders ({draft.builders.length})
+      <ul className="team-seats">
+        <li>
+          <span className="team-seat-role">
+            <strong>Lead</strong>
           </span>
-          <button
-            type="button"
-            className="ghost small"
-            disabled={draft.builders.length >= MAX_BUILDERS || more === newSeat('')}
-            onClick={() => onDraft({ ...draft, builders: [...draft.builders, more] })}
-            data-testid="team-add-builder"
-          >
-            <Icon name="plus" size={13} />
-            Add a builder
-          </button>
-        </div>
-        <ul className="team-seats">
-          {draft.builders.map((b, i) => (
+          <SeatSelect
+            label="Lead"
+            value={draft.lead}
+            onPick={(lead) => onDraft({ ...draft, lead })}
+            choices={choices}
+            connected={connected}
+            chats={chats}
+            taken={taken}
+            testId="team-lead"
+          />
+          <small className="muted team-seat-about">Plans, hands out the work, checks it, and talks to you.</small>
+        </li>
+        {draft.builders.map((b, i) => {
+          const role = roleOf(b.role) ?? TEAM_ROLES[0]!;
+          return (
             // A place has no name of its own: its number is what it is.
             // eslint-disable-next-line react/no-array-index-key
             <li key={i}>
+              <Select
+                className="team-seat-role"
+                aria-label={`What ${i + 1} does`}
+                value={role.id}
+                onChange={(e) => change(i, { role: e.target.value })}
+                data-testid={`team-role-${i + 1}`}
+              >
+                {TEAM_ROLES.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+                <optgroup label="For a game">
+                  {GAME_ROLES.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </optgroup>
+              </Select>
               <SeatSelect
-                label={`Builder ${i + 1}`}
-                value={b}
-                onPick={(key) => set(i, key)}
+                label={`Who is ${i + 1}`}
+                value={b.seat}
+                onPick={(seat) => change(i, { seat })}
                 choices={choices}
                 connected={connected}
                 chats={chats}
@@ -192,38 +197,82 @@ export function TeamSetup({
               <button
                 type="button"
                 className="ghost icon-only"
-                aria-label={`Remove builder ${i + 1}`}
-                title="Remove"
+                aria-label={`Take ${i + 1} off the team`}
+                title="Take off"
                 disabled={draft.builders.length === 1}
                 onClick={() => onDraft({ ...draft, builders: draft.builders.filter((_, j) => j !== i) })}
                 data-testid={`team-remove-${i + 1}`}
               >
                 <Icon name="x" size={14} />
               </button>
+              <small className="muted team-seat-about">
+                {role.about || 'Builds what the lead hands out, and reports back.'}
+              </small>
             </li>
-          ))}
-        </ul>
-        <span className="field-hint">
-          They work in the project's own folder at the same time, each on its own task and files.
-        </span>
-      </div>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 
-      <label className="team-ideas">
-        <span>
-          <strong>The lead may ask other AIs for ideas</strong>
-          <small className="muted">
-            In short huddles that end by themselves, up to 5 a day. Turn it off to be asked each time.
-          </small>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          className="switch"
-          checked={ideas}
-          onChange={(e) => onIdeas(e.target.checked)}
-          data-testid="team-ideas"
-        />
-      </label>
-    </>
+const STOPS = [50, 75, 90];
+
+/** How the team works: my yes to the plan, ideas from others, and when it stops. */
+export function TeamRules({ rules, onRules }: { rules: TeamRulesDraft; onRules(next: TeamRulesDraft): void }) {
+  const toggle = (key: 'planFirst' | 'ideas', title: string, about: string, testId: string) => (
+    <label className="team-ideas">
+      <span>
+        <strong>{title}</strong>
+        <small className="muted">{about}</small>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        className="switch"
+        checked={rules[key]}
+        onChange={(e) => onRules({ ...rules, [key]: e.target.checked })}
+        data-testid={testId}
+      />
+    </label>
+  );
+  return (
+    <section className="hivemind-section" aria-labelledby="team-how">
+      <h3 id="team-how">How they work</h3>
+      <div className="team-rules">
+        {toggle(
+          'planFirst',
+          'Show me the plan first',
+          'The lead writes the list of tasks. No builder starts until you press Start building.',
+          'team-plan-first',
+        )}
+        {toggle(
+          'ideas',
+          'The lead may ask other AIs for ideas',
+          'In short huddles that end by themselves, up to 5 a day. Off: it asks you each time.',
+          'team-ideas',
+        )}
+        <label className="team-ideas">
+          <span>
+            <strong>Stop and ask me</strong>
+            <small className="muted">
+              When a weekly plan the team uses gets this full. What is running still finishes.
+            </small>
+          </span>
+          <Select
+            value={rules.stopAt ?? ''}
+            onChange={(e) => onRules({ ...rules, stopAt: Number(e.target.value) || null })}
+            data-testid="team-stop-at"
+          >
+            <option value="">Never</option>
+            {STOPS.map((n) => (
+              <option key={n} value={n}>
+                At {n}%
+              </option>
+            ))}
+          </Select>
+        </label>
+      </div>
+    </section>
   );
 }

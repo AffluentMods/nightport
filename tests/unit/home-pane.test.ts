@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { CityWorkChat, Deliverable, Handoff, NoteItem, PendingCards } from '../../electron/shared/types';
+import type {
+  CityWorkChat,
+  Deliverable,
+  Handoff,
+  HuddleSummary,
+  NoteItem,
+  PendingCards,
+} from '../../electron/shared/types';
 
 vi.mock('../../src/api', () => ({
   api: {},
@@ -63,6 +70,7 @@ describe('HomePane helpers', () => {
       title: 'Runner',
       provider: 'codex',
       model: null,
+      profileId: null,
       createdAt: now - 3_600_000,
       lastAt: now - 12 * 60_000,
       words: 200,
@@ -83,6 +91,7 @@ describe('HomePane helpers', () => {
         projectName: 'harbor-game',
         provider: 'codex',
         claudeAccount: null,
+        profileId: null,
         cwd: '/tmp/harbor-game',
         pending: [
           {
@@ -196,6 +205,26 @@ describe('HomePane helpers', () => {
       title: 'Build to review: First playable build',
       target: { kind: 'approvals' },
     });
+  });
+
+  it('lists a huddle that waits for me, in its own project and in all of them', () => {
+    const huddle = { id: 3, folderId: 0, chatId: 1, topic: 'Offline cache', ready: true } as HuddleSummary;
+    const needs = (projectId: number | null) =>
+      buildHomeNeeds({
+        cards: [],
+        deliverables: [],
+        handoffs: [],
+        notes: [],
+        huddles: [huddle],
+        huddleProject: () => 11,
+        waitingChatIds: new Set(),
+        chatsById: new Map(),
+        projectName: () => '',
+        projectId,
+      }).items.map((i) => i.key);
+    expect(needs(null)).toEqual(['huddle-3']);
+    expect(needs(11)).toEqual(['huddle-3']);
+    expect(needs(10)).toEqual([]);
   });
 
   it('uses only defined CSS tokens from src/styles.css with no hard-coded colors or em/en dashes', () => {

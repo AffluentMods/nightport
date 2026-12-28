@@ -214,6 +214,19 @@ describe('the order of rules', () => {
     await idle();
   });
 
+  it('4. /route is handed on when the chat it was typed in goes again', async () => {
+    await routeAndSend(deps, chat.claude.id, '/route 2');
+    expect(router.takeOverride(chat.claude.id)).toBe(2);
+    expect(router.takeOverride(chat.claude.id)).toBeNull();
+    expect((await routeAndSend(deps, chat.claude.id, 'stays here')).chatId).toBe(chat.claude.id);
+  });
+
+  it('says when a message waits in a paused chat', async () => {
+    expect(await routeAndSend(deps, chat.claude.id, 'goes')).toMatchObject({ held: false });
+    await manager.setPaused(chat.codex.id, true);
+    expect(await routeAndSend(deps, chat.codex.id, 'waits')).toMatchObject({ held: true });
+  });
+
   it('5. no prefix: it stays where I typed it, and the classifier suggests a tier from my text only', async () => {
     history.addMessage({
       chatId: chat.claude.id,

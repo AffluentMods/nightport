@@ -65,6 +65,8 @@ export function hashOf(salt: string, value: string): number {
 export class Redactor {
   private readonly names = new Set<string>();
   private table: Map<string, string> | null = null;
+  /** The registered names as one pattern, for `text`; made again with the table. */
+  private pattern: { of: Map<string, string>; re: RegExp | null } | null = null;
   /** Every stand-in handed out: a second pass over one leaves it alone. */
   private readonly produced = new Set<string>();
 
@@ -201,10 +203,14 @@ export class Redactor {
     if (!this.state.on || !raw) return raw;
     let out = raw.replace(EMAIL, (m) => this.email(m)).replace(PATH_IN_TEXT, (m) => this.path(m));
     const table = this.built();
-    const names = [...table.keys()].filter((n) => n.length >= 3).sort((a, b) => b.length - a.length);
-    if (!names.length) return out;
+    if (this.pattern?.of !== table) {
+      const names = [...table.keys()].filter((n) => n.length >= 3).sort((a, b) => b.length - a.length);
+      const all = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+      this.pattern = { of: table, re: all ? new RegExp(all, 'g') : null };
+    }
+    const pattern = this.pattern.re;
+    if (!pattern) return out;
     // One pass, so a stand-in put in for one name is never read again as another name.
-    const pattern = new RegExp(names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
     out = out.replace(pattern, (m, offset: number, whole: string) => {
       // Whole words only: "art" is not masked inside "started".
       const before = offset > 0 ? whole[offset - 1]! : ' ';

@@ -4,8 +4,6 @@
 // system message). No Electron imports.
 import { mkdirSync, readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
-import path from 'node:path';
-import type { SkillInfo } from '../shared/types';
 import { MEMORY_FILES, VAULT, absOf, transcriptRelOf } from './layout';
 import { inertLine } from './inert';
 import { databaseBorn } from './indexes';
@@ -80,32 +78,6 @@ export function memoryPreamble(m: Memory, notes: string[]): string {
       `Notes the user approved for this project. Follow them unless the user says otherwise:\n${notes.map((n) => `- ${n}`).join('\n')}`,
     );
   return parts.join('\n\n');
-}
-
-/**
- * For Codex and Gemini, which can't load skills from the vault themselves: the skills there, and
- * how to use one (read its SKILL.md when a task matches).
- */
-export function skillsNote(
-  root: string,
-  skills: SkillInfo[],
-  claudeSkills: readonly { name: string; description: string; file: string }[] = [],
-): string {
-  const mine = skills.map(
-    (s) =>
-      `- ${s.name}: ${s.description || '(no description)'} (${path.join(root, ...s.folder.split('/'), 'SKILL.md')})`,
-  );
-  // Claude Code's own skills too: written for Claude, but plain instructions any model can follow.
-  const seen = new Set(skills.map((s) => s.name));
-  const claude = claudeSkills
-    .filter((s) => !seen.has(s.name))
-    .map((s) => `- ${s.name}: ${s.description || '(no description)'} (${s.file})`);
-  if (!mine.length && !claude.length) return '';
-  return [
-    `the user keeps skills (instructions for particular tasks) in ${path.join(root, VAULT.skills)}. When a task matches one, read its SKILL.md first and follow it:`,
-    ...mine,
-    ...(claude.length ? ["Claude Code's skills, which you can use the same way:", ...claude] : []),
-  ].join('\n');
 }
 
 interface NoteRow {

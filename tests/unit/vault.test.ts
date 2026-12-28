@@ -1299,7 +1299,6 @@ describe('skills', () => {
     expect(existsSync(path.join(plugin, 'skills', 'pdf-tools', '.secret'))).toBe(false);
     expect(existsSync(path.join(plugin, 'skills', '.hidden'))).toBe(false);
     expect(existsSync(path.join(plugin, 'skills', 'not-a-skill'))).toBe(false);
-    expect(vault.skillsNote()).toContain(path.join(root, 'skills', 'pdf-tools', 'SKILL.md'));
     rmSync(path.join(root, 'skills', 'pdf-tools'), { recursive: true });
     expect(syncSkillsPlugin(root, plugin)).toBeNull();
     expect(existsSync(path.join(plugin, 'skills'))).toBe(false);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanUsage } from '../../electron/shared/types';
-import { askedAt, keepReading } from '../../electron/subscriptions/plan-reading';
+import { askedAt, freshPercent, keepReading } from '../../electron/subscriptions/plan-reading';
 
 const T = Date.parse('2026-12-22T12:00:00Z');
 const good: PlanUsage = {
@@ -34,5 +34,12 @@ describe('a usage reading that failed', () => {
     expect(keepReading(good, none(T + 3 * 3600_000)).windows.map((w) => w.id)).toEqual(['w']);
     expect(keepReading(good, none(T + 7 * 3600_000)).available).toBe(false);
     expect(keepReading(null, none(T)).available).toBe(false);
+  });
+
+  it('is nothing new for the budget check, which counts from the last one that was really read', () => {
+    expect(freshPercent(good)).toBe(70);
+    expect(freshPercent({ ...good, windows: good.windows.slice(0, 1) })).toBe(40);
+    expect(freshPercent(keepReading(good, none(T + 60_000)))).toBeNull();
+    expect(freshPercent(none(T))).toBeNull();
   });
 });

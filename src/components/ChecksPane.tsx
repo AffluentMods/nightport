@@ -1,0 +1,510 @@
+// A game project's Checks: what its own engine says about it. Each check with what it found last, by file and line,
+// whether the game changed since, and a way to hand the errors to a chat. Above them what the work has to show
+// (GameProofs.tsx), when anything does.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Project } from '../../electron/shared/types';
+import {
+  ENGINE_NAMES,
+  type GameCheck,
+  type GameCheckId,
+  type GameCheckResult,
+  type GameProblem,
+  type GameRun,
+  type GameStatus,
+  runState,
+} from '../../electron/shared/game';
+import { api, unwrap } from '../api';
+import { formatWhen } from '../format';
+import { useRedactor } from '../recording';
+import { GameProofs } from './GameProofs';
+import { Icon, type IconName } from './Icon';
+import './studio.css';
+import './checks.css';
+
+const when = (ms: number) => formatWhen(new Date(ms).toISOString().slice(0, 19)).replace(/^Just/, 'just');
+
+/** "41 seconds", "3 minutes". */
+export function tookWords(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 90) return `${s} ${s === 1 ? 'second' : 'seconds'}`;
+  const m = Math.round(s / 60);
+  return `${m} minutes`;
+}
+
+/** The project's checks, read again whenever they change. Null until they are read, or when it is no game. */
+export function useGameStatus(projectId: number | null): {
+  status: GameStatus | null;
+  show(s: GameStatus): void;
+  again(): void;
+} {
+  const [status, setStatus] = useState<GameStatus | null>(null);
+  const mine = useRef(projectId);
+  mine.current = projectId;
+  const asked = useRef(0);
+  const shown = useRef(0);
+  const again = useCallback(() => {
+    if (projectId === null) return;
+    const n = ++asked.current;
+    void unwrap(api.games.status({ projectId }))
+      .then((s) => {
+        // A run tells of every step, and each reading asks git: a slow one that ends last says how it stood before.
+        if (mine.current !== projectId || n < shown.current) return;
+        shown.current = n;
+        setStatus(s);
+      })
+      .catch(() => undefined);
+  }, [projectId]);
+  // What an action answered, and then how it stands by now.
+  const show = useCallback(
+    (s: GameStatus) => {
+      shown.current = ++asked.current;
+      setStatus(s);
+      again();
+    },
+    [again],
+  );
+  useEffect(() => {
+    setStatus(null);
+    again();
+    const off = api.games.onChanged((id) => id === projectId && again());
+    // Files change without telling us: read again when I come back to the window.
+    window.addEventListener('focus', again);
+    return () => {
+      off();
+      window.removeEventListener('focus', again);
+    };
+  }, [again, projectId]);
+  return { status, show, again };
+}
+
+/** The game whose checks run now, in any project or chat's copy: only one's do at a time. */
+export function useRunningChecks(): number | null {
+  const [running, setRunning] = useState<number | null>(null);
+  useEffect(() => {
+    let asked = 0;
+    const ask = () => {
+      const mine = ++asked;
+      void unwrap(api.games.running())
+        .then((projectId) => mine === asked && setRunning(projectId))
+        .catch(() => undefined);
+    };
+    ask();
+    const off = api.games.onChanged(ask);
+    return () => {
+      asked = -1;
+      off();
+    };
+  }, []);
+  return running;
+}
+
+/** One line for all of it: what to know before anything else. */
+export function checksWords(s: GameStatus): { text: string; tone: 'ok' | 'bad' | 'plain' } {
+  if (s.running) {
+    const on = s.running.checks.find((c) => c.state === 'running');
+    if (s.waitsFor) return { text: `Waiting for the checks of ${s.waitsFor}`, tone: 'plain' };
+    return { text: on ? `Checking now: ${on.title}` : 'Starting the checks', tone: 'plain' };
+  }
+  if (!s.latest.length) return { text: 'Not checked yet', tone: 'plain' };
+  const bad = s.latest.filter((c) => c.state === 'failed');
+  if (bad.length)
+    return {
+      text: bad.length === 1 ? `${bad[0]!.title} found problems` : `${bad.length} checks found problems`,
+      tone: 'bad',
+    };
+  const changed = Math.max(0, ...s.latest.map((c) => s.changed[c.id] ?? 0));
+  if (changed)
+    return { text: `Passed, but ${changed} ${changed === 1 ? 'file' : 'files'} changed since`, tone: 'plain' };
+  return { text: 'Everything checked so far passes', tone: 'ok' };
+}
+
+const MARKS: Record<GameCheckResult['state'] | 'never', { icon: IconName; word: string; tone: string }> = {
+  passed: { icon: 'check', word: 'Passed', tone: 'is-ok' },
+  failed: { icon: 'alert', word: 'Failed', tone: 'is-bad' },
+  running: { icon: 'refresh', word: 'Running', tone: 'is-running' },
+  waiting: { icon: 'clock', word: 'Waiting', tone: '' },
+  blocked: { icon: 'alert', word: "Couldn't run", tone: 'is-warn' },
+  stopped: { icon: 'stop', word: 'Stopped', tone: '' },
+  never: { icon: 'clock', word: 'Not run', tone: '' },
+};
+
+/** Problems shown before "Show all". */
+const FIRST = 6;
+
+function Problems({ problems, more }: { problems: GameProblem[]; more: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? problems : problems.slice(0, FIRST);
+  return (
+    <div className="check-problems">
+      <ul>
+        {shown.map((p, i) => (
+          <li key={i} className={p.kind === 'error' ? 'is-error' : 'is-warning'}>
+            <span className="check-where">
+              {p.file ? `${p.file}${p.line ? `, line ${p.line}` : ''}` : p.kind === 'error' ? 'Error' : 'Warning'}
+            </span>
+            <span className="check-text">{p.text}</span>
+          </li>
+        ))}
+      </ul>
+      {problems.length > FIRST && (
+        <button type="button" className="ghost small" onClick={() => setAll((v) => !v)}>
+          {all ? 'Show fewer' : `Show all ${problems.length}`}
+        </button>
+      )}
+      {more > 0 && (all || problems.length <= FIRST) && (
+        <p className="studio-note">{more} more are in what the engine wrote.</p>
+      )}
+    </div>
+  );
+}
+
+function CheckRow({
+  check,
+  result,
+  live,
+  changed,
+  logOf,
+  busy,
+  onRun,
+  onError,
+}: {
+  check: GameCheck;
+  /** Its newest answer, passed or failed. */
+  result: GameCheckResult | null;
+  /** Its place in the run going on, or how it ended in the last one. */
+  live: GameCheckResult | null;
+  changed: number | null;
+  logOf: string | null;
+  busy: boolean;
+  onRun(): void;
+  onError(message: string): void;
+}) {
+  const [log, setLog] = useState<string | null>(null);
+  useEffect(() => setLog(null), [logOf]);
+  const showing =
+    live && (live.state === 'running' || live.state === 'waiting' || live.state === 'blocked') ? live : result;
+  const state = check.blocked ? 'blocked' : (showing?.state ?? 'never');
+  // Passed over because the code doesn't compile: that row says so already, this one stays quiet.
+  const passedOver = !check.blocked && state === 'blocked' && Boolean(showing?.summary.startsWith('Not run'));
+  const mark = passedOver ? MARKS.never : MARKS[state];
+  const said = showing?.summary.replace(/^Not run: t/, 'T');
+  const line =
+    check.blocked ?? (said && state !== 'running' && state !== 'waiting' ? `${said.replace(/\.$/, '')}.` : check.about);
+  const problems = showing === result ? (result?.problems ?? []) : [];
+  const toggleLog = async () => {
+    if (log !== null) return setLog(null);
+    if (!logOf) return;
+    try {
+      setLog((await unwrap(api.games.log({ runId: logOf, check: check.id }))) ?? 'Nothing was kept of it.');
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <li className="check-row" data-testid={`check-${check.id}`} data-state={state}>
+      <div className="check-head">
+        <span className={`check-mark ${mark.tone}`}>
+          <Icon name={mark.icon} size={18} />
+        </span>
+        <div className="check-main">
+          <div className="check-title">
+            <h2>{check.title}</h2>
+            <span className={`check-state ${mark.tone}`}>{mark.word}</span>
+          </div>
+          <p className="check-line">{line}</p>
+          {showing && showing === result && result.startedAt && (
+            <p className="check-when">
+              {when(result.startedAt)}
+              {result.ms ? `, took ${tookWords(result.ms)}` : ''}
+              {changed ? (
+                <span className="is-warn">{` · ${changed} ${changed === 1 ? 'file' : 'files'} changed since`}</span>
+              ) : null}
+            </p>
+          )}
+        </div>
+        <div className="check-actions">
+          {logOf && showing === result && (
+            <button type="button" className="ghost small" onClick={() => void toggleLog()} aria-expanded={log !== null}>
+              {log === null ? 'Show the log' : 'Hide the log'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="secondary small"
+            disabled={busy || check.blocked !== null}
+            onClick={onRun}
+            aria-label={`Run ${check.title}`}
+            data-testid={`check-run-${check.id}`}
+          >
+            Run
+          </button>
+        </div>
+      </div>
+      {problems.length > 0 && <Problems problems={problems} more={result?.more ?? 0} />}
+      {log !== null && (
+        <pre className="check-log" tabIndex={0} aria-label={`What the engine wrote in ${check.title}`}>
+          {log}
+        </pre>
+      )}
+    </li>
+  );
+}
+
+const ASKED: Record<GameRun['asked'], string> = {
+  me: 'Started by you',
+  chat: 'Asked for by a chat',
+  auto: 'After a chat changed the game',
+};
+
+export function ChecksPane({
+  project,
+  onHelp,
+  onError,
+}: {
+  project: Project;
+  /** A new chat in this project with these words waiting in its box: I read them and send. */
+  onHelp(words: string): void;
+  onError(message: string): void;
+}) {
+  const r = useRedactor();
+  const { status, show, again } = useGameStatus(project.id);
+  const [tests, setTests] = useState<string | null>(null);
+  useEffect(() => setTests(null), [project.id]);
+  const act = async (what: Promise<GameStatus | null>) => {
+    try {
+      const s = await what;
+      if (s) show(s);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+      again();
+    }
+  };
+  const run = (ids?: GameCheckId[]) =>
+    void act(unwrap(api.games.run({ projectId: project.id, ...(ids ? { checks: ids } : {}) })));
+  if (!status)
+    return (
+      <section className="ov-pane" data-testid="checks-pane">
+        <p className="studio-note checks-body">Looking at the game...</p>
+      </section>
+    );
+  const { info, running } = status;
+  if (!info || info.engine === 'roblox')
+    return (
+      <section className="ov-pane" data-testid="checks-pane">
+        <header className="ov-head">
+          <div>
+            <h1>Checks</h1>
+            <p className="ov-lead">
+              {info
+                ? 'Roblox games are checked and played in WeldBox, which works with Roblox Studio.'
+                : "There's no Unreal, Unity or Godot game in this project's folder."}
+            </p>
+          </div>
+        </header>
+      </section>
+    );
+  const words = checksWords(status);
+  const last = running ?? status.runs.find((x) => !x.copy) ?? null;
+  const newestOf = (id: GameCheckId) =>
+    status.runs.find(
+      (x) => !x.copy && x.checks.some((c) => c.id === id && (c.state === 'passed' || c.state === 'failed')),
+    );
+  const failedRun = status.latest.some((c) => c.state === 'failed')
+    ? status.runs.find((x) => !x.copy && x.checks.some((c) => c.state === 'failed'))
+    : undefined;
+  const facts = [
+    `${ENGINE_NAMES[info.engine]}${info.version ? ` ${info.version}` : ''}`,
+    info.vr ? 'VR' : null,
+    info.android ? 'Android' : null,
+    info.folder ? r.name(info.folder) : null,
+  ].filter(Boolean);
+  const canRun = info.checks.some((c) => !c.blocked);
+  const sendToChat = async () => {
+    try {
+      const found = await unwrap(api.games.words({ runId: failedRun!.id }));
+      onHelp(
+        `The checks of this game found problems. Find the cause of each, fix it, and run the checks again until they pass.\n\n${found}`,
+      );
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <section className="ov-pane" data-testid="checks-pane" aria-label={`Checks of ${r.name(project.name)}`}>
+      <header className="ov-head checks-width">
+        <div>
+          <h1>Checks</h1>
+          <p className={`ov-lead checks-lead is-${words.tone}`} data-testid="checks-lead" role="status">
+            {words.text}.
+          </p>
+          <p className="check-when">{facts.join(' · ')}</p>
+        </div>
+        <div className="checks-actions">
+          {failedRun && !running && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => void sendToChat()}
+              data-testid="checks-fix"
+            >
+              Ask a chat to fix it
+            </button>
+          )}
+          {running ? (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() =>
+                void unwrap(api.games.stop({ runId: running.id }))
+                  .then(again)
+                  .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+              }
+              data-testid="checks-stop"
+            >
+              <Icon name="stop" size={14} />
+              Stop the checks
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="small"
+              disabled={!canRun}
+              onClick={() => run()}
+              data-testid="checks-run-all"
+            >
+              Run all checks
+            </button>
+          )}
+        </div>
+      </header>
+      <div className="checks-body">
+        {!info.installed && (
+          <div className="ov-card checks-missing" role="note">
+            <div>
+              <h2>Nightport can&rsquo;t find {ENGINE_NAMES[info.engine]}</h2>
+              <p className="check-line">
+                {info.checks[0]?.blocked} If it is somewhere else, show Nightport its program.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => void act(unwrap(api.games.pickEngine({ projectId: project.id })))}
+              data-testid="checks-pick-engine"
+            >
+              Choose the program
+            </button>
+          </div>
+        )}
+        <GameProofs projectId={project.id} onError={onError} />
+        <ul className="checks-list">
+          {info.checks.map((c) => (
+            <CheckRow
+              key={c.id}
+              check={c}
+              result={status.latest.find((x) => x.id === c.id) ?? null}
+              live={last?.checks.find((x) => x.id === c.id) ?? null}
+              changed={status.changed[c.id] ?? null}
+              logOf={newestOf(c.id)?.id ?? null}
+              busy={running !== null}
+              onRun={() => run([c.id])}
+              onError={onError}
+            />
+          ))}
+        </ul>
+
+        <section className="ov-card">
+          <label className="checks-setting">
+            <span>
+              <span className="checks-setting-name">Check after every change</span>
+              <span className="check-line">
+                When a chat changes this game, the quick checks run by themselves and any errors go back to that chat to
+                fix, up to 3 rounds. It takes your computer&rsquo;s power, and the fixing uses your plan.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={status.auto}
+              onChange={(e) => {
+                const on = e.target.checked;
+                // The switch moves at once; the answer reads the game's files first.
+                show({ ...status, auto: on });
+                void act(unwrap(api.games.setAuto({ projectId: project.id, on })));
+              }}
+              data-testid="checks-auto"
+            />
+          </label>
+          {info.engine !== 'godot' && (
+            <form
+              className="checks-tests"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void act(unwrap(api.games.setTests({ projectId: project.id, tests: (tests ?? '').trim() }))).then(() =>
+                  setTests(null),
+                );
+              }}
+            >
+              <label htmlFor="checks-tests">
+                <span className="checks-setting-name">Only these tests</span>
+                <span className="check-line">
+                  {info.engine === 'unreal'
+                    ? "Part of the tests' names, with + between several. Empty runs all of the game's own."
+                    : 'Part of a test name. Empty runs them all.'}
+                </span>
+              </label>
+              <span className="checks-tests-row">
+                <input
+                  id="checks-tests"
+                  type="text"
+                  className="text-input"
+                  value={tests ?? status.testFilter}
+                  maxLength={200}
+                  placeholder={info.engine === 'unreal' ? 'Combat.Damage+Inventory' : 'PlayerTests'}
+                  onChange={(e) => setTests(e.target.value)}
+                  data-testid="checks-tests"
+                />
+                <button
+                  type="submit"
+                  className="secondary small"
+                  disabled={tests === null || tests.trim() === status.testFilter}
+                >
+                  Save the filter
+                </button>
+              </span>
+            </form>
+          )}
+        </section>
+
+        {status.runs.length > 0 && (
+          <section className="ov-card" data-testid="checks-runs">
+            <div className="ov-card-head">
+              <h2>Earlier runs</h2>
+            </div>
+            <ul className="ov-rows">
+              {status.runs.slice(0, 8).map((x) => {
+                const s = runState(x);
+                return (
+                  <li key={x.id} className="ov-row">
+                    <span className={`check-mark ${MARKS[s].tone}`}>
+                      <Icon name={MARKS[s].icon} size={16} />
+                    </span>
+                    <span className="ov-row-main">
+                      <span className="ov-row-title">
+                        {MARKS[s].word}: {x.checks.map((c) => c.title).join(', ')}
+                      </span>
+                      <span className="ov-row-sub">
+                        {ASKED[x.asked]}
+                        {x.copy ? ', on its own copy' : ''} · {when(x.startedAt)}
+                      </span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </div>
+    </section>
+  );
+}

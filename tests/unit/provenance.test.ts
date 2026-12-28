@@ -157,8 +157,9 @@ describe('provenance', () => {
     expect(propsOf(library).switchboard_id).not.toBe('home');
     expect(trust(generated.find((r) => r.startsWith('research/'))!)).toEqual(['model-authored', 'claude', 'claude']);
     expect(trust('claude.ai/Quokka chat.md')).toEqual(['model-authored', 'claude', 'claude']);
-    expect(trust('memory/notes.md')).toEqual(['operator-approved', 'affluent', 'human']);
-    expect(trust(handoffNote)).toEqual(['operator-approved', 'affluent', 'human']);
+    const byMe = ['operator-approved', 'the user', 'human']; // shown
+    expect(trust('memory/notes.md')).toEqual(byMe);
+    expect(trust(handoffNote)).toEqual(byMe);
     expect(trust('Home.md')).toEqual(['system', 'switchboard', 'system']);
     expect(trust(vault.projectIndex(projectId))).toEqual(['system', 'switchboard', 'system']);
   });

@@ -34,6 +34,7 @@ import { GRAPH_TOOL_DEFS, GRAPH_TOOL_NAMES, callGraphTool } from '../graph/tools
 import { SETUP_TOOL_DEFS, proposeSetupTool, setupStateText } from '../setup/bridge';
 import { collectSetupState } from '../setup/bridge-state';
 import { vaultIs } from '../vault/kept';
+import { SKILLS_TOOL_DEF, skillsFromDb, skillsTool } from '../skills/guide';
 
 interface Request {
   jsonrpc: '2.0';
@@ -157,7 +158,7 @@ export function toolsFor(state: ServerState) {
     ...MEMORY_TOOL_DEFS,
     ...VAULT_TOOL_DEFS,
     ...GRAPH_TOOL_DEFS,
-    ...(state.vault ? MEMORY_EDIT_TOOL_DEFS : []),
+    ...(state.vault ? [SKILLS_TOOL_DEF, ...MEMORY_EDIT_TOOL_DEFS] : []),
     ...(state.askLocal ? [ASK_LOCAL_DEF] : []),
     ...(state.crew ? CREW_TOOL_DEFS : []),
   ];
@@ -170,6 +171,7 @@ function callTool(state: ServerState, name: unknown, args: Record<string, unknow
     return proposeSetupTool(state.proposals(), args, state.source, state.dataDir ?? null);
   const scope = state.scope;
   if (GRAPH_TOOL_NAMES.includes(name as never)) return callGraphTool(state.read, name as string, args);
+  if (name === 'skills' && state.vault) return skillsTool(skillsFromDb(state.read, state.vault), args);
   if ((name === 'update_memory' || name === 'save_skill') && state.vault)
     return memoryEditTool(state.vault, name, args);
   switch (name) {
@@ -179,7 +181,13 @@ function callTool(state: ServerState, name: unknown, args: Record<string, unknow
     case 'get_chat': {
       const chatId = asInt(args.chat_id);
       if (chatId === undefined) return { error: 'chat_id must be an integer' };
-      return getChatTool(state.read, scope!, { chat_id: chatId, from: asInt(args.from), to: asInt(args.to) });
+      if (args.title !== undefined && typeof args.title !== 'string') return { error: 'title must be a string' };
+      return getChatTool(state.read, scope!, {
+        chat_id: chatId,
+        title: args.title,
+        from: asInt(args.from),
+        to: asInt(args.to),
+      });
     }
     case 'propose_note':
       if (typeof args.text !== 'string') return { error: 'text must be a string' };

@@ -31,6 +31,13 @@ export const TOOL_LOG_KEY = 'toolEventLog';
 export const WINDOW_KEY = 'windowBounds';
 export const TIER2_CAP_KEY = 'tier2MonthlyCapUsd';
 
+export const PLAN_EMPTY_KEY = 'whenPlanEmpty';
+
+/** What a chat does when its plan is used up: ask me, or go on by itself once it is back. */
+export function whenPlanEmpty(store: Store): 'ask' | 'wait' {
+  return store.getSetting<unknown>(PLAN_EMPTY_KEY, 'ask') === 'wait' ? 'wait' : 'ask';
+}
+
 /** The monthly cap on Tier 2 API spend in US dollars, or null for none (the Console limit still holds). */
 export function tier2Cap(store: Store): number | null {
   const v = store.getSetting<unknown>(TIER2_CAP_KEY, null);

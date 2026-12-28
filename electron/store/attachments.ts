@@ -60,13 +60,21 @@ export class Attachments {
       .filter((a): a is AttachmentInfo => !!a && a.chatId === chatId && a.messageId === null);
   }
 
-  /** Pasted images, kept in each chat folder's temp folder until they are old enough to go. */
-  temporary(): AttachmentInfo[] {
-    return (
-      this.db
-        .prepare(`SELECT ${COLUMNS} FROM attachments WHERE path LIKE 'temp/%' ORDER BY id`)
-        .all() as unknown as Row[]
-    ).map(toInfo);
+  /**
+   * Pasted images a model has had, kept in each chat folder's temp folder until they are old enough to go, with the
+   * time they were sent. Not one that still waits: in a draft, in a queue, or in a message held by a paused chat.
+   */
+  temporary(): (AttachmentInfo & { sentAt: number })[] {
+    const rows = this.db
+      .prepare(
+        `SELECT ${COLUMNS.split(', ')
+          .map((c) => `a.${c}`)
+          .join(', ')}, CAST(strftime('%s', m.created_at) AS INTEGER) * 1000 AS sent_at
+           FROM attachments a JOIN messages m ON m.id = a.message_id
+          WHERE a.path LIKE 'temp/%' AND m.held_at IS NULL ORDER BY a.id`,
+      )
+      .all() as unknown as (Row & { sent_at: number })[];
+    return rows.map((r) => ({ ...toInfo(r), sentAt: r.sent_at }));
   }
 
   link(ids: number[], messageId: number): void {

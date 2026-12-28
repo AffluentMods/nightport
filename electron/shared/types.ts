@@ -9,10 +9,23 @@ import type {
   BroadcastSnapshot,
   BroadcastStartInput,
 } from './broadcast';
+import type { ComparePick, CompareRun, CompareStart, CompareSummary } from './compare';
 export type { BroadcastPhase, BroadcastRetryInput, BroadcastRow, BroadcastSnapshot, BroadcastStartInput };
 import type { McpOAuthSignInResult, McpProbeResult, McpServerInput, McpState, McpTransport } from './mcp';
 import type { McpPluginAuth, McpPluginMaintainer, McpRegistryEntry } from './mcp-catalog';
+import type { GameCheckId, GameStatus } from './game';
+import type { ProofView } from './proof';
+import type {
+  StudioApplied,
+  StudioApply,
+  StudioChoices,
+  StudioPreview,
+  StudioRollback,
+  StudioRun,
+  StudioStatus,
+} from './game-studio';
 import type { ProjectProfileId } from './project-profiles';
+import type { Risk } from './risk';
 export type { ProjectProfileId };
 import type {
   Connection,
@@ -66,8 +79,10 @@ export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 /** The permission modes the UI offers. Never bypassPermissions. */
-export const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const;
+export const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'fullAuto'] as const;
 export type ChatPermissionMode = (typeof PERMISSION_MODES)[number];
+/** True for Auto and Full auto. */
+export const isAutoMode = (mode: ChatPermissionMode): boolean => mode === 'auto' || mode === 'fullAuto';
 
 export const AUTHORS = ['affluent', 'claude', 'codex', 'gemini', 'ollama', 'app'] as const;
 export type Author = (typeof AUTHORS)[number];
@@ -202,6 +217,8 @@ export interface PendingCards {
   projectName: string;
   provider: ProviderId;
   claudeAccount: string | null;
+  /** The model profile it runs on (provider 'api'), so the card can say who asks. */
+  profileId: string | null;
   /** The folder its tools work in (worktree or project). */
   cwd: string;
   pending: PermissionRequest[];
@@ -430,6 +447,12 @@ export interface Project {
   folderId: number | null;
   /** Its place among the projects next to it. */
   ord: number;
+  /** Kept at the top on the phone and in project pickers. */
+  pinned?: boolean;
+  /** The chat I picked to lead it, or null: then its team or workspace says (project-lead.ts). */
+  leadChatId?: number | null;
+  /** "Chats": where a chat goes that isn't about a project. */
+  general?: boolean;
   createdAt: string;
 }
 
@@ -467,7 +490,7 @@ export const FOLDER_COLORS = [
 export const folderColorOf = (id: number, color?: string | null): string =>
   color && /^#[0-9a-f]{6}$/.test(color) ? color : FOLDER_COLORS[id % FOLDER_COLORS.length]!;
 
-/** Settings, Notes: old working files (attachments and artifacts) moving to the vault's trash. */
+/** Settings, Memory and vault: old working files (attachments and artifacts) moving to the vault's trash. */
 export interface WorkingCleanupInfo {
   enabled: boolean;
   keepDays: number;
@@ -527,9 +550,36 @@ export interface Chat {
   named?: boolean;
   /** Its last message, for the sidebar's order (null: none yet). */
   activeAt: string | null;
+  /** When set to a future ISO timestamp, hides the chat from the active inbox until then. */
+  snoozedUntil?: string | null;
 }
 
-/** One of my Claude sign-ins (Settings, Claude accounts). */
+export interface KeepAwakeStatus {
+  enabled: boolean;
+  active: boolean;
+}
+
+export interface SleepWorktreeResult {
+  terminalsClosed: number;
+  /** Live terminals still running when `forceTerminals` was not set (nothing was closed yet). */
+  liveTerminals: number;
+}
+
+export interface WorktreeSetupResult {
+  linkedDirs: string[];
+  copiedFiles: string[];
+  skipped: string[];
+  /** Why a folder that is there wasn't linked. */
+  refused?: string;
+}
+
+export interface PickedElement {
+  url: string;
+  title: string;
+  text: string;
+}
+
+/** One of my Claude sign-ins (Settings, AIs and accounts). */
 export interface ClaudeAccount {
   id: string;
   name: string;
@@ -703,6 +753,28 @@ export interface PermissionRequest {
   file?: string;
   /** A chat on Auto asking to use a tool server I added: Allow once and Always allow are offered. */
   mcpServer?: string;
+  /** Non-guarded site host for a browser step: "Always allow <site>" is offered and saved to browserAllowedSites. */
+  browserSite?: string;
+  /** What Nightport's own rules say the command does (shared/risk.ts), never the model's words. */
+  risk?: Risk;
+}
+
+/** A request I answered, for Needs you: kept while Nightport runs, the newest first. */
+export interface AnsweredCard {
+  chatId: number;
+  chatTitle: string;
+  projectId: number;
+  projectName: string;
+  provider: ProviderId;
+  claudeAccount: string | null;
+  request: PermissionRequest;
+  allowed: boolean;
+  /** What the yes covers: this one time, the rest of the chat, or for good. */
+  scope: 'once' | 'chat' | 'always';
+  /** What I said with a no. */
+  message: string | null;
+  /** When, in milliseconds. */
+  at: number;
 }
 
 export interface SessionInfo {
@@ -738,6 +810,8 @@ export interface ChatSnapshot {
   noticeAction?: NoticeAction | null;
   /** Messages I queued while it worked, sent one at a time as turns end. */
   queue: QueuedMessage[];
+  /** The number of the last event that is in this state (ChatEventEnvelope). */
+  seq?: number;
 }
 
 /** An archived chat, for the Archived chats page. */
@@ -746,6 +820,33 @@ export interface ArchivedChat extends Chat {
   projectName: string;
   /** The start of the first message I wrote in it, on one line, so I can tell which chat it is. */
   preview?: string | null;
+}
+
+/** One chat archived automatically by Nightport, kept so it can be reviewed or brought back. */
+export interface AutoArchivedItem {
+  chatId: number;
+  title: string;
+  projectId: number;
+  projectName: string;
+  provider: ProviderId;
+  claudeAccount: string | null;
+  archivedAt: string;
+}
+
+export interface AutoArchiveSettings {
+  enabled: boolean;
+  /** Days without activity before a quiet chat is archived (default 30). */
+  days: number;
+}
+
+export interface AutoArchiveInfo extends AutoArchiveSettings {
+  /** Chats archived automatically that are still in Archived chats, newest first. */
+  recent: AutoArchivedItem[];
+}
+
+export interface AutoArchiveRunResult {
+  archived: AutoArchivedItem[];
+  skipped: number;
 }
 
 /**
@@ -797,7 +898,7 @@ export type UiEvent =
   | { kind: 'notice'; text: string; action?: NoticeAction }
   /** A handoff from this chat was proposed, sent, rejected or expired: refresh counts and banners. */
   | { kind: 'handoffs' }
-  /** A schedule was asked for, accepted or changed, or a reminder was set: the Reminders page reads again. */
+  /** A schedule was asked for, accepted or changed, or a reminder was set: the Schedules page reads again. */
   | { kind: 'schedules' }
   /** The assistant did something: its list of what it did grew. */
   | { kind: 'assistant-did' }
@@ -815,6 +916,8 @@ export type UiEvent =
   | { kind: 'plan' }
   /** The chat itself changed (its title, say): the header and the sidebar follow. */
   | { kind: 'chat'; chat: Chat }
+  /** Chats were archived or restored in the background: reload these projects' lists and Recents. */
+  | { kind: 'chats-changed'; projectIds: number[] }
   /** The messages queued in this chat, as they are now. */
   | { kind: 'queue'; queue: QueuedMessage[] }
   /** The chat was cut back to before a message I edited or retried: everything from `ord` on is gone. */
@@ -823,6 +926,8 @@ export type UiEvent =
 export interface ChatEventEnvelope {
   chatId: number;
   event: UiEvent;
+  /** Its number, counted over all chats: a chat's state says the last one it holds (ChatSnapshot.seq). */
+  seq?: number;
 }
 
 export interface ModelOption {
@@ -885,6 +990,94 @@ export interface GitStatus {
   installHint: string | null;
 }
 
+/** A changed file as a paired phone may see it (electron/link/phone-changes.ts). */
+export interface PhoneChange {
+  path: string;
+  name: string;
+  kind: 'new' | 'changed' | 'deleted' | 'renamed';
+  added: number | null;
+  removed: number | null;
+  origPath: string | null;
+}
+
+export interface PhoneChanges {
+  branch: string;
+  base: string | null;
+  ahead: number;
+  behind: number;
+  isWorktree: boolean;
+  files: PhoneChange[];
+  /** With the ones past the end of the list. */
+  total: number;
+  hiddenCount: number;
+}
+
+/** How a chat's copy was at a moment, to put back. */
+export interface SavePoint {
+  /** When it was kept, in milliseconds. */
+  id: number;
+  label: string;
+}
+
+export interface PrCheck {
+  id: string;
+  name: string;
+  state: 'passed' | 'failed' | 'running';
+  url: string | null;
+  detail: string | null;
+}
+
+export interface PrComment {
+  id: string;
+  author: string;
+  /** May write to the repository. On a public one, anybody can comment. */
+  insider: boolean;
+  body: string;
+  url: string | null;
+  at: string | null;
+  /** The file and line it stands on; null for a comment on the whole. */
+  path: string | null;
+  line: number | null;
+  outdated: boolean;
+  /** A review that asked for changes. */
+  asksChanges: boolean;
+}
+
+export interface PullRequest {
+  number: number;
+  url: string;
+  title: string;
+  state: 'open' | 'draft' | 'merged' | 'closed';
+  base: string;
+  /** The commit it is at. */
+  head: string;
+  conflicts: boolean;
+  review: 'approved' | 'changes' | 'needed' | null;
+  checks: PrCheck[];
+  comments: PrComment[];
+}
+
+/** How a chat's branch stands on GitHub, or why that can't be said. */
+export type PullRequestView =
+  /** No remote on GitHub, gh isn't installed or signed in, or no branch is checked out. */
+  | { kind: 'no-github' | 'missing' | 'signed-out' | 'no-branch' }
+  | {
+      kind: 'ready';
+      /** Where the pull request goes, and the repository the branch is pushed to (another one for a fork). */
+      repo: string;
+      head: string;
+      isPrivate: boolean;
+      headPrivate: boolean;
+      branch: string;
+      base: string;
+      /** This is the main branch itself. */
+      isMain: boolean;
+      pushed: boolean;
+      /** The branch here is not what GitHub has. */
+      unpushed: boolean;
+      pr: PullRequest | null;
+    };
+
 /** Lines added and removed, like GitHub's +12 −3 (Phase 11.2). */
 /** What a running turn is doing right now (Phase 11.3). */
 export type TurnActivity =
@@ -904,6 +1097,8 @@ export interface RunningTurn {
   startedAt: number;
   activity: TurnActivity;
   activitySince: number;
+  /** How many tools it has used so far. */
+  toolUses: number;
 }
 
 /** Claude Code's own work beside a turn: a shell command or a subagent, from the Agent SDK's task events. */
@@ -917,15 +1112,27 @@ export interface RunningTask {
   background: boolean;
   startedAt: number;
   lastTool: string | null;
+  /** What it is on right now, as Claude Code words it: "Reading notes.txt". */
+  doing?: string | null;
   summary: string | null;
   /** A subagent's tokens and tool uses so far, as Claude Code reports its progress. */
   tokens?: number | null;
   toolUses?: number | null;
+  /** The subagent that started it, for a command (or an agent) of a subagent's own. */
+  parentId?: string | null;
+  /** A workflow's agents: how many it has so far, and how many are done. */
+  agents?: { done: number; total: number } | null;
 }
 
 export interface FinishedTask {
   /** Unique in the list (a turn's or a task's). */
   id: string;
+  /** Which task it was; none for a turn. */
+  taskId?: string;
+  /** A command (or an agent) another agent waited for: a chat's own list leaves it out. */
+  inner?: boolean;
+  /** What it said at its end is known (in a chat's own list only). It can come a moment after the end itself. */
+  answered?: boolean;
   chatId: number;
   provider: ProviderId;
   kind: 'turn' | RunningTask['kind'];
@@ -934,6 +1141,10 @@ export interface FinishedTask {
   startedAt: number;
   endedAt: number;
   outcome: TaskOutcome;
+  /** How many tools it used; none when that isn't known (a command). */
+  toolUses?: number;
+  /** Why a turn ended with an error, as its chat says it. */
+  reason?: string;
 }
 
 export interface TasksSnapshot {
@@ -941,6 +1152,64 @@ export interface TasksSnapshot {
   tasks: RunningTask[];
   /** Today's, newest first. */
   finished: FinishedTask[];
+  /** Messages that wait for their chat to be free, in every chat. */
+  waiting: QueuedMessage[];
+}
+
+/** One step of a chat's current plan (TodoWrite / TaskCreate / TaskUpdate). */
+export interface PlanStep {
+  text: string;
+  doing: string | null;
+  status: 'pending' | 'in_progress' | 'completed';
+  id?: string;
+}
+
+/** A chat's plan steps for its running turn. */
+export interface ChatPlan {
+  steps: PlanStep[];
+  /** How many more steps exist beyond those kept. */
+  left: number;
+}
+
+/** One chat's part of the board: its turn, its tasks running now, and those over since its last turn began. */
+export interface ChatWork {
+  turn: RunningTurn | null;
+  /** Without the commands a subagent waits for: they are what that subagent is doing. */
+  running: RunningTask[];
+  /** Newest first. */
+  finished: FinishedTask[];
+  /** The running turn's plan steps, if the model kept a list. */
+  plan?: ChatPlan | null;
+}
+
+/** An agent inside a workflow. */
+export interface WorkflowAgent {
+  label: string;
+  phase: string | null;
+  state: 'waiting' | 'running' | 'done' | 'stopped' | 'error';
+  /** What it was asked, and what it answered: the start of each. */
+  asked: string | null;
+  result: string | null;
+  doing: string | null;
+  tokens: number | null;
+  toolUses: number | null;
+  startedAt: number | null;
+  endedAt: number | null;
+}
+
+/** Everything known about one of a chat's tasks, running or over. */
+export interface TaskDetail extends Omit<RunningTask, 'agents'> {
+  endedAt: number | null;
+  outcome: TaskOutcome | null;
+  /** What a subagent was asked. */
+  asked: string | null;
+  /** A shell task's command. */
+  command: string | null;
+  /** What it did so far, oldest first; the first ones go when there are many. */
+  steps: { at: number; text: string }[];
+  agents: WorkflowAgent[];
+  /** What it said at its end. */
+  result: string | null;
 }
 
 /** A command the message box offers when I type /. */
@@ -949,8 +1218,8 @@ export interface SlashCommandInfo {
   /** "[model]", "<words>", or "". */
   args: string;
   description: string;
-  /** nightport: run by Nightport, never sent to a model; claude: Claude Code's own (or a skill). */
-  source: 'nightport' | 'claude';
+  /** nightport: run by Nightport, never sent to a model; claude: Claude Code's own; skill: a skill, for any model. */
+  source: 'nightport' | 'claude' | 'skill';
 }
 
 /** One chat in the City: numbers and names, never what was said. Times are ms since 1970. */
@@ -960,6 +1229,8 @@ export interface CityWorkChat {
   title: string;
   provider: ProviderId;
   model: string | null;
+  /** The model profile it runs on (provider 'api'), or null. */
+  profileId: string | null;
   createdAt: number;
   /** Its last message (or when it began). */
   lastAt: number;
@@ -1022,6 +1293,44 @@ export interface ClaudeCatalog {
   checkedAt: number;
 }
 
+/** always: told to every new chat; fits: found when a task asks for it; off: never used. */
+export type SkillMode = 'always' | 'fits' | 'off';
+export type SkillGroup = 'Plan' | 'Build' | 'Check' | 'Design' | 'Ship' | 'Research' | 'Games';
+
+/** One skill as the Skills page shows it, wherever it comes from. */
+export interface SkillCard {
+  name: string;
+  title: string;
+  group: SkillGroup | 'Yours' | 'Claude Code';
+  /** What models read to decide whether it fits. */
+  description: string;
+  does: string;
+  /** When it runs, for Nightport's own; '' for the others, whose description says it. */
+  when: string;
+  mode: SkillMode;
+  /** nightport: came with the app; yours: in the vault; claude: Claude Code's own on this PC. */
+  source: 'nightport' | 'yours' | 'claude';
+  /** Its folder in the vault, for mine. */
+  folder: string | null;
+}
+
+export interface SkillCardUse extends SkillCard {
+  /** Things I can say that ask for it, a few of them; none when only its description tells. */
+  asks: string[];
+  /** How often a chat read it, as far as Nightport kept track, and when and where last. */
+  uses: number;
+  lastUsedAt: string | null;
+  lastChatId: number | null;
+}
+
+/** What a request would set off, found the way a chat finds it: on this computer, without a model. */
+export interface SkillPick {
+  /** The skill it asks for; null when none clearly fits. */
+  name: string | null;
+  /** Ones your AI could still find by itself, best first; only when none clearly fits. */
+  near: string[];
+}
+
 export interface VaultSkill extends SkillInfo {
   /** When a chat last used it (SQLite UTC), and which chat. */
   lastUsedAt: string | null;
@@ -1031,12 +1340,29 @@ export interface VaultSkill extends SkillInfo {
 export interface SkillsReport {
   vault: VaultSkill[];
   claude: ClaudeCatalog | null;
+  /** Every skill a chat here can use. */
+  cards: SkillCardUse[];
+  /** About how many tokens the ones set to always add to a new chat. */
+  listTokens: number;
+}
+
+/** Why a chat stands still after its last turn, and what it is set to do about it. */
+export interface ChatTrouble {
+  /** plan: its plan is used up. stopped: any other error. */
+  kind: 'plan' | 'stopped';
+  /** When the plan is back, if its AI says so. */
+  backAt: number | null;
+  /** It goes on by itself then: the reminder that does it. */
+  goesOn: { id: number; at: number } | null;
 }
 
 export interface UsageTotals {
   /** Turns answered. */
   messages: number;
+  /** New text read. What came from the cache is apart: a long chat reads all of itself again on every turn. */
   inputTokens: number;
+  /** Read again from the cache, which plans and prices count at about a tenth. Not kept in today's quick total. */
+  cachedTokens?: number;
   outputTokens: number;
   /** As the providers reported it (Claude Code: the API price of its tokens, which a plan covers). */
   costUsd: number;
@@ -1061,7 +1387,8 @@ export interface UsagePeriod {
 
 export interface UsageReport {
   periods: UsagePeriod[];
-  tier2: { spentUsd: number; capUsd: number | null };
+  /** `hasKey`: a Claude API key is saved, or an Anthropic connection has one. */
+  tier2: { spentUsd: number; capUsd: number | null; hasKey: boolean };
 }
 
 export interface PlanWindow {
@@ -1129,7 +1456,10 @@ export interface FileDiff {
 export interface ArchiveCheck {
   isWorktree: boolean;
   uncommitted: string[];
-  unmerged: GitCommit[];
+  /** Null: git couldn't say, so there may be some. */
+  unmerged: GitCommit[] | null;
+  /** What was kept of this copy before a discard or a restore: it goes with the copy. */
+  checkpoints: string[];
 }
 
 export interface SearchHit {
@@ -1147,6 +1477,39 @@ export interface SearchHit {
   snippet: string;
 }
 
+/** A file a chat changed, or one saved in a project's assets, whose name or folder has the words. */
+export interface FileHit {
+  /** Its id on the Brain's map, which opens it. */
+  id: string;
+  name: string;
+  /** In the project. */
+  path: string;
+  projectId: number;
+  projectName: string;
+  /** Milliseconds since 1970. */
+  changedAt: number;
+  /** The chat that changed it last, when that one is still in the list. */
+  chatId: number | null;
+  chatTitle: string | null;
+}
+
+/** An archived chat's messages, the newest at the end. */
+export interface ArchivedText {
+  messages: { id: number; author: Author; model: string | null; text: string; createdAt: string }[];
+  /** How many older ones were left out. */
+  earlier: number;
+}
+
+/** A message or tool step Ctrl+F found the words in, and how many times. */
+export interface FindHit {
+  /** 'tool' for a tool step (tool_events.id); absent or 'message' for a message (messages.id). */
+  kind?: 'message' | 'tool';
+  messageId: number;
+  /** Its place in the chat. */
+  ord: number;
+  n: number;
+}
+
 export interface NoteItem {
   id: number;
   projectId: number | null;
@@ -1155,6 +1518,8 @@ export interface NoteItem {
   source: string;
   status: 'pending' | 'approved' | 'rejected';
   createdAt: string;
+  /** The chat that suggested it, while it is still there. */
+  chatTitle?: string | null;
 }
 
 /** What a note in the vault is, from where it lives. */
@@ -1297,7 +1662,7 @@ export interface ProviderStatus {
   path?: string | null;
 }
 
-/** Settings, Voice: speech to text in the message box. */
+/** Settings, Voice and Quick Ask: speech to text in the message box. */
 /** Why speech to text can't work now, and the Settings part (its id) that fixes it. */
 export interface VoiceProblem {
   message: string;
@@ -1330,12 +1695,34 @@ export interface AppSettings {
   tier2CapUsd: number | null;
   tier2SpentUsd: number;
   defaults: Partial<Record<ProviderId, { model: string | null; effort: EffortLevel | null }>>;
+  whenPlanEmpty: 'ask' | 'wait';
   toolEventLog: boolean;
   toolEventLogFile: string;
   /** Files I said "Always allow" for on a card: asked about again, they get yes without one. */
   alwaysAllowedFiles: string[];
   /** Optional workspace profile per project id (mobile, game, web). */
   projectProfiles?: Record<string, ProjectProfileId>;
+}
+
+/** One chat's own copy of its project (Settings, Storage and backup). */
+export interface StorageCopy {
+  chatId: number;
+  title: string;
+  projectName: string;
+  path: string;
+  bytes: number;
+  /** False: measuring took too long, so it is at least this much. */
+  whole: boolean;
+  /** Only a finished one can go: nothing unsaved, all of it merged, and quiet for a day. */
+  state: 'finished' | 'working' | 'unsaved' | 'unmerged' | 'checkpoint' | 'recent' | 'unknown';
+  lastAt: string;
+}
+
+export interface StorageReport {
+  copies: StorageCopy[];
+  databaseBytes: number;
+  /** The copies of the database Nightport made before an update changed it. */
+  updateCopies: { count: number; bytes: number };
 }
 
 export interface AppInfo {
@@ -1396,6 +1783,8 @@ export interface NightportApi {
     openDataFolder(): Promise<Result<null>>;
     /** claude.ai's usage page in the browser. */
     openClaudeUsage(): Promise<Result<null>>;
+    /** Opens the website's support page. Official builds only. */
+    openSupport(): Promise<Result<null>>;
     /** Undo, cut, copy, paste or select all, on what has focus (a text box's right-click menu). */
     edit(input: { action: 'undo' | 'cut' | 'copy' | 'paste' | 'selectAll' }): Promise<Result<null>>;
     /** Opens the Nightport folder in Explorer. */
@@ -1406,6 +1795,9 @@ export interface NightportApi {
     setTitleBarColors(input: { color: string; symbolColor: string }): Promise<Result<null>>;
     /** The "brought over from the private build" notice has been seen: it isn't shown again. */
     moveNoticeSeen(): Promise<Result<null>>;
+    /** Keep the PC awake while chats or background tasks are running. */
+    keepAwake(): Promise<Result<KeepAwakeStatus>>;
+    setKeepAwake(input: { enabled: boolean }): Promise<Result<KeepAwakeStatus>>;
   };
   projects: {
     list(): Promise<Result<Project[]>>;
@@ -1416,6 +1808,10 @@ export interface NightportApi {
     remove(input: { id: number }): Promise<Result<null>>;
     /** Into a folder (or out, with null), just before another project there, or last. */
     move(input: { id: number; folderId: number | null; beforeId: number | null }): Promise<Result<Project>>;
+    /** Pins or unpins a project. */
+    setPinned(input: { id: number; pinned: boolean }): Promise<Result<Project>>;
+    /** Which of its chats leads it: its row in the sidebar opens that one. null: none picked. */
+    setLead(input: { id: number; chatId: number | null }): Promise<Result<Project>>;
   };
   projectFolders: {
     list(): Promise<Result<ProjectFolder[]>>;
@@ -1451,6 +1847,12 @@ export interface NightportApi {
   chats: {
     list(input: { projectId: number }): Promise<Result<Chat[]>>;
     setStarred(input: { id: number; starred: boolean }): Promise<Result<Chat>>;
+    /** Snoozes a chat out of the active inbox until an ISO timestamp (null wakes it immediately). */
+    setSnooze(input: { id: number; until: string | null }): Promise<Result<Chat>>;
+    /** Stops idle terminals and model session for a chat to free RAM without deleting files or transcripts. */
+    sleepWorktree(input: { chatId: number; forceTerminals?: boolean }): Promise<Result<SleepWorktreeResult>>;
+    /** Links shared dependency directories (from nightport.json or node_modules) from the main repo into a worktree. */
+    linkWorktreeDeps(input: { chatId: number }): Promise<Result<WorktreeSetupResult>>;
     /** Puts a chat in one of my folders (or out, with null), just before another chat there, or last. */
     place(input: { chatId: number; folderId: number | null; beforeId: number | null }): Promise<Result<Chat>>;
     /** Opens the chat's working folder (its repo or worktree) in Explorer or in a terminal. */
@@ -1521,6 +1923,15 @@ export interface NightportApi {
     archive(input: { id: number }): Promise<Result<null>>;
     /** Archived chats, newest first. */
     archived(): Promise<Result<ArchivedChat[]>>;
+    /** What was said in an archived chat, to read it without bringing it back. */
+    archivedText(input: { id: number }): Promise<Result<ArchivedText>>;
+    /** Automatic archiving setting (off by default, 30 days) and what it archived recently. */
+    autoArchive(): Promise<Result<AutoArchiveInfo>>;
+    setAutoArchive(input: { enabled?: boolean; days?: number }): Promise<Result<AutoArchiveInfo>>;
+    /** Checks quiet chats now and archives those that pass every safety check. */
+    runAutoArchive(): Promise<Result<AutoArchiveRunResult & { info: AutoArchiveInfo }>>;
+    /** Clears one item (or all items) from the "Archived automatically" list without deleting the chats. */
+    dismissAutoArchived(input?: { chatId?: number }): Promise<Result<AutoArchiveInfo>>;
     /** Brings an archived chat back into its project's list. */
     restore(input: { id: number }): Promise<Result<Chat>>;
     /** Deletes a chat for good (archiving it first if it isn't); its folder goes to the Recycle Bin. */
@@ -1532,8 +1943,13 @@ export interface NightportApi {
     discardIfEmpty(input: { id: number }): Promise<Result<number | null>>;
     /** A new chat has (or no longer has) something written in its box: it's kept through a restart. */
     setDraft(input: { id: number; draft: boolean }): Promise<Result<null>>;
-    /** `tail`: only the newest items; `reach`: and as far back as this message. */
-    snapshot(input: { chatId: number; tail?: number; reach?: number }): Promise<Result<ChatSnapshot>>;
+    /** `tail`: only the newest items; `reach` / `reachTool`: and as far back as this message or tool step. */
+    snapshot(input: {
+      chatId: number;
+      tail?: number;
+      reach?: number;
+      reachTool?: number;
+    }): Promise<Result<ChatSnapshot>>;
     /** One page of messages (newest page first, oldest first within it), for the Desktop link. */
     /** An API chat's project access: whether its model may read the project folder, and which. */
     workspaceAccess(input: { chatId: number }): Promise<Result<WorkspaceAccess>>;
@@ -1562,6 +1978,12 @@ export interface NightportApi {
     editResend(input: { chatId: number; messageId: number; text: string }): Promise<Result<null>>;
     /** Retry: my last message again, in place of the answer it got. */
     retry(input: { chatId: number }): Promise<Result<null>>;
+    /** What is wrong when its last turn ended badly; null when nothing is, or while it works. */
+    trouble(input: { chatId: number }): Promise<Result<ChatTrouble | null>>;
+    /** Its plan is used up: it goes on by itself once that is back. */
+    waitForPlan(input: { chatId: number }): Promise<Result<ChatTrouble | null>>;
+    /** Ctrl+F: the chat's messages with these letters in them, oldest first. */
+    find(input: { chatId: number; query: string }): Promise<Result<FindHit[]>>;
     queueList(input: { chatId: number }): Promise<Result<QueuedMessage[]>>;
     queueEdit(input: { id: number; chatId?: number; text: string }): Promise<Result<QueuedMessage>>;
     queueRemove(input: { id: number; chatId?: number }): Promise<Result<null>>;
@@ -1573,6 +1995,8 @@ export interface NightportApi {
     queueHold(input: { id: number; chatId?: number; held: boolean }): Promise<Result<null>>;
     /** Sends a queued message to another chat instead (queued there if that one is busy too). */
     queueMove(input: { id: number; chatId?: number; toChatId: number }): Promise<Result<{ queued: boolean }>>;
+    /** Reorders queued messages in a chat. */
+    queueReorder(input: { chatId: number; ids: number[] }): Promise<Result<QueuedMessage[]>>;
     interrupt(input: { chatId: number }): Promise<Result<null>>;
     answerPermission(input: {
       chatId: number;
@@ -1582,6 +2006,7 @@ export interface NightportApi {
       remember?: boolean;
       always?: boolean;
       server?: 'once' | 'always';
+      browserSite?: boolean;
     }): Promise<Result<null>>;
     setOptions(input: {
       chatId: number;
@@ -1625,6 +2050,8 @@ export interface NightportApi {
     }): Promise<Result<Deliverable>>;
     /** Every chat's waiting permission cards (answered with chats.answerPermission, one at a time). */
     pendingCards(): Promise<Result<PendingCards[]>>;
+    /** The requests I answered since Nightport started, the newest first (the last 50). */
+    answeredCards(): Promise<Result<AnsweredCard[]>>;
   };
   handoffs: {
     list(input: { status?: HandoffStatus; chatId?: number }): Promise<Result<Handoff[]>>;
@@ -1672,8 +2099,8 @@ export interface NightportApi {
     reminders(): Promise<Result<ReminderInfo[]>>;
     /** Stops a reminder before it goes. Returns the ones left. */
     stopReminder(input: { id: number }): Promise<Result<ReminderInfo[]>>;
-    /** A reminder I set myself: my text goes into that chat when the time comes. Returns them all. */
-    addReminder(input: { chatId: number; minutes: number; text: string }): Promise<Result<ReminderInfo[]>>;
+    /** A reminder I set myself, at a time: my text goes into that chat when it comes. Returns them all. */
+    addReminder(input: { chatId: number; at: number; text: string }): Promise<Result<ReminderInfo[]>>;
   };
   /** Huddles: a folder's chats talking a topic through, for up to 30 minutes. */
   huddle: {
@@ -1685,6 +2112,10 @@ export interface NightportApi {
       attachments?: Record<string, number[]>;
       /** Talk it through (the default), or plan only and then each one works on its part. */
       mode?: HuddleMode;
+      /** Ends after this many rounds; absent: when they agree, or after 30 minutes. */
+      rounds?: 1 | 3;
+      /** The last member disagrees on purpose. */
+      critic?: boolean;
     }): Promise<Result<HuddleState>>;
     /**
      * A huddle on one chat (its right-click Huddle): the chat takes part as itself, and a fresh chat
@@ -1701,6 +2132,17 @@ export interface NightportApi {
       )[];
       attachments?: number[];
       mode?: HuddleMode;
+      rounds?: 1 | 3;
+      /** The first one that joins disagrees on purpose: the chat itself keeps its own view. */
+      critic?: boolean;
+    }): Promise<Result<HuddleState>>;
+    /** One more member, from the next round on: another chat of the folder, or a fresh one on another model. */
+    add(input: {
+      id: number;
+      who:
+        | { chatId: number }
+        | { provider: 'claude' | 'codex' | 'gemini'; claudeAccount: string | null }
+        | { provider: 'api'; profileId: string };
     }): Promise<Result<HuddleState>>;
     /** The model each fresh chat joins with, by guestModelKey; none: its default. */
     guestModels(): Promise<Result<HuddleGuestModels>>;
@@ -1822,6 +2264,19 @@ export interface NightportApi {
     dismissProposal(input: { id: string }): Promise<Result<AssistantState>>;
   };
   /** Multi-chat Broadcast Mode: explicit recipients, canonical dir leases, live delivery strip, and Stop All. */
+  /** One task for several models side by side, each in its own worktree. */
+  compare: {
+    start(input: CompareStart): Promise<Result<CompareSummary>>;
+    /** One more attempt at the same task; `dispatchId`: a new id for its sending. */
+    add(input: { id: string; pick: ComparePick; dispatchId: string }): Promise<Result<CompareSummary>>;
+    list(): Promise<Result<CompareSummary[]>>;
+    get(input: { id: string }): Promise<Result<CompareRun>>;
+    diff(input: { id: string; chatId: number; path: string }): Promise<Result<FileDiff>>;
+    /** Merges one attempt into its base; the number of commits. */
+    keep(input: { id: string; chatId: number }): Promise<Result<number>>;
+    archiveRest(input: { id: string }): Promise<Result<number>>;
+    forget(input: { id: string }): Promise<Result<null>>;
+  };
   broadcast: {
     start(input: BroadcastStartInput): Promise<Result<BroadcastSnapshot>>;
     get(input: { dispatchId: string }): Promise<Result<BroadcastSnapshot | null>>;
@@ -1863,6 +2318,14 @@ export interface NightportApi {
     list(): Promise<Result<SkillsReport>>;
     /** Asks Claude Code what it loads now (it may start Claude Code briefly). */
     refreshClaude(): Promise<Result<ClaudeCatalog | null>>;
+    /** When a skill is used: always listed, when it fits, or never. New chats follow it. */
+    setMode(input: { name: string; mode: SkillMode }): Promise<Result<null>>;
+    /** A skill's instructions, to read. */
+    read(input: { name: string }): Promise<Result<{ text: string }>>;
+    /** Which skill a chat would be pointed to for this request, and the nearest ones when none clearly fits. */
+    which(input: { text: string }): Promise<Result<SkillPick>>;
+    /** Copies one of Nightport's own into the vault, to change it. Returns its path. */
+    makeMine(input: { name: string }): Promise<Result<{ path: string }>>;
     /** Makes skills\<name>\SKILL.md from a short template. Returns its path in the vault. */
     create(input: { name: string; description: string }): Promise<Result<{ path: string }>>;
     /**
@@ -1895,6 +2358,10 @@ export interface NightportApi {
     /** Stops a chat's running turn, or with taskId one of its Claude Code tasks. */
     stop(input: { chatId: number; taskId?: string }): Promise<Result<null>>;
     clearFinished(): Promise<Result<null>>;
+    /** One chat's turn and tasks. */
+    chat(input: { chatId: number }): Promise<Result<ChatWork>>;
+    /** Everything known about one task; null when it is no longer known. */
+    detail(input: { chatId: number; taskId: string }): Promise<Result<TaskDetail | null>>;
   };
   git: {
     status(input: { chatId: number }): Promise<Result<GitStatus>>;
@@ -1903,11 +2370,38 @@ export interface NightportApi {
     /** A project folder's uncommitted change size. Null outside git. */
     projectDiffStat(input: { projectId: number }): Promise<Result<DiffStat | null>>;
     diff(input: { chatId: number; path: string }): Promise<Result<FileDiff>>;
+    /** What a paired phone gets of a chat's changes: nothing that may hold a key. */
+    phoneChanges(input: { chatId: number }): Promise<Result<PhoneChanges>>;
+    phoneDiff(input: { chatId: number; path: string }): Promise<Result<FileDiff>>;
     stage(input: { chatId: number; paths: string[]; stage: boolean }): Promise<Result<null>>;
     discard(input: { chatId: number; path: string }): Promise<Result<null>>;
     commit(input: { chatId: number; message: string; all: boolean }): Promise<Result<GitCommit>>;
     draftMessage(input: { chatId: number }): Promise<Result<string>>;
     mergeBack(input: { chatId: number }): Promise<Result<GitCommit[]>>;
+    /** Every file a chat's own copy changed since it left its base, committed or not. */
+    copyFiles(input: {
+      chatId: number;
+    }): Promise<Result<{ path: string; added: number | null; removed: number | null }[]>>;
+    /** Keeps how the copy is, then makes it what its base is now. */
+    discardCopy(input: { chatId: number }): Promise<Result<SavePoint>>;
+    /** What discardCopy and restorePoint kept, the newest first. */
+    checkpoints(input: { chatId: number }): Promise<Result<SavePoint[]>>;
+    /** Puts one back; how the copy is now is kept first. */
+    restorePoint(input: { chatId: number; id: number }): Promise<Result<null>>;
+    /** How the chat's branch stands on GitHub: its pull request, the checks and the comments. */
+    pullRequest(input: { chatId: number }): Promise<Result<PullRequestView>>;
+    /** Pushes the branch and opens a pull request in `repo`, the one shown when I said yes. */
+    openPullRequest(input: {
+      chatId: number;
+      repo: string;
+      title: string;
+      body: string;
+      draft: boolean;
+    }): Promise<Result<{ url: string; number: number | null }>>;
+    pushBranch(input: { chatId: number; repo: string }): Promise<Result<null>>;
+    draftPullRequest(input: { chatId: number }): Promise<Result<{ title: string; body: string }>>;
+    /** The picked failed checks and comments as a message for the chat. */
+    pullRequestFeedback(input: { chatId: number; checks: string[]; comments: string[] }): Promise<Result<string>>;
   };
   files: {
     list(input: { chatId: number }): Promise<Result<string[]>>;
@@ -2027,16 +2521,25 @@ export interface NightportApi {
       provider?: ProviderId;
       author?: Author;
       since?: string;
+      /** Only starred chats, or only archived ones. */
+      where?: 'starred' | 'archived';
     }): Promise<Result<SearchHit[]>>;
+    /** Files chats changed or saved, by name or folder. */
+    files(input: { query: string; projectId?: number }): Promise<Result<FileHit[]>>;
   };
   notes: {
     list(input: { status?: 'pending' | 'approved' | 'rejected' }): Promise<Result<NoteItem[]>>;
-    decide(input: { id: number; approve: boolean }): Promise<Result<null>>;
+    /** `everyProject`: kept for all of them, not only the one it was suggested for. */
+    decide(input: { id: number; approve: boolean; everyProject?: boolean }): Promise<Result<null>>;
     add(input: { projectId?: number; text: string }): Promise<Result<null>>;
   };
   data: {
     exportChat(input: { chatId: number }): Promise<Result<string | null>>;
     backup(): Promise<Result<string | null>>;
+    /** What Nightport keeps here and how much room it takes. */
+    storage(): Promise<Result<StorageReport>>;
+    /** Archives a chat whose own copy is finished, which removes the copy. */
+    cleanCopy(input: { chatId: number }): Promise<Result<null>>;
   };
   /** My accounts on every model whose CLI keeps one sign-in per folder (Claude and Codex). */
   accounts: {
@@ -2101,6 +2604,8 @@ export interface NightportApi {
       model: string | null;
       effort: EffortLevel | null;
     }): Promise<Result<null>>;
+    /** What a chat does when its plan is used up. */
+    setWhenPlanEmpty(input: { value: 'ask' | 'wait' }): Promise<Result<null>>;
     setToolEventLog(input: { enabled: boolean }): Promise<Result<null>>;
     /** Saves an API key with Windows safeStorage, or removes it with null. */
     setApiKey(input: { name: 'tier2' | 'router' | 'lab' | 'gemini'; key: string | null }): Promise<Result<null>>;
@@ -2140,8 +2645,12 @@ export interface NightportApi {
     /** Each AI's own program is asked. The answer counts for some seconds; `again` asks anew ("Check again"). */
     status(input?: { again?: boolean }): Promise<Result<ProviderStatus[]>>;
     models(input: { provider: ProviderId }): Promise<Result<ModelOption[]>>;
-    /** That AI's plan limits: Claude's per account, Codex's ChatGPT plan, Gemini's Google AI plan; null for the rest. */
-    limits(input: { provider: ProviderId; accountId?: string | null }): Promise<Result<PlanUsage | null>>;
+    /** That AI's plan limits: Claude's and Codex's per account, Gemini's Google AI plan; null for the rest. */
+    limits(input: {
+      provider: ProviderId;
+      accountId?: string | null;
+      refresh?: boolean;
+    }): Promise<Result<PlanUsage | null>>;
     ask(input: {
       chatId: number;
       provider: ProviderId;
@@ -2179,6 +2688,8 @@ export interface NightportApi {
     showExtension(): Promise<Result<string>>;
     /** Writes the extension's folder (brought up to date) and gives its path, without opening it. */
     extensionFolder(): Promise<Result<string>>;
+    /** Lets the user click a UI element in the browser extension and returns sanitized HTML/CSS context for a chat. */
+    pickElement(): Promise<Result<PickedElement>>;
   };
   link: {
     status(): Promise<Result<LinkStatus>>;
@@ -2191,7 +2702,7 @@ export interface NightportApi {
     /** Whether one paired phone may approve from outside my network. */
     setApproveRemote(input: { id: string; on: boolean }): Promise<Result<LinkStatus>>;
     relay(): Promise<Result<RelayView>>;
-    /** The phone app away from home, through Nightport's relay. Needs the account and Pro. */
+    /** The phone app away from home, through Nightport's relay. Free; needs the account. */
     setRelay(input: { on: boolean }): Promise<Result<RelayView>>;
   };
   account: {
@@ -2200,9 +2711,6 @@ export interface NightportApi {
     signIn(): Promise<Result<AccountStatus>>;
     cancelSignIn(): Promise<Result<AccountStatus>>;
     signOut(): Promise<Result<AccountStatus>>;
-    /** Asks the service for Pro again. */
-    refresh(): Promise<Result<AccountStatus>>;
-    upgrade(): Promise<Result<null>>;
   };
   /** Which edition this build is (docs/contracts.md). */
   edition(): Promise<Result<Edition>>;
@@ -2211,8 +2719,17 @@ export interface NightportApi {
     status(): Promise<Result<UpdateStatus>>;
     /** Checks now and, for a newer release, downloads and verifies its file. */
     check(): Promise<Result<UpdateStatus>>;
-    /** Runs the verified file (checked once more first). */
-    install(): Promise<Result<UpdateStatus>>;
+    /**
+     * Installs the verified file (checked once more first). Refused while chats work, unless I said
+     * to stop them.
+     */
+    install(input: { stopWork?: boolean }): Promise<Result<UpdateStatus>>;
+    /** What restarting would stop now, in words; null for nothing. */
+    work(): Promise<Result<string | null>>;
+    /** Whether a downloaded update goes in when Nightport closes. */
+    setAtQuit(input: { on: boolean }): Promise<Result<UpdateStatus>>;
+    /** Told whenever the status changes. */
+    onChanged(listener: (status: UpdateStatus) => void): () => void;
   };
   /** Ways to reach models: a provider and its key (the key never comes back to the page). */
   connections: {
@@ -2306,9 +2823,19 @@ export interface NightportApi {
     }): Promise<Result<{ format: AssetFormat; base64: string; byteLength: number } | null>>;
     stageToGame(input: { assetId: string; gameId: string }): Promise<Result<StagedAssetResult>>;
     /** Lists generated & staged assets across all registered Nightport projects (3D, images, audio). */
+    openShared(): Promise<Result<null>>;
     listProjectAssets(input?: { projectId?: number }): Promise<Result<ProjectAssetEntry[]>>;
     /** A picture or sound under a project's assets folder, as a data URL for its card (null: none). */
     projectMedia(input: { projectId: number; relPath: string }): Promise<Result<string | null>>;
+    /** The project's own files that name an asset. */
+    assetUses(input: { projectId: number; relPath: string }): Promise<Result<AssetUses>>;
+    /** Copies an asset into another project, with its licence line. Nothing there is written over. */
+    copyToProject(input: {
+      projectId: number;
+      relPath: string;
+      toProjectId: number;
+    }): Promise<Result<{ relPath: string }>>;
+    showInFolder(input: { projectId: number; relPath: string }): Promise<Result<null>>;
   };
   /**
    * Affluent Labs' Official Cloud asset catalog. `live` is false until the service opens; then
@@ -2374,6 +2901,73 @@ export interface NightportApi {
     setBridgeEnabled(input: { enabled: boolean }): Promise<Result<AndroidStatus>>;
     onFrame(listener: (frame: AndroidFrameEvent) => void): () => void;
   };
+  /** Shells beside a chat, in its working folder. Only from the window on this computer. */
+  terminal: {
+    shells(): Promise<Result<TerminalShell[]>>;
+    list(input: { chatId: number }): Promise<Result<TerminalInfo[]>>;
+    open(input: { chatId: number; shell?: string; cols: number; rows: number }): Promise<Result<TerminalInfo>>;
+    /** Starts drawing one: what it wrote so far; what comes after arrives with onEvent. */
+    attach(input: { id: string }): Promise<Result<{ info: TerminalInfo; output: string }>>;
+    write(input: { id: string; data: string }): Promise<Result<null>>;
+    resize(input: { id: string; cols: number; rows: number }): Promise<Result<null>>;
+    /** That many characters are on the screen, so a program that writes a lot may go on. */
+    drawn(input: { id: string; chars: number }): Promise<Result<null>>;
+    close(input: { id: string }): Promise<Result<null>>;
+    onEvent(listener: (event: TerminalEvent) => void): () => void;
+  };
+  /** A game project's checks, run with its own engine. Only from the window on this computer. */
+  games: {
+    /** `info` is null when the project isn't a game Nightport knows. */
+    status(input: { projectId: number }): Promise<Result<GameStatus>>;
+    /** The project whose checks run now, in its folder or in a chat's own copy; null when none do. */
+    running(): Promise<Result<number | null>>;
+    /** The end of what the engine wrote in one check. */
+    log(input: { runId: string; check: GameCheckId }): Promise<Result<string | null>>;
+    /** What a run found, in the words a chat gets. */
+    words(input: { runId: string }): Promise<Result<string>>;
+    run(input: { projectId: number; checks?: GameCheckId[] }): Promise<Result<GameStatus>>;
+    stop(input: { runId: string }): Promise<Result<null>>;
+    /** What the work on this game has to show, and how far it got: the open ones first. */
+    proofs(input: { projectId: number }): Promise<Result<ProofView[]>>;
+    /** My yes or no on one point of it; a no says why, and goes back to whoever built it. */
+    proofWord(input: { id: number; ask: number; holds: boolean; why: string }): Promise<Result<ProofView[]>>;
+    /** One of a chat's own is finished. */
+    proofClose(input: { id: number }): Promise<Result<ProofView[]>>;
+    /** A picture that was shown for it, as a data URL; null when there is none. */
+    proofPicture(input: { id: number; ask: number }): Promise<Result<string | null>>;
+    setAuto(input: { projectId: number; on: boolean }): Promise<Result<GameStatus>>;
+    setTests(input: { projectId: number; tests: string }): Promise<Result<GameStatus>>;
+    /** Asks for the engine's program; null when I closed the question. */
+    pickEngine(input: { projectId: number }): Promise<Result<GameStatus | null>>;
+    onChanged(listener: (projectId: number) => void): () => void;
+  };
+  /**
+   * A game project's specialists, design notes and knowledge: set up, brought up to date and taken back. Only from
+   * the window on this computer.
+   */
+  verification: {
+    onChanged(listener: (projectId: number) => void): () => void;
+    preview(input: { projectId: number }): Promise<Result<import('./verification').VerifyPlan>>;
+    run(input: { planId: string; ids: string[] }): Promise<Result<import('./verification').VerifyRun>>;
+    runs(input: { projectId: number }): Promise<Result<import('./verification').VerifyRun[]>>;
+    stop(input: { runId: string }): Promise<Result<void>>;
+    dismiss(input: { planId: string }): Promise<Result<void>>;
+  };
+  gameStudio: {
+    /** Every project that is a game, or is set up as one. */
+    statuses(): Promise<Result<StudioStatus[]>>;
+    status(input: { projectId: number }): Promise<Result<StudioStatus>>;
+    /** What a setup or upgrade would do, one change at a time. It changes nothing. */
+    preview(input: StudioChoices & { projectId: number }): Promise<Result<StudioPreview>>;
+    apply(input: StudioApply): Promise<Result<StudioApplied>>;
+    /** Newest first. */
+    history(input: { projectId: number }): Promise<Result<StudioRun[]>>;
+    /** Puts back what a run changed, but for what changed since. With `dry` it only says what it would do. */
+    rollback(input: { projectId: number; runId: string; dry: boolean }): Promise<Result<StudioRollback>>;
+    /** Puts "Upgrade available" off until there is something newer still. */
+    later(input: { projectId: number }): Promise<Result<StudioStatus>>;
+    onChanged(listener: (projectId: number) => void): () => void;
+  };
   /** Global Quick-Ask overlay, configurable shortcut, and region screenshot capture (desktop only). */
   quickAsk: {
     getSettings(): Promise<Result<QuickAskStatus>>;
@@ -2382,6 +2976,8 @@ export interface NightportApi {
     hide(): Promise<Result<null>>;
     targets(): Promise<Result<QuickAskTargets>>;
     startCapture(): Promise<Result<QuickAskScreenshot | null>>;
+    /** Pastes into the question: a copied picture comes back to be shown, words go straight in the box (null). */
+    paste(): Promise<Result<QuickAskScreenshot | null>>;
     snipData(): Promise<Result<QuickAskSnipData | null>>;
     snipComplete(input: {
       rect: { x: number; y: number; width: number; height: number } | null;
@@ -2396,6 +2992,8 @@ export interface NightportApi {
       screenshotId?: string | null;
     }): Promise<Result<QuickAskSubmitResult>>;
     openChat(input: { chatId: number }): Promise<Result<null>>;
+    /** The message a question that waited in a queue became; null when it was removed or moved. */
+    sentAs(input: { queuedId: number }): Promise<Result<number | null>>;
     onShown(listener: () => void): () => void;
     onFocusChat(listener: (chatId: number) => void): () => void;
   };
@@ -2430,13 +3028,26 @@ export interface UpdateStatus {
   version: string;
   /** When the last check was made (ms since epoch). */
   lastCheck: number | null;
-  state: 'idle' | 'checking' | 'up-to-date' | 'downloading' | 'ready' | 'error';
+  state: 'idle' | 'checking' | 'up-to-date' | 'downloading' | 'ready' | 'installing' | 'error';
   /** A newer release, from a manifest whose signature verified. */
   offer: { version: string; notes: string; critical: boolean; size: number; page: string } | null;
   progress: { received: number; total: number } | null;
   error: string | null;
   /** The manifest's name for this computer; null where it does not check. */
-  platform: 'windows' | 'macos' | 'linux' | null;
+  platform: 'windows' | 'macos' | 'linux' | 'linux-deb' | null;
+  /**
+   * What installing does here: Nightport restarts as the new version, the disk image opens, or the
+   * file is shown in its folder for me to use.
+   */
+  way: 'restart' | 'open' | 'show';
+  /** My switch: a downloaded update goes in when Nightport closes. Null where that can't be done. */
+  atQuit: boolean | null;
+  /** The update that is ready goes in at the next quit: not one that failed at a quit before. */
+  installsAtQuit: boolean;
+  /** The last install that didn't take: the version, and whether it was tried as Nightport closed. */
+  failed: { version: string; atQuit: boolean } | null;
+  /** Where the checked file is, where I use it myself (way: show). */
+  file: string | null;
 }
 
 /** A phone paired with Nightport, as Settings lists it. */
@@ -2474,12 +3085,6 @@ export interface AccountStatus {
   signedIn: boolean;
   /** A sign-in is waiting for the browser. */
   signingIn: boolean;
-  /** The last known Pro state; kept with no expiry so an outage never takes Pro away. */
-  pro: boolean;
-  /** When Pro ends, ISO, when it has an end (a one-time Pro has none). */
-  proUntil: string | null;
-  /** An Upgrade button can be shown. */
-  canUpgrade: boolean;
   /** The last thing that went wrong, in words, or null. */
   problem: string | null;
 }
@@ -2647,7 +3252,7 @@ export interface FileChange {
   diff: string | null;
 }
 
-// ---- Who may change files (my choice per AI, Settings > Who can edit) ----
+// ---- Who may change files (settled per AI) ----
 
 /** The AIs that can act on a project. Ollama and Claude through the API only answer. */
 export const EDITOR_PROVIDERS = ['claude', 'gemini', 'codex'] as const;
@@ -2695,6 +3300,8 @@ export interface HuddleSummary {
   folderId: number;
   /** A huddle on one chat (right-click Huddle): that chat. */
   chatId: number | null;
+  /** The chats taking part: the ones whose projects it is about. */
+  members?: number[];
   topic: string;
   status: HuddleState['status'];
   paused: boolean;
@@ -2750,6 +3357,12 @@ export interface HuddleState {
   mode?: HuddleMode;
   /** A team's lead opened it by itself for ideas (teams.ts): short, its guests only read, and it ends by itself. */
   ideas?: boolean;
+  /** It ends after this many rounds, agreed or not (absent: when they agree or the time is up). */
+  rounds?: 1 | 3;
+  /** The member I asked to disagree on purpose. */
+  critic?: number;
+  /** It ended because its rounds were used up, not its time. */
+  outOfRounds?: boolean;
   /**
    * Its rounds are over (all agreed, time's up, stopped) and nothing is written up or sent yet: it waits
    * for me to end it (huddle:finish writes the final handoff) or to keep talking (huddle:continue).
@@ -2764,7 +3377,8 @@ export interface HuddleState {
 // ---- Schedules: a chat Nightport sends my instructions into on a cadence ----
 
 export interface ScheduleCadence {
-  every: 'day' | 'week' | 'month';
+  /** workday: Monday to Friday. */
+  every: 'day' | 'workday' | 'week' | 'month';
   hour: number;
   minute: number;
   /** Weekly: 0 Sunday to 6 Saturday. */
@@ -2799,7 +3413,7 @@ export interface ReminderInfo {
   text: string;
   dueAt: number;
   createdAt: number;
-  /** Set by me on the Reminders page, not by the chat or the assistant. */
+  /** Set by me on the Schedules page, not by the chat or the assistant. */
   mine: boolean;
 }
 
@@ -2850,9 +3464,18 @@ export interface QuickAskTargets {
 }
 
 export interface QuickAskSubmitResult {
-  chatId: number;
+  /** Null when a command was typed for a new chat: nothing went into it, so there is none. */
+  chatId: number | null;
   title: string;
   mode: QuickAskMode;
+  /** My message, when it went at once. */
+  messageId: number | null;
+  /** Its id in the chat's queue, when the chat was at work. */
+  queued: number | null;
+  /** The chat was paused: the message waits in it, and goes with whatever else I write there meanwhile. */
+  held: boolean;
+  /** What a command I typed answered: nothing went to a model. */
+  card: OperatorCard | null;
 }
 
 // ---- Embedded Android emulator and USB device bridge ----
@@ -2888,6 +3511,31 @@ export interface AndroidStatus {
   lock: ResourceLockSnapshot;
   error: string | null;
 }
+
+/** A shell this computer has. */
+export interface TerminalShell {
+  id: string;
+  name: string;
+}
+
+export interface TerminalInfo {
+  id: string;
+  chatId: number;
+  shell: string;
+  /** The shell's name, as people know it ("PowerShell 7"). */
+  name: string;
+  /** Its number in this chat, from 1. */
+  number: number;
+  cwd: string;
+  /** Set once its shell ended. */
+  exitCode: number | null;
+}
+
+export type TerminalEvent =
+  | { kind: 'data'; id: string; data: string }
+  | { kind: 'exit'; id: string; exitCode: number }
+  /** The chat went away and its terminals with it. */
+  | { kind: 'gone'; chatId: number };
 
 export type AndroidFrameEvent =
   | {
@@ -2972,7 +3620,7 @@ export interface TeamTask {
 }
 
 /** Why a team hands nothing out: I paused it, Nightport was closed, it went on long without me, or a send failed. */
-export type TeamPause = 'me' | 'closed' | 'limit' | 'error';
+export type TeamPause = 'plan' | 'me' | 'closed' | 'limit' | 'error';
 
 /** A team on a folder: one chat leads and hands out the work, the others build. */
 export interface Team {
@@ -2988,7 +3636,10 @@ export interface Team {
   jobs: Record<number, { name: string; about: string }>;
   /** The lead may open a short huddle for ideas without asking me each time. */
   ideas: boolean;
+  /** 'plan' until I say yes to the plan: the lead writes the list, and nothing goes out. */
   paused: TeamPause | null;
+  /** The percentage of a weekly plan at which the team stops once and asks me; null for none. */
+  stopAt: number | null;
   tasks: TeamTask[];
 }
 
@@ -3001,7 +3652,12 @@ export interface TeamCreateInput {
   folderName?: string;
   lead: TeamSeat;
   builders: TeamSeat[];
+  /** The standing job of each builder, in the order of `builders`; null for one that just builds. */
+  jobs?: ({ name: string; about: string } | null)[];
   ideas: boolean;
+  /** Nothing is built until I said yes to the lead's plan. */
+  planFirst?: boolean;
+  stopAt?: number | null;
   /** What to build: sent to the lead as my first message. */
   goal?: string;
 }
@@ -3055,11 +3711,19 @@ export interface ProjectAssetEntry {
   name: string;
   relPath: string;
   absPath: string;
-  kind: '3d' | 'image' | 'audio';
+  kind: '3d' | 'image' | 'audio' | 'video';
   ext: string;
   bytes: number;
   mtimeMs: number;
   source: 'generated' | 'vault' | 'project';
+}
+
+/** Which of a project's files name an asset. `known` is false when git isn't there to ask. */
+export interface AssetUses {
+  known: boolean;
+  files: string[];
+  /** How many more there are than `files`. */
+  more: number;
 }
 
 // ---- The Brain's cards: Markdown notes with properties, indexed from the files on disk ----

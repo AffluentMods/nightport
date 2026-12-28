@@ -6,6 +6,7 @@ import {
   fullestText,
   inWords,
   planForModel,
+  planKey,
   planLine,
   failedText,
   usablePlan,
@@ -50,6 +51,17 @@ describe('crew usage words', () => {
     expect(inWords(150 * 60_000)).toBe('in 2 hours 30 minutes');
     expect(inWords(60 * 60_000)).toBe('in 1 hour');
     expect(inWords(72 * 3600_000)).toBe('in 3 days');
+  });
+
+  it("tells one account's plan from another's, for Claude and for Codex", () => {
+    const on = (provider: Chat['provider'], claudeAccount: string | null, codexAccount: string | null) =>
+      planKey({ provider, claudeAccount, codexAccount });
+    expect(on('codex', null, 'work')).not.toBe(on('codex', null, null));
+    expect(on('claude', 'work', null)).not.toBe(on('claude', null, null));
+    expect(on('codex', null, null)).not.toBe(on('claude', null, null));
+    // What the chat kept from another AI says nothing.
+    expect(on('gemini', 'work', 'work')).toBe(on('gemini', null, null));
+    expect(on('codex', 'work', null)).toBe(on('codex', null, null));
   });
 
   it('puts every window in one line, and names the fullest', () => {

@@ -266,26 +266,26 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
   },
   {
     name: 'unreal',
-    title: 'Unreal Engine 5.8',
+    title: 'Unreal Engine',
     category: 'engines',
     maintainer: 'official',
     auth: 'local_bridge',
     blurb:
-      'Connect chats to an open Unreal Engine 5.8 editor through Epic Games experimental built-in MCP server to inspect scenes, Blueprints, and run editor tests.',
+      'Connect chats to an open Unreal Engine editor (5.8 or newer) through Epic Games experimental built-in MCP server to inspect scenes, Blueprints, and run editor tests.',
     canDo: [
-      'Inspect levels, actors, materials, and Blueprints inside an open Unreal Engine 5.8 editor',
+      'Inspect levels, actors, materials, and Blueprints inside an open Unreal editor',
       'Edit scenes, run automation tests, or trigger editor tools when you approve each call',
     ],
     cannotDo: [
-      'Experimental: requires Unreal Engine 5.8+ with Model Context Protocol and Toolset Registry plugins enabled',
+      'Experimental: requires Unreal Engine 5.8 or newer with the Model Context Protocol and Toolset Registry plugins on, and its server started in each editor session unless you turn on auto start',
       'Cannot package store builds or access your Epic Games account',
     ],
     setupUrl: 'https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-mcp-in-unreal-editor',
     setupSite: 'dev.epicgames.com',
-    needs: 'Unreal Engine 5.8+ open with the experimental Model Context Protocol plugin started on port 8000',
+    needs: 'Unreal Engine 5.8 or newer, open, with the experimental Model Context Protocol server started on port 8000',
     transport: 'http',
     setupText: jsonRemote('unreal', 'http://127.0.0.1:8000/mcp'),
-    tags: ['game', 'ue5', 'ue58', 'unrealengine', '3d', 'blueprints'],
+    tags: ['game', 'ue5', 'ue58', 'ue59', 'unrealengine', '3d', 'blueprints'],
   },
 
   // ---- Cloud and deploy ----

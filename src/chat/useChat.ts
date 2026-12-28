@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatSnapshot, HistoryItem, UiEvent } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { watchDrafts } from './draftWatch';
+import { followChat } from './follow';
 import { useResync } from '../remote/useResync';
 
 const sameItem = (a: HistoryItem, b: HistoryItem) => a.type === b.type && a.id === b.id;
@@ -58,6 +59,7 @@ export function applyEvent(s: ChatSnapshot, e: UiEvent): ChatSnapshot {
     case 'assistant-did':
     case 'assistant-changed':
     case 'assistant-open':
+    case 'chats-changed':
     case 'tasks':
     case 'plan':
       // Handled by the handoff banner, Needs you, the sidebar counts and Tasks, which load their own state.
@@ -74,18 +76,18 @@ export function useChat(chatId: number, onError: (message: string) => void, reac
   /** It couldn't be read: said in place, with Try again. */
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
-  const buffer = useRef<UiEvent[] | null>([]);
   const loadingMore = useRef(false);
-  const itemCountRef = useRef(0);
-  itemCountRef.current = snap?.items.length ?? 0;
+  /** An item asked for while older ones were on their way (loadTo). */
+  const nextTo = useRef<{ kind: 'message' | 'tool'; id: number } | null>(null);
+  const itemsRef = useRef<HistoryItem[]>([]);
+  itemsRef.current = snap?.items ?? [];
 
   const resync = useResync();
   const shown = useRef<number | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
     loadingMore.current = false;
-    buffer.current = [];
+    nextTo.current = null;
     let pendingDraft = '';
     let draftTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -103,12 +105,7 @@ export function useChat(chatId: number, onError: (message: string) => void, reac
     // A resync (the phone was away) keeps what is on screen until the fresh copy arrives.
     if (shown.current !== chatId) setSnap(null);
     shown.current = chatId;
-    const off = api.chats.onEvent(({ chatId: id, event }) => {
-      if (id !== chatId) return;
-      if (buffer.current) {
-        buffer.current.push(event);
-        return;
-      }
+    const onEvent = (event: UiEvent) => {
       if (event.kind === 'draft') {
         pendingDraft += event.text;
         draftTimer ??= setTimeout(flushDraftChunk, DRAFT_BATCH_MS);
@@ -126,37 +123,35 @@ export function useChat(chatId: number, onError: (message: string) => void, reac
         return;
       }
       setSnap((s) => (s ? applyEvent(s, event) : s));
-    });
+    };
     // Its live text, from before the snapshot is asked for (draftWatch.ts).
     const unwatch = watchDrafts([chatId]);
     setFailed(false);
-    unwrap(api.chats.snapshot({ chatId, tail: INITIAL_SNAPSHOT_TAIL, ...(reach ? { reach } : {}) }))
-      .then((s) => {
-        if (cancelled) return;
-        const pending = buffer.current ?? [];
-        buffer.current = null;
-        setSnap(pending.reduce(applyEvent, s));
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return;
-        setFailed(true);
-        onError(e instanceof Error ? e.message : String(e));
-      });
+    const off = followChat(
+      { chatId, tail: INITIAL_SNAPSHOT_TAIL, ...(reach ? { reach } : {}) },
+      {
+        state: setSnap,
+        event: onEvent,
+        failed: (e) => {
+          setFailed(true);
+          onError(e instanceof Error ? e.message : String(e));
+        },
+      },
+    );
     return () => {
-      cancelled = true;
       if (draftTimer !== null) clearTimeout(draftTimer);
       off();
       unwatch();
     };
   }, [chatId, onError, resync, reach, tries]);
 
-  /** Loads the next page of older history when the user scrolls past what is currently loaded. */
-  const loadMore = useCallback(
-    (step = EARLIER_PAGE_STEP) => {
-      if (loadingMore.current) return;
+  /** Reads older history: `step` more of it, or all of it back to one message or tool step. */
+  const loadOlder = useCallback(
+    (step: number, to?: { kind: 'message' | 'tool'; id: number }) => {
       loadingMore.current = true;
-      const nextTail = Math.max(INITIAL_SNAPSHOT_TAIL, itemCountRef.current) + step;
-      void unwrap(api.chats.snapshot({ chatId, tail: nextTail }))
+      const tail = Math.max(INITIAL_SNAPSHOT_TAIL, itemsRef.current.length) + step;
+      const reachArgs = to ? (to.kind === 'tool' ? { reachTool: to.id } : { reach: to.id }) : {};
+      void unwrap(api.chats.snapshot({ chatId, tail, ...reachArgs }))
         .then((pageSnap) => {
           setSnap((cur) => {
             if (!cur || cur.chat.id !== pageSnap.chat.id) return cur;
@@ -174,14 +169,31 @@ export function useChat(chatId: number, onError: (message: string) => void, reac
         .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
         .finally(() => {
           loadingMore.current = false;
+          const next = nextTo.current;
+          nextTo.current = null;
+          if (next !== null) loadTo.current(next);
         });
     },
     [chatId, onError],
   );
+  /** Loads the next page of older history when the user scrolls past what is currently loaded. */
+  const loadMore = useCallback(
+    (step = EARLIER_PAGE_STEP) => {
+      if (!loadingMore.current) loadOlder(step);
+    },
+    [loadOlder],
+  );
+  /** Loads as far back as one message or tool step, when it isn't here yet (Ctrl+F found it). */
+  const loadTo = useRef((_target: { kind: 'message' | 'tool'; id: number }): void => undefined);
+  loadTo.current = (target) => {
+    if (itemsRef.current.some((i) => i.type === target.kind && i.id === target.id)) return;
+    if (loadingMore.current) nextTo.current = target;
+    else loadOlder(0, target);
+  };
 
   const replaceChat = useCallback((chat: ChatSnapshot['chat']) => setSnap((s) => (s ? { ...s, chat } : s)), []);
 
   const retry = useCallback(() => setTries((n) => n + 1), []);
 
-  return { snap, replaceChat, loadMore, failed, retry };
+  return { snap, replaceChat, loadMore, loadTo, loadingMore, failed, retry };
 }

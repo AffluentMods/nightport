@@ -49,7 +49,7 @@ export function opensSafely(p: string): boolean {
 }
 
 const DOCUMENTS = new Set(['.pdf', '.json', '.docx', '.xlsx', '.pptx']);
-const VIDEOS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi']);
+export const VIDEOS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi']);
 
 /**
  * What "Open" in a chat hands to a file's own app, on my click: documents, pictures, sounds, videos

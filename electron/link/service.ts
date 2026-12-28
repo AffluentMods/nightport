@@ -3,12 +3,14 @@
 // phones, and the v1 calls. Each call runs the desktop's own checked handler, the same one the
 // window uses, and is turned into the contract's shapes here. No Electron imports.
 import os from 'node:os';
-import { X509Certificate, createPrivateKey, randomUUID } from 'node:crypto';
+import { X509Certificate, createHash, createPrivateKey, randomUUID } from 'node:crypto';
 import QRCode from 'qrcode';
 import type {
   Chat,
   ChatSnapshot,
+  ChatWork,
   EffortLevel,
+  FileDiff,
   GraphEdge,
   GraphNode,
   GraphNodeDetail,
@@ -17,14 +19,25 @@ import type {
   KnowledgeGraph,
   LinkPairing,
   LinkStatus,
+  ModelOption,
+  PhoneChanges,
+  PlanUsage,
   ProjectFolder,
+  ProviderAccountInfo,
+  ProviderId,
   QueuedMessage,
   Result,
+  RunningTask,
+  SkillsReport,
+  TaskDetail,
+  WorkflowAgent,
   UiEvent,
 } from '../shared/types';
 import { EFFORT_LEVELS, PROVIDER_NAMES } from '../shared/types';
 import type { RelayView } from '../shared/types';
 import type { Connection, Crew, ModelProfile } from '../shared/profiles';
+import { activityWords, toolWords } from '../shared/activity-words';
+import { costWords, planWord, windowShort, windowTitle } from '../shared/usage-words';
 import { UserError } from '../store/repo';
 import { Devices, LINK_KEY_LAPSE_MS, type Device } from '../remote/devices';
 import { pcAddresses } from '../remote/wire';
@@ -33,7 +46,16 @@ import { BROADCAST_CHATS, LINK_API_VERSION, LinkCore, type LinkApi, type LinkFil
 import { generateKeyPair, keyPairFrom, type KeyPair } from './noise';
 import { RelayFront } from './relay-front';
 import type { RelaySocket, RelayStatus } from './relay';
-import { phoneInput, phoneOutput, phonePermission, phoneText } from './phone-safe';
+import {
+  SKILL_ID,
+  isPhoneSecretPath,
+  phoneDiff,
+  phoneInput,
+  phoneLabel,
+  phoneOutput,
+  phonePermission,
+  phoneText,
+} from './phone-safe';
 import { DEFAULT_LINK_PORT, LinkError, LinkServer, invalid } from './server';
 
 export const LINK_KEY = 'desktopLink';
@@ -68,6 +90,7 @@ const HOME_FILE_BYTES = 256 * 1024 * 1024;
 const KNOWN_FILES = 5000;
 /** How many of a chat's files one listing holds. */
 const LISTED_FILES = 200;
+const PINNED_PROJECTS_KEY = 'pinnedProjects';
 
 /** A file's kind from its name, for a listing (the bytes themselves are typed when they are fetched). */
 const KINDS: Record<string, string> = {
@@ -106,8 +129,36 @@ const KINDS: Record<string, string> = {
 };
 const kindOfName = (name: string) => KINDS[name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
 const PC_ID_KEY = 'desktopLinkPcId';
+/** A task's id, as Claude Code gives them. */
+const TASK_ID = /^[\w.:@-]{1,200}$/;
 const HUDDLE_POLL_MS = 3000;
+/** How long a phone's question about usage waits for a plan's limits: without them it gets the rest. */
+const PLAN_WAIT_MS = 8000;
 const RECHECK_MS = 60_000;
+/** A chat's tasks are told soon after they change, and no more often than this. */
+const TASKS_SOON_MS = 150;
+const TASKS_EVERY_MS = 1000;
+/** Tasks a phone is sent for one chat, running and over. */
+const TASKS_SHOWN = 40;
+const TASKS_OVER_SHOWN = 12;
+/** A workflow's agents a phone is sent; how many are left out goes with them. */
+const AGENTS_SHOWN = 100;
+/** The longest one line of a task, and the longest text of what it was asked or answered. */
+const TASK_LINE = 300;
+const NOTICE_MAX = 500;
+const TASK_TEXT = 4000;
+
+/** A model as the phone lists it. */
+interface PhoneModel {
+  id: string;
+  name: string;
+  efforts: EffortLevel[];
+  /** It can work with Ultracode (Claude) or Ultra (Codex). */
+  ultra: boolean;
+  isDefault: boolean;
+  /** The id an alias stands for, to match what a session reports. */
+  resolvedModel: string | null;
+}
 
 interface Settings {
   getSetting<T>(key: string, fallback: T): T;
@@ -132,6 +183,10 @@ export interface LinkServiceDeps {
   call: LinkCall;
   log: { info(e: string, d?: Record<string, unknown>): void; warn(e: string, d?: Record<string, unknown>): void };
   notify(title: string, body: string): void;
+  /** A chat that is only there for a while (a huddle's guest): no phone's list has it. */
+  isTemp?(chatId: number): boolean;
+  /** A temporary chat that belongs to a huddle (never the assistant's or a skill draft's scratch chat). */
+  isHuddleChat?(chatId: number): boolean;
   changed?(): void;
   appVersion: string;
   edition: 'public' | 'private';
@@ -166,10 +221,50 @@ const ms = (sqlite: string) => {
 
 /** The kinds of chat the phone tells apart. */
 /** The PC's own providers a phone may start a chat with (a profile chat is the other way). */
+/** Why a phone's yes is refused, in the words the phone shows under the card. */
+const TOO_LONG_FOR_A_PHONE = 'This is too long to show whole on a phone. Read it and allow it on the PC.';
 const PHONE_PROVIDERS = ['claude', 'codex', 'gemini'] as const;
 
 const kindOf = (c: Chat): 'profile' | 'subscription' | 'local' =>
   c.provider === 'api' ? 'profile' : c.provider === 'ollama' ? 'local' : 'subscription';
+
+/** Tells two accounts of one AI apart without saying which they are; null for the AI's own sign-in. */
+function accountMark(c: Chat): string | null {
+  const id = c.provider === 'codex' ? c.codexAccount : c.provider === 'claude' ? c.claudeAccount : null;
+  return id ? createHash('sha256').update(`${c.provider}:${id}`).digest('hex').slice(0, 12) : null;
+}
+
+/** One of a chat's tasks on a phone's list. Its texts can name files: they go out as a permission card's do. */
+function phoneTask(t: Omit<RunningTask, 'agents'> & Pick<RunningTask, 'agents'>) {
+  const line = (s: string) => phoneText(s, TASK_LINE, os.homedir());
+  const doing = t.doing ?? t.summary ?? (t.lastTool ? toolWords(t.lastTool) : null);
+  return {
+    id: t.taskId,
+    kind: t.kind,
+    title: line(t.description),
+    background: t.background,
+    startedAt: t.startedAt,
+    doing: doing ? line(doing) : null,
+    toolUses: t.toolUses ?? null,
+    tokens: t.tokens ?? null,
+    agents: t.agents ?? null,
+  };
+}
+
+/**
+ * Of a big workflow's agents the ones at work, then the latest that ended, then those waiting; in their
+ * order. Each with its number in the whole workflow: which ones are sent changes as it goes on, and the
+ * phone has one open.
+ */
+function agentsToSend(agents: WorkflowAgent[]): (WorkflowAgent & { n: number })[] {
+  const all = agents.map((a, n) => ({ ...a, n }));
+  if (all.length <= AGENTS_SHOWN) return all;
+  const rank = (a: WorkflowAgent) => (a.state === 'running' ? 0 : a.state === 'waiting' ? 2 : 1);
+  return all
+    .toSorted((a, b) => rank(a) - rank(b) || (b.endedAt ?? 0) - (a.endedAt ?? 0))
+    .slice(0, AGENTS_SHOWN)
+    .toSorted((a, b) => a.n - b.n);
+}
 
 export class LinkService {
   readonly devices: Devices;
@@ -183,8 +278,10 @@ export class LinkService {
   private relayOn = false;
   /** Permission requests still open, by request id, for what `permission-resolved` must say. */
   private readonly asked = new Map<string, string>();
+  /** Recently resolved permission request ids, so an in-flight huddle poll never resurrects one. */
+  private readonly resolvedRequests = new Set<string>();
   /** Sends by the phone's own id for them, so one asked for again after a lost answer isn't sent twice. */
-  private readonly sentOnce = new Map<string, Promise<{ chatId: string; queued: boolean }>>();
+  private readonly sentOnce = new Map<string, Promise<unknown>>();
   /** Where each message attachment a phone was told of is: its chat and its path in that chat's folder. */
   private readonly files = new Map<string, { chatId: number; path: string }>();
   /** The relay front, when a relay address and a sign-in were given. */
@@ -196,6 +293,9 @@ export class LinkService {
   private huddleTimer: NodeJS.Timeout | null = null;
   private busy: Promise<void> = Promise.resolve();
   private huddleSeen = new Map<number, string>();
+  /** The huddles are being read now, and whether a card came or went meanwhile (watchHuddles). */
+  private huddleReading = false;
+  private huddleReadAgain = false;
 
   constructor(private readonly deps: LinkServiceDeps) {
     this.port = deps.port ?? DEFAULT_LINK_PORT;
@@ -227,7 +327,7 @@ export class LinkService {
       onPaired: (d) => {
         deps.notify(
           'A phone paired with Nightport',
-          `${d.name} can now use your chats. Remove it in Settings, Phone, if that wasn't you.`,
+          `${d.name} can now use your chats. Remove it in Settings, Devices and phone, if that wasn't you.`,
         );
         deps.changed?.();
       },
@@ -448,7 +548,10 @@ export class LinkService {
     const w = this.where();
     this.enabledNow = s.enabled;
     if (s.enabled) this.core.start();
-    else if (!this.relayOn) this.core.stop();
+    else if (!this.relayOn) {
+      this.core.stop();
+      this.stopTelling();
+    }
     if (!s.enabled || !w.host) {
       await this.stopServer();
       this.host = null;
@@ -509,6 +612,12 @@ export class LinkService {
     this.huddleTimer = null;
   }
 
+  /** Not with the timers above: with no address here, phones still listen through the relay. */
+  private stopTelling(): void {
+    for (const t of this.told.values()) if (t.timer) clearTimeout(t.timer);
+    this.told.clear();
+  }
+
   async setEnabled(enabled: boolean): Promise<LinkStatus> {
     this.deps.settings.setSetting(LINK_KEY, { ...this.settings(), enabled });
     if (!enabled) this.core.cancelToken();
@@ -526,7 +635,7 @@ export class LinkService {
 
   /** A pairing code for one phone, good for 10 minutes. */
   async pair(): Promise<LinkPairing> {
-    if (!this.settings().enabled) throw new UserError('Turn on Desktop link first.');
+    if (!this.settings().enabled) throw new UserError('Turn on Let the Nightport phone app connect first.');
     await this.busy;
     if (!this.server?.listening) throw new UserError(this.problem ?? "Desktop link isn't listening yet.");
     const hosts = this.where().hosts;
@@ -556,6 +665,7 @@ export class LinkService {
 
   async close(): Promise<void> {
     this.stopTimers();
+    this.stopTelling();
     this.relayFront?.dispose();
     this.relayFront = null;
     await this.stopServer();
@@ -578,7 +688,7 @@ export class LinkService {
   chatEvent(chatId: number, e: UiEvent): void {
     // Published through the core, so they are kept for a phone whichever way it comes back: with
     // the link on and no address to listen on, or over a relay with the home-network server off.
-    if (!this.publishing) return;
+    if (!this.publishing || this.isHiddenTemp(chatId)) return;
     const s = this.core;
     const home = os.homedir();
     const id = str(chatId);
@@ -619,22 +729,30 @@ export class LinkService {
         s.publish(id, { kind: 'busy', busy: e.busy });
         return;
       case 'permission':
+        this.resolvedRequests.delete(e.request.requestId);
         this.asked.set(e.request.requestId, e.request.toolUseId);
         if (this.asked.size > 500) this.asked.delete(this.asked.keys().next().value!);
         s.publish(id, { kind: 'permission', request: phonePermission(e.request, home) });
+        if (this.deps.isTemp?.(chatId)) void this.watchHuddles(true);
         return;
       case 'permission-resolved': {
         // As the contract lists it: which tool use it was about, and whether it was allowed. A
         // request that ended unanswered (its session stopped) counts as not allowed.
         const toolUseId = e.toolUseId ?? this.asked.get(e.requestId) ?? e.requestId;
         this.asked.delete(e.requestId);
+        this.resolvedRequests.delete(e.requestId);
+        this.resolvedRequests.add(e.requestId);
+        if (this.resolvedRequests.size > 500)
+          this.resolvedRequests.delete(this.resolvedRequests.values().next().value!);
         s.publish(id, { kind: 'permission-resolved', requestId: e.requestId, toolUseId, allowed: e.allowed === true });
+        if (this.deps.isTemp?.(chatId)) void this.watchHuddles(true);
         return;
       }
       case 'usage':
         s.publish(id, { kind: 'usage', ...e.usage });
         return;
       case 'chat':
+        if (this.deps.isTemp?.(chatId)) return;
         void this.summaries([e.chat]).then(([chat]) => s.publish(id, { kind: 'chat', chat }));
         return;
       case 'queue':
@@ -643,16 +761,113 @@ export class LinkService {
       case 'cut':
         s.publish(id, { kind: 'reload' });
         return;
+      case 'notice':
+        // About something done just now (Ultracode that can't run here, say): not kept for later.
+        s.tell(id, { kind: 'notice', text: phoneText(e.text, NOTICE_MAX, home) });
+        return;
+      case 'tasks':
+        this.tasksChanged(chatId);
+        return;
       default:
         return;
     }
   }
 
-  private async watchHuddles(): Promise<void> {
+  /** The chats whose tasks changed: when each was last told, what was said, and the next time set. */
+  private readonly told = new Map<number, { at: number; said: string; timer: NodeJS.Timeout | null }>();
+
+  /** A phone may hold something else than what was last told: the next change is told whatever it is. */
+  private forgetTold(chatId: number): void {
+    const t = this.told.get(chatId);
+    if (t) t.said = '';
+  }
+
+  /** How a chat's tasks stand, for a phone that asks. */
+  private async tasksAsked(chatId: number) {
+    const work = await this.tasksOf(chatId);
+    this.forgetTold(chatId);
+    return work;
+  }
+
+  /** Tells the listening phones how a chat's tasks stand: a burst of steps makes one event. */
+  private tasksChanged(chatId: number): void {
+    if (this.core.watching === 0) return this.forgetTold(chatId);
+    let t = this.told.get(chatId);
+    if (!t) this.told.set(chatId, (t = { at: 0, said: '', timer: null }));
+    if (t.timer) return;
+    const mine = t;
+    mine.timer = setTimeout(
+      () => {
+        mine.timer = null;
+        mine.at = Date.now();
+        void this.tasksOf(chatId)
+          .then((work) => {
+            const { now, ...rest } = work;
+            const said = JSON.stringify(rest);
+            if (said === mine.said) return;
+            mine.said = said;
+            this.core.tell(str(chatId), { kind: 'tasks', now, ...rest });
+          })
+          // Gone meanwhile, or not readable now: the next change tells it.
+          .catch(() => undefined);
+      },
+      Math.max(TASKS_SOON_MS, mine.at + TASKS_EVERY_MS - Date.now()),
+    );
+    mine.timer.unref?.();
+  }
+
+  /** What a chat is doing now, as a phone sees it (docs/contracts.md, section 3, version 4). */
+  private async tasksOf(chatId: number) {
+    const { turn, running, finished, plan } = await this.run<ChatWork>('tasks:chat', { chatId });
+    const home = os.homedir();
+    const safePlan =
+      plan && plan.steps.length > 0
+        ? {
+            steps: plan.steps.slice(0, TASKS_SHOWN).map((s) => ({
+              text: phoneText(s.text, TASK_LINE, home),
+              doing: s.doing ? phoneText(s.doing, TASK_LINE, home) : null,
+              status: s.status,
+              ...(s.id ? { id: s.id } : {}),
+            })),
+            left: Math.max(0, plan.left + Math.max(0, plan.steps.length - TASKS_SHOWN)),
+          }
+        : null;
+    return {
+      // Times are this PC's: with its own clock beside them, a phone whose clock is off still counts right.
+      now: Date.now(),
+      turn: turn ? { doing: phoneText(activityWords(turn.activity), TASK_LINE), startedAt: turn.startedAt } : null,
+      running: running.slice(0, TASKS_SHOWN).map(phoneTask),
+      finished: finished.slice(0, TASKS_OVER_SHOWN).map((f) => ({
+        id: f.taskId ?? f.id,
+        kind: f.kind,
+        title: phoneText(f.description ?? 'Task', TASK_LINE, home),
+        startedAt: f.startedAt,
+        endedAt: f.endedAt,
+        outcome: f.outcome,
+        answered: f.answered === true,
+      })),
+      plan: safePlan,
+    };
+  }
+
+  /**
+   * Tells the phones which huddles changed. One reading at a time: of two at once, the older could be told last and
+   * take a card off the phone that had just come. `changed`: a card came or went, so what is being read is already old.
+   */
+  private async watchHuddles(changed = false): Promise<void> {
     const s = this.core;
     if (!this.publishing || s.watching === 0) return;
+    if (this.huddleReading) {
+      if (changed) this.huddleReadAgain = true;
+      return;
+    }
+    this.huddleReading = true;
     try {
-      const list = await this.huddleSummaries();
+      let list;
+      do {
+        this.huddleReadAgain = false;
+        list = await this.huddleSummaries();
+      } while (this.huddleReadAgain);
       const next = new Map<number, string>();
       for (const h of list) {
         const text = JSON.stringify(h);
@@ -662,6 +877,8 @@ export class LinkService {
       this.huddleSeen = next;
     } catch {
       // Tried again next time.
+    } finally {
+      this.huddleReading = false;
     }
   }
 
@@ -758,14 +975,38 @@ export class LinkService {
       provider: c.provider,
       model: c.model ?? null,
       effort: c.effort ?? null,
+      ultra: c.ultra === true,
+      account: accountMark(c),
       permissionMode: c.permissionMode ?? null,
       listFolderId: c.listFolderId === null || c.listFolderId === undefined ? null : str(c.listFolderId),
       starred: c.starred === true,
       queueCount: queueCounts.get(c.id) ?? 0,
       busy: activity.some((a) => a.chatId === c.id && a.busy),
       waitingOnMe: activity.some((a) => a.chatId === c.id && a.waiting > 0),
+      paused: Boolean(c.pausedAt),
+      helper: c.helperOf !== null && c.helperOf !== undefined,
       updatedAt: Math.max(ms(c.activeAt ?? c.createdAt), ms(c.createdAt)),
     }));
+  }
+
+  /** A chat's plan limits (its AI's, on its account); null when it has none, 'late' when they take too long. */
+  private async limitsOf(chat: Chat): Promise<PlanUsage | null | 'late'> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        this.run<PlanUsage | null>('providers:limits', {
+          provider: chat.provider,
+          accountId: (chat.provider === 'codex' ? chat.codexAccount : chat.claudeAccount) ?? null,
+        }),
+        new Promise<'late'>((done) => {
+          timer = setTimeout(() => done('late'), PLAN_WAIT_MS);
+        }),
+      ]);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** One chat, without reading its history (a one-message page carries the chat). */
@@ -795,6 +1036,8 @@ export class LinkService {
             ? (profileNames.get(chat.profileId ?? '') ?? 'Model')
             : PROVIDER_NAMES[chat.provider],
       profileId: me || app ? null : chat.profileId,
+      // The phone shows a turn that broke off as one, with the way to go on.
+      ...(app && m.kind === 'error' ? { kind: 'error' as const } : {}),
       text: m.text,
       attachments: (m.attachments ?? []).map((a) => {
         // Remembered, so the phone can ask for the file by this id (GET /api/v1/attachments/:id).
@@ -807,18 +1050,92 @@ export class LinkService {
     };
   }
 
+  /** Temporary chats that do not belong to a huddle (Ask Nightport, skill drafts) never reach a phone. */
+  private isHiddenTemp(chatId: number): boolean {
+    return (
+      this.deps.isTemp?.(chatId) === true && this.deps.isHuddleChat !== undefined && !this.deps.isHuddleChat(chatId)
+    );
+  }
+
+  /** Which project a huddle belongs to, from its lead chat or members (even when running in stand-in chats). */
+  private async huddleProject(st: HuddleState): Promise<string | null> {
+    const ids = new Set<number>([
+      ...(st.chatId !== null && st.chatId !== undefined ? [st.chatId] : []),
+      ...st.members,
+      ...Object.values(st.runIn ?? {}),
+    ]);
+    for (const cid of ids) {
+      try {
+        const chat = await this.chatOf(cid);
+        if (chat.projectId !== undefined && chat.projectId !== null) return str(chat.projectId);
+      } catch {
+        // Try the next member.
+      }
+    }
+    return null;
+  }
+
   private async huddleSummaries() {
     const list = await this.run<{ id: number }[]>('huddle:list');
+    const activity = await this.run<{ chatId: number; busy: boolean; waiting: number }[]>('chats:activity').catch(
+      () => [] as { chatId: number; busy: boolean; waiting: number }[],
+    );
+    const waitingIds = new Set(activity.filter((a) => a.waiting > 0).map((a) => a.chatId));
+    let names: Map<string, string> | null = null;
+    const home = os.homedir();
     const out = [];
     for (const h of list) {
       const st = await this.run<HuddleState | null>('huddle:get', { id: h.id });
       if (!st) continue;
       const runIn = Object.values(st.runIn ?? {});
+      const memberIds = runIn.length ? runIn : st.members;
+      // Once it is over, what a chat of mine asks is its own again: only the guests' cards are still the huddle's.
+      const going = st.status === 'running' || Boolean(st.concluding);
+      const waiting: {
+        chatId: string;
+        name: string;
+        provider: ProviderId;
+        profileId: string | null;
+        request: Record<string, unknown>;
+      }[] = [];
+      for (const cid of memberIds) {
+        if (!waitingIds.has(cid) || !(going || this.deps.isTemp?.(cid))) continue;
+        const open = await this.openNow(cid);
+        const cards = (open.waiting ?? []).filter((r) => !this.resolvedRequests.has(String(r.requestId ?? '')));
+        if (!cards.length) continue;
+        let chat: Chat | null = null;
+        try {
+          chat = await this.chatOf(cid);
+        } catch {
+          chat = null;
+        }
+        let rawName = 'Model';
+        if (chat) {
+          if (chat.provider === 'api') {
+            names ??= await this.profileNames().catch(() => new Map<string, string>());
+            rawName = names.get(chat.profileId ?? '') ?? 'Model';
+          } else {
+            rawName = PROVIDER_NAMES[chat.provider] ?? 'Model';
+          }
+        }
+        const name = phoneLabel(rawName, 60, home, 'Model');
+        for (const request of cards) {
+          waiting.push({
+            chatId: str(cid),
+            name,
+            provider: chat?.provider ?? 'api',
+            profileId: chat?.profileId ?? null,
+            request,
+          });
+        }
+      }
+      const projectId = await this.huddleProject(st);
       out.push({
         id: str(st.id),
         topic: st.topic,
+        projectId,
         status: st.status === 'running' ? (st.paused ? ('paused' as const) : ('running' as const)) : ('ended' as const),
-        chatIds: (runIn.length ? runIn : st.members).map(str),
+        chatIds: memberIds.map(str),
         round: st.round,
         startedAt: st.startedAt,
         // Its rounds are over and it waits for me: what ending it does (the words are the phone's own).
@@ -832,6 +1149,7 @@ export class LinkService {
         writing: Boolean(st.concluding),
         // I stopped it: it can still be ended with a handoff, but it isn't waiting for me.
         stopped: Boolean(st.stoppedByMe),
+        waiting,
       });
     }
     return out;
@@ -936,6 +1254,21 @@ export class LinkService {
 
   private api(): LinkApi {
     const body = (b: unknown) => (b && typeof b === 'object' ? (b as Record<string, unknown>) : {});
+    // `clientId` is the phone's own id for what it sends: asked again after a lost answer, it gets the
+    // first answer and nothing is done twice. `where` keeps ids of different calls apart.
+    const once = async <T>(where: string, b: Record<string, unknown>, act: () => Promise<T>): Promise<T> => {
+      if (b.clientId === undefined) return act();
+      if (typeof b.clientId !== 'string' || !/^[\w-]{8,64}$/.test(b.clientId)) throw invalid();
+      const key = `${where}:${b.clientId}`;
+      const before = this.sentOnce.get(key);
+      if (before) return before as Promise<T>;
+      const now = act();
+      this.sentOnce.set(key, now);
+      if (this.sentOnce.size > 500) this.sentOnce.delete(this.sentOnce.keys().next().value!);
+      // One that failed can be tried again.
+      now.catch(() => this.sentOnce.delete(key));
+      return now;
+    };
     const text = (v: unknown, max: number) => {
       if (typeof v !== 'string' || !v.trim() || v.length > max)
         throw invalid(`Write 1 to ${max.toLocaleString('en-US')} characters.`);
@@ -947,7 +1280,13 @@ export class LinkService {
         throw invalid();
       return (v as string[]).map(num);
     };
+    /** A chat a phone may know of: the PC's own scratch chats aren't there for it (LinkCore asks for every /chats/:id). */
+    const known = (cid: number): number => {
+      if (this.isHiddenTemp(cid)) throw new LinkError(404, 'not_found', 'That chat is no longer on the PC.');
+      return cid;
+    };
     return {
+      hidden: (chatId) => this.isHiddenTemp(num(chatId)),
       hello: async () => ({
         pcName: this.pcName(),
         pcId: this.pcId(),
@@ -956,13 +1295,47 @@ export class LinkService {
         contracts: { profiles: 1, events: 1, pairing: 1, relay: 1, link: LINK_API_VERSION },
         // A send with the same `clientId` is taken once.
         sendOnce: true,
+        // So is a broadcast, a new chat, a new huddle and what is said in one.
+        actOnce: true,
+        // A no may come with its reason (`message`), which the model gets with it.
+        denyReason: true,
+        // Capabilities for newer phone apps (older phones ignore unknown keys;
+        // newer phones check these so older PCs keep working cleanly).
+        projectPinned: true,
+        changes: true,
+        queueReorder: true,
+        skills: true,
+        accountUsage: true,
+        guestApprovals: true,
+        huddleProviders: true,
+        huddleProject: true,
+        taskPlan: true,
         // Whether the desktop's Recording mode is on, so the phone masks the same way. Never its salt.
         recording: await this.run<{ on?: boolean }>('recording:get')
           .then((r) => r?.on === true)
           .catch(() => false),
       }),
-      projects: async () =>
-        (await this.run<{ id: number; name: string }[]>('projects:list')).map((p) => ({ id: str(p.id), name: p.name })),
+      projects: async () => {
+        const rawPinned = this.deps.settings.getSetting<unknown>(PINNED_PROJECTS_KEY, []);
+        const fallbackPinned = new Set(
+          Array.isArray(rawPinned) ? rawPinned.filter((n): n is number => typeof n === 'number') : [],
+        );
+        return (await this.run<{ id: number; name: string; pinned?: boolean }[]>('projects:list')).map((p) => ({
+          id: str(p.id),
+          name: p.name,
+          pinned: typeof p.pinned === 'boolean' ? p.pinned : fallbackPinned.has(p.id),
+        }));
+      },
+      pinProject: async (projectId, raw) => {
+        const b = body(raw);
+        if (typeof b.pinned !== 'boolean') throw invalid();
+        const pid = num(projectId);
+        const updated = await this.run<{ id: number; name: string; pinned?: boolean }>('projects:setPinned', {
+          id: pid,
+          pinned: b.pinned,
+        });
+        return { id: str(updated.id), name: updated.name, pinned: updated.pinned === true };
+      },
       folders: async () =>
         (await this.run<ProjectFolder[]>('projectFolders:list')).map((f) => ({
           id: str(f.id),
@@ -973,20 +1346,27 @@ export class LinkService {
           collapsed: f.collapsed === true,
         })),
       models: async () => {
-        const providers: Record<string, { id: string; name: string }[]> = {};
-        for (const p of ['claude', 'codex', 'gemini', 'ollama'] as const) {
+        const providers: Record<string, PhoneModel[]> = {};
+        for (const p of ['claude', 'codex', 'gemini', 'ollama', 'claude-api'] as const) {
           try {
-            const list = await this.run<{ id?: string; value?: string; name?: string; displayName?: string }[]>(
-              'providers:models',
-              { provider: p },
-            );
+            const list = await this.run<(Partial<ModelOption> & { id?: string; name?: string })[]>('providers:models', {
+              provider: p,
+            });
             providers[p] = (list ?? [])
-              .map((m) => {
+              .map((m): PhoneModel | null => {
                 const mid = (m.id ?? m.value ?? '').trim();
                 const label = (m.displayName ?? m.name ?? mid).trim();
-                return mid ? { id: mid, name: label || mid } : null;
+                if (!mid) return null;
+                return {
+                  id: mid,
+                  name: label || mid,
+                  efforts: m.efforts ?? [],
+                  ultra: m.ultra === true,
+                  isDefault: m.isDefault === true,
+                  resolvedModel: m.resolvedModel ?? null,
+                };
               })
-              .filter((x): x is { id: string; name: string } => x !== null)
+              .filter((x): x is PhoneModel => x !== null)
               .slice(0, 60);
           } catch {
             providers[p] = [];
@@ -1007,9 +1387,75 @@ export class LinkService {
           source: cmd.source ?? 'nightport',
         }));
       },
+      usage: async (chatId) => {
+        const { chat, session, usage } = await this.run<ChatSnapshot>('chats:snapshot', {
+          chatId: num(chatId),
+          tail: 1,
+        });
+        const answer = await this.limitsOf(chat);
+        const limits = answer === 'late' ? null : answer;
+        return {
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          contextUsed: usage.contextUsed,
+          contextMax: usage.contextMax,
+          cost: costWords(chat.provider, usage, session.credential, 'your PC'),
+          // What the chat runs on when it names no model itself.
+          model: session.model,
+          // Not in yet is not the same as none: the phone keeps what it had, and asks again.
+          planPending: answer === 'late',
+          plan: limits?.available
+            ? {
+                name: limits.plan ? planWord(limits.plan) : null,
+                windows: limits.windows.slice(0, 12).map((w) => ({
+                  id: w.id,
+                  title: windowTitle(w, chat.provider),
+                  short: windowShort(w),
+                  usedPercent: w.usedPercent,
+                  resetsAt: w.resetsAt,
+                })),
+              }
+            : null,
+        };
+      },
+      tasks: (chatId) => this.tasksAsked(num(chatId)),
+      taskDetail: async (chatId, taskId) => {
+        if (!TASK_ID.test(taskId)) throw invalid();
+        const t = await this.run<TaskDetail | null>('tasks:detail', { chatId: num(chatId), taskId });
+        if (!t) throw new LinkError(404, 'not_found', 'The PC has nothing more on that task.');
+        const line = (s: string | null) => (s ? phoneText(s, TASK_LINE, os.homedir()) : null);
+        const long = (s: string | null) => (s ? phoneText(s, TASK_TEXT, os.homedir()) : null);
+        const agents = agentsToSend(t.agents);
+        return {
+          now: Date.now(),
+          ...phoneTask({ ...t, agents: null }),
+          endedAt: t.endedAt,
+          outcome: t.outcome,
+          asked: long(t.asked),
+          command: long(t.command),
+          steps: t.steps.map((s) => ({ at: s.at, text: line(s.text) })),
+          agents: agents.map((a) => ({
+            ...a,
+            label: line(a.label),
+            phase: line(a.phase),
+            doing: line(a.doing),
+            asked: long(a.asked),
+            result: long(a.result),
+          })),
+          agentsLeftOut: t.agents.length - agents.length,
+          result: long(t.result),
+        };
+      },
+      taskStop: async (chatId, raw) => {
+        const { taskId } = body(raw);
+        if (typeof taskId !== 'string' || !TASK_ID.test(taskId)) throw invalid();
+        const cid = num(chatId);
+        await this.run('tasks:stop', { chatId: cid, taskId });
+        return this.tasksAsked(cid);
+      },
       setOptions: async (chatId, raw) => {
         const b = body(raw);
-        // Security: phones may switch model, effort, or profile, never escalate permission modes.
+        // Security: phones may switch model, effort, Ultra or profile, never escalate permission modes.
         if (b.permissionMode !== undefined || b.allowEdits !== undefined)
           throw invalid('Permission mode can only be changed on the PC.');
         const cid = num(chatId);
@@ -1018,7 +1464,9 @@ export class LinkService {
           if (!b.profileId.trim() || b.profileId.length > 80) throw invalid();
           updated = await this.run<Chat>('chats:setProfile', { id: cid, profileId: b.profileId });
         } else {
-          const opts: { chatId: number; model?: string | null; effort?: EffortLevel | null } = { chatId: cid };
+          const opts: { chatId: number; model?: string | null; effort?: EffortLevel | null; ultra?: boolean } = {
+            chatId: cid,
+          };
           let hasAny = false;
           if (b.model !== undefined) {
             if (b.model !== null && (typeof b.model !== 'string' || !b.model.trim() || b.model.length > 120))
@@ -1031,12 +1479,16 @@ export class LinkService {
             opts.effort = b.effort as EffortLevel | null;
             hasAny = true;
           }
+          if (b.ultra !== undefined) {
+            if (typeof b.ultra !== 'boolean') throw invalid();
+            opts.ultra = b.ultra;
+            hasAny = true;
+          }
           if (!hasAny) throw invalid('Pick a model, effort, or profile to change.');
           updated = await this.run<Chat>('chats:setOptions', opts);
         }
-        const summary = (await this.summaries([updated]))[0]!;
-        this.core.publish(chatId, { kind: 'chat', chat: summary });
-        return summary;
+        // The chat's own `chat` event tells the other phones (chatEvent).
+        return (await this.summaries([updated]))[0]!;
       },
       organize: async (chatId, raw) => {
         const b = body(raw);
@@ -1055,9 +1507,7 @@ export class LinkService {
           updated = await this.run<Chat>('chats:setStarred', { id: cid, starred: b.starred });
         }
         if (!updated) throw invalid('Specify a folder or starred state.');
-        const summary = (await this.summaries([updated]))[0]!;
-        this.core.publish(chatId, { kind: 'chat', chat: summary });
-        return summary;
+        return (await this.summaries([updated]))[0]!;
       },
       queue: async (chatId) => this.queueOf(num(chatId)),
       queueEdit: async (chatId, qid, raw) => {
@@ -1098,6 +1548,229 @@ export class LinkService {
         await this.run('chats:queueSendNext', { chatId: cid });
         return this.queueOf(cid);
       },
+      queueReorder: async (chatId, raw) => {
+        const b = body(raw);
+        const order = ids(b.ids, 200);
+        if (!order.length || new Set(order).size !== order.length)
+          throw invalid('Give a unique list of queued message ids.');
+        const cid = num(chatId);
+        await this.run('chats:queueReorder', { chatId: cid, ids: order });
+        return this.queueOf(cid);
+      },
+      changes: async (chatId) => {
+        const home = os.homedir();
+        try {
+          const res = await this.run<PhoneChanges>('git:phoneChanges', { chatId: num(chatId) });
+          let hiddenCount = res.hiddenCount;
+          const safeFiles = [];
+          for (const f of res.files) {
+            const rel = f.path.replace(/\\/g, '/');
+            const orig = f.origPath ? f.origPath.replace(/\\/g, '/') : null;
+            if (isPhoneSecretPath(rel) || (orig !== null && isPhoneSecretPath(orig))) {
+              hiddenCount++;
+              continue;
+            }
+            safeFiles.push({
+              path: rel,
+              name: f.name || rel.split('/').pop() || rel,
+              kind: f.kind,
+              added: typeof f.added === 'number' ? f.added : null,
+              removed: typeof f.removed === 'number' ? f.removed : null,
+              ...(orig ? { origPath: orig } : {}),
+            });
+          }
+          const total = res.total - (res.files.length - safeFiles.length);
+          return {
+            branch: res.branch ? phoneText(res.branch, 120, home) : null,
+            base: res.base ? phoneText(res.base, 120, home) : null,
+            ahead: res.ahead ?? 0,
+            behind: res.behind ?? 0,
+            isWorktree: res.isWorktree === true,
+            files: safeFiles,
+            total,
+            truncated: total > safeFiles.length,
+            hiddenCount,
+          };
+        } catch (e) {
+          if (e instanceof LinkError && e.status === 404) throw e;
+          const note = e instanceof LinkError ? e.message : 'Changes are not available for this chat.';
+          return {
+            branch: null,
+            base: null,
+            ahead: 0,
+            behind: 0,
+            isWorktree: false,
+            files: [],
+            total: 0,
+            truncated: false,
+            hiddenCount: 0,
+            note: phoneSafe(note, 'Changes are not available for this chat.'),
+          };
+        }
+      },
+      changeDiff: async (chatId, rawPath) => {
+        const clean = rawPath.trim();
+        // oxlint-disable-next-line no-control-regex -- control characters are refused explicitly
+        if (
+          !clean ||
+          clean.length > 600 ||
+          /[\u0000-\u001f\u007f]/.test(clean) ||
+          clean.startsWith('/') ||
+          clean.includes('\\') ||
+          clean.includes(':') ||
+          clean.split('/').some((p) => !p || p === '.' || p === '..' || p.toLowerCase() === '.git')
+        )
+          throw invalid('Say which changed file to view.');
+        if (isPhoneSecretPath(clean))
+          throw new LinkError(403, 'forbidden', 'Files that may hold keys or sign-ins stay on the PC.');
+        let diff: FileDiff;
+        try {
+          diff = await this.run<FileDiff>('git:phoneDiff', { chatId: num(chatId), path: clean });
+        } catch (e) {
+          if (e instanceof LinkError && /keys or sign-ins|keeps it closed/i.test(e.message))
+            throw new LinkError(403, 'forbidden', 'Files that may hold keys or sign-ins stay on the PC.');
+          throw e;
+        }
+        const cleaned =
+          diff.binary || diff.tooLarge
+            ? { text: '', truncated: diff.tooLarge, lineCount: 0, cleaned: false }
+            : phoneDiff(diff.diff, os.homedir());
+        return {
+          path: clean,
+          diff: cleaned.text,
+          binary: diff.binary === true,
+          truncated: diff.tooLarge === true || cleaned.truncated,
+          untracked: diff.untracked === true,
+          lineCount: cleaned.lineCount,
+          // Paths or keys were taken out: the phone says so.
+          cleaned: cleaned.cleaned,
+        };
+      },
+      skills: async () => {
+        const home = os.homedir();
+        const report = await this.run<SkillsReport>('skills:list');
+        return (report.cards ?? [])
+          .filter((s) => s.mode !== 'off' && SKILL_ID.test(s.name))
+          .slice(0, 150)
+          .map((s) => ({
+            name: s.name,
+            title: phoneLabel(s.title || s.name, 120, home, s.name),
+            description: phoneLabel(s.does || s.description || '', 300, home),
+            group: phoneLabel(s.group || '', 40, home),
+            mode: s.mode,
+            uses: s.uses ?? 0,
+          }));
+      },
+      accountUsage: async (refresh) => {
+        const home = os.homedir();
+        let listed: ProviderAccountInfo[] = [];
+        try {
+          listed = await this.run<ProviderAccountInfo[]>('accounts:list', { status: false });
+        } catch {
+          listed = [
+            {
+              id: 'default',
+              provider: 'claude',
+              name: 'Default',
+              builtIn: true,
+              forNewChats: true,
+              isHelper: false,
+              folder: null,
+            },
+            {
+              id: 'default',
+              provider: 'codex',
+              name: 'Default',
+              builtIn: true,
+              forNewChats: true,
+              isHelper: false,
+              folder: null,
+            },
+          ];
+        }
+        const counts = new Map<string, number>();
+        for (const a of listed) counts.set(a.provider, (counts.get(a.provider) ?? 0) + 1);
+        const queryLimits = async (
+          provider: ProviderId,
+          accountId: string | null,
+        ): Promise<PlanUsage | null | 'late'> => {
+          let timer: NodeJS.Timeout | undefined;
+          try {
+            return await Promise.race([
+              this.run<PlanUsage | null>('providers:limits', { provider, accountId, refresh }),
+              new Promise<'late'>((done) => {
+                timer = setTimeout(() => done('late'), PLAN_WAIT_MS);
+              }),
+            ]);
+          } catch {
+            return null;
+          } finally {
+            clearTimeout(timer);
+          }
+        };
+        const rows = await Promise.all([
+          ...listed.map(async (a) => {
+            const answer = await queryLimits(a.provider, a.builtIn ? null : a.id);
+            const limits = answer === 'late' ? null : answer;
+            const many = (counts.get(a.provider) ?? 0) > 1;
+            const label = many || !a.builtIn ? phoneLabel(a.name, 60, home, 'Account') : '';
+            return {
+              id: `${a.provider}:${createHash('sha256').update(`${a.provider}:${a.id}`).digest('hex').slice(0, 12)}`,
+              provider: a.provider,
+              providerName: PROVIDER_NAMES[a.provider],
+              name: label,
+              forNewChats: a.forNewChats === true,
+              pending: answer === 'late',
+              available: Boolean(limits?.available),
+              plan: limits?.plan ? planWord(limits.plan) : null,
+              windows: limits?.available
+                ? limits.windows.slice(0, 12).map((w) => ({
+                    id: w.id,
+                    title: windowTitle(w, a.provider),
+                    short: windowShort(w),
+                    usedPercent: w.usedPercent,
+                    resetsAt: w.resetsAt,
+                  }))
+                : [],
+              note:
+                !limits?.available && limits?.note
+                  ? phoneSafe(limits.note, 'Plan usage is not available right now.')
+                  : null,
+              checkedAt: limits?.checkedAt ?? Date.now(),
+            };
+          }),
+          (async () => {
+            const answer = await queryLimits('gemini', null);
+            const limits = answer === 'late' ? null : answer;
+            if (!limits?.available && answer !== 'late') return null;
+            return {
+              id: 'gemini:default',
+              provider: 'gemini' as const,
+              providerName: PROVIDER_NAMES.gemini,
+              name: '',
+              forNewChats: true,
+              pending: answer === 'late',
+              available: Boolean(limits?.available),
+              plan: limits?.plan ? planWord(limits.plan) : null,
+              windows: limits?.available
+                ? limits.windows.slice(0, 12).map((w) => ({
+                    id: w.id,
+                    title: windowTitle(w, 'gemini'),
+                    short: windowShort(w),
+                    usedPercent: w.usedPercent,
+                    resetsAt: w.resetsAt,
+                  }))
+                : [],
+              note:
+                !limits?.available && limits?.note
+                  ? phoneSafe(limits.note, 'Plan usage is not available right now.')
+                  : null,
+              checkedAt: limits?.checkedAt ?? Date.now(),
+            };
+          })(),
+        ]);
+        return { checkedAt: Date.now(), accounts: rows.filter((r) => r !== null) };
+      },
       chats: async (projectId) => {
         const projects = projectId
           ? [num(projectId)]
@@ -1124,59 +1797,60 @@ export class LinkService {
       },
       send: async (chatId, raw) => {
         const b = body(raw);
-        const once = async () => {
+        return once(chatId, b, async () => {
           const r = await this.run<{ chatId: number; queued?: number }>('chats:send', {
             chatId: num(chatId),
             text: text(b.text, 20_000),
             attachmentIds: ids(b.attachmentIds, 10),
           });
           return { chatId: str(r.chatId), queued: r.queued !== undefined };
-        };
-        if (b.clientId === undefined) return once();
-        // The phone's own id for the message: asked again after a lost answer, it gets the first
-        // answer and nothing is sent twice.
-        if (typeof b.clientId !== 'string' || !/^[\w-]{8,64}$/.test(b.clientId)) throw invalid();
-        const key = `${chatId}:${b.clientId}`;
-        const before = this.sentOnce.get(key);
-        if (before) return before;
-        const now = once();
-        this.sentOnce.set(key, now);
-        if (this.sentOnce.size > 500) this.sentOnce.delete(this.sentOnce.keys().next().value!);
-        // A send that failed can be tried again.
-        now.catch(() => this.sentOnce.delete(key));
-        return now;
+        });
       },
       stop: async (chatId) => this.run('chats:interrupt', { chatId: num(chatId) }).then(() => null),
       permission: async (chatId, raw) => {
         const b = body(raw);
         if (typeof b.requestId !== 'string' || typeof b.allow !== 'boolean') throw invalid();
-        await this.run('chats:answerPermission', { chatId: num(chatId), requestId: b.requestId, allow: b.allow });
+        if (b.message !== undefined && (typeof b.message !== 'string' || b.message.length > 2000)) throw invalid();
+        const cid = num(chatId);
+        // A yes only to what the phone could show whole (phonePermission). A no is always taken.
+        if (b.allow && (await this.openNow(cid)).waiting?.some((r) => r.requestId === b.requestId && r.answerOnPc))
+          throw new LinkError(403, 'forbidden', TOO_LONG_FOR_A_PHONE);
+        // Only a no has a reason: with a yes it would be words nobody reads.
+        const why = !b.allow && typeof b.message === 'string' ? b.message.trim() : '';
+        await this.run('chats:answerPermission', {
+          chatId: cid,
+          requestId: b.requestId,
+          allow: b.allow,
+          ...(why ? { message: why } : {}),
+        });
         return null;
       },
       createChat: async (raw) => {
         const b = body(raw);
-        if (typeof b.projectId !== 'string' || !/^\d{1,15}$/.test(b.projectId)) throw invalid();
-        // A model-profile chat, or one of the PC's own (a Claude, Codex or Gemini chat): one of the two.
-        const byProfile = typeof b.profileId === 'string';
-        const byProvider =
-          typeof b.provider === 'string' && (PHONE_PROVIDERS as readonly unknown[]).includes(b.provider);
-        if (byProfile === byProvider || (b.provider !== undefined && !byProvider)) throw invalid();
-        let chat = await this.run<Chat>('chats:create', {
-          projectId: num(b.projectId),
-          ...(byProfile ? { profileId: b.profileId } : { provider: b.provider }),
-          ...(b.title !== undefined ? { title: text(b.title, 200) } : {}),
+        return once('chats', b, async () => {
+          if (typeof b.projectId !== 'string' || !/^\d{1,15}$/.test(b.projectId)) throw invalid();
+          // A model-profile chat, or one of the PC's own (a Claude, Codex or Gemini chat): one of the two.
+          const byProfile = typeof b.profileId === 'string';
+          const byProvider =
+            typeof b.provider === 'string' && (PHONE_PROVIDERS as readonly unknown[]).includes(b.provider);
+          if (byProfile === byProvider || (b.provider !== undefined && !byProvider)) throw invalid();
+          let chat = await this.run<Chat>('chats:create', {
+            projectId: num(b.projectId),
+            ...(byProfile ? { profileId: b.profileId } : { provider: b.provider }),
+            ...(b.title !== undefined ? { title: text(b.title, 200) } : {}),
+          });
+          if (typeof b.folderId === 'string' && /^\d{1,15}$/.test(b.folderId)) {
+            chat = await this.run<Chat>('chats:setListFolder', { chatId: chat.id, folderId: num(b.folderId) });
+          }
+          if (!byProfile && typeof b.model === 'string' && b.model.trim() && b.model.length <= 120) {
+            chat = await this.run<Chat>('chats:setOptions', { chatId: chat.id, model: b.model.trim() });
+          }
+          return (await this.summaries([chat]))[0];
         });
-        if (typeof b.folderId === 'string' && /^\d{1,15}$/.test(b.folderId)) {
-          chat = await this.run<Chat>('chats:setListFolder', { chatId: chat.id, folderId: num(b.folderId) });
-        }
-        if (!byProfile && typeof b.model === 'string' && b.model.trim() && b.model.length <= 120) {
-          chat = await this.run<Chat>('chats:setOptions', { chatId: chat.id, model: b.model.trim() });
-        }
-        return (await this.summaries([chat]))[0];
       },
       upload: async (chatId, name, mime, data) => {
         const a = await this.run<{ id: number; name: string; mime: string; size?: number }>('attachments:addData', {
-          chatId: num(chatId),
+          chatId: known(num(chatId)),
           name,
           // Buffer is a Uint8Array: no second copy.
           data,
@@ -1234,31 +1908,36 @@ export class LinkService {
       },
       broadcast: async (raw) => {
         const b = body(raw);
-        const chatIds = ids(b.chatIds, BROADCAST_CHATS);
-        if (!chatIds.length) throw invalid(`Pick 1 to ${BROADCAST_CHATS} chats.`);
-        // The desktop's own broadcast, the same one its window uses.
-        const snap = await this.run<{
-          dispatchId: string;
-          rows: { chatId: number; title: string; phase: string; attempt: number; reason?: string }[];
-        }>('broadcast:start', { dispatchId: randomUUID(), chatIds, text: text(b.text, 20_000) });
-        // One line per chat: whether the message went to it. The replies come on the event stream.
-        return snap.rows.map((r) =>
-          r.phase === 'failed' || r.phase === 'cancelled'
-            ? {
-                chatId: str(r.chatId),
-                status: 'failed' as const,
-                error: phoneSafe(r.reason ?? '', 'It could not be sent.') || 'It could not be sent.',
-              }
-            : { chatId: str(r.chatId), status: 'sent' as const },
-        );
+        return once('broadcast', b, async () => {
+          const chatIds = ids(b.chatIds, BROADCAST_CHATS).map(known);
+          if (!chatIds.length) throw invalid(`Pick 1 to ${BROADCAST_CHATS} chats.`);
+          // The desktop's own broadcast, the same one its window uses.
+          const snap = await this.run<{
+            dispatchId: string;
+            rows: { chatId: number; title: string; phase: string; attempt: number; reason?: string }[];
+          }>('broadcast:start', { dispatchId: randomUUID(), chatIds, text: text(b.text, 20_000) });
+          // One line per chat: whether the message went to it. The replies come on the event stream.
+          return snap.rows.map((r) =>
+            r.phase === 'failed' || r.phase === 'cancelled'
+              ? {
+                  chatId: str(r.chatId),
+                  status: 'failed' as const,
+                  error: phoneSafe(r.reason ?? '', 'It could not be sent.') || 'It could not be sent.',
+                }
+              : { chatId: str(r.chatId), status: 'sent' as const },
+          );
+        });
       },
       huddles: () => this.huddleSummaries(),
       huddleSay: async (id, raw) => {
-        const input = { id: num(id), text: text(body(raw).text, 20_000) };
-        const st = await this.run<HuddleState | null>('huddle:get', { id: input.id });
-        // Its rounds are over: what I write keeps it going, as in its room on the PC.
-        await this.run(st && st.status !== 'running' ? 'huddle:continue' : 'huddle:say', input);
-        return null;
+        const b = body(raw);
+        return once(`say:${id}`, b, async () => {
+          const input = { id: num(id), text: text(b.text, 20_000) };
+          const st = await this.run<HuddleState | null>('huddle:get', { id: input.id });
+          // Its rounds are over: what I write keeps it going, as in its room on the PC.
+          await this.run(st && st.status !== 'running' ? 'huddle:continue' : 'huddle:say', input);
+          return null;
+        });
       },
       huddleFinish: async (id) => {
         await this.run('huddle:finish', { id: num(id) });
@@ -1266,27 +1945,47 @@ export class LinkService {
       },
       startHuddle: async (chatId, raw) => {
         const b = body(raw);
-        if (
-          !Array.isArray(b.profileIds) ||
-          b.profileIds.length < 1 ||
-          b.profileIds.length > 7 ||
-          !b.profileIds.every((p) => typeof p === 'string')
-        )
-          throw invalid('Pick 1 to 7 profiles to join.');
-        const st = await this.run<HuddleState>('huddle:startChat', {
-          chatId: num(chatId),
-          topic: text(b.topic, 20_000),
-          extras: (b.profileIds as string[]).map((profileId) => ({ provider: 'api', profileId })),
+        return once(`huddle:${chatId}`, b, async () => {
+          if (b.providers !== undefined && !Array.isArray(b.providers))
+            throw invalid('Pick Claude, Codex or Gemini to join.');
+          if (b.profileIds !== undefined && !Array.isArray(b.profileIds))
+            throw invalid('Pick 1 to 7 models or profiles to join.');
+          const providers = (b.providers ?? []) as unknown[];
+          const profileIds = (b.profileIds ?? []) as unknown[];
+          if (!providers.every((p) => typeof p === 'string' && (PHONE_PROVIDERS as readonly unknown[]).includes(p)))
+            throw invalid('Pick Claude, Codex or Gemini to join.');
+          if (!profileIds.every((p) => typeof p === 'string' && p.trim().length > 0))
+            throw invalid('Pick valid model profiles to join.');
+          const total = providers.length + profileIds.length;
+          if (total < 1 || total > 7) throw invalid('Pick 1 to 7 models or profiles to join.');
+          if (b.mode !== undefined && b.mode !== 'talk' && b.mode !== 'plan') throw invalid();
+          const extras = [
+            ...(providers as ('claude' | 'codex' | 'gemini')[]).map((provider) => ({ provider, claudeAccount: null })),
+            ...(profileIds as string[]).map((profileId) => ({ provider: 'api' as const, profileId })),
+          ];
+          const st = await this.run<HuddleState>('huddle:startChat', {
+            chatId: num(chatId),
+            topic: text(b.topic, 20_000),
+            extras,
+            ...(b.mode !== undefined ? { mode: b.mode } : {}),
+          });
+          const runIn = Object.values(st.runIn ?? {});
+          const projectId = await this.huddleProject(st);
+          void this.watchHuddles(true);
+          return {
+            id: str(st.id),
+            topic: st.topic,
+            projectId,
+            status: 'running',
+            chatIds: (runIn.length ? runIn : st.members).map(str),
+            round: st.round,
+            startedAt: st.startedAt,
+            ending: null,
+            writing: false,
+            stopped: false,
+            waiting: [],
+          };
         });
-        const runIn = Object.values(st.runIn ?? {});
-        return {
-          id: str(st.id),
-          topic: st.topic,
-          status: 'running',
-          chatIds: (runIn.length ? runIn : st.members).map(str),
-          round: st.round,
-          startedAt: st.startedAt,
-        };
       },
       profiles: async () => ({
         connections: (await this.run<Connection[]>('connections:list')).map((c) => ({

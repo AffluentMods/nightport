@@ -11,6 +11,8 @@ export interface MenuItem {
   icon?: IconName;
   /** Shown dimmed on the right, like a shortcut. */
   hint?: string;
+  /** One plain line under the label: what it does. */
+  detail?: string;
   danger?: boolean;
   disabled?: boolean;
   /** A line above this item. */
@@ -62,14 +64,19 @@ export function Menu({ label, items, children, className, testId, align = 'end' 
 
   useEffect(() => {
     if (!open) return;
+    const at = button.current?.getBoundingClientRect();
     const onDown = (e: MouseEvent) => {
       if (!list.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) close(false);
     };
     const onResize = () => close(false);
     // Placed against the window: when whatever holds the button scrolls, the menu would be left
-    // adrift, so it closes. Other scrolling (a transcript streaming beside it) leaves it open.
+    // adrift, so it closes. Other scrolling (a transcript streaming beside it) leaves it open, and so
+    // does a scroll that left the button where it was: one from just before the click, or the browser
+    // making up for a row above that changed.
     const onScroll = (e: Event) => {
-      if (e.target instanceof Node && button.current && e.target.contains(button.current)) close(false);
+      if (!(e.target instanceof Node) || !button.current || !e.target.contains(button.current)) return;
+      const now = button.current.getBoundingClientRect();
+      if (!at || Math.abs(now.top - at.top) > 2 || Math.abs(now.left - at.left) > 2) close(false);
     };
     document.addEventListener('mousedown', onDown);
     window.addEventListener('resize', onResize);
@@ -134,7 +141,10 @@ export function Menu({ label, items, children, className, testId, align = 'end' 
                 data-testid={item.testId}
               >
                 {item.icon && <Icon name={item.icon} size={15} />}
-                <span className="menu-label">{item.label}</span>
+                <span className="menu-label">
+                  {item.label}
+                  {item.detail && <span className="menu-detail">{item.detail}</span>}
+                </span>
                 {item.hint && <span className="menu-hint">{item.hint}</span>}
               </button>
             </li>

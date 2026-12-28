@@ -20,6 +20,8 @@ export interface ChatCandidate {
   model: string | null;
   /** Configured API model profile display name when provider === 'api'. */
   profileName?: string | null;
+  /** That profile itself, for its own shape and color in a list. */
+  profileId: string | null;
   listFolderId: number | null;
   /** Display folder label: sidebar folder name when filed, otherwise project name. */
   folderLabel: string;
@@ -32,6 +34,12 @@ export interface ChatCandidate {
   busy?: boolean;
   /** When it last did something (ms), for "Idle · 4m ago". */
   lastAt?: number | null;
+  /** The Claude account it answers from, for its icon's color. */
+  claudeAccount?: string | null;
+  /** Paused by me: what comes in is kept until I resume it. */
+  paused?: boolean;
+  /** A helper another chat started: not one I send to. */
+  helper?: boolean;
 }
 
 export interface ResolveContext {
@@ -86,6 +94,7 @@ export function buildChatCandidates(
         provider: c.provider,
         model: c.model,
         profileName,
+        profileId: c.profileId ?? null,
         listFolderId: c.listFolderId,
         folderLabel,
         projectName,

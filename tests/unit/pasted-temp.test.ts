@@ -11,7 +11,7 @@ import { ChatFolders } from '../../electron/chat/folders';
 import type { Logger } from '../../electron/log';
 
 // Pasted screenshots are temporary: they go in the chat folder's temp\, not files\, and a week on
-// they are deleted (a draft still holding one loses it too). Picked files stay where they were.
+// sent ones are recycled. Drafts and queued pastes stay. Picked files stay where they were.
 
 const log: Logger = { file: '', info: () => undefined, warn: () => undefined, error: () => undefined };
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -27,6 +27,11 @@ const age = (abs: string, ms: number) => {
   const t = (Date.now() - ms) / 1000;
   utimesSync(abs, t, t);
 };
+
+const sentAgo = (messageId: number, ms: number) =>
+  void db
+    .prepare('UPDATE messages SET created_at = ? WHERE id = ?')
+    .run(new Date(Date.now() - ms).toISOString(), messageId);
 
 beforeEach(() => {
   tmp = mkdtempSync(path.join(os.tmpdir(), 'sb-pasted-'));
@@ -60,26 +65,67 @@ describe('pasted images', () => {
     expect((await folders.list(chatId)).files.map((f) => f.name)).toEqual(['photo.png']);
   });
 
-  it('are deleted after a week, sent or not; newer ones and real files stay', () => {
+  it('recycle only sent pastes after a week, retaining drafts and files', async () => {
     const oldSent = folders.importData(chatId, 'pasted image.png', png, true);
     const oldDraft = folders.importData(chatId, 'pasted image.png', png, true);
     const fresh = folders.importData(chatId, 'pasted image.png', png, true);
     const file = folders.importData(chatId, 'photo.png', png);
     const msg = history.addMessage({ chatId, author: 'affluent', kind: 'text', text: 'see', providerMessageId: 'm1' });
     folders.attachments.link([oldSent.id], msg.id);
+    sentAgo(msg.id, WEEK + 60_000);
     for (const a of [oldSent, oldDraft, file]) age(folders.resolve(chatId, a.path), WEEK + 60_000);
 
-    expect(folders.sweepTemp(WEEK)).toBe(2);
+    expect(
+      await folders.sweepTemp(WEEK, async () => {
+        throw new Error('unavailable');
+      }),
+    ).toBe(0);
+    expect(existsSync(folders.resolve(chatId, oldSent.path))).toBe(true);
+    expect(await folders.sweepTemp(WEEK, async (file) => rmSync(file))).toBe(1);
     expect(existsSync(folders.resolve(chatId, oldSent.path))).toBe(false);
-    expect(existsSync(folders.resolve(chatId, oldDraft.path))).toBe(false);
+    expect(existsSync(folders.resolve(chatId, oldDraft.path))).toBe(true);
     expect(existsSync(folders.resolve(chatId, fresh.path))).toBe(true);
     expect(existsSync(folders.resolve(chatId, file.path))).toBe(true);
-    // The sent one keeps its row (the message still names it); the draft's is gone.
+    // The sent one keeps its row (the message still names it); the draft remains usable.
     expect(folders.attachments.get(oldSent.id)).not.toBeNull();
-    expect(folders.attachments.get(oldDraft.id)).toBeNull();
+    expect(folders.attachments.get(oldDraft.id)).not.toBeNull();
     expect(folders.attachments.unsentOf(chatId, [oldDraft.id, fresh.id, file.id]).map((a) => a.id)).toEqual([
+      oldDraft.id,
       fresh.id,
       file.id,
     ]);
+  });
+
+  it('stay while a paused chat holds the message, and for a week from when it goes out', async () => {
+    const pasted = folders.importData(chatId, 'pasted image.png', png, true);
+    const msg = history.addMessage({
+      chatId,
+      author: 'affluent',
+      kind: 'text',
+      text: 'see',
+      providerMessageId: 'm1',
+      held: true,
+    });
+    folders.attachments.link([pasted.id], msg.id);
+    sentAgo(msg.id, 3 * WEEK);
+    const abs = folders.resolve(chatId, pasted.path);
+    age(abs, 3 * WEEK);
+    const bin = async (file: string) => rmSync(file);
+    expect(await folders.sweepTemp(WEEK, bin)).toBe(0);
+
+    folders.sentNow(chatId, [pasted]);
+    history.release(chatId, [msg.id]);
+    expect(await folders.sweepTemp(WEEK, bin)).toBe(0);
+    expect(await folders.sweepTemp(WEEK, bin, Date.now() + WEEK + 60_000)).toBe(1);
+    expect(existsSync(abs)).toBe(false);
+  });
+
+  it('pasted long before the message was sent, they still stay a week', async () => {
+    const pasted = folders.importData(chatId, 'pasted image.png', png, true);
+    age(folders.resolve(chatId, pasted.path), 3 * WEEK);
+    const msg = history.addMessage({ chatId, author: 'affluent', kind: 'text', text: 'see', providerMessageId: 'm1' });
+    folders.attachments.link([pasted.id], msg.id);
+    expect(await folders.sweepTemp(WEEK, async (file) => rmSync(file))).toBe(0);
+    expect(existsSync(folders.resolve(chatId, pasted.path))).toBe(true);
   });
 });

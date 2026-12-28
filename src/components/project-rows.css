@@ -1,0 +1,78 @@
+/* A project's row in the sidebar. It is a folder's row (shell.css) with the arrow on the right; its
+   name opens the chat that leads the project. */
+.project-line .row-main {
+  gap: 10px;
+  padding-right: 4px;
+}
+
+/* The names stand in one line, whether a chat leads or none does yet. */
+.project-line .folder-icon {
+  width: 14px;
+  margin: 0;
+}
+
+.project-line.selected {
+  background: var(--color-row-open);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--color-brand) 60%, transparent);
+}
+
+.project-line.selected .row-main {
+  background: transparent;
+  font-weight: 500;
+}
+
+.project-line.selected .label {
+  color: var(--color-text);
+}
+
+/* Whatever stands beside it, some of the name is there to read. */
+.project-line .label {
+  min-width: 56px;
+}
+
+.project-line .project-arrow {
+  margin: 0 3px 0 0;
+}
+
+/* Something in the project waits for my OK: it goes straight to the chat that asks. */
+.project-needs {
+  flex: none;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-warn);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.project-needs:hover {
+  background: var(--color-hover);
+}
+
+/* "Lead", or which of my folders a chat is in. */
+.row-tag {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+}
+
+.chat-line.selected .row-tag {
+  color: var(--color-text-2);
+}
+
+.project-go,
+.project-go .icon {
+  color: var(--color-text-3);
+}
+
+.project-go:hover,
+.project-go:hover .icon {
+  color: var(--color-text);
+}

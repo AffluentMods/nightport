@@ -225,6 +225,8 @@ describe('versions', () => {
     expect(platformOf('win32', 'arm64')).toBeNull();
     expect(platformOf('darwin', 'arm64')).toBe('macos');
     expect(platformOf('linux', 'x64')).toBe('linux');
+    expect(platformOf('linux', 'x64', true)).toBe('linux-deb');
+    expect(platformOf('linux', 'arm64', true)).toBeNull();
     expect(platformOf('freebsd', 'x64')).toBeNull();
   });
 });

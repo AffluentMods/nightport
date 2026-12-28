@@ -1,0 +1,148 @@
+/* Needs you: the list of what waits beside the one that is open. */
+.needs-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 12px;
+  gap: 20px;
+}
+
+.needs-side {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+}
+
+.needs-tabs {
+  align-self: flex-start;
+}
+
+.needs-tabs .muted {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.needs-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.needs-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 400;
+  text-align: left;
+}
+
+.needs-row:hover {
+  background: var(--color-hover);
+}
+
+/* The open one: the same mark as the sidebar's current page. */
+.needs-row[aria-current='true'] {
+  background: var(--color-brand-soft);
+  box-shadow: inset 2px 0 0 var(--color-brand);
+}
+
+.needs-row-title {
+  overflow: hidden;
+  font-size: var(--text-base);
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.needs-row-title.mono {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.needs-row-sub {
+  display: flex;
+  grid-row: 2;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+
+.needs-row-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.needs-row > .badge {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+
+.needs-open-item {
+  min-width: 0;
+  outline: none;
+}
+
+.needs-open-item > fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.needs-open-item h2:first-child {
+  margin-top: 0;
+}
+
+.needs-ask-open {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.needs-ask-open > p {
+  margin: 0;
+}
+
+.needs-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A long command or file scrolls in its own box: the answers under it stay in reach. */
+.needs-open-item .tool-io,
+.needs-open-item .permission-card .diff {
+  max-height: 46vh;
+  overflow: auto;
+}
+
+@container settings (min-width: 860px) {
+  .needs-split {
+    grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+  }
+
+  .needs-side {
+    position: sticky;
+    top: 0;
+    max-height: calc(100vh - 120px);
+    overflow-y: auto;
+  }
+}

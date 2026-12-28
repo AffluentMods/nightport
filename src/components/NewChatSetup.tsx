@@ -4,7 +4,11 @@ import { api, unwrap } from '../api';
 import { useClaudeAccounts, useProviderAccounts } from '../claudeAccounts';
 import { useRedactor } from '../recording';
 import { useProfilesStore } from '../public-ui/profilesStore';
+import { chatPageOf } from '../chat/page';
+import { STARTERS, startedWith } from '../starters';
 import { Icon } from './Icon';
+import { Select } from './Select';
+import { changeDraft, chatDraftKey } from './useDraft';
 
 // A new chat, before its first message: who answers, and the folder it works in (any folder on
 // this PC; git is used where the folder has it). Supports both subscription providers (private)
@@ -15,6 +19,40 @@ const OTHERS: { id: ProviderId; name: string }[] = [
   { id: 'gemini', name: 'Gemini (Google)' },
   { id: 'ollama', name: 'Ollama (local)' },
 ];
+
+/** The skills a new chat often starts with. One goes in the message box, unsent; none is fine too. */
+export function StarterSkills({ chatId }: { chatId: number }) {
+  const pick = (skill: string, from: HTMLElement) => {
+    changeDraft(chatDraftKey(chatId), (was) => startedWith(skill, was));
+    const box = chatPageOf(from)?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]');
+    requestAnimationFrame(() => {
+      box?.focus();
+      box?.setSelectionRange(box.value.length, box.value.length);
+    });
+  };
+  return (
+    <div className="starter-skills" data-testid="starter-skills">
+      <span className="setup-label" id={`starters-${chatId}`}>
+        Start with a skill
+      </span>
+      <div role="group" aria-labelledby={`starters-${chatId}`}>
+        {STARTERS.map((s) => (
+          <button
+            key={s.skill}
+            type="button"
+            className="secondary small"
+            title={`Starts your message with /${s.skill}`}
+            onClick={(e) => pick(s.skill, e.currentTarget)}
+            data-testid={`starter-${s.skill}`}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+      <p className="hint">Or just write: a skill that fits is used by itself. Type / to see them all.</p>
+    </div>
+  );
+}
 
 export function NewChatSetup({
   chat,
@@ -111,7 +149,7 @@ export function NewChatSetup({
     <div className="new-chat-setup" data-testid="new-chat-setup">
       <label className="setup-field">
         <span className="setup-label">Who answers</span>
-        <select
+        <Select
           value={who}
           onChange={(e) => {
             const v = e.target.value;
@@ -157,11 +195,11 @@ export function NewChatSetup({
               )}
             </optgroup>
           )}
-        </select>
+        </Select>
       </label>
       <label className="setup-field">
         <span className="setup-label">Works in</span>
-        <select
+        <Select
           value={String(chat.projectId)}
           onChange={(e) => {
             const v = e.target.value;
@@ -179,7 +217,7 @@ export function NewChatSetup({
             </option>
           ))}
           <option value="pick">Choose a folder...</option>
-        </select>
+        </Select>
       </label>
       <p className="setup-path mono" title={r.path(cwd)}>
         {r.path(cwd)}

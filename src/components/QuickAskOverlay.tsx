@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ProviderId, QuickAskMode, QuickAskScreenshot, QuickAskTargets } from '../../electron/shared/types';
+import type {
+  ChatSnapshot,
+  ProviderId,
+  QuickAskMode,
+  QuickAskScreenshot,
+  QuickAskSubmitResult,
+  QuickAskTargets,
+} from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { followChat } from '../chat/follow';
+import { quickReply } from '../chat/quickReply';
+import { applyEvent } from '../chat/useChat';
 import { useRedactor } from '../recording';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { BrandMark, Icon, MODEL_NAMES } from './Icon';
 import { FileLinks } from './FileLinks';
 import { GrowingMarkdown, Markdown } from './Markdown';
 import { LinkChatContext } from './snippetContext';
+import { Select } from './Select';
 
 const NEW_CHAT_VALUE = '__new__';
 
@@ -30,12 +41,14 @@ export function QuickAskOverlay() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Live streaming answer state when submitted in 'overlay' mode.
-  const [replyChatId, setReplyChatId] = useState<number | null>(null);
-  const [replyTitle, setReplyTitle] = useState<string>('');
-  const [replyText, setReplyText] = useState<string>('');
-  const [replyBusy, setReplyBusy] = useState(false);
+  /** What was asked last to be answered here, and where it went: a new one each time, for the same chat too. */
+  const [asked, setAsked] = useState<(QuickAskSubmitResult & { again?: boolean }) | null>(null);
+  /** That chat as it is now (chat/follow.ts); null until it is read. */
+  const [replyChat, setReplyChat] = useState<ChatSnapshot | null>(null);
   const [copied, setCopied] = useState(false);
+  /** The chat whose status lines are shown here, and those heard while a question is on its way to one. */
+  const askedChat = useRef<number | null>(null);
+  const heard = useRef<Map<number, string> | null>(null);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const initializedRef = useRef(false);
@@ -68,6 +81,8 @@ export function QuickAskOverlay() {
     const off = api.quickAsk.onShown(() => {
       setError(null);
       void loadTargets(true);
+      // Nothing is sent to a hidden window, so the chat is read again.
+      setAsked((a) => a && { ...a, again: true });
       window.setTimeout(() => inputRef.current?.focus(), 20);
     });
     window.setTimeout(() => inputRef.current?.focus(), 40);
@@ -86,40 +101,49 @@ export function QuickAskOverlay() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Follow live streaming events for the active overlay reply chat.
+  // A status line is in no chat's state, and one can come before the send is over (no key, say): so
+  // they are heard from the start.
+  useEffect(
+    () =>
+      api.chats.onEvent(({ chatId, event }) => {
+        if (event.kind !== 'notice') return;
+        if (heard.current) heard.current.set(chatId, event.text);
+        else if (chatId === askedChat.current) setError(event.text);
+      }),
+    [],
+  );
+
+  // The answer, live.
   useEffect(() => {
-    if (replyChatId === null) return;
-    return api.chats.onEvent(({ chatId, event }) => {
-      if (chatId !== replyChatId) return;
-      if (event.kind === 'draft') {
-        setReplyText((prev) => prev + event.text);
-      } else if (event.kind === 'draft-clear') {
-        setReplyText('');
-      } else if (event.kind === 'item') {
-        if (event.item.type === 'message' && event.item.author !== 'affluent' && event.item.author !== 'app') {
-          setReplyText(event.item.text);
-        }
-      } else if (event.kind === 'chat') {
-        setReplyTitle(event.chat.title);
-      } else if (event.kind === 'notice') {
-        setError(event.text);
-      } else if (event.kind === 'busy') {
-        setReplyBusy(event.busy);
-        if (!event.busy) {
-          // Pull final stored reply text in case deltas were coalesced or skipped.
-          void unwrap(api.chats.snapshot({ chatId, tail: 30 }))
-            .then((snap) => {
-              const last = [...snap.items]
-                .reverse()
-                .find((i) => i.type === 'message' && i.author !== 'affluent' && i.author !== 'app');
-              if (last && last.type === 'message') setReplyText(last.text);
-              setReplyTitle(snap.chat.title);
-            })
-            .catch(() => undefined);
-        }
-      }
-    });
-  }, [replyChatId]);
+    askedChat.current = asked && !asked.card ? asked.chatId : null;
+    if (!asked || asked.card || asked.chatId === null) return;
+    return followChat(
+      // Back to my question, however much came after it: else a later one's answer would pass for its own.
+      { chatId: asked.chatId, tail: 30, ...(asked.messageId === null ? {} : { reach: asked.messageId }) },
+      {
+        state: setReplyChat,
+        event: (e) => {
+          if (e.kind !== 'notice') setReplyChat((s) => s && applyEvent(s, e));
+        },
+        // Archived or deleted since: its answer goes too, without a word when I only opened Quick Ask.
+        failed: (e) => {
+          setAsked(null);
+          setReplyChat(null);
+          if (!asked.again) setError(e instanceof Error ? e.message : String(e));
+        },
+      },
+    );
+  }, [asked]);
+
+  // My question has left the chat's queue: which message it is now, if it was sent.
+  const queued = asked?.queued ?? null;
+  const left = queued !== null && replyChat !== null && !replyChat.queue.some((q) => q.id === queued);
+  useEffect(() => {
+    if (!left || queued === null) return;
+    void unwrap(api.quickAsk.sentAs({ queuedId: queued }))
+      .then((messageId) => setAsked((a) => (a?.queued === queued ? { ...a, messageId, queued: null } : a)))
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  }, [left, queued]);
 
   const captureRegion = async () => {
     if (capturing) return;
@@ -136,12 +160,26 @@ export function QuickAskOverlay() {
     }
   };
 
+  const paste = async () => {
+    setError(null);
+    // The words land where the cursor is, so the box has it first.
+    inputRef.current?.focus();
+    try {
+      const picture = await unwrap(api.quickAsk.paste());
+      if (picture) setScreenshot(picture);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const submit = async () => {
     if (submitting) return;
     const trimmed = text.trim();
     if (!trimmed && !screenshot) return;
     setSubmitting(true);
     setError(null);
+    heard.current = new Map();
+    const shotId = screenshot?.id ?? null;
 
     const isNew = selectedChat === NEW_CHAT_VALUE;
     let provider: ProviderId | undefined;
@@ -157,11 +195,6 @@ export function QuickAskOverlay() {
     }
 
     try {
-      if (mode === 'overlay') {
-        setReplyText('');
-        setReplyBusy(true);
-        if (!isNew) setReplyChatId(Number(selectedChat));
-      }
       const res = await unwrap(
         api.quickAsk.submit({
           text: trimmed,
@@ -170,57 +203,51 @@ export function QuickAskOverlay() {
           provider,
           profileId,
           mode,
-          screenshotId: screenshot?.id ?? null,
+          screenshotId: shotId,
         }),
       );
-      setText('');
-      setScreenshot(null);
-      setSelectedChat(String(res.chatId));
+      // Only what was sent goes: a command can take a while, and I may have gone on writing.
+      setText((t) => (t.trim() === trimmed ? '' : t));
+      // A command takes no picture: it stays for the question.
+      if (!res.card) setScreenshot((s) => (s?.id === shotId ? null : s));
+      if (res.chatId !== null) setSelectedChat(String(res.chatId));
       void loadTargets(true);
-      if (res.mode === 'overlay') {
-        setReplyChatId(res.chatId);
-        setReplyTitle(res.title);
-        // Hydrate snapshot in case fast replies emitted before the listener bound to a new chatId.
-        void unwrap(api.chats.snapshot({ chatId: res.chatId, tail: 30 }))
-          .then((snap) => {
-            setReplyBusy(snap.busy);
-            if (snap.draft) {
-              setReplyText(snap.draft);
-            } else if (!snap.busy) {
-              const last = [...snap.items]
-                .reverse()
-                .find((i) => i.type === 'message' && i.author !== 'affluent' && i.author !== 'app');
-              if (last && last.type === 'message') setReplyText(last.text);
-            }
-          })
-          .catch(() => undefined);
-      } else {
-        setReplyChatId(null);
-        setReplyText('');
-        setReplyBusy(false);
-      }
+      setReplyChat(null);
+      setAsked(res.mode === 'overlay' ? res : null);
+      askedChat.current = res.mode === 'overlay' && !res.card ? res.chatId : null;
+      const early = askedChat.current === null ? undefined : heard.current?.get(askedChat.current);
+      if (early) setError(early);
     } catch (e) {
-      setReplyBusy(false);
+      // The answer before doesn't come back under the reason, unless it is still being written.
+      if (!replyChat?.busy) {
+        setAsked(null);
+        setReplyChat(null);
+      }
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      heard.current = null;
       setSubmitting(false);
     }
   };
 
+  // While the next question is on its way, the last answer isn't shown under it.
+  const reply = !submitting && asked && replyChat ? quickReply(replyChat, asked) : null;
+  const card = submitting ? null : asked?.card;
+  const replyBusy = Boolean(reply?.busy);
+  /** The chat the answer is in; none for a command typed for a new chat. */
+  const replyIn = asked?.chatId ?? null;
+
   const openReplyInMain = () => {
-    const id = replyChatId ?? (selectedChat !== NEW_CHAT_VALUE ? Number(selectedChat) : null);
-    if (id === null) return;
-    void api.quickAsk.openChat({ chatId: id });
+    if (replyIn !== null) void api.quickAsk.openChat({ chatId: replyIn });
   };
 
   const stopReply = () => {
-    if (replyChatId === null) return;
-    void api.chats.interrupt({ chatId: replyChatId });
+    if (replyIn !== null) void api.chats.interrupt({ chatId: replyIn });
   };
 
   const copyReply = () => {
-    if (!replyText) return;
-    void navigator.clipboard.writeText(replyText).then(() => {
+    if (!reply?.text) return;
+    void navigator.clipboard.writeText(reply.text).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     });
@@ -244,7 +271,7 @@ export function QuickAskOverlay() {
               onClick={() => setMode('overlay')}
               data-testid="qa-mode-overlay"
             >
-              Show here
+              Answer here
             </button>
             <button
               type="button"
@@ -253,7 +280,7 @@ export function QuickAskOverlay() {
               onClick={() => setMode('chat')}
               data-testid="qa-mode-chat"
             >
-              Open chat
+              Open in a chat
             </button>
           </div>
           <button
@@ -272,7 +299,7 @@ export function QuickAskOverlay() {
       <div className="qa-target-bar">
         <label className="qa-target-label">
           <span className="visually-hidden">Target chat</span>
-          <select
+          <Select
             className="qa-select"
             value={selectedChat}
             onChange={(e) => setSelectedChat(e.target.value)}
@@ -284,13 +311,13 @@ export function QuickAskOverlay() {
                 {rec.name(c.title)} ({rec.name(c.projectName)})
               </option>
             ))}
-          </select>
+          </Select>
         </label>
 
         {isNew && (
           <>
             {targets && targets.projects.length > 0 && (
-              <select
+              <Select
                 className="qa-select qa-select-compact"
                 aria-label="Project"
                 value={projectId ?? ''}
@@ -302,9 +329,9 @@ export function QuickAskOverlay() {
                     {rec.name(p.name)}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
-            <select
+            <Select
               className="qa-select qa-select-compact"
               aria-label="Model"
               value={newTargetKey}
@@ -326,7 +353,7 @@ export function QuickAskOverlay() {
                   ))}
                 </optgroup>
               )}
-            </select>
+            </Select>
           </>
         )}
       </div>
@@ -346,6 +373,12 @@ export function QuickAskOverlay() {
           value={text}
           placeholder="Ask Nightport anything..."
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            // A copied picture (no words with it) goes with the question.
+            if (e.clipboardData.getData('text/plain') || !e.clipboardData.types.includes('Files')) return;
+            e.preventDefault();
+            void paste();
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
@@ -357,17 +390,22 @@ export function QuickAskOverlay() {
 
         {screenshot && (
           <div className="qa-shot-chip" data-testid="qa-screenshot-preview">
-            <img src={screenshot.previewDataUrl} alt="Captured region" className="qa-shot-thumb" />
+            <img
+              src={screenshot.previewDataUrl}
+              alt="The picture that goes with your question"
+              className="qa-shot-thumb"
+            />
             <div className="qa-shot-meta">
               <span className="qa-shot-name">{screenshot.name}</span>
               <span className="muted small-label">
-                {screenshot.width} x {screenshot.height}
+                {screenshot.width} x {screenshot.height}, sent with your question
               </span>
             </div>
             <button
               type="button"
               className="ghost icon-only small"
-              aria-label="Remove screenshot"
+              aria-label="Remove the picture"
+              title="Remove the picture"
               onClick={() => setScreenshot(null)}
               data-testid="qa-screenshot-remove"
             >
@@ -385,9 +423,19 @@ export function QuickAskOverlay() {
             data-testid="qa-capture"
           >
             <Icon name="image" size={14} />
-            {capturing ? 'Capturing...' : screenshot ? 'Retake region' : 'Capture region'}
+            {capturing ? 'Pick a part of the screen' : 'Part of the screen'}
           </button>
-          <span className="qa-hint muted small-label">Enter to send · Esc to close</span>
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => void paste()}
+            title="Paste what you copied: words or a picture"
+            data-testid="qa-paste"
+          >
+            <Icon name="copy" size={14} />
+            Paste
+          </button>
+          <span className="qa-hint muted small-label">Enter sends, Esc closes</span>
           <button
             type="button"
             className="primary small"
@@ -396,15 +444,17 @@ export function QuickAskOverlay() {
             data-testid="qa-send"
           >
             <Icon name="send" size={14} />
-            {mode === 'chat' ? 'Send & open' : 'Ask'}
+            {mode === 'chat' ? 'Send and open' : 'Ask'}
           </button>
         </div>
       </div>
 
-      {replyChatId !== null && (
+      {(asked || (submitting && mode === 'overlay')) && (
         <section className="qa-reply" data-testid="qa-reply">
           <div className="qa-reply-head">
-            <span className="qa-reply-title">{rec.name(replyTitle) || 'Reply'}</span>
+            <span className="qa-reply-title">
+              {card ? card.title : (asked && rec.name(replyChat?.chat.title ?? asked.title)) || 'Reply'}
+            </span>
             <div className="qa-reply-tools">
               {replyBusy && (
                 <button type="button" className="ghost small" onClick={stopReply} data-testid="qa-stop">
@@ -412,27 +462,48 @@ export function QuickAskOverlay() {
                   Stop
                 </button>
               )}
-              {replyText && (
+              {reply?.text && (
                 <button type="button" className="ghost small" onClick={copyReply}>
                   <Icon name={copied ? 'check' : 'copy'} size={13} />
                   {copied ? 'Copied' : 'Copy'}
                 </button>
               )}
-              <button type="button" className="ghost small" onClick={openReplyInMain} data-testid="qa-open-in-main">
-                <Icon name="external" size={13} />
-                Open in Nightport
-              </button>
+              {replyIn !== null && (
+                <button type="button" className="ghost small" onClick={openReplyInMain} data-testid="qa-open-in-main">
+                  <Icon name="external" size={13} />
+                  Open in Nightport
+                </button>
+              )}
             </div>
           </div>
           <div className="qa-reply-body" data-testid="qa-reply-body">
-            {replyText ? (
-              <FileLinks onError={setError}>
-                <LinkChatContext.Provider value={replyChatId}>
-                  {replyBusy ? <GrowingMarkdown text={replyText} /> : <Markdown text={replyText} />}
-                </LinkChatContext.Provider>
-              </FileLinks>
+            {card ? (
+              card.sections.map((s, i) => (
+                <div key={i} className="qa-card-part">
+                  {s.heading && <strong>{s.heading}</strong>}
+                  {s.rows.map((r, j) => (
+                    <p key={j}>{r.text}</p>
+                  ))}
+                  {s.pre && <pre>{s.pre}</pre>}
+                  {s.image && <img src={s.image} alt="" />}
+                </div>
+              ))
             ) : (
-              <span className="muted">{replyBusy ? 'Thinking...' : 'Waiting for reply...'}</span>
+              <>
+                {replyIn !== null && reply?.text && (
+                  <FileLinks onError={setError}>
+                    <LinkChatContext.Provider value={replyIn}>
+                      {replyBusy ? <GrowingMarkdown text={reply.text} /> : <Markdown text={reply.text} />}
+                    </LinkChatContext.Provider>
+                  </FileLinks>
+                )}
+                {reply?.error && (
+                  <p className="qa-reply-error" role="alert">
+                    {reply.error}
+                  </p>
+                )}
+                {(!reply || reply.note) && <p className="muted">{reply?.note ?? 'Thinking...'}</p>}
+              </>
             )}
           </div>
         </section>

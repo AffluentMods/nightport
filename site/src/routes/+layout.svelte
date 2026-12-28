@@ -50,7 +50,7 @@
 		{
 			title: 'Resources',
 			links: [
-				{ href: '/docs', label: 'Getting started' },
+				{ href: '/docs', label: 'Your first ten minutes' },
 				{ href: '/faq', label: 'Questions and answers' },
 				{ href: '/support', label: 'Support' },
 				{ href: REPO_URL, label: 'Source on GitHub', external: true }

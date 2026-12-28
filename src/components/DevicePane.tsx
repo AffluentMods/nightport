@@ -10,6 +10,7 @@ import type { AndroidFrameEvent, AndroidLogcatEntry, AndroidStatus } from '../..
 import { api, unwrap } from '../api';
 import { Icon } from './Icon';
 import { ResourceLockBadge } from './ResourceLockBadge';
+import { Select } from './Select';
 
 // The phone's screen is only sent while this panel is open. Closing it, or going to another chat,
 // stops the stream; what was showing is kept here, so it starts again where I left it.
@@ -289,7 +290,7 @@ export function DevicePane({
         applyStatus(streamed);
         setNote(null);
       } else {
-        setNote(`Started ${res.avd}; still booting. Click Refresh in a moment.`);
+        setNote(`Started ${res.avd}; still booting. Press the look again button (the round arrow) in a moment.`);
       }
     } catch (e) {
       setNote(null);
@@ -543,7 +544,7 @@ export function DevicePane({
           <p>The Android SDK wasn't found on this PC.</p>
           <p className="muted">
             Install the SDK's Platform Tools and Emulator (Android Studio does this), or set{' '}
-            <code>ANDROID_SDK_ROOT</code>, then press Refresh.
+            <code>ANDROID_SDK_ROOT</code>, then press the round arrow above to look again.
           </p>
         </div>
       )}
@@ -554,7 +555,7 @@ export function DevicePane({
             {status.avds.length > 0 && (
               <div className="device-row">
                 <span className="device-row-label">Emulator</span>
-                <select
+                <Select
                   className="text-input device-select"
                   aria-label="Emulator to start"
                   value={selectedAvd}
@@ -566,7 +567,7 @@ export function DevicePane({
                       {avd}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <button
                   type="button"
                   className="primary small"
@@ -585,7 +586,7 @@ export function DevicePane({
 
             {onlineDevices.length > 0 && (
               <div className="device-row device-pick">
-                <select
+                <Select
                   className="text-input device-select"
                   aria-label="Device to show"
                   value={activeSerial}
@@ -597,7 +598,7 @@ export function DevicePane({
                       {d.avdName ?? d.model ?? d.serial} ({d.serial})
                     </option>
                   ))}
-                </select>
+                </Select>
                 <button
                   type="button"
                   className={`small notch-toggle${safeGuide ? ' primary' : ' secondary'}`}
@@ -820,7 +821,7 @@ export function DevicePane({
           {logcatOpen && activeSerial && (
             <div className="device-logcat" data-testid="android-logcat">
               <div className="device-logcat-bar">
-                <select
+                <Select
                   className="text-input"
                   aria-label="Which log lines to show"
                   value={logLevel}
@@ -829,7 +830,7 @@ export function DevicePane({
                   <option value="E">Errors</option>
                   <option value="W">Warnings and errors</option>
                   <option value="I">Everything</option>
-                </select>
+                </Select>
                 <input
                   type="text"
                   className="text-input"

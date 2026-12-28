@@ -28,6 +28,7 @@ interface Props {
   waitingChatIds: number[];
   onOpenChat(chatId: number): void;
   onOpenNote(path: string): void;
+  onOpenNotes(): void;
   onOpenApprovals(): void;
   onError(message: string): void;
   /** Changes when my folders do (names, colors, order). */
@@ -47,6 +48,7 @@ export default function CityPage(props: Props) {
       waitingChatIds={props.waitingChatIds}
       onOpenChat={props.onOpenChat}
       onOpenNote={props.onOpenNote}
+      onOpenNotes={props.onOpenNotes}
       onError={props.onError}
       assistant={<Assistant onError={props.onError} scope={scope} onScope={setScope} />}
     />

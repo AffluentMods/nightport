@@ -36,12 +36,40 @@ an answer as soon as it has been looked at.
   wait for you, such as a change to your About me or Rules, a huddle a chat asks for, and the first
   use of your phone, your browser or a tool server you added. Codex can change About me and Rules
   with its own file tools without a card; Nightport keeps the version before in the `.history` folder.
+- **Full auto** also stops asking about your browser and tool servers. It still asks before what it can
+  tell deletes, publishes, pays or sends a file, and on mail, money and sign-in pages. That comes from
+  fixed rules that read the command, the tool or the button by name, never from a model. They miss what a
+  script does inside, so keep Full auto for work you could undo. Codex and Antigravity run their own
+  commands without asking there, deletes included.
 - Deny rules and the files no model may read are refused in every mode when Claude or Antigravity
   opens or changes a file with its own file tools. A text search by Antigravity can still show lines
   from a file that is kept from it by its name alone (`**/.env`). A shell command can get round these
   rules, and Codex reads your disk without them, so keep what it must not see out of its reach.
 - Whatever these programs read is sent to their own provider under your own plan and that
   provider's terms.
+
+**Chats that work together**
+
+- With each message you send to the chat that leads a project, the start of the last answer of up to six
+  of the project's other chats goes along, to the lead's provider. It is marked as news from other chats,
+  never as your words, and leading allows a chat nothing new. What a model on your own computer or network
+  wrote isn't passed on to a lead at a company; that lead hears only that there is a new answer.
+- What one chat sends another, and what models say in a huddle, is marked the same way.
+- A workspace setup changes nothing until you press Apply, never replaces a file you have, and can be
+  taken back.
+- Project checks run your project's own scripts, with your rights. Nightport shows the exact commands and
+  asks each time, and starts nothing if a script changed since you looked. A script can still change files
+  or use the network, so only run them in projects you trust.
+
+**The terminal and your browser**
+
+- The terminal under a chat is a normal shell with your rights. Only you can type in it: chats, your phone
+  and linked computers have no way in.
+- The browser extension is off until you pair it. Chats then work in a tab group of their own and ask
+  before they open or act on a site you haven't listed. In Ask first and Full auto, mail, money and
+  sign-in pages ask every time, and so does sending a file.
+- In Auto a chat asks once. Your yes then covers every page until the chat closes, mail, money and
+  sign-in pages and files it sends there included. Closing its tab group stops it at once.
 
 **API keys**
 
@@ -93,7 +121,7 @@ an answer as soon as it has been looked at.
 **Nothing else**
 
 - Nightport has no analytics, telemetry or crash reporting, and needs no account. Its only server,
-  besides the website, is the optional account and relay for Pro, which isn't open yet. The relay
-  carries only end-to-end encrypted data between your phone and your computer.
+  besides the website, is the optional account and relay, which isn't open yet and will be free. The
+  relay carries only end-to-end encrypted data between your phone and your computer.
 - The update check fetches one signed file from the downloads site and verifies every download
   before it runs.

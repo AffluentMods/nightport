@@ -147,6 +147,42 @@
   margin-right: 0;
 }
 
+/* An update is downloaded and waits for me (UpdateDialog.tsx). */
+.window-bar-end button.update-pill {
+  min-height: 28px;
+  padding: 0 10px;
+  gap: 7px;
+  border: 1px solid color-mix(in oklch, var(--color-brand) 42%, transparent);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.window-bar-end button.update-pill:hover {
+  border-color: var(--color-brand);
+}
+
+.update-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.window-bar-end button.update-pill.warn .update-dot {
+  background: var(--color-warn);
+}
+
+/* With room for it, the project's name is whole and the search box gives way, not the other way round. */
+@media (min-width: 1400px) {
+  .window-bar {
+    grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
+  }
+}
+
 /* The sidebar says the project's kind too. */
 @container windowbar (max-width: 1250px) {
   .window-bar .project-switcher-profile {
@@ -154,9 +190,38 @@
   }
 }
 
+/* An update's button is one more in the row: the switches there keep their dots and names (for
+   readers and on hover) and give it their words' room. Recording mode's words take some more. */
+@container windowbar (max-width: 1600px) {
+  .window-bar-end:has(.update-pill):has(.recording-pill) .awake-toggle .btn-label,
+  .window-bar-end:has(.update-pill):has(.recording-pill) .tasks-top .btn-label {
+    display: none;
+  }
+}
+
+@container windowbar (max-width: 1400px) {
+  .window-bar-end:has(.update-pill) .awake-toggle .btn-label,
+  .window-bar-end:has(.update-pill) .rec-toggle .btn-label {
+    display: none;
+  }
+}
+
+@container windowbar (max-width: 1200px) {
+  .window-bar-end:has(.update-pill) .recording-pill .btn-label {
+    display: none;
+  }
+}
+
+/* The update's button is new to me, so it keeps its words the longest. */
 @container windowbar (max-width: 1100px) {
-  .window-bar-end .btn-label,
+  .window-bar-end button:not(.update-pill) .btn-label,
   .window-brand span {
+    display: none;
+  }
+}
+
+@container windowbar (max-width: 880px) {
+  .window-bar-end .btn-label {
     display: none;
   }
 }
@@ -513,7 +578,7 @@ button.settings-close:hover {
 
 .scope-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr auto;
   gap: 8px;
   padding: 10px 2px 4px;
 }
@@ -856,4 +921,204 @@ button.settings-close:hover {
 /* A page with no title and no buttons up here (Assets, Needs you) gets no empty strip either. */
 .topbar:not(:has(.topbar-title)):has(#topbar-slot:empty):has(#topbar-actions:empty) {
   display: none;
+}
+
+/* A page that couldn't be drawn (PageBoundary.tsx). */
+.page-broken {
+  margin: auto;
+  max-width: 460px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.page-broken.whole {
+  min-height: 100vh;
+  justify-content: center;
+}
+
+.page-broken h2 {
+  margin: 4px 0 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.page-broken p {
+  margin: 0;
+  color: var(--color-text-2);
+}
+
+.page-broken-why {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.page-broken button {
+  margin-top: 8px;
+}
+
+/* ---------- New, the filter and the plan at the edges of the sidebar ---------- */
+
+/* New chat, and an arrow for what else New starts: one shape, two buttons. */
+.sidebar-primary-row {
+  gap: 1px;
+}
+
+.sidebar-primary-row .nav-primary {
+  min-height: 38px;
+  border-radius: var(--radius-md);
+}
+
+.sidebar-primary-row:has(.nav-new-more) .nav-primary:not(.nav-new-more) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.sidebar-primary-row .nav-new-more {
+  justify-content: center;
+  width: 38px;
+  padding: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.menu-detail {
+  display: block;
+  margin-top: 1px;
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  white-space: normal;
+}
+
+.menu:has(.menu-detail) {
+  width: min(330px, calc(100vw - 16px));
+}
+
+.menu:has(.menu-detail) .menu-item {
+  align-items: flex-start;
+  padding-block: 8px;
+}
+
+.menu:has(.menu-detail) .menu-item .icon {
+  margin-top: 2px;
+}
+
+.sidebar-filter {
+  padding: 2px 8px 6px;
+}
+
+.sidebar-filter .text-input {
+  width: 100%;
+  min-height: 32px;
+  font-size: var(--text-sm);
+}
+
+/* The plan nearest its limit, above my name. */
+.sidebar > .profile-usage {
+  display: grid;
+  gap: 6px;
+  flex: none;
+  width: calc(100% - 20px);
+  margin: 6px 10px;
+  padding: 6px;
+  justify-content: stretch;
+  justify-items: stretch;
+  text-align: left;
+}
+
+.plan-meter {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-hover);
+  overflow: hidden;
+}
+
+.plan-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--color-brand);
+}
+
+.plan-meter > .is-warn {
+  background: var(--color-warn);
+}
+
+.plan-meter > .is-danger {
+  background: var(--color-danger);
+}
+
+/* ---------- One bar to find and to ask ---------- */
+
+.asst-bar {
+  border: 1px solid var(--color-border-button);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+}
+
+.window-bar button.asst-search {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: clamp(190px, 26vw, 420px);
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.asst-search .asst-field-key {
+  margin-left: auto;
+}
+
+.asst-search-short {
+  display: none;
+}
+
+.window-bar button.asst-field {
+  height: 28px;
+  min-height: 28px;
+  border: 0;
+  border-left: 1px solid var(--color-border-subtle);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 550;
+}
+
+.window-bar button.asst-search:hover,
+.window-bar button.asst-field:hover,
+.window-bar button.asst-field.active {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+@container windowbar (max-width: 1080px) {
+  .asst-search-long {
+    display: none;
+  }
+
+  .asst-search-short {
+    display: inline;
+  }
+}
+
+@container windowbar (max-width: 820px) {
+  .window-bar button.asst-search {
+    width: 150px;
+  }
+
+  .asst-search .asst-field-key {
+    display: none;
+  }
 }

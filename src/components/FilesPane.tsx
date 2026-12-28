@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { AttachmentInfo, ChatFileEntry, ChatFiles, FilePreview, LinkedNote } from '../../electron/shared/types';
 import { opensInApp } from '../../electron/shared/file-kinds';
@@ -440,7 +440,13 @@ export function FullView({
       })
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
   };
-  useEffect(() => {
+  const closeNow = useRef(onClose);
+  useLayoutEffect(() => {
+    closeNow.current = onClose;
+  });
+  // Before it is painted, so an Escape right after it shows counts. Once per viewer: whoever opens it
+  // often passes a new onClose with each render, and the focus must stay where I put it.
+  useLayoutEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -448,7 +454,7 @@ export function FullView({
       if (e.key !== 'Escape' || (e.target as Element | null)?.closest?.('[role="menu"]')) return;
       if ([...document.querySelectorAll('.fullview')].at(-1) === rootRef.current) {
         e.stopPropagation();
-        onClose();
+        closeNow.current();
       }
     };
     window.addEventListener('keydown', onKey, true);
@@ -456,7 +462,7 @@ export function FullView({
       window.removeEventListener('keydown', onKey, true);
       before?.focus();
     };
-  }, [onClose]);
+  }, []);
   return createPortal(
     <div
       ref={rootRef}

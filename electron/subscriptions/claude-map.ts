@@ -1,6 +1,7 @@
 // Maps Claude Agent SDK messages onto ChatEvents. Pure and stateful per session, so it can be tested
 // against recorded message streams without spawning Claude Code.
 import type { ChatEvent } from '../providers/types';
+import { toolWords } from '../shared/activity-words';
 
 type Json = Record<string, unknown>;
 
@@ -51,6 +52,56 @@ export function toolResultText(content: unknown): string {
   return content === undefined || content === null ? '' : JSON.stringify(content);
 }
 
+/** Commands remembered for the tasks they become. */
+const MAX_COMMANDS = 200;
+
+type TaskNews = Extract<ChatEvent, { kind: 'task' }>;
+
+/** A subagent's work so far, when Claude Code reports it. */
+function workProgress(m: Json): Pick<TaskNews, 'tokens' | 'toolUses'> {
+  if (!isObj(m.usage)) return {};
+  return {
+    ...(typeof m.usage.total_tokens === 'number' ? { tokens: num(m.usage.total_tokens) } : {}),
+    ...(typeof m.usage.tool_uses === 'number' ? { toolUses: num(m.usage.tool_uses) } : {}),
+  };
+}
+
+/**
+ * A workflow's agents: now and then all of them (`workflow_progress`), and in between how many tools
+ * the busy ones have used (`workflow_agent_tool_calls`). Fields it leaves out aren't given.
+ */
+function workflowAgents(m: Json): Pick<TaskNews, 'agents'> {
+  const agents: NonNullable<TaskNews['agents']> = [];
+  for (const a of Array.isArray(m.workflow_progress) ? m.workflow_progress : []) {
+    if (!isObj(a) || a.type !== 'workflow_agent' || typeof a.index !== 'number') continue;
+    const time = (v: unknown) => (typeof v === 'number' ? v : undefined);
+    const startedAt = time(a.startedAt);
+    const ms = time(a.durationMs);
+    const failed = a.state === 'error' || a.state === 'failed';
+    const over = failed || ms !== undefined || !(a.state === 'start' || a.state === 'progress');
+    const tool = str(a.lastToolName);
+    const on = str(a.lastToolSummary);
+    agents.push({
+      index: a.index,
+      label: str(a.label) || undefined,
+      phase: str(a.phaseTitle),
+      state: failed ? 'error' : over ? 'done' : startedAt === undefined ? 'waiting' : 'running',
+      asked: str(a.promptPreview),
+      result: str(a.resultPreview),
+      doing: tool ? [toolWords(tool), on].filter(Boolean).join(': ') : undefined,
+      tokens: time(a.tokens),
+      toolUses: time(a.toolCalls),
+      startedAt,
+      // One started again is no longer over.
+      endedAt: !over ? null : startedAt !== undefined && ms !== undefined ? startedAt + ms : undefined,
+    });
+  }
+  for (const a of Array.isArray(m.workflow_agent_tool_calls) ? m.workflow_agent_tool_calls : [])
+    if (isObj(a) && typeof a.index === 'number' && typeof a.toolCalls === 'number')
+      agents.push({ index: a.index, toolUses: a.toolCalls });
+  return agents.length ? { agents } : {};
+}
+
 export class ClaudeMapper {
   /** True between a user turn being sent and its result arriving. */
   turnOpen = false;
@@ -65,6 +116,20 @@ export class ClaudeMapper {
   private context: { used: number; max: number } | null = null;
   /** Tool calls already reported denied this turn (by a permission_denied event). */
   private denied = new Set<string>();
+
+  /** The latest commands it ran, by tool call: a shell task names the call that started it. */
+  private commands = new Map<string, string>();
+
+  private noteCommands(content: unknown[]): void {
+    for (const b of content) {
+      if (!isObj(b) || b.type !== 'tool_use' || !isObj(b.input)) continue;
+      const id = str(b.id);
+      const command = str(b.input.command);
+      if (!id || !command) continue;
+      this.commands.set(id, command);
+      if (this.commands.size > MAX_COMMANDS) this.commands.delete(this.commands.keys().next().value!);
+    }
+  }
 
   private markDenied(id: string): string {
     if (id) this.denied.add(id);
@@ -104,14 +169,24 @@ export class ClaudeMapper {
     if (m.subtype === 'task_started') {
       // Ambient tasks (housekeeping, watchers) aren't activity; the SDK says to leave them out.
       if (m.ambient === true) return [];
+      const taskType = str(m.task_type);
+      // A workflow's prompt is its script: only what a subagent was asked is worth reading.
+      const asked = taskType === 'local_agent' || taskType === 'remote_agent' ? str(m.prompt) : undefined;
+      const command = taskType === 'local_bash' ? this.commands.get(str(m.tool_use_id) ?? '') : undefined;
+      const parentId = str(m.parent_task_id);
       return [
         {
           kind: 'task',
           taskId: str(m.task_id) ?? '',
           status: 'running',
           description: str(m.description) ?? str(m.workflow_name) ?? 'Task',
-          taskType: str(m.task_type),
-          background: m.is_backgrounded === true,
+          taskType,
+          // Said of subagents and commands only: a workflow's is in the live set, which may come first.
+          background: typeof m.is_backgrounded === 'boolean' ? m.is_backgrounded : undefined,
+          ...(asked ? { asked } : {}),
+          ...(command ? { command } : {}),
+          ...(parentId ? { parentId } : {}),
+          ...(m.owned_by_subagent === true ? { owned: true } : {}),
         },
       ];
     }
@@ -121,12 +196,12 @@ export class ClaudeMapper {
           kind: 'task',
           taskId: str(m.task_id) ?? '',
           status: 'running',
-          description: str(m.description),
+          // What it is on now ("Reading notes.txt"), not its name: that came with its start.
+          doing: str(m.description),
           lastTool: str(m.last_tool_name),
           summary: str(m.summary),
-          // A subagent's work so far, when Claude Code reports it.
-          ...(isObj(m.usage) && typeof m.usage.total_tokens === 'number' ? { tokens: num(m.usage.total_tokens) } : {}),
-          ...(isObj(m.usage) && typeof m.usage.tool_uses === 'number' ? { toolUses: num(m.usage.tool_uses) } : {}),
+          ...workflowAgents(m),
+          ...workProgress(m),
         },
       ];
     }
@@ -150,6 +225,8 @@ export class ClaudeMapper {
           taskId: str(m.task_id) ?? '',
           status: s === 'failed' ? 'failed' : s === 'stopped' ? 'stopped' : 'completed',
           summary: str(m.summary),
+          ...workProgress(m),
+          ...workflowAgents(m),
         },
       ];
     }
@@ -197,16 +274,18 @@ export class ClaudeMapper {
     if (isObj(m.context_usage)) {
       this.context = { used: num(m.context_usage.total_tokens), max: num(m.context_usage.raw_max_tokens) };
     }
+    const msg = isObj(m.message) ? m.message : {};
+    const content = Array.isArray(msg.content) ? msg.content : [];
+    // A subagent's commands too: they are tasks of their own while they run.
+    this.noteCommands(content);
     if (m.parent_tool_use_id) return [];
     const error = str(m.error);
     if (error) {
       this.turnErrored = true;
       return [{ kind: 'error', message: CLAUDE_ERRORS[error] ?? CLAUDE_ERRORS.unknown! }];
     }
-    const msg = isObj(m.message) ? m.message : {};
     const model = str(msg.model);
     const out: ChatEvent[] = [];
-    const content = Array.isArray(msg.content) ? msg.content : [];
     for (const block of content) {
       if (!isObj(block)) continue;
       if (block.type === 'text') {

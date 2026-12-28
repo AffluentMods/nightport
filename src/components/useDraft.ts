@@ -91,8 +91,15 @@ const listeners = new Set<(key: string) => void>();
 
 /** Adds text to a box's draft from elsewhere (a log line from the Device panel), on its own paragraph. */
 export function appendToDraft(key: string, text: string): void {
-  const cur = read(key).replace(/\s+$/, '');
-  const next = cur ? `${cur}\n\n${text}` : text;
+  changeDraft(key, (was) => {
+    const cur = was.replace(/\s+$/, '');
+    return cur ? `${cur}\n\n${text}` : text;
+  });
+}
+
+/** Changes a box's draft from elsewhere; the box shows it at once. */
+export function changeDraft(key: string, change: (text: string) => string): void {
+  const next = change(read(key));
   liveDrafts.set(key, next);
   persistNow(key, next);
   for (const l of listeners) l(key);

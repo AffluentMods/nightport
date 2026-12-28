@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ModelRef, SetupPasteClientId, TaskDomain } from '../../electron/shared/types';
+import type { ModelRef, Project, SetupPasteClientId, TaskDomain } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import {
   EMPTY_INVENTORY,
@@ -13,6 +13,7 @@ import {
   type NextStep,
   type OnboardingConfig,
 } from '../getStarted/recommend';
+import { skillChanges, skillTitle } from '../getStarted/starterSkills';
 import { NO_LIVE_TOOLS, stepStatus, type LiveTools } from '../getStarted/liveStatus';
 import {
   clearWizardState,
@@ -24,7 +25,8 @@ import {
 } from '../getStarted/wizardState';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { useRedactor } from '../recording';
-import { Icon, ModelDot } from './Icon';
+import { Icon, ModelDot, type IconName } from './Icon';
+import { Select } from './Select';
 import './get-started.css';
 
 /** Set once Get Started was finished or put away, so Home stops offering it. */
@@ -46,7 +48,7 @@ export function markGetStartedDone(): void {
   }
 }
 
-const STEPS = ['What you have', 'Recommended setup', 'Files and tools', 'Let your AI do it'] as const;
+const STEPS = ['Connect an AI', 'What you build', 'First task', 'Let your AI do it'] as const;
 
 const PLANS: { id: ClaudePlan; label: string }[] = [
   { id: 'none', label: 'No plan' },
@@ -64,11 +66,41 @@ const TOOLS: { id: CreativeTool; label: string }[] = [
   { id: 'roblox-studio', label: 'Roblox Studio' },
 ];
 
-const FOCUS: { id: Focus; label: string }[] = [
-  { id: 'software', label: 'Software and apps' },
-  { id: 'mobile-games', label: 'Mobile games' },
-  { id: 'roblox', label: 'Roblox games' },
-  { id: 'research', label: 'Research and notes' },
+const FOCUS: { id: Focus; label: string; brings: string; icon: IconName }[] = [
+  { id: 'phone-app', label: 'A phone app', brings: 'Device preview, store pictures, release checklist', icon: 'phone' },
+  {
+    id: 'website',
+    label: 'A website or web app',
+    brings: 'Screen design, accessibility, clear wording',
+    icon: 'globe',
+  },
+  {
+    id: 'software',
+    label: 'A program or a tool',
+    brings: 'Speed, safe clean-ups, docs that stay true',
+    icon: 'terminal',
+  },
+  { id: 'mobile-games', label: 'A game', brings: '3D models, sounds, performance checks', icon: 'play' },
+  { id: 'roblox', label: 'A Roblox game', brings: 'Roblox Studio, 3D models, performance checks', icon: 'city' },
+  { id: 'research', label: 'Research, docs or writing', brings: 'Sourced answers, plain wording', icon: 'file' },
+];
+
+/** A first job that reads and changes nothing: the chat opens on Plan only with these words in its box. */
+const FIRST_TASKS: { key: string; title: string; what: string; words: string }[] = [
+  {
+    key: 'tour',
+    title: 'Tour my project',
+    what: 'Explains how it is built and where to start.',
+    words:
+      'Give me a tour of this project in plain words: what it does, how it is put together, and the three files I should open first. Only read, change nothing.',
+  },
+  {
+    key: 'three',
+    title: 'Find three things worth fixing',
+    what: 'Lists each with its file and the reason.',
+    words:
+      'Find the three things in this project most worth fixing. For each: what is wrong, which file and line, why it matters, and how big the fix is. Only read, change nothing.',
+  },
 ];
 
 const DOMAIN_NAMES: Record<TaskDomain, string> = {
@@ -111,6 +143,11 @@ export function GetStartedPane({
   config = NIGHTPORT_ONBOARDING,
   onOpenSettingsAt,
   onOpenPage,
+  projects,
+  projectId,
+  onAddProject,
+  onFirstTask,
+  onHuddle,
   onDone,
   onError,
   settingsOpen = false,
@@ -120,6 +157,14 @@ export function GetStartedPane({
   settingsOpen?: boolean;
   onOpenSettingsAt(anchor: string): void;
   onOpenPage(page: 'artwork' | 'create' | 'notes' | 'orchestrator'): void;
+  /** The project open in the shell, or the one a first task starts on. */
+  projects: Project[];
+  projectId: number | null;
+  onAddProject(): void;
+  /** A new chat that can only read, with these words in its box, not sent. */
+  onFirstTask(projectId: number, words: string): void;
+  /** Two AIs on one question, in a new chat of the project. */
+  onHuddle(projectId: number): void;
   onDone(): void;
   onError(message: string): void;
 }) {
@@ -132,7 +177,7 @@ export function GetStartedPane({
       saveWizardState(next);
       return next;
     });
-  const { step, seen, plan, creative, focus, client, applied } = wiz;
+  const { step, seen, plan, creative, focus, client, applied, skillsOn } = wiz;
   const paneRef = useRef<HTMLElement>(null);
   const r = useRedactor();
   const setStep = (s: Step) => {
@@ -141,12 +186,38 @@ export function GetStartedPane({
   };
   const setPlan = (plan: ClaudePlan) => update({ plan });
   const setCreative = (creative: CreativeTool[]) => update({ creative });
-  const setFocus = (focus: Focus[]) => update({ focus });
+  const [taskProject, setTaskProject] = useState('');
+  const taskIn = projects.find((p) => p.id === (Number(taskProject) || projectId)) ?? projects[0] ?? null;
+  // The skills that fit what I build are made Always ready as I pick, and go back when I unpick. One
+  // after the other, so two quick presses can't cross.
+  const skillsTurn = useRef<Promise<void>>(Promise.resolve());
+  const skillsMine = useRef(skillsOn);
+  const setFocus = (focus: Focus[]) => {
+    update({ focus });
+    skillsTurn.current = skillsTurn.current.then(async () => {
+      try {
+        const { cards } = await unwrap(api.skills.list());
+        const { on, off, mine } = skillChanges(focus, cards, skillsMine.current);
+        for (const name of on) await unwrap(api.skills.setMode({ name, mode: 'always' }));
+        for (const name of off) await unwrap(api.skills.setMode({ name, mode: 'fits' }));
+        skillsMine.current = mine;
+        // Written at once: the page may be gone before a state update would save it.
+        saveWizardState({ ...loadWizardState(!!config.robloxMode), skillsOn: mine });
+        setWiz((cur) => ({ ...cur, skillsOn: mine }));
+      } catch (e) {
+        onError(e instanceof Error ? e.message : String(e));
+      }
+    });
+  };
   const setClient = (client: SetupPasteClientId) => update({ client });
   const setApplied = (applied: WizardState['applied']) => update({ applied });
   const startOver = () => {
-    clearWizardState();
-    setWiz(defaultWizardState(!!config.robloxMode));
+    // The skills it turned on go back too, before what it remembers of them is cleared.
+    setFocus([]);
+    void skillsTurn.current.then(() => {
+      clearWizardState();
+      setWiz(defaultWizardState(!!config.robloxMode));
+    });
     paneRef.current?.scrollTo({ top: 0 });
   };
   const [found, setFound] = useState<Found | null>(null);
@@ -315,11 +386,14 @@ export function GetStartedPane({
 
   const toggle = <T,>(list: T[], v: T): T[] => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
-  const finish = () => {
+  const finished = () => {
     markGetStartedDone();
     // Run again, it opens on the first step with my picks still there. Saved now: the page closes
     // before a state update would run.
     saveWizardState({ ...wiz, step: 0 });
+  };
+  const finish = () => {
+    finished();
     onDone();
   };
 
@@ -328,7 +402,7 @@ export function GetStartedPane({
       <div className="gs-inner">
         <header className="gs-head">
           <div className="gs-head-row">
-            <h1>Get started</h1>
+            <h1>Set up {config.appName}</h1>
             {(step !== 0 || seen.length > 1 || plan !== 'none' || applied) && (
               <button
                 type="button"
@@ -340,10 +414,7 @@ export function GetStartedPane({
               </button>
             )}
           </div>
-          <p className="gs-lead">
-            Tell {config.appName} what you already have, and it sets up who does what. It takes about two minutes, and
-            you can run it again any time.
-          </p>
+          <p className="gs-lead">Three steps, about two minutes. You can skip any of them and come back any time.</p>
         </header>
 
         {step !== 3 && (
@@ -358,7 +429,7 @@ export function GetStartedPane({
         )}
 
         <ol className="gs-steps" aria-label="Steps">
-          {STEPS.map((label, i) => (
+          {STEPS.slice(0, 3).map((label, i) => (
             <li key={label}>
               <button
                 type="button"
@@ -421,7 +492,7 @@ export function GetStartedPane({
                 />
               </ul>
               <p className="gs-note">
-                Missing one? Sign in to its app, then press Check again, or{' '}
+                One is enough. Missing one? Sign in to its app, then press Check again, or{' '}
                 <button
                   type="button"
                   className="gs-link"
@@ -460,6 +531,47 @@ export function GetStartedPane({
               )}
             </div>
 
+            <div className="gs-foot">
+              <button type="button" className="ghost" onClick={finish} data-testid="gs-skip">
+                Skip for now
+              </button>
+              <button type="button" className="primary" onClick={() => setStep(1)} data-testid="gs-next">
+                Next: what you build
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 1 && (
+          <div className="gs-body">
+            <div className="gs-card">
+              <h2 id="gs-focus-title">What do you build most?</h2>
+              <p className="gs-note">Pick all that fit. The matching skills are made ready for every new chat.</p>
+              <div className="gs-builds" role="group" aria-labelledby="gs-focus-title">
+                {FOCUS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className={`gs-build${focus.includes(f.id) ? ' selected' : ''}`}
+                    aria-pressed={focus.includes(f.id)}
+                    onClick={() => setFocus(toggle(focus, f.id))}
+                    data-testid={`gs-focus-${f.id}`}
+                  >
+                    <Icon name={focus.includes(f.id) ? 'check' : f.icon} size={18} />
+                    <span>
+                      <strong>{f.label}</strong>
+                      <span>{f.brings}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {skillsOn.length > 0 && (
+                <p className="gs-note" role="status" data-testid="gs-skills">
+                  Ready in every new chat: {skillsOn.map(skillTitle).join(', ')}. Change them any time in Skills.
+                </p>
+              )}
+            </div>
+
             <div className="gs-card">
               <h2>Tools you use</h2>
               <ChipGroup
@@ -471,37 +583,12 @@ export function GetStartedPane({
               />
             </div>
 
-            <div className="gs-card">
-              <h2>What you mostly work on</h2>
-              <ChipGroup
-                label="What you mostly work on"
-                items={FOCUS}
-                picked={focus}
-                onToggle={(id) => setFocus(toggle(focus, id))}
-                testPrefix="gs-focus"
-              />
-            </div>
-
-            <div className="gs-foot">
-              <button type="button" className="ghost" onClick={finish} data-testid="gs-skip">
-                Skip for now
-              </button>
-              <button type="button" className="primary" onClick={() => setStep(1)} data-testid="gs-next">
-                See my setup
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 1 && (
-          <div className="gs-body">
-            <p className="gs-summary" data-testid="gs-summary">
-              {rec.summary}
-            </p>
-
             {rec.roles.length > 0 && (
               <div className="gs-card">
                 <h2>Who does what</h2>
+                <p className="gs-note" data-testid="gs-summary">
+                  {rec.summary}
+                </p>
                 <ul className="gs-rows" data-testid="gs-roles">
                   {rec.roles.map((r) => (
                     <li key={r.key} className="gs-row" data-testid={`gs-role-${r.key}`}>
@@ -521,22 +608,28 @@ export function GetStartedPane({
 
             {Object.keys(rec.matrix).length > 0 && (
               <div className="gs-card">
-                <h2>Model order for each kind of task</h2>
-                <p className="gs-note">The first one is tried, and the next one when it is busy or out of usage.</p>
-                <dl className="gs-matrix" data-testid="gs-matrix">
-                  {(Object.entries(rec.matrix) as [TaskDomain, ModelRef[]][]).map(([d, ranking]) => (
-                    <div key={d} className="gs-matrix-row">
-                      <dt>{DOMAIN_NAMES[d]}</dt>
-                      <dd>
-                        {ranking
-                          .map((r) =>
-                            r.model ? `${PROVIDER_LABEL[r.provider]} (${r.model})` : PROVIDER_LABEL[r.provider],
-                          )
-                          .join(', then ')}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
+                <h2>Use this split</h2>
+                <p className="gs-note">
+                  Each kind of task goes to the first AI in its order, and to the next one when that is busy or out of
+                  usage.
+                </p>
+                <details className="gs-more">
+                  <summary>See the order for each kind of task</summary>
+                  <dl className="gs-matrix" data-testid="gs-matrix">
+                    {(Object.entries(rec.matrix) as [TaskDomain, ModelRef[]][]).map(([d, ranking]) => (
+                      <div key={d} className="gs-matrix-row">
+                        <dt>{DOMAIN_NAMES[d]}</dt>
+                        <dd>
+                          {ranking
+                            .map((r) =>
+                              r.model ? `${PROVIDER_LABEL[r.provider]} (${r.model})` : PROVIDER_LABEL[r.provider],
+                            )
+                            .join(', then ')}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
                 <div className="gs-apply">
                   {applied ? (
                     <>
@@ -570,9 +663,95 @@ export function GetStartedPane({
               </div>
             )}
 
+            <div className="gs-foot">
+              <button type="button" className="ghost" onClick={() => setStep(0)}>
+                Back
+              </button>
+              <button type="button" className="primary" onClick={() => setStep(2)} data-testid="gs-next">
+                Next: a safe first task
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="gs-body">
+            <div className="gs-card" data-testid="gs-first">
+              <div className="gs-card-head">
+                <h2>Pick a safe first task</h2>
+                {projects.length > 1 && taskIn && (
+                  <Select
+                    className="text-input"
+                    value={String(taskIn.id)}
+                    onChange={(e) => setTaskProject(e.target.value)}
+                    aria-label="In which project"
+                    data-testid="gs-first-project"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        In {r.name(p.name)}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </div>
+              <p className="gs-note">
+                {taskIn
+                  ? 'These only read: nothing in your project is changed. The words wait in the box until you press send.'
+                  : 'An AI works in a folder of yours. Add the folder of something you are building, then pick what to try.'}
+              </p>
+              {taskIn ? (
+                <ul className="gs-tasks">
+                  {FIRST_TASKS.map((t) => (
+                    <li key={t.key}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          finished();
+                          onFirstTask(taskIn.id, t.words);
+                        }}
+                        data-testid={`gs-first-${t.key}`}
+                      >
+                        <Icon name={t.key === 'tour' ? 'eye' : 'search'} size={18} />
+                        <span>
+                          <strong>{t.title}</strong>
+                          <span>{t.what}</span>
+                        </span>
+                        <Icon name="chevronRight" size={15} />
+                      </button>
+                    </li>
+                  ))}
+                  {rec.roles.length > 0 && new Set(rec.roles.map((x) => x.provider)).size > 1 && (
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          finished();
+                          onHuddle(taskIn.id);
+                        }}
+                        data-testid="gs-first-huddle"
+                      >
+                        <Icon name="users" size={18} />
+                        <span>
+                          <strong>Ask two AIs the same question</strong>
+                          <span>They talk it through until they agree on one answer.</span>
+                        </span>
+                        <Icon name="chevronRight" size={15} />
+                      </button>
+                    </li>
+                  )}
+                </ul>
+              ) : (
+                <button type="button" className="primary" onClick={onAddProject} data-testid="gs-add-project">
+                  <Icon name="folder" size={14} />
+                  Add a project folder
+                </button>
+              )}
+            </div>
+
             {(rec.steps.length > 0 || rec.creditsTip) && (
               <div className="gs-card">
-                <h2>Next steps</h2>
+                <h2>Worth doing next</h2>
                 <ul className="gs-rows" data-testid="gs-next-steps">
                   {rec.creditsTip && (
                     <li className="gs-row" data-testid="gs-step-credits">
@@ -621,21 +800,20 @@ export function GetStartedPane({
               </div>
             )}
 
-            <div className="gs-foot">
-              <button type="button" className="ghost" onClick={() => setStep(0)}>
-                Back
-              </button>
-              <button type="button" className="primary" onClick={() => setStep(2)} data-testid="gs-next">
-                Next
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div className="gs-body">
-            <div className="gs-card">
+            <details className="gs-card gs-more" data-testid="gs-everything">
+              <summary>Everything else you can set up</summary>
               <ul className="gs-rows">
+                <li className="gs-row" data-testid="gs-phone">
+                  <span className="gs-row-main">
+                    <span className="gs-row-title">Your phone</span>
+                    <span className="gs-row-sub">
+                      Read chats, approve what they ask and write to them from your phone.
+                    </span>
+                  </span>
+                  <button type="button" className="secondary small" onClick={() => onOpenSettingsAt('desktop-link')}>
+                    Pair a phone
+                  </button>
+                </li>
                 <li className="gs-row" data-testid="gs-vault">
                   <span className="gs-row-main">
                     <span className="gs-row-title">Your notes</span>
@@ -668,7 +846,7 @@ export function GetStartedPane({
                     </span>
                   </span>
                   <button type="button" className="secondary small" onClick={() => onOpenPage('create')}>
-                    Open Create
+                    Open Make
                   </button>
                 </li>
                 <li className="gs-row" data-testid="gs-tools">
@@ -695,7 +873,7 @@ export function GetStartedPane({
                   </button>
                 </li>
               </ul>
-            </div>
+            </details>
             <div className="gs-foot">
               <button type="button" className="ghost" onClick={() => setStep(1)}>
                 Back

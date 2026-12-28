@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../../electron/store/db';
 import { Store } from '../../electron/store/repo';
-import { Schedules, cadenceWords, nextRun, parseCadence, runMessage } from '../../electron/chat/schedules';
+import { Schedules, nextRun, parseCadence, runMessage } from '../../electron/chat/schedules';
+import { cadenceWords } from '../../electron/shared/schedule-words';
 import { Reminders } from '../../electron/chat/reminders';
 import { scheduleArgs } from '../../electron/chat/crew';
 
@@ -14,6 +15,15 @@ describe('when a schedule runs next', () => {
     const c = { every: 'day' as const, hour: 9, minute: 30 };
     expect(nextRun(c, at(2026, 12, 3, 8, 0))).toEqual(at(2026, 12, 3, 9, 30));
     expect(nextRun(c, at(2026, 12, 3, 9, 30))).toEqual(at(2026, 12, 4, 9, 30));
+  });
+
+  it('on weekdays: Friday is followed by Monday', () => {
+    const c = { every: 'workday' as const, hour: 8, minute: 0 };
+    // 3 Dec 2026 is a Thursday.
+    expect(nextRun(c, at(2026, 12, 3, 7))).toEqual(at(2026, 12, 3, 8, 0));
+    expect(nextRun(c, at(2026, 12, 3, 8))).toEqual(at(2026, 12, 4, 8, 0));
+    expect(nextRun(c, at(2026, 12, 4, 8))).toEqual(at(2026, 12, 7, 8, 0));
+    expect(nextRun(c, at(2026, 12, 5, 7))).toEqual(at(2026, 12, 7, 8, 0));
   });
 
   it('weekly: the next such weekday', () => {
@@ -149,7 +159,8 @@ describe('a schedule a chat or the assistant asks for', () => {
       weekday: 1,
     });
     expect(parseCadence({ every: 'month', hour: 8, day: 15 })).toEqual({ every: 'month', hour: 8, minute: 0, day: 15 });
-    expect(() => parseCadence({ every: 'hour', time: '9:00' })).toThrow(/day, week or month/);
+    expect(parseCadence({ every: 'workday', time: '8:00' })).toEqual({ every: 'workday', hour: 8, minute: 0 });
+    expect(() => parseCadence({ every: 'hour', time: '9:00' })).toThrow(/day, workday, week or month/);
     expect(() => parseCadence({ every: 'day', time: '25:00' })).toThrow(/time of day/);
     expect(() => parseCadence({ every: 'day', time: 'nine' })).toThrow(/9:00 or 14:30/);
     expect(() => parseCadence({ every: 'week', time: '9:00', weekday: 'someday' })).toThrow(/day name/);

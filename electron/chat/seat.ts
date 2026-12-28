@@ -11,6 +11,7 @@ import {
   CREW_TOOLS,
   askAssistantArgs,
   huddleArgs,
+  listArgs,
   messageArgs,
   queueArgs,
   remindArgs,
@@ -20,7 +21,9 @@ import {
   type CrewLink,
 } from './crew';
 import { MEMORY_TOOL } from './memory-guard';
-import { TEAM_TOOL, TEAM_TOOL_DEF, teamArgs } from './team-tool';
+import { GAME_PROOF_DEF, GAME_PROOF_TOOL, proofArgs } from '../games/proof-tool';
+import { GAME_RUN_TOOL, GAME_STATE_TOOL, GAME_TOOL_DEFS, gameRunArgs, gameStateArgs } from '../games/tools';
+import { TEAM_GAME_DEF, TEAM_TOOL, TEAM_TOOL_DEF, teamArgs } from './team-tool';
 import type { CrewBridge } from './crew-bridge';
 import { CATALOG_FIND, CATALOG_USE, catalogToolDefs, findTools, foundText, type McpHub } from '../mcp/hub';
 
@@ -107,7 +110,11 @@ export class ChatSeat {
           inputSchema: assistantJsonSchema(),
         });
       // A chat on a team gets the team's work list, and no other chat does.
-      if (this.access.link.onTeam?.(this.chatId)) defs.unshift(TEAM_TOOL_DEF as unknown as PipeToolDef);
+      const game = this.access.link.onGame?.(this.chatId) === true;
+      if (this.access.link.onTeam?.(this.chatId))
+        defs.unshift((game ? TEAM_GAME_DEF : TEAM_TOOL_DEF) as unknown as PipeToolDef);
+      // The same for a game's project, its checks and what its work has to show.
+      if (game) defs.unshift(...([...GAME_TOOL_DEFS, GAME_PROOF_DEF] as unknown as PipeToolDef[]));
       return JSON.stringify(defs);
     }
     if (tool === PIPE_CALL_TOOL) {
@@ -122,6 +129,28 @@ export class ChatSeat {
         const crewNow = this.access.link.tools;
         if (!crewNow?.team) throw new Error('This chat is not on a team.');
         return crewNow.team(this.chatId, teamArgs((args.arguments ?? {}) as Record<string, unknown>));
+      }
+      if (args.name === GAME_PROOF_TOOL) {
+        const crewNow = this.access.link.tools;
+        if (!crewNow?.gameProof || !this.access.link.onGame?.(this.chatId))
+          throw new Error("This chat's project is not a game.");
+        return crewNow.gameProof(this.chatId, proofArgs((args.arguments ?? {}) as Record<string, unknown>));
+      }
+      if (args.name === GAME_STATE_TOOL || args.name === GAME_RUN_TOOL) {
+        const crewNow = this.access.link.tools;
+        if (!crewNow?.gameState || !crewNow.gameRun || !this.access.link.onGame?.(this.chatId))
+          throw new Error("This chat's project is not a game.");
+        const given = (args.arguments ?? {}) as Record<string, unknown>;
+        if (args.name === GAME_STATE_TOOL) return crewNow.gameState(this.chatId, gameStateArgs(given));
+        // It builds and runs the project's code, as a command would: the chat's own mode says whether that asks.
+        const input = gameRunArgs(given);
+        if (!this.toolsAllowed.has(GAME_RUN_TOOL)) {
+          const answer = await this.ask(CREW_TOOLS.gameRun, input, true, gone);
+          if (!answer.allow)
+            throw new Error(`the user said no to the checks.${answer.message ? ` They said: ${answer.message}` : ''}`);
+          if (answer.remember) this.toolsAllowed.add(GAME_RUN_TOOL);
+        }
+        return crewNow.gameRun(this.chatId, input);
       }
       const inner =
         args.arguments && typeof args.arguments === 'object' ? (args.arguments as Record<string, unknown>) : {};
@@ -153,7 +182,7 @@ export class ChatSeat {
     }
     const crew = this.access.link.tools;
     if (!crew) throw new Error('Other chats are only reachable from a chat.');
-    if (tool === 'list_chats') return crew.list(this.chatId);
+    if (tool === 'list_chats') return crew.list(this.chatId, listArgs(args));
     if (tool === 'usage') return crew.usage(this.chatId);
     if (tool === 'remind_me') return crew.remind(this.chatId, remindArgs(args));
     if (tool === 'schedule_me') return crew.schedule(this.chatId, scheduleArgs(args));

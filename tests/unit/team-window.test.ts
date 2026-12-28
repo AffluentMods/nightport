@@ -3,7 +3,20 @@ import type { TeamTask } from '../../electron/shared/types';
 
 vi.mock('../../src/api', () => ({ api: {}, unwrap: async (p: Promise<unknown>) => p }));
 
-import { chatSeat, defaultTeam, inOrder, newSeat, taskWords, teamTally, toSeat } from '../../src/teams';
+import {
+  chatSeat,
+  defaultTeam,
+  gameTeam,
+  inOrder,
+  jobsOf,
+  newSeat,
+  planWords,
+  saveTeam,
+  savedTeam,
+  taskWords,
+  teamTally,
+  toSeat,
+} from '../../src/teams';
 import { toolSummary } from '../../src/components/ToolCard';
 import { stepsWords } from '../../src/words';
 
@@ -65,6 +78,77 @@ describe('who a new team starts with', () => {
     });
     // One chat alone is no team: the usual new ones.
     expect(defaultTeam([model('claude:default', 'claude')], [chat(1, 'Builder')]).lead).toBe(newSeat('claude:default'));
+  });
+
+  it('gives a game its four jobs, the reviewer on another AI when one is connected', () => {
+    const claude = model('claude:default', 'claude');
+    const team = (models: Parameters<typeof defaultTeam>[0]) => gameTeam(defaultTeam(models, []), models);
+    expect(team([claude, model('gemini', 'gemini', true), model('codex', 'codex')])).toEqual([
+      { seat: newSeat('claude:default'), role: 'gameplay' },
+      { seat: newSeat('claude:default'), role: 'world' },
+      { seat: newSeat('codex'), role: 'reviewer' },
+      { seat: newSeat('claude:default'), role: 'playtester' },
+    ]);
+    // Nobody else there, or only one that can't be on a team: it stays with the same AI.
+    expect(team([claude, model('ollama', 'ollama')])[2]).toEqual({
+      seat: newSeat('claude:default'),
+      role: 'reviewer',
+    });
+    // Chats of mine keep building; I give them jobs.
+    expect(gameTeam({ lead: chatSeat(1), builders: [chatSeat(2)] }, [claude])).toEqual([
+      { seat: chatSeat(2), role: 'builder' },
+    ]);
+    expect(jobsOf(['gameplay', 'world'])[1]?.name).toBe('World builder');
+  });
+
+  it('gives each one the job I picked, and tells two testers apart', () => {
+    expect(jobsOf(['builder', 'tester', 'tester', 'gone']).map((j) => j?.name ?? null)).toEqual([
+      null,
+      'Tester',
+      'Tester 2',
+      null,
+    ]);
+  });
+
+  it('starts like the one I saved, unless a model on it is gone', () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => void kept.set(k, v),
+      removeItem: (k: string) => void kept.delete(k),
+    });
+    const team = {
+      lead: newSeat('codex'),
+      builders: [{ seat: newSeat('gemini'), role: 'tester' }],
+      ideas: false,
+      planFirst: true,
+      stopAt: 75,
+    };
+    saveTeam(team);
+    expect(savedTeam(new Set(['codex', 'gemini']))).toEqual(team);
+    expect(savedTeam(new Set(['codex']))).toBeNull();
+    kept.set([...kept.keys()][0]!, '{"builders":[null]}');
+    expect(savedTeam(new Set(['codex']))).toBeNull();
+    // A game's team is kept apart, so its jobs never turn up in a project that isn't a game.
+    const both = new Set(['codex', 'gemini']);
+    const game = { ...team, builders: [{ seat: newSeat('gemini'), role: 'gameplay' }] };
+    saveTeam(game, true);
+    saveTeam(team);
+    expect(savedTeam(both)).toEqual(team);
+    expect(savedTeam(both, true)).toEqual(game);
+    // One kept before there were two.
+    saveTeam(game);
+    expect(savedTeam(both)).toBeNull();
+    saveTeam(null, true);
+    expect(savedTeam(both, true)).toBeNull();
+    saveTeam(null);
+    expect(kept.size).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
+  it('says whether there is a plan to read yet', () => {
+    expect(planWords([])).toContain('writing the plan');
+    expect(planWords([task(1, 'waiting'), task(2, 'dropped')])).toContain('ready: 1 task.');
   });
 
   it('turns a place into what is sent', () => {

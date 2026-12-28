@@ -9,6 +9,8 @@ const slow = Math.max(1, Number(process.env.NIGHTPORT_E2E_SLOW) || 1);
 
 export default defineConfig({
   testDir: 'tests/e2e',
+  // Temp files of a run go in a folder of its own, which goes with it.
+  globalSetup: './tests/run-temp.ts',
   timeout: 60_000 * slow,
   expect: { timeout: 5_000 * slow },
   workers: 1,

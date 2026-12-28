@@ -22,7 +22,7 @@ describe('closing or updating while chats work', () => {
       body: 'A huddle waits for you to end it, and closing loses its room and final write-up.',
     });
     expect(closeQuestion({ chats: ['Atlas'], huddles: 0 })?.body).toBe(
-      '1 chat is still working ("Atlas"). Closing stops them.',
+      '1 chat is still working ("Atlas"). Closing stops it.',
     );
     expect(closeQuestion({ chats: ['Atlas'], huddles: 0, waiting: 2 })).toMatchObject({
       title: 'Close Nightport while chats are working?',

@@ -9,7 +9,7 @@
 	<title>Questions and answers: Nightport</title>
 	<meta
 		name="description"
-		content="Answers about Nightport: accounts, which models it works with, where keys are kept, privacy, the phone apps, Pro and refunds."
+		content="Answers about Nightport: accounts, which models it works with, where keys are kept, privacy, the phone apps and what it costs."
 	/>
 	<link rel="canonical" href={`${SITE_URL}/faq`} />
 </svelte:head>

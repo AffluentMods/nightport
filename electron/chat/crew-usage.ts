@@ -4,7 +4,7 @@
 // No Electron imports.
 import type { Chat, ChatUsage, HistoryItem, PlanUsage, PlanWindow, UsagePeriod } from '../shared/types';
 import { PROVIDER_NAMES } from '../shared/types';
-import { isUsageLimit } from './huddle';
+import { isUsageLimit } from '../shared/trouble';
 
 /** "in 2 hours 10 minutes", "in 4 days", "in 5 minutes". */
 export function inWords(ms: number): string {
@@ -46,6 +46,10 @@ function windowFamily(w: PlanWindow): string | null {
  * counts only for a chat on that model. A chat on the account's default model (null) is judged by
  * the windows on all models, as which model the default is isn't known here.
  */
+/** Whose plan a chat runs on: its AI's, and which of my accounts for Claude and Codex. */
+export const planKey = (c: Pick<Chat, 'provider' | 'claudeAccount' | 'codexAccount'>): string =>
+  `${c.provider}:${(c.provider === 'codex' ? c.codexAccount : c.provider === 'claude' ? c.claudeAccount : null) ?? ''}`;
+
 export function planForModel(plan: PlanUsage | null, model: string | null): PlanUsage | null {
   if (!plan) return plan;
   const mine = model?.toLowerCase() ?? '';
@@ -120,6 +124,20 @@ export function batchSenders(text: string): number[] | null {
     new RegExp(`^\\[${m[1]}\\] Message \\d+ of \\d+\\. From the .*?\\(chat (\\d+)\\), sent `, 'gm'),
   );
   return [...new Set([...heads].map((h) => Number(h[1])))];
+}
+
+/** The chats the answer to a turn's text goes back to by itself: those that asked, not those that only told it something. */
+export function answerReaches(text: string): number[] {
+  const tag = /^\d+ messages from other chats waited here [^\n]*? marked \[([0-9a-f]{6})\]/.exec(text)?.[1];
+  const lines = text.split('\n');
+  const heads = tag
+    ? lines.filter((l) => l.startsWith(`[${tag}] Message `)).map((l) => l.replace(/^.*? of \d+\. /, ''))
+    : lines.slice(0, 1);
+  const ids = heads.flatMap((l) => {
+    const m = /^From the .*?" \(chat (\d+)\), sent (.*)$/.exec(l);
+    return m && !/, marked read later|, its answer to you/.test(m[2]!) ? [Number(m[1])] : [];
+  });
+  return [...new Set(ids)];
 }
 
 /** One line on what a busy chat is working on: the start of the last message it was given. */

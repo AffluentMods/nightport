@@ -1,4 +1,4 @@
-// Settings, Voice: which connection transcribes, with which model, and my own words to listen for.
+// Settings, Voice and Quick Ask: which connection transcribes, with which model, and my own words to listen for.
 // No Electron imports.
 import type { Connection } from '../shared/profiles';
 import type { VoiceProblem, VoiceSettings } from '../shared/types';

@@ -32,6 +32,73 @@
   font-size: var(--text-md);
 }
 
+/* What waits on me, what isn't committed, and how far the release is. */
+.ov-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  max-width: 1280px;
+  margin: 0 auto 16px;
+  padding: 0 32px;
+}
+
+.ov-stat,
+button.ov-stat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  min-height: 64px;
+  padding: 10px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-weight: 400;
+  text-align: left;
+}
+
+button.ov-stat:hover {
+  background: var(--color-hover);
+}
+
+.ov-stat > svg {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  color: var(--color-text-3);
+}
+
+.ov-stat-name {
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.ov-stat-words {
+  grid-column: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-stat-words.is-waiting {
+  color: var(--color-warn);
+}
+
+.ov-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ov-tags li {
+  padding: 3px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  font-size: var(--text-sm);
+}
+
 .ov-grid {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -73,7 +140,7 @@
 .ov-live {
   display: flex;
   flex-direction: column;
-  min-height: 320px;
+  min-height: 260px;
 }
 
 .ov-live > .ov-frame,
@@ -125,22 +192,6 @@
   font-size: var(--text-xs);
 }
 
-.ov-bar {
-  height: 8px;
-  border-radius: 999px;
-  background: var(--color-page);
-  border: 1px solid var(--color-border-subtle);
-  overflow: hidden;
-  margin-bottom: 8px;
-}
-
-.ov-bar span {
-  display: block;
-  height: 100%;
-  background: var(--color-brand);
-  border-radius: inherit;
-}
-
 .ov-rows {
   list-style: none;
   margin: 0;
@@ -181,7 +232,7 @@
 }
 
 .ov-row-sub {
-  color: var(--color-text-3);
+  color: var(--color-text-2);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   overflow: hidden;

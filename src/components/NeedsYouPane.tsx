@@ -1,35 +1,63 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDraft } from './useDraft';
 import { SetupProposals } from './SetupProposals';
-import type { Deliverable, DeliverableStatus, HuddleSummary, PendingCards } from '../../electron/shared/types';
+import type {
+  AnsweredCard,
+  Deliverable,
+  DeliverableStatus,
+  HuddleSummary,
+  PendingCards,
+  PermissionRequest,
+} from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useNewest } from '../newest';
 import { useRedactor } from '../recording';
 import { formatWhen } from '../format';
 import { HandoffsSection } from './Handoffs';
-import { Icon, MODEL_NAMES, ModelTag } from './Icon';
+import { useModelName } from './ChatMark';
+import { Icon, ModelTag } from './Icon';
 import { findBeforeAfterPair, type BeforeAfterPair } from './beforeAfter';
 import { MarkupLightbox } from './MarkupLightbox';
 import { PermissionCard } from './PermissionCard';
+import { ToolDetails, toolSummary } from './ToolCard';
 import { createBusyDebouncer, needsYouTotal } from './needsYouLogic';
 import './project-profiles.css';
+import './needs-you.css';
 
-// Needs you: everything waiting on me across all chats, grouped by the answer it needs.
-//  - Go-aheads: every chat's waiting permission cards. Each gets its own answer (never batched), with
+// Needs you: everything waiting on me across all chats, in one list, with the chosen one open beside it.
+//  - Requests: every chat's waiting permission cards. Each gets its own answer (never batched), with
 //    the chat's own card rules (a memory or huddle card never offers "remember").
-//  - To review: what chats handed in with submit_for_review. Approve records my OK and tells the chat;
+//  - Reviews: what chats handed in with submit_for_review. Approve records my OK and tells the chat;
 //    Ask for changes sends my note to that chat as my message. Approve is not Allow: it never answers a
 //    tool card, uploads, publishes or merges.
 //  - Huddles whose rounds are over: I end them for the write-up, or keep talking.
+//  - Decided: what I answered, and every review I gave a verdict on.
 
-type Filter = 'pending' | 'changes_asked' | 'approved' | 'all';
+type Item =
+  | { key: string; kind: 'ask'; chat: PendingCards; request: PermissionRequest }
+  | { key: string; kind: 'huddle'; h: HuddleSummary }
+  | { key: string; kind: 'handoffs' }
+  | { key: string; kind: 'review'; d: Deliverable }
+  | { key: string; kind: 'answered'; a: AnsweredCard };
 
-const FILTERS: { id: Filter; label: string }[] = [
-  { id: 'pending', label: 'To review' },
-  { id: 'changes_asked', label: 'Changes asked' },
-  { id: 'approved', label: 'Approved' },
-  { id: 'all', label: 'Everything' },
-];
+/** A card that took the last one's place can't be pressed for this long: a double click answers one. */
+const SETTLE_MS = 450;
+/** Decided shows this many until I ask for all. */
+const DECIDED_SHOWN = 60;
+
+/** What a request is about, in a line: the command itself, or the tool and its file. */
+function askLine(request: PermissionRequest): string {
+  const about = toolSummary(request.tool, request.input).replace(/\s+/g, ' ').trim();
+  if (about && (request.tool === 'Bash' || request.tool === 'PowerShell')) return about.slice(0, 200);
+  const tool = request.tool.replace(/^mcp__(.+?)__(.+)$/, '$2').replace(/_/g, ' ');
+  return about ? `${tool}: ${about.slice(0, 200)}` : tool;
+}
+
+const SCOPE_LABEL: Record<AnsweredCard['scope'], string> = {
+  once: 'Allowed once',
+  chat: 'Allowed for the chat',
+  always: 'Always allowed',
+};
 
 const KIND_LABEL: Record<Deliverable['kind'], string> = {
   design_doc: 'Design doc',
@@ -71,13 +99,24 @@ export function NeedsYouPane({
   onError(message: string): void;
 }) {
   const r = useRedactor();
+  const modelName = useModelName();
   const [cards, setCards] = useState<PendingCards[]>([]);
   const [items, setItems] = useState<Deliverable[]>([]);
   /** What has answered: "All caught up" is said only once both have. */
   const [read, setRead] = useState({ cards: false, items: false });
   const [setupCount, setSetupCount] = useState(0);
-  const [filter, setFilter] = useState<Filter>('pending');
-  const [showArchive, setShowArchive] = useState(false);
+  const [answered, setAnswered] = useState<AnsweredCard[]>([]);
+  const [earlierHandoffs, setEarlierHandoffs] = useState(0);
+  const [tab, setTab] = useState<'waiting' | 'decided'>('waiting');
+  const [picked, setPicked] = useState<{ waiting: string | null; decided: string | null }>({
+    waiting: null,
+    decided: null,
+  });
+  /** Where the chosen one stood in the list: once it is answered, the one that moved up there opens. */
+  const place = useRef(0);
+  const [settling, setSettling] = useState(false);
+  const [allDecided, setAllDecided] = useState(false);
+  const detail = useRef<HTMLDivElement>(null);
 
   const loadCards = useCallback(() => {
     unwrap(api.deliverables.pendingCards())
@@ -85,6 +124,12 @@ export function NeedsYouPane({
         setCards(c);
         setRead((r) => (r.cards ? r : { ...r, cards: true }));
       })
+      .catch(report(onError));
+    unwrap(api.deliverables.answeredCards()).then(setAnswered).catch(report(onError));
+  }, [onError]);
+  const loadHandoffs = useCallback(() => {
+    unwrap(api.handoffs.list({}))
+      .then((l) => setEarlierHandoffs(l.filter((h) => h.status !== 'draft').length))
       .catch(report(onError));
   }, [onError]);
   const loadItems = useCallback(() => {
@@ -102,6 +147,7 @@ export function NeedsYouPane({
     busyDebouncerRef.current = debouncer;
     loadCards();
     loadItems();
+    loadHandoffs();
     const unsub = api.chats.onEvent(({ event }) => {
       if (event.kind === 'permission' || event.kind === 'permission-resolved') {
         debouncer.cancel();
@@ -110,31 +156,28 @@ export function NeedsYouPane({
         debouncer.trigger();
       }
       if (event.kind === 'deliverables') loadItems();
+      if (event.kind === 'handoffs') loadHandoffs();
     });
     return () => {
       unsub();
       debouncer.cancel();
     };
-  }, [loadCards, loadItems]);
+  }, [loadCards, loadItems, loadHandoffs]);
 
   const goAheads = useMemo(() => cards.flatMap((c) => c.pending.map((request) => ({ chat: c, request }))), [cards]);
   const waiting = items.filter((d) => d.status === 'pending');
-  const shown = filter === 'all' ? items : items.filter((d) => d.status === filter);
-  // Per project, so Approve all is per project (and only ever for reviews, never for go-aheads).
-  const groups = useMemo(() => {
-    const m = new Map<number, { name: string; list: Deliverable[] }>();
-    for (const d of shown) {
-      const g = m.get(d.projectId) ?? { name: d.projectName, list: [] };
-      g.list.push(d);
-      m.set(d.projectId, g);
-    }
-    return [...m.entries()];
-  }, [shown]);
 
   const answer = (
     chatId: number,
     requestId: string,
-    a: { allow: boolean; message?: string; remember?: boolean; always?: boolean; server?: 'once' | 'always' },
+    a: {
+      allow: boolean;
+      message?: string;
+      remember?: boolean;
+      always?: boolean;
+      server?: 'once' | 'always';
+      browserSite?: boolean;
+    },
   ) =>
     void unwrap(api.chats.answerPermission({ chatId, requestId, ...a }))
       .catch(report(onError))
@@ -171,187 +214,321 @@ export function NeedsYouPane({
     ...waiting.map((d) => d.projectId),
     ...handoffProjectIds,
   ]).size;
-  const approvedCount = items.filter((d) => d.status === 'approved').length;
-  const changesCount = items.filter((d) => d.status === 'changes_asked').length;
-  const hasHistory = items.length > 0;
-  const showColumns = total > 0 || hasHistory || showArchive;
 
+  const reviewItem = (d: Deliverable): Item => ({ key: `review:${d.id}`, kind: 'review', d });
+  const waitingItems: Item[] = [
+    ...goAheads.map(
+      ({ chat, request }): Item => ({ key: `ask:${chat.chatId}:${request.requestId}`, kind: 'ask', chat, request }),
+    ),
+    ...(onOpenHuddle ? huddles.map((h): Item => ({ key: `huddle:${h.id}`, kind: 'huddle', h })) : []),
+    ...(onOpenHandoff && handoffsWaiting > 0 ? [{ key: 'handoffs', kind: 'handoffs' } as const] : []),
+    ...waiting.map(reviewItem),
+  ];
+  const whenOf = (d: Deliverable) => Date.parse(`${d.updatedAt.replace(' ', 'T')}Z`) || 0;
+  const decidedItems: Item[] = [
+    ...answered.map((a) => ({
+      at: a.at,
+      item: { key: `answered:${a.chatId}:${a.request.requestId}`, kind: 'answered', a } as Item,
+    })),
+    ...items.filter((d) => d.status !== 'pending').map((d) => ({ at: whenOf(d), item: reviewItem(d) })),
+  ]
+    .sort((x, y) => y.at - x.at)
+    .map((x) => x.item);
+  if (onOpenHandoff && earlierHandoffs > 0) decidedItems.push({ key: 'handoffs', kind: 'handoffs' });
+
+  const list = tab === 'waiting' ? waitingItems : decidedItems;
+  const listShown = tab === 'decided' && !allDecided ? list.slice(0, DECIDED_SHOWN) : list;
+  const at = list.findIndex((i) => i.key === picked[tab]);
+  const current = at >= 0 ? list[at]! : (list[Math.min(place.current, list.length - 1)] ?? null);
+  if (at >= 0) place.current = at;
+  // The chosen one stays chosen when something new arrives above it. When it goes (I answered it, or
+  // its chat stopped), the next takes its place, and can't be pressed for a moment.
+  const currentKey = current?.key ?? null;
+  useEffect(() => {
+    if (picked[tab] === currentKey) return;
+    if (picked[tab] !== null && currentKey) {
+      setSettling(true);
+      // Its button went away with it: the keyboard goes on from the next one.
+      if (document.activeElement === document.body) detail.current?.focus({ preventScroll: true });
+    }
+    setPicked((p) => ({ ...p, [tab]: currentKey }));
+  }, [picked, tab, currentKey]);
+  useEffect(() => {
+    if (!settling) return;
+    const t = setTimeout(() => setSettling(false), SETTLE_MS);
+    return () => clearTimeout(t);
+  }, [settling, currentKey]);
+
+  // From its first drawing on, before the effect above has run.
+  const arriving = settling || (picked[tab] !== null && picked[tab] !== currentKey);
+
+  const pick = (key: string) => {
+    setSettling(false);
+    setPicked((p) => ({ ...p, [tab]: key }));
+    // One column: what I chose is under the list, maybe out of sight.
+    requestAnimationFrame(() => detail.current?.scrollIntoView({ block: 'nearest' }));
+  };
+  const show = (t: typeof tab) => {
+    place.current = 0;
+    setTab(t);
+  };
+
+  // Approving many at once is for reviews only, and only within one project.
+  const bulk = [...new Map(waiting.map((d) => [d.projectId, d.projectName])).entries()]
+    .map(([projectId, name]) => ({ projectId, name, list: waiting.filter((d) => d.projectId === projectId) }))
+    .filter((g) => g.list.length > 1);
+
+  /** A row of the list: what it is, whose it is, and what it needs. */
+  const row = (item: Item) => {
+    switch (item.kind) {
+      case 'ask':
+        return {
+          testId: `needs-row-ask-${item.chat.chatId}`,
+          title: r.text(askLine(item.request)),
+          who: `${r.name(item.chat.chatTitle)}, ${r.name(item.chat.projectName)}`,
+          tag: item.request.risk?.label ?? 'Asks to go on',
+          tone: item.request.risk ? (item.request.risk.once ? 'error' : 'warn') : '',
+          model: <ModelTag provider={item.chat.provider} account={item.chat.claudeAccount} />,
+        };
+      case 'huddle':
+        return {
+          testId: `needs-row-huddle-${item.h.id}`,
+          title: r.name(item.h.topic.replace(/\s+/g, ' ').trim()),
+          who: 'Done talking',
+          tag: 'Huddle',
+          tone: '',
+          model: <Icon name="opinion" size={14} />,
+        };
+      case 'handoffs':
+        return {
+          testId: 'needs-row-handoffs',
+          title: tab === 'waiting' ? 'Work to pass on to a stronger model' : 'Work passed on earlier',
+          who: tab === 'waiting' ? `${handoffsWaiting} to read` : `${earlierHandoffs} decided, the newest first`,
+          tag: 'Handoff',
+          tone: '',
+          model: <Icon name="send" size={14} />,
+        };
+      case 'review':
+        return {
+          testId: `needs-row-review-${item.d.id}`,
+          title: r.text(item.d.title),
+          who: `${r.name(item.d.chatTitle)}, ${r.name(item.d.projectName)}`,
+          tag: item.d.status === 'pending' ? KIND_LABEL[item.d.kind] : STATUS_LABEL[item.d.status],
+          tone: item.d.status === 'approved' ? 'done' : '',
+          model: <ModelTag provider={item.d.provider} />,
+        };
+      case 'answered':
+        return {
+          testId: `needs-row-answered-${item.a.chatId}`,
+          title: r.text(askLine(item.a.request)),
+          who: `${r.name(item.a.chatTitle)}, ${r.name(item.a.projectName)}`,
+          tag: item.a.allowed ? SCOPE_LABEL[item.a.scope] : 'Denied',
+          tone: item.a.allowed ? 'done' : 'error',
+          model: <ModelTag provider={item.a.provider} account={item.a.claudeAccount} />,
+        };
+    }
+  };
+
+  const chatHead = (
+    c: Pick<PendingCards, 'chatId' | 'chatTitle' | 'projectId' | 'projectName' | 'provider' | 'claudeAccount'>,
+  ) => (
+    <div className="needs-head">
+      <ModelTag provider={c.provider} account={c.claudeAccount} />
+      <strong className="needs-title">{r.name(c.chatTitle)}</strong>
+      <span className="small-label">{r.name(c.projectName)}</span>
+      <button
+        type="button"
+        className="secondary needs-open"
+        onClick={() => onOpenChat(c.projectId, c.chatId)}
+        data-testid="needs-goahead-open"
+      >
+        Open chat
+      </button>
+    </div>
+  );
+
+  const open = (item: Item) => {
+    switch (item.kind) {
+      case 'ask':
+        return (
+          <div className="needs-ask-open" data-testid={`needs-goahead-${item.chat.chatId}`}>
+            {chatHead(item.chat)}
+            <PermissionCard
+              request={item.request}
+              providerName={modelName(item.chat)}
+              cwd={item.chat.cwd}
+              onAnswer={(a) => answer(item.chat.chatId, item.request.requestId, a)}
+            />
+            <p className="small-label">It waits here until you answer. Other chats go on working.</p>
+          </div>
+        );
+      case 'huddle':
+        return (
+          <div className="needs-ask-open">
+            <h2>{r.name(item.h.topic.replace(/\s+/g, ' ').trim())}</h2>
+            <p className="muted">They are done talking. End it for the final write-up, or keep talking.</p>
+            <div className="row-actions">
+              <button
+                type="button"
+                onClick={() => onOpenHuddle?.(item.h)}
+                data-testid={`needs-huddle-open-${item.h.id}`}
+              >
+                Open huddle
+              </button>
+            </div>
+          </div>
+        );
+      case 'handoffs':
+        return onOpenHandoff ? <HandoffsSection onOpen={onOpenHandoff} onError={onError} /> : null;
+      case 'review':
+        return (
+          <ul className="notes needs-list" data-testid="needs-reviews">
+            <DeliverableCard
+              d={item.d}
+              onDecided={decided}
+              onOpenChat={() => onOpenChat(item.d.projectId, item.d.chatId)}
+              onError={onError}
+            />
+          </ul>
+        );
+      case 'answered':
+        return (
+          <div className="needs-ask-open" data-testid="needs-answered">
+            {chatHead(item.a)}
+            <div className="needs-verdict">
+              <span className={`badge ${item.a.allowed ? 'done' : 'error'}`}>
+                {item.a.allowed ? SCOPE_LABEL[item.a.scope] : 'Denied'}
+              </span>
+              {item.a.request.risk && <span className="badge">{item.a.request.risk.label}</span>}
+              <span className="small-label">{formatWhen(new Date(item.a.at).toISOString().slice(0, 19))}</span>
+            </div>
+            <ToolDetails tool={item.a.request.tool} input={item.a.request.input} />
+            {item.a.message && (
+              <div className="needs-note">
+                <span className="small-label">What you said</span>
+                <div className="note-text">{r.text(item.a.message)}</div>
+              </div>
+            )}
+          </div>
+        );
+    }
+  };
+
+  const ready = read.cards && read.items;
   return (
     <section className="settings needs-you" data-testid="needs-you-pane">
       <div className="page">
         <h1>Needs you</h1>
-        {total === 0 && !(read.cards && read.items) ? null : total === 0 ? (
-          <div className={`needs-allclear ${!showColumns ? 'is-calm' : ''}`} data-testid="needs-you-clear">
-            <span className="needs-check-circle" aria-hidden="true">
-              <Icon name="check" size={20} />
-            </span>
-            <div>
-              <strong>All caught up</strong>
-              <span data-testid="needs-you-summary">
-                No tool calls, setup cards, or reviews are waiting on you. Anything that needs your OK appears here, one
-                card each.
-              </span>
-            </div>
-          </div>
-        ) : (
+        {(total > 0 || ready) && (
           <p className="page-intro" data-testid="needs-you-summary">
-            {total} waiting
-            {projectsWaiting > 0 ? `, across ${projectsWaiting} project${projectsWaiting === 1 ? '' : 's'}` : ''}.
+            {total > 0
+              ? `${total} waiting${projectsWaiting > 0 ? `, across ${projectsWaiting} project${projectsWaiting === 1 ? '' : 's'}` : ''}.`
+              : 'Nothing is waiting for you.'}
           </p>
         )}
 
         {/* Setup another AI proposed (propose_setup): only shows while one waits. */}
         <SetupProposals onError={onError} onCountChange={setSetupCount} />
 
-        {/* Nothing waits, but earlier handoffs stay reachable (it shows nothing if there never was one). */}
-        {total === 0 && onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
-
-        {/* Calm empty state: when nothing waits and no past reviews exist, skip empty columns and zero tabs. */}
-        {!showColumns ? (
-          <div className="needs-archive-bar" data-testid="needs-archive-bar">
-            <span>
-              Past decisions ({approvedCount} approved, {changesCount} changes asked)
-            </span>
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => setShowArchive(true)}
-              data-testid="needs-show-archive"
-            >
-              Show archive
-            </button>
-          </div>
-        ) : (
-          <div className={`needs-cols ${total === 0 ? 'is-history-only' : ''}`}>
-            {total > 0 && (
-              <div className="needs-col">
-                <h2>
-                  Go-aheads <span className="count">{goAheads.length}</span>
-                </h2>
-                <p className="small-label">A tool is paused until you answer. Each request gets its own answer.</p>
-                <ul className="notes needs-list" data-testid="needs-goaheads">
-                  {goAheads.length === 0 && <li className="muted">No tool is waiting for you.</li>}
-                  {goAheads.map(({ chat, request }) => (
-                    <li key={`${chat.chatId}:${request.requestId}`} data-testid={`needs-goahead-${chat.chatId}`}>
-                      <div className="needs-head">
-                        <ModelTag provider={chat.provider} account={chat.claudeAccount} />
-                        <strong className="needs-title">{r.name(chat.chatTitle)}</strong>
-                        <span className="small-label">{r.name(chat.projectName)}</span>
-                        <button
-                          type="button"
-                          className="secondary needs-open"
-                          onClick={() => onOpenChat(chat.projectId, chat.chatId)}
-                          data-testid="needs-goahead-open"
-                        >
-                          Open chat
-                        </button>
-                      </div>
-                      <PermissionCard
-                        request={request}
-                        providerName={MODEL_NAMES[chat.provider]}
-                        cwd={chat.cwd}
-                        onAnswer={(a) => answer(chat.chatId, request.requestId, a)}
-                      />
-                    </li>
-                  ))}
-                </ul>
-
-                {huddles.length > 0 && onOpenHuddle && (
-                  <>
-                    <h2>
-                      Huddles <span className="count">{huddles.length}</span>
-                    </h2>
-                    <p className="small-label">
-                      They are done talking. End one for its final write-up, or keep talking.
-                    </p>
-                    <ul className="notes needs-list" data-testid="needs-huddles">
-                      {huddles.map((h) => (
-                        <li key={h.id}>
-                          <div className="needs-head">
-                            <Icon name="opinion" size={15} />
-                            <strong className="needs-title">{r.name(h.topic.replace(/\s+/g, ' ').trim())}</strong>
-                            <button
-                              type="button"
-                              className="secondary needs-open"
-                              onClick={() => onOpenHuddle(h)}
-                              data-testid={`needs-huddle-open-${h.id}`}
-                            >
-                              Open huddle
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-
-                {/* Work a model wants to pass on waits on me too: before the reviews, which can run long. */}
-                {onOpenHandoff && <HandoffsSection onOpen={onOpenHandoff} onError={onError} />}
-              </div>
-            )}
-            <div className="needs-col">
-              <h2>
-                {total === 0 ? 'Past decisions' : 'To review'} <span className="count">{waiting.length}</span>
-              </h2>
-              <p className="small-label">Approving records your OK. It never allows a tool, uploads or publishes.</p>
-              <div className="seg needs-filters" role="group" aria-label="Show" data-testid="needs-filters">
-                {FILTERS.map((f) => {
-                  const n = f.id === 'all' ? items.length : items.filter((d) => d.status === f.id).length;
+        <div className="needs-split">
+          <div className="needs-side">
+            <div className="seg needs-tabs" role="group" aria-label="Show">
+              <button
+                type="button"
+                className={tab === 'waiting' ? 'on' : ''}
+                aria-pressed={tab === 'waiting'}
+                onClick={() => show('waiting')}
+                data-testid="needs-tab-waiting"
+              >
+                Waiting <span className="muted">{waitingItems.length}</span>
+              </button>
+              <button
+                type="button"
+                className={tab === 'decided' ? 'on' : ''}
+                aria-pressed={tab === 'decided'}
+                onClick={() => show('decided')}
+                data-testid="needs-tab-decided"
+              >
+                Decided <span className="muted">{decidedItems.length}</span>
+              </button>
+            </div>
+            {listShown.length > 0 && (
+              <ul className="needs-rows" data-testid="needs-rows">
+                {listShown.map((item) => {
+                  const x = row(item);
                   return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      className={filter === f.id ? 'on' : ''}
-                      aria-pressed={filter === f.id}
-                      onClick={() => setFilter(f.id)}
-                      data-testid={`needs-filter-${f.id}`}
-                    >
-                      {f.label}
-                      <span className="muted">{n}</span>
-                    </button>
+                    <li key={item.key}>
+                      <button
+                        type="button"
+                        className="needs-row"
+                        aria-current={item.key === currentKey}
+                        onClick={() => pick(item.key)}
+                        data-testid={x.testId}
+                      >
+                        <span
+                          className={`needs-row-title ${item.kind === 'ask' || item.kind === 'answered' ? 'mono' : ''}`}
+                        >
+                          {x.title}
+                        </span>
+                        <span className="needs-row-sub">
+                          {x.model}
+                          <span className="needs-row-who">{x.who}</span>
+                        </span>
+                        <span className={`badge ${x.tone}`}>{x.tag}</span>
+                      </button>
+                    </li>
                   );
                 })}
-              </div>
-              {groups.length === 0 && (
-                <ul className="notes needs-list">
-                  <li className="muted">{filter === 'pending' ? 'Nothing to review.' : 'None here.'}</li>
-                </ul>
-              )}
-              {groups.map(([projectId, g]) => {
-                const pending = g.list.filter((d) => d.status === 'pending');
-                return (
-                  <div key={projectId} className="needs-group" data-testid={`needs-project-${projectId}`}>
-                    <div className="needs-group-head">
-                      <h3>{r.name(g.name)}</h3>
-                      {pending.length > 1 && (
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => void approveAll(pending)}
-                          data-testid={`needs-approve-all-${projectId}`}
-                        >
-                          <Icon name="check" size={14} />
-                          Approve all {pending.length}
-                        </button>
-                      )}
-                    </div>
-                    <ul className="notes needs-list" data-testid="needs-reviews">
-                      {g.list.map((d) => (
-                        <DeliverableCard
-                          key={d.id}
-                          d={d}
-                          onDecided={decided}
-                          onOpenChat={() => onOpenChat(d.projectId, d.chatId)}
-                          onError={onError}
-                        />
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })}
-            </div>
+              </ul>
+            )}
+            {listShown.length < list.length && (
+              <button type="button" className="ghost small" onClick={() => setAllDecided(true)}>
+                Show all {list.length}
+              </button>
+            )}
+            {tab === 'waiting' &&
+              bulk.map((g) => (
+                <button
+                  key={g.projectId}
+                  type="button"
+                  className="secondary"
+                  title="Reviews only: it allows no command, and publishes and merges nothing."
+                  onClick={() => void approveAll(g.list)}
+                  data-testid={`needs-approve-all-${g.projectId}`}
+                >
+                  <Icon name="check" size={14} />
+                  Approve all {g.list.length} reviews in {r.name(g.name)}
+                </button>
+              ))}
           </div>
-        )}
+
+          <div className="needs-open-item" ref={detail} tabIndex={-1} data-testid="needs-open-item">
+            {current ? (
+              <fieldset disabled={arriving} key={current.key}>
+                {open(current)}
+              </fieldset>
+            ) : !ready ? null : tab === 'waiting' ? (
+              total === 0 && (
+                <div className="needs-allclear is-calm" data-testid="needs-you-clear">
+                  <span className="needs-check-circle" aria-hidden="true">
+                    <Icon name="check" size={20} />
+                  </span>
+                  <div>
+                    <strong>All caught up</strong>
+                    <span>
+                      When a chat wants to run something, hands in work or ends a huddle, it shows up here with its own
+                      card.
+                    </span>
+                  </div>
+                </div>
+              )
+            ) : (
+              <p className="muted" data-testid="needs-decided-empty">
+                Nothing decided yet. What you allow, deny or approve is listed here.
+              </p>
+            )}
+          </div>
+        </div>
       </div>
     </section>
   );

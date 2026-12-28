@@ -124,7 +124,6 @@
 			<h2 id="phones-title">Android and iOS</h2>
 			<p class="muted group-intro">
 				Free apps that chat on your own keys and pair with the desktop app through Desktop link.
-				<a href="/pricing">Pro</a>, for reaching your computer away from home, is optional.
 			</p>
 			<ul class="rows">
 				<li class="row">
@@ -161,11 +160,11 @@
 			A <code>.deb</code> installs with <code>sudo apt install ./the-file.deb</code>.
 		</p>
 		<p>
-			Nightport checks this site for a new version about once a day. When there is one, it downloads it in
-			the background (about 110 MB) and checks it. Nothing is installed until you choose Install. On Linux,
-			Install shows you the new AppImage, to run in place of the old one. If you use the <code>.deb</code>,
-			get the new one from this page. See what changed in the <a href="/changelog">changelog</a>, or
-			continue to <a href="/docs">getting started</a>.
+			Nightport checks this site for a new version every six hours. When there is one, it downloads it in
+			the background (about 110 MB), checks it and says Update ready at the top. Restart when it suits you,
+			or leave it: it goes in when you quit. With the <code>.deb</code>, it shows the command that installs
+			the new one. See what changed in the <a href="/changelog">changelog</a>, or read
+			<a href="/docs">your first ten minutes</a>.
 		</p>
 	</section>
 </div>

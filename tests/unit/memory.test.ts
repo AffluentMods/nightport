@@ -100,9 +100,17 @@ describe('search', () => {
     expect(searchMessages(db, { query: 'zebrafish', chatId: codexChat })).toHaveLength(2);
   });
 
-  it('leaves out archived chats', () => {
+  it('searches only the starred chats when asked', () => {
+    expect(searchMessages(db, { query: 'zebrafish', where: 'starred' })).toHaveLength(0);
+    store.setStarred(codexChat, true);
+    expect(searchMessages(db, { query: 'zebrafish', where: 'starred' }).map((h) => h.chatId)).toEqual([codexChat]);
+  });
+
+  it('leaves out archived chats, unless those are what I search', () => {
     store.archiveChat(codexChat);
     expect(searchMessages(db, { query: 'zebrafish', projectId: pA })).toHaveLength(0);
+    expect(searchMessages(db, { query: 'zebrafish', where: 'archived' }).map((h) => h.chatId)).toEqual([codexChat]);
+    expect(searchMessages(db, { query: 'zebrafish', where: 'starred' })).toHaveLength(0);
   });
 });
 
@@ -117,8 +125,15 @@ describe('memory tools', () => {
     expect(searchHistoryTool(db, { projectId: pA }, { query: 'nothingmatches' })).toMatch(/No earlier messages/);
   });
 
-  it('get_chat refuses chats from other projects', () => {
-    expect(getChatTool(db, { projectId: pA }, { chat_id: otherChat })).toMatch(/isn't available/);
+  it('get_chat reads a chat from another project only by its exact title', () => {
+    const refused = getChatTool(db, { projectId: pA }, { chat_id: otherChat });
+    expect(refused).toMatch(/^Nothing was read\. Chat \d+ is "Beta chat" in the project "beta"/);
+    expect(getChatTool(db, { projectId: pA }, { chat_id: otherChat, title: 'Parser work' })).toMatch(
+      /^Nothing was read/,
+    );
+    expect(getChatTool(db, { projectId: pA }, { chat_id: otherChat, title: 'Beta chat' })).toContain(
+      'Chat "Beta chat"',
+    );
     const out = getChatTool(db, { projectId: pA }, { chat_id: claudeChat });
     expect(out).toContain('Chat "Parser work" (2 messages');
     expect(out).toContain(`author="${authorShown('affluent')}"`);

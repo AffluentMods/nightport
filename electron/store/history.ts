@@ -361,12 +361,25 @@ export class History {
       | { ord: number }
       | undefined;
     if (!at) return null;
+    return this.countFromOrd(chatId, at.ord);
+  }
+
+  /** How many of the newest items a page needs to reach one tool step, with a few before it; null when it's gone. */
+  reachOfTool(chatId: number, toolId: number): number | null {
+    const at = this.db.prepare('SELECT ord FROM tool_events WHERE chat_id = ? AND id = ?').get(chatId, toolId) as
+      | { ord: number }
+      | undefined;
+    if (!at) return null;
+    return this.countFromOrd(chatId, at.ord);
+  }
+
+  private countFromOrd(chatId: number, ord: number): number {
     const { n } = this.db
       .prepare(
         `SELECT (SELECT COUNT(*) FROM messages WHERE chat_id = ? AND ord >= ?)
               + (SELECT COUNT(*) FROM tool_events WHERE chat_id = ? AND ord >= ?) AS n`,
       )
-      .get(chatId, at.ord, chatId, at.ord) as { n: number };
+      .get(chatId, ord, chatId, ord) as { n: number };
     return n + 30;
   }
 
@@ -631,6 +644,11 @@ export class History {
     return row.c;
   }
 
+  /** The chat starts afresh (another AI, or another account): how full it was says nothing any more. */
+  forgetContext(chatId: number): void {
+    this.db.prepare('UPDATE usage_events SET context_used = NULL, context_max = NULL WHERE chat_id = ?').run(chatId);
+  }
+
   usage(chatId: number): ChatUsage {
     const sum = this.db
       .prepare(
@@ -638,10 +656,13 @@ export class History {
          FROM usage_events WHERE chat_id = ?`,
       )
       .get(chatId) as { i: number; o: number; c: number };
+    // Of the AI it is on now: what an earlier one said is not this one's context.
     const last = this.db
       .prepare(
         `SELECT context_used, context_max FROM usage_events
-         WHERE chat_id = ? AND context_used IS NOT NULL ORDER BY id DESC LIMIT 1`,
+         WHERE chat_id = ? AND context_used IS NOT NULL
+           AND provider = (SELECT provider FROM chats WHERE id = usage_events.chat_id)
+         ORDER BY id DESC LIMIT 1`,
       )
       .get(chatId) as { context_used: number; context_max: number | null } | undefined;
     return {

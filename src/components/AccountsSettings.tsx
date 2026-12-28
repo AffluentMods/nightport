@@ -11,6 +11,7 @@ import { Icon, ModelTag } from './Icon';
 import { confirmDialog } from './ConfirmDialog';
 import { Menu } from './Menu';
 import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
+import { Select } from './Select';
 
 /**
  * Where an account with no folder of its own signs in: the sign-in already on this PC, shared with
@@ -296,7 +297,7 @@ export function AccountsSettings({ onError }: { onError(message: string): void }
             data-testid="account-add-sheet"
           >
             <SettingRow label="Model" htmlFor="account-add-provider">
-              <select
+              <Select
                 id="account-add-provider"
                 value={adding}
                 onChange={(e) => setAdding(e.target.value as AccountProvider)}
@@ -304,7 +305,7 @@ export function AccountsSettings({ onError }: { onError(message: string): void }
               >
                 <option value="claude">Claude</option>
                 <option value="codex">Codex</option>
-              </select>
+              </Select>
             </SettingRow>
             <SettingRow
               label="Name"
@@ -378,7 +379,7 @@ export function AccountsSettings({ onError }: { onError(message: string): void }
         {claude.length > 1 && shows('claude') && (
           <div className="set-card">
             <SettingRow label="Helpers (/helper) use" htmlFor="claude-helper-account" hint="Helpers are Claude chats.">
-              <select
+              <Select
                 id="claude-helper-account"
                 value={claude.find((a) => a.isHelper)?.id ?? claude[0]!.id}
                 onChange={(e) => changed(unwrap(api.claudeAccounts.setHelper({ id: e.target.value })))}
@@ -389,16 +390,16 @@ export function AccountsSettings({ onError }: { onError(message: string): void }
                     {r.name(a.name)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </SettingRow>
           </div>
         )}
       </SettingsGroup>
 
       <SettingsGroup
-        title="API keys & local"
+        title="Local and API models"
         id="settings-models"
-        description="Models that run on this computer or on a key you add under Connections. They don't need an account here."
+        description="Models that run on this computer or on a key you add under API keys and model servers. They don't need an account here."
       >
         {statuses ? (
           others.length ? (

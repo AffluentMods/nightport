@@ -9,6 +9,7 @@ import type { Project } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import { Icon } from './Icon';
+import { Select } from './Select';
 
 interface Status {
   live: boolean;
@@ -121,10 +122,10 @@ export function OfficialCloudPane({
               <p className="muted">
                 This is where Affluent Labs&apos; own catalog of models and sounds will be, to search and add straight
                 into {projectId != null ? projectName : 'a project'}. There is nothing in it to browse yet. Your own
-                asset packs are under My Local Packs.
+                asset packs are under On this PC.
               </p>
               <button type="button" className="secondary small" onClick={onOpenLocal}>
-                Open My Local Packs
+                Open packs on this PC
               </button>
             </div>
           </div>
@@ -145,7 +146,7 @@ export function OfficialCloudPane({
       <div className="page vault-page">
         <div className="assets-head">
           <div>
-            <h1>Official Cloud</h1>
+            <h2>Official Cloud</h2>
             <p className="page-intro">
               Affluent Labs&apos; catalog of models and sounds. Added files go into the project&apos;s{' '}
               <code>assets/</code> folder with their licence recorded.
@@ -162,7 +163,7 @@ export function OfficialCloudPane({
           <div className="set-card vault-cloud-closed">
             <div>
               <strong>Sign in to use the Official Cloud</strong>
-              <p className="muted">It goes through your Nightport account. Sign in from Settings, Account.</p>
+              <p className="muted">It goes through your Nightport account. Sign in from Settings, Devices and phone.</p>
             </div>
           </div>
         ) : (
@@ -184,7 +185,7 @@ export function OfficialCloudPane({
                 placeholder="Style, e.g. low poly"
                 aria-label="Style"
               />
-              <select
+              <Select
                 className="text-input"
                 value={kind}
                 onChange={(e) => setKind(e.target.value as typeof kind)}
@@ -193,9 +194,9 @@ export function OfficialCloudPane({
                 <option value="">Models and sounds</option>
                 <option value="3d">Models</option>
                 <option value="audio">Sounds</option>
-              </select>
+              </Select>
               {scopedId == null && (
-                <select
+                <Select
                   className="text-input"
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
@@ -207,7 +208,7 @@ export function OfficialCloudPane({
                       Add to: {rec.name(p.name)}
                     </option>
                   ))}
-                </select>
+                </Select>
               )}
             </div>
             <div className="vault-subfilters">

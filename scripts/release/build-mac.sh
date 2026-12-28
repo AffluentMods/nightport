@@ -102,6 +102,14 @@ if node -e "const a = require('@electron/asar'); for (const f of a.listPackage(p
   fail "this is not the public edition"
 fi
 
+# Electron's and Chromium's licences lie beside the app, and only the app goes into the dmg. Before the
+# signing: nothing in the app may change after it.
+for f in LICENSE LICENSES.chromium.html; do
+  [ -f "$REPO/out/Nightport-darwin-$ARCH/$f" ] || fail "Electron's $f is not beside the packaged app"
+done
+cp "$REPO/out/Nightport-darwin-$ARCH/LICENSE" "$APP/Contents/Resources/LICENSE.electron.txt"
+cp "$REPO/out/Nightport-darwin-$ARCH/LICENSES.chromium.html" "$APP/Contents/Resources/"
+
 ENTITLEMENTS="$REPO/installer/mac/entitlements.plist"
 if [ "$SIGNED" = 1 ]; then
   say "Signing the app (hardened runtime)"

@@ -380,6 +380,8 @@ describe('testing a server', () => {
     expect(r).toEqual({
       ok: true,
       error: null,
+      // Both with their descriptions and what they take, not only their names.
+      tokens: expect.toSatisfy((n: number) => n > 20 && n < 400) as number,
       tools: [
         { name: 'echo', description: 'Says back what it is given.', readOnly: true },
         { name: 'add_note', description: 'Adds a note somewhere.', readOnly: false },
@@ -457,6 +459,7 @@ describe('testing a server', () => {
       expect(await probeMcp(web(url, 'Bearer good'), { version: 'test' })).toEqual({
         ok: true,
         error: null,
+        tokens: 6,
         tools: [{ name: 'lookup', description: '', readOnly: true }],
       });
       expect((await probeMcp(web(url, 'Bearer bad'), { version: 'test' })).error).toMatch(/sign-in or a key/);

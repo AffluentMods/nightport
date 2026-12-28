@@ -10,7 +10,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { Program } from '../providers/find';
 import type { Secrets } from '../secrets';
-import type { McpProbeResult } from '../shared/mcp';
+import { type McpProbeResult, toolTokens } from '../shared/mcp';
 import { readStoredOAuth, safeOAuthFetch, storedOAuthProvider } from './oauth';
 import type { ResolvedMcpServer } from './servers';
 
@@ -319,19 +319,22 @@ export async function probeMcp(
     );
     await Promise.race([client.connect(transport), timeout]);
     const tools: McpProbeResult['tools'] = [];
+    let tokens = 0;
     let cursor: string | undefined;
     for (let page = 0; page < 20; page++) {
       const r = await Promise.race([client.listTools(cursor ? { cursor } : undefined), timeout]);
-      for (const t of r.tools)
+      for (const t of r.tools) {
+        tokens += toolTokens(t);
         tools.push({
           name: t.name,
           description: (t.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 300),
           readOnly: t.annotations?.readOnlyHint === true,
         });
+      }
       cursor = r.nextCursor;
       if (!cursor) break;
     }
-    return { ok: true, tools, error: null };
+    return { ok: true, tools, tokens, error: null };
   } catch (e) {
     return {
       ok: false,

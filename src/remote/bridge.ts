@@ -138,6 +138,12 @@ const SPECIAL: Record<string, Record<string, unknown>> = {
   },
 };
 
+/**
+ * A subscription the PC doesn't send to a phone: nothing to hear, but a real way to stop. Made into a
+ * call, it gave a promise, and the page broke when the part that listened went away.
+ */
+const notSentHere = () => () => undefined;
+
 /** Top-level functions directly on window.switchboard (not namespace objects). */
 const TOP_LEVEL: Record<string, unknown> = {
   edition: () => call('app:edition'),
@@ -157,7 +163,10 @@ function makeApi(): NightportApi {
           {
             get(_s, fn) {
               if (typeof fn !== 'string') return undefined;
-              if (!fns.has(fn)) fns.set(fn, SPECIAL[ns]?.[fn] ?? ((input?: unknown) => call(`${ns}:${fn}`, input)));
+              if (!fns.has(fn)) {
+                const plain = /^on[A-Z]/.test(fn) ? notSentHere : (input?: unknown) => call(`${ns}:${fn}`, input);
+                fns.set(fn, SPECIAL[ns]?.[fn] ?? plain);
+              }
               return fns.get(fn);
             },
           },

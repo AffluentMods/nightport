@@ -511,3 +511,99 @@ button.link-button.gs-start-over {
   background: var(--color-ok-soft);
   color: var(--color-ok);
 }
+
+/* What I build: two cards a row, each saying what it brings. */
+.gs-builds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.gs-build,
+.gs-tasks button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-lg);
+  background: var(--color-page);
+  color: var(--color-text);
+  text-align: left;
+}
+
+.gs-build:hover,
+.gs-tasks button:hover {
+  background: var(--color-hover);
+}
+
+.gs-build.selected {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+
+.gs-build > svg,
+.gs-tasks button > svg {
+  flex: none;
+  color: var(--color-text-2);
+}
+
+.gs-build.selected > svg {
+  color: var(--color-brand-text);
+}
+
+.gs-build > span,
+.gs-tasks button > span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gs-build strong,
+.gs-tasks strong {
+  font-weight: 600;
+}
+
+.gs-build span span,
+.gs-tasks span span {
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  white-space: normal;
+}
+
+.gs-builds + .gs-note {
+  margin-top: 12px;
+}
+
+.gs-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gs-more > summary {
+  cursor: pointer;
+  color: var(--color-text-2);
+}
+
+.gs-more > summary:hover {
+  color: var(--color-text);
+}
+
+.gs-more[open] > summary {
+  margin-bottom: 8px;
+}
+
+.gs-card.gs-more > summary {
+  color: var(--color-text);
+  font-weight: 600;
+}

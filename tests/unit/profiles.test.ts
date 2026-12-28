@@ -5,10 +5,10 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../../electron/store/db';
 import { Store } from '../../electron/store/repo';
-import { Profiles, checkBaseUrl, isLocalHost, kindsFor } from '../../electron/store/profiles';
+import { Profiles, checkBaseUrl, isLocalConnection, isLocalHost, kindsFor } from '../../electron/store/profiles';
 import { Secrets } from '../../electron/secrets';
 import { catalogRequest, failureText, listModels, parseCatalog } from '../../electron/providers/api-catalog';
-import type { ModelProfileInput } from '../../electron/shared/profiles';
+import type { ConnectionKind, ModelProfileInput } from '../../electron/shared/profiles';
 
 // Connections, model profiles and crews (docs/contracts.md, section 1).
 let db: DatabaseSync;
@@ -121,6 +121,13 @@ describe('connections', () => {
     expect(isLocalHost('172.32.0.1')).toBe(false);
     expect(isLocalHost('fd12:3456::1')).toBe(true);
     expect(isLocalHost('2001:db8::1')).toBe(false);
+    const local = (baseUrl: string | null, kind: ConnectionKind = 'openai-compatible') =>
+      isLocalConnection({ kind, baseUrl });
+    expect(local('http://192.168.1.9:8080/v1')).toBe(true);
+    expect(local('http://[::1]:8080/v1')).toBe(true);
+    expect(local(null, 'ollama')).toBe(true);
+    expect(local('https://openrouter.ai/api/v1')).toBe(false);
+    expect(local(null, 'anthropic')).toBe(false);
   });
 
   it("can't be removed while a profile uses it", () => {

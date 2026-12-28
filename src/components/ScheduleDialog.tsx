@@ -6,6 +6,7 @@ import type { ClaudeAccount, Project, ProjectFolder, Schedule, ScheduleCadence }
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import { Icon, ModelIcon } from './Icon';
+import { Select } from './Select';
 
 type Provider = 'claude' | 'codex' | 'gemini';
 const AI: { id: Provider; name: string }[] = [
@@ -138,6 +139,7 @@ export function ScheduleDialog({
         <label className="field">
           <span>Name</span>
           <input
+            className="text-input"
             value={lockedName ? rec.name(name) : name}
             readOnly={lockedName}
             title={lockedName ? 'Turn off recording mode to rename' : undefined}
@@ -183,13 +185,13 @@ export function ScheduleDialog({
             {provider === 'claude' && accounts.length > 1 && (
               <label className="field">
                 <span>Claude account</span>
-                <select value={account ?? ''} onChange={(e) => setAccount(e.target.value || null)}>
+                <Select value={account ?? ''} onChange={(e) => setAccount(e.target.value || null)}>
                   {accounts.map((a) => (
                     <option key={a.id} value={a.isDefault ? '' : a.id}>
                       {rec.name(a.name)}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
           </div>
@@ -204,8 +206,8 @@ export function ScheduleDialog({
         {!editing && (
           <div className="field-row">
             <label className="field">
-              <span>Repo</span>
-              <select
+              <span>Project</span>
+              <Select
                 value={project ?? ''}
                 onChange={(e) => setProject(Number(e.target.value))}
                 data-testid="schedule-project"
@@ -215,18 +217,18 @@ export function ScheduleDialog({
                     {rec.name(p.name)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label className="field">
               <span>Folder</span>
-              <select value={folder ?? ''} onChange={(e) => setFolder(e.target.value ? Number(e.target.value) : null)}>
+              <Select value={folder ?? ''} onChange={(e) => setFolder(e.target.value ? Number(e.target.value) : null)}>
                 <option value="">None</option>
                 {folders.map((f) => (
                   <option key={f.id} value={f.id}>
                     {rec.name(f.name)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
         )}
@@ -235,7 +237,7 @@ export function ScheduleDialog({
           <label className="field">
             <span>How often</span>
             <div className="seg" role="radiogroup" aria-label="How often">
-              {(['day', 'week', 'month'] as const).map((e) => (
+              {(['day', 'workday', 'week', 'month'] as const).map((e) => (
                 <button
                   key={e}
                   type="button"
@@ -245,7 +247,7 @@ export function ScheduleDialog({
                   onClick={() => setCadence({ ...cadence, every: e })}
                   data-testid={`schedule-every-${e}`}
                 >
-                  Every {e}
+                  Every {e === 'workday' ? 'weekday' : e}
                 </button>
               ))}
             </div>
@@ -253,7 +255,7 @@ export function ScheduleDialog({
           {cadence.every === 'week' && (
             <label className="field">
               <span>On</span>
-              <select
+              <Select
                 value={cadence.weekday ?? 1}
                 onChange={(e) => setCadence({ ...cadence, weekday: Number(e.target.value) })}
               >
@@ -262,13 +264,13 @@ export function ScheduleDialog({
                     {d}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           {cadence.every === 'month' && (
             <label className="field">
               <span>On day</span>
-              <select
+              <Select
                 value={cadence.day ?? 1}
                 onChange={(e) => setCadence({ ...cadence, day: Number(e.target.value) })}
               >
@@ -277,13 +279,14 @@ export function ScheduleDialog({
                     {d}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           <label className="field">
             <span>At</span>
             <input
               type="time"
+              className="text-input"
               value={`${pad(cadence.hour)}:${pad(cadence.minute)}`}
               onChange={(e) => {
                 const [h, m] = e.target.value.split(':').map(Number);

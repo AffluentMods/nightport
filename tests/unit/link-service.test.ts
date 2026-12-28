@@ -77,7 +77,10 @@ beforeEach(() => {
   calls = [];
   handlers = {
     'projects:list': () => [{ id: 1, name: 'demo', path: 'C:/x' }],
-    'chats:list': () => [chat(7), chat(8, { provider: 'claude', profileId: null, activeAt: '2026-12-03 11:00:00' })],
+    'chats:list': () => [
+      chat(7, { pausedAt: '2026-12-03 10:30:00', helperOf: 8 }),
+      chat(8, { provider: 'claude', profileId: null, activeAt: '2026-12-03 11:00:00' }),
+    ],
     'chats:activity': () => [{ chatId: 7, busy: true, waiting: 1 }],
     'profiles:list': () => [{ id: PROFILE, name: 'Sage' }],
     'chats:messagePage': (i) => {
@@ -171,7 +174,7 @@ async function paired() {
 describe('Desktop link service', () => {
   it('is off until turned on, keeps its certificate across runs, and pairs', async () => {
     expect(service.status()).toMatchObject({ enabled: false, listening: false });
-    await expect(service.pair()).rejects.toThrow('Turn on Desktop link first');
+    await expect(service.pair()).rejects.toThrow('Turn on Let the Nightport phone app connect first');
     const { key } = await paired();
     expect(notes).toEqual(['A phone paired with Nightport']);
     const fp = service.status().fingerprint;
@@ -197,7 +200,7 @@ describe('Desktop link service', () => {
       edition: 'public',
       contracts: { profiles: 1, events: 1, pairing: 1 },
     });
-    expect((await get(port, key, '/api/v1/projects')).data).toEqual([{ id: '1', name: 'demo' }]);
+    expect((await get(port, key, '/api/v1/projects')).data).toEqual([{ id: '1', name: 'demo', pinned: false }]);
     const chats = (await get(port, key, '/api/v1/chats')).data as Record<string, unknown>[];
     expect(chats.map((c) => c.id)).toEqual(['8', '7']);
     expect(chats[1]).toMatchObject({
@@ -209,9 +212,11 @@ describe('Desktop link service', () => {
       provider: 'api',
       busy: true,
       waitingOnMe: true,
+      paused: true,
+      helper: true,
       updatedAt: Date.parse('2026-12-03T10:00:00Z'),
     });
-    expect(chats[0]).toMatchObject({ kind: 'subscription', busy: false });
+    expect(chats[0]).toMatchObject({ kind: 'subscription', busy: false, paused: false, helper: false });
     const page = (await get(port, key, '/api/v1/chats/7/messages?limit=2')).data as {
       messages: Record<string, unknown>[];
       more: boolean;
@@ -239,6 +244,34 @@ describe('Desktop link service', () => {
     expect(calls.filter((c) => c.channel === 'chats:messagePage').map((c) => c.input)).toEqual([
       { chatId: 7, before: null, limit: 2 },
       { chatId: 7, before: 2, limit: 50 },
+    ]);
+  });
+
+  it('says which of its own messages mean that a turn broke off', async () => {
+    const { port, key } = await paired();
+    handlers['chats:messagePage'] = () => ({
+      chat: chat(7),
+      messages: [msg(3, 'app', 'note'), { ...msg(4, 'app', 'The model stopped.'), kind: 'error' }],
+      more: false,
+    });
+    const page = (await get(port, key, '/api/v1/chats/7/messages')).data as { messages: Record<string, unknown>[] };
+    expect(page.messages.map((m) => m.kind)).toEqual([undefined, 'error']);
+  });
+
+  it('passes the reason for a no on with it, and never words with a yes', async () => {
+    const { port, key } = await paired();
+    expect((await get(port, key, '/api/v1/hello')).data).toMatchObject({ denyReason: true });
+    handlers['chats:answerPermission'] = () => null;
+    const answer = (body: Record<string, unknown>) => post(port, '/api/v1/chats/7/permission', body, key);
+    expect((await answer({ requestId: 'r-1', allow: false, message: ' Use the test folder ' })).ok).toBe(true);
+    expect((await answer({ requestId: 'r-2', allow: true, message: 'and more' })).ok).toBe(true);
+    expect((await answer({ requestId: 'r-3', allow: false })).ok).toBe(true);
+    expect((await answer({ requestId: 'r-4', allow: false, message: 'x'.repeat(2001) })).ok).toBe(false);
+    expect((await answer({ requestId: 'r-5', allow: false, message: 7 })).ok).toBe(false);
+    expect(calls.filter((c) => c.channel === 'chats:answerPermission').map((c) => c.input)).toEqual([
+      { chatId: 7, requestId: 'r-1', allow: false, message: 'Use the test folder' },
+      { chatId: 7, requestId: 'r-2', allow: true },
+      { chatId: 7, requestId: 'r-3', allow: false },
     ]);
   });
 
@@ -306,6 +339,45 @@ describe('Desktop link service', () => {
     expect((await post(port, '/api/v1/chats/7/send', { text: 'boom', clientId: bad }, key)).ok).toBe(false);
     expect((await post(port, '/api/v1/chats/7/send', { text: 'fine now', clientId: bad }, key)).ok).toBe(true);
     expect((await post(port, '/api/v1/chats/7/send', { text: 'hi', clientId: 'no spaces' }, key)).code).toBe('invalid');
+  });
+
+  it('a new chat, a huddle, what is said in one and a broadcast are done once for one id', async () => {
+    const { port, key } = await paired();
+    const done = (channel: string) => calls.filter((c) => c.channel === channel).length;
+    expect((await get(port, key, '/api/v1/hello')).data).toMatchObject({ actOnce: true });
+    let started = 0;
+    handlers['huddle:startChat'] = () => {
+      if (++started === 1) throw new Error('This chat already has a huddle going.');
+      return { id: 5, topic: 'x', members: [7], runIn: {}, round: 1, startedAt: 1, status: 'running' };
+    };
+    handlers['huddle:get'] = () => ({ id: 5, status: 'running' });
+    handlers['huddle:say'] = () => null;
+    handlers['broadcast:start'] = (i) => ({
+      dispatchId: 'd',
+      rows: (i as { chatIds: number[] }).chatIds.map((chatId) => ({ chatId, title: '', phase: 'queued', attempt: 1 })),
+    });
+    const id = 'a1b2c3d4-0000-4000-8000-00000000000a';
+    for (const [path, body, channel] of [
+      ['/api/v1/chats', { projectId: '1', provider: 'claude' }, 'chats:create'],
+      ['/api/v1/broadcast', { chatIds: ['7'], text: 'Ship it' }, 'broadcast:start'],
+      ['/api/v1/huddles/5/say', { text: 'Keep it short.' }, 'huddle:say'],
+    ] as const) {
+      const first = await post(port, path, { ...body, clientId: id }, key);
+      expect(first.ok, path).toBe(true);
+      expect(await post(port, path, { ...body, clientId: id }, key), path).toEqual(first);
+      expect(done(channel), path).toBe(1);
+      // Without an id, or with another, it is a new one.
+      await post(port, path, body, key);
+      await post(port, path, { ...body, clientId: `${id}2` }, key);
+      expect(done(channel), path).toBe(3);
+    }
+    // One the PC refused can be tried again with the same id.
+    const huddle = { topic: 'x', profileIds: [PROFILE], clientId: id };
+    expect((await post(port, '/api/v1/chats/7/huddle', huddle, key)).ok).toBe(false);
+    const second = await post(port, '/api/v1/chats/7/huddle', huddle, key);
+    expect(second.ok).toBe(true);
+    expect(await post(port, '/api/v1/chats/7/huddle', huddle, key)).toEqual(second);
+    expect(started).toBe(2);
   });
 
   it('sends through the desktop handler, checks input, and maps errors', async () => {

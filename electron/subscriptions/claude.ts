@@ -9,13 +9,25 @@ import {
   type AssistantFieldKind,
 } from '../chat/assistant';
 import { goAheadNote } from '../chat/go-ahead';
-import { TEAM_TOOL, TEAM_TOOL_DESCRIPTION, teamArgs, teamZodShape } from '../chat/team-tool';
+import { TEAM_GAME_DESCRIPTION, TEAM_TOOL, TEAM_TOOL_DESCRIPTION, teamArgs, teamZodShape } from '../chat/team-tool';
+import { GAME_PROOF_DESCRIPTION, GAME_PROOF_TOOL, gameProofShape, proofArgs } from '../games/proof-tool';
+import {
+  GAME_RUN_DESCRIPTION,
+  GAME_RUN_TOOL,
+  GAME_STATE_DESCRIPTION,
+  GAME_STATE_TOOL,
+  gameRunArgs,
+  gameRunShape,
+  gameStateArgs,
+  gameStateShape,
+} from '../games/tools';
 import type {
   CanUseTool,
   ClaudeSdk,
   ImageMediaType,
   ModelInfo,
   Options,
+  PermissionMode,
   PermissionResult,
   PermissionUpdate,
   Query,
@@ -23,6 +35,7 @@ import type {
 } from './claude-types';
 import { z } from 'zod';
 import { touchesChatRecords } from '../chat/chat-folder-guard';
+import { sharedMediaNote } from '../chat/shared-media';
 import { touchesMemory } from '../chat/memory-guard';
 import { changesHumanRules, HUMAN_RULES_REFUSAL } from '../chat/human-rules-guard';
 import { isBrowserGated } from '../shared/browser-tools';
@@ -36,6 +49,7 @@ import {
   SEARCH_VAULT_DESCRIPTION,
 } from '../memory/tools';
 import { GRAPH_TOOL_DESCRIPTIONS } from '../graph/tools';
+import { SKILLS_TOOL_DEF } from '../skills/guide';
 import { GRAPH_NODE_TYPES } from '../shared/types';
 import { ASK_LOCAL_DESCRIPTION, ASK_LOCAL_MAX, type LocalAiTools, MAKE_IMAGE_DESCRIPTION } from '../local-ai/ask';
 import {
@@ -52,6 +66,7 @@ import {
   RENAME_CHAT_DESCRIPTION,
   SUBMIT_FOR_REVIEW_DESCRIPTION,
   askAssistantArgs,
+  listArgs,
   messageArgs,
   queueArgs,
   remindArgs,
@@ -72,6 +87,7 @@ import {
 import { projectReadRules } from '../vault/rules';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
+import { fullAutoAsks } from '../shared/risk';
 import type {
   ChatPermissionMode,
   ClaudeCatalog,
@@ -284,6 +300,8 @@ export const MEMORY_TOOLS = [
   // My skills: changed only when I ask, the version before kept. update_memory is left out on
   // purpose: a change to my about-me or rules always asks (memory-guard.ts).
   'mcp__switchboard__save_skill',
+  // Finding and reading a skill: read-only.
+  'mcp__switchboard__skills',
   // The local model doing a quick job, and an image saved in the chat's own artifacts folder (Gemini's
   // spend is held to a daily limit in Settings). Neither touches the project.
   'mcp__switchboard__ask_local',
@@ -298,7 +316,7 @@ export const MEMORY_TOOLS = [
   // waiting, a day ahead at most) and its own title don't ask either: each is shown in the chat.
   CREW_TOOLS.usage,
   CREW_TOOLS.remind,
-  // Asking for a schedule only files a request: it runs nothing until I accept it on the Reminders page.
+  // Asking for a schedule only files a request: it runs nothing until I accept it on the Schedules page.
   CREW_TOOLS.schedule,
   CREW_TOOLS.rename,
   // Handing work in for my review: it only records files already on disk and always waits for my
@@ -306,6 +324,10 @@ export const MEMORY_TOOLS = [
   CREW_TOOLS.review,
   // The team's work list: only a team I set up has it, and it hands work to that team's own chats.
   CREW_TOOLS.team,
+  // How the game stands: read-only. Running its checks is left out: it builds, so the chat's mode decides.
+  CREW_TOOLS.gameState,
+  // What the game's work has to show: it only records files already on disk and what somebody saw on them.
+  CREW_TOOLS.gameProof,
 ];
 
 /** The lab's tools for Claude, when I turn that on: listing them never asks, running one does. */
@@ -317,8 +339,8 @@ export const LAB_TOOLS = { list: 'mcp__lab__list_tools', run: 'mcp__lab__run_too
  */
 export const LAB_PREAMBLE =
   `the user's homelab has a lab AI (${LAB_TOOLS.list}, ${LAB_TOOLS.run}). Without those tools it's off for ` +
-  'Claude chats: if asked to use the lab, say to turn on "Use the lab in Claude chats" in Settings, MCP ' +
-  "servers. Don't search files for it.";
+  'Claude chats: if asked to use the lab, say to turn on "Use the lab in Claude chats" in Settings, ' +
+  "Tools and MCP. Don't search files for it.";
 
 const LAB_LIST_DESCRIPTION =
   "List the read-only tools in the user's homelab (metrics, logs, alerts, docs), with their arguments. " +
@@ -369,6 +391,9 @@ interface Pending {
   suggestions?: PermissionUpdate[];
 }
 
+/** Claude Code CLI's --permission-mode has no fullAuto; Nightport enforces Full auto rules over Auto. */
+const claudePermissionMode = (mode: ChatPermissionMode): PermissionMode => (mode === 'fullAuto' ? 'auto' : mode);
+
 export class ClaudeSession implements ProviderSession {
   private readonly input = new AsyncQueue<SDKUserMessage>();
   private readonly mapper = new ClaudeMapper();
@@ -378,6 +403,8 @@ export class ClaudeSession implements ProviderSession {
   private ready: Promise<Query | null>;
   private isAlive = true;
   private recapSent = false;
+  /** The chat's current Nightport permission mode, including Full auto. */
+  private permissionMode: ChatPermissionMode;
   /** The model this chat chose, or null for the default one. */
   private chosen: string | null;
   /** My last message as sent, for sending again on the older Opus. */
@@ -400,6 +427,7 @@ export class ClaudeSession implements ProviderSession {
     private readonly onCatalog: (catalog: ClaudeCatalog) => void = () => undefined,
   ) {
     this.chosen = opts.model ?? null;
+    this.permissionMode = opts.permissionMode;
     this.ready = this.start();
   }
 
@@ -442,6 +470,7 @@ export class ClaudeSession implements ProviderSession {
                     GET_CHAT_DESCRIPTION,
                     {
                       chat_id: z.number().int().positive(),
+                      title: z.string().max(200).optional(),
                       from: z.number().int().min(0).optional(),
                       to: z.number().int().min(0).optional(),
                     },
@@ -487,6 +516,12 @@ export class ClaudeSession implements ProviderSession {
                       mode: z.enum(['replace', 'append']).optional(),
                     },
                     async (a) => text(memory.editMemory('update_memory', a)),
+                  ),
+                  sdk.tool(
+                    'skills',
+                    SKILLS_TOOL_DEF.description,
+                    { query: z.string().max(300).optional(), name: z.string().max(100).optional() },
+                    async (a) => text(memory.skills(a)),
                   ),
                   sdk.tool(
                     'save_skill',
@@ -575,6 +610,7 @@ export class ClaudeSession implements ProviderSession {
       const preamble = [
         o.preamble,
         chatFolderNote(o.chatFolder, true, true),
+        sharedMediaNote(o.sharedMedia, true),
         listFolderNote(o.listFolder, Boolean(this.deps.crew)),
         this.deps.crew ? goAheadNote(o.goAheadCode) : '',
         o.teamRoleNote ?? '',
@@ -589,10 +625,12 @@ export class ClaudeSession implements ProviderSession {
         ...(mcpServers ? MEMORY_TOOLS : []),
         ...(this.deps.mcp ? [LAB_TOOLS.list] : []),
         ...projectReadRules(o.projectFolders),
+        ...projectReadRules(o.sharedMedia ? [o.sharedMedia] : []),
         // The other chats of its sidebar folder: their transcripts and notes (deny rules still win).
         ...projectReadRules(o.listFolder ? [o.listFolder.dir] : []),
       ];
-      const folders = chatFolderDirs(o.chatFolder);
+      // The shared media too: PowerShell copies files only out of folders a session works in.
+      const folders = [...chatFolderDirs(o.chatFolder), ...(o.sharedMedia ? [o.sharedMedia] : [])];
       const memoryFiles = o.memoryFiles ?? [];
       const options: Options = {
         cwd: o.cwd,
@@ -618,7 +656,12 @@ export class ClaudeSession implements ProviderSession {
                     memoryFiles.length > 0 && touchesMemory(input.tool_name, input.tool_input, memoryFiles, o.cwd);
                   const records =
                     !memory && !!o.chatsDir && touchesChatRecords(input.tool_name, input.tool_input, o.chatsDir, o.cwd);
-                  if (!memory && !records && !isBrowserGated(input.tool_name)) return {};
+                  const dangerousInFullAuto =
+                    !memory &&
+                    !records &&
+                    this.permissionMode === 'fullAuto' &&
+                    fullAutoAsks(input.tool_name, input.tool_input);
+                  if (!memory && !records && !dangerousInFullAuto && !isBrowserGated(input.tool_name)) return {};
                   return {
                     hookSpecificOutput: {
                       hookEventName: 'PreToolUse' as const,
@@ -627,7 +670,9 @@ export class ClaudeSession implements ProviderSession {
                         ? "Changes to the user's about-me and rules always ask."
                         : records
                           ? "A chat folder's attachments, transcript and logs ask before a step touches them."
-                          : "Nightport decides on each step in the user's browser.",
+                          : dangerousInFullAuto
+                            ? 'Full auto still asks before what deletes, publishes, pays or sends a file.'
+                            : "Nightport decides on each step in the user's browser.",
                     },
                   };
                 },
@@ -654,7 +699,7 @@ export class ClaudeSession implements ProviderSession {
         model: claudeModelOf(o.model),
         effort: o.effort ?? undefined,
         settings: o.ultra ? { ultracode: true } : undefined,
-        permissionMode: o.readOnly ? 'plan' : o.permissionMode,
+        permissionMode: o.readOnly ? 'plan' : claudePermissionMode(o.permissionMode),
         resume: o.resume ?? undefined,
         // After I edited or retried a message: the session forks at its last reply before that message.
         resumeSessionAt: o.resume && o.resumeAt ? o.resumeAt : undefined,
@@ -722,7 +767,7 @@ export class ClaudeSession implements ProviderSession {
     if (!sdk?.createSdkMcpServer || !sdk.tool) return null;
     const lab = () => {
       const l = this.deps.mcp?.lab();
-      if (!l) throw new Error('The lab is turned off for Claude chats (Settings, MCP servers).');
+      if (!l) throw new Error('The lab is turned off for Claude chats (Settings, Tools and MCP).');
       return l;
     };
     this.labServer ??= sdk.createSdkMcpServer({
@@ -811,6 +856,7 @@ export class ClaudeSession implements ProviderSession {
       if (!link.tools || scope.chatId === undefined) throw new Error('Other chats are only reachable from a chat.');
       return { crew: link.tools, chatId: scope.chatId };
     };
+    const game = scope.chatId !== undefined && link.onGame?.(scope.chatId) === true;
     return [
       // The assistant's chat alone gets its one tool.
       ...(scope.chatId !== undefined && link.assistantChatId === scope.chatId
@@ -827,7 +873,7 @@ export class ClaudeSession implements ProviderSession {
       // A chat on a team gets the team's work list, and no other chat does.
       ...(scope.chatId !== undefined && link.onTeam?.(scope.chatId)
         ? [
-            sdk.tool!(TEAM_TOOL, TEAM_TOOL_DESCRIPTION, teamZodShape(), async (a) =>
+            sdk.tool!(TEAM_TOOL, game ? TEAM_GAME_DESCRIPTION : TEAM_TOOL_DESCRIPTION, teamZodShape(game), async (a) =>
               failSoft(async () => {
                 const { crew, chatId } = tools();
                 if (!crew.team) throw new Error('This chat is not on a team.');
@@ -836,17 +882,48 @@ export class ClaudeSession implements ProviderSession {
             ),
           ]
         : []),
-      sdk.tool!('list_chats', LIST_CHATS_DESCRIPTION, {}, async () =>
-        failSoft(async () => {
-          const { crew, chatId } = tools();
-          return crew.list(chatId);
-        }),
+      // The same for a game's project and its checks (electron/games).
+      ...(game
+        ? [
+            sdk.tool!(GAME_STATE_TOOL, GAME_STATE_DESCRIPTION, gameStateShape(), async (a) =>
+              failSoft(async () => {
+                const { crew, chatId } = tools();
+                if (!crew.gameState) throw new Error("This chat's project is not a game.");
+                return crew.gameState(chatId, gameStateArgs(a as Record<string, unknown>));
+              }),
+            ),
+            sdk.tool!(GAME_RUN_TOOL, GAME_RUN_DESCRIPTION, gameRunShape(), async (a) =>
+              failSoft(async () => {
+                const { crew, chatId } = tools();
+                if (!crew.gameRun) throw new Error("This chat's project is not a game.");
+                return crew.gameRun(chatId, gameRunArgs(a as Record<string, unknown>));
+              }),
+            ),
+            sdk.tool!(GAME_PROOF_TOOL, GAME_PROOF_DESCRIPTION, gameProofShape(), async (a) =>
+              failSoft(async () => {
+                const { crew, chatId } = tools();
+                if (!crew.gameProof) throw new Error("This chat's project is not a game.");
+                return crew.gameProof(chatId, proofArgs(a as Record<string, unknown>));
+              }),
+            ),
+          ]
+        : []),
+      sdk.tool!(
+        'list_chats',
+        LIST_CHATS_DESCRIPTION,
+        { others: z.boolean().optional(), find: z.string().max(100).optional() },
+        async (a) =>
+          failSoft(async () => {
+            const { crew, chatId } = tools();
+            return crew.list(chatId, listArgs(a));
+          }),
       ),
       sdk.tool!(
         'message_chat',
         MESSAGE_CHAT_DESCRIPTION,
         {
           to: z.string().min(1).max(60),
+          title: z.string().max(200).optional(),
           text: z.string().min(1).max(20_000),
           wait: z.boolean().optional(),
           queue: z.boolean().optional(),
@@ -897,7 +974,7 @@ export class ClaudeSession implements ProviderSession {
         {
           name: z.string().min(1).max(60),
           text: z.string().min(1).max(2000),
-          every: z.enum(['day', 'week', 'month']),
+          every: z.enum(['day', 'workday', 'week', 'month']),
           time: z.string().max(5),
           weekday: z.string().max(12).optional(),
           day: z.number().int().min(1).max(28).optional(),
@@ -1186,8 +1263,9 @@ export class ClaudeSession implements ProviderSession {
   }
 
   async setPermissionMode(mode: ChatPermissionMode): Promise<void> {
+    this.permissionMode = mode;
     const q = await this.ready;
-    await q?.setPermissionMode(mode);
+    await q?.setPermissionMode(claudePermissionMode(mode));
   }
 
   async rewind(messageId: string, dryRun: boolean): Promise<RewindPreview> {

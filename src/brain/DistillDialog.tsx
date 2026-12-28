@@ -24,6 +24,7 @@ import {
   type CardsApi,
 } from './cardsApi';
 import './cards.css';
+import { Select } from '../components/Select';
 
 export interface DistillDialogProps {
   /** Start in distill mode (generating a draft from chat or text) or blank card creation mode. */
@@ -319,7 +320,7 @@ export function DistillDialog({
 
             <div className="bc-field">
               <label htmlFor={`${idPrefix}-scope`}>Save to</label>
-              <select
+              <Select
                 id={`${idPrefix}-scope`}
                 className="text-input"
                 value={scope}
@@ -331,7 +332,7 @@ export function DistillDialog({
                     {s.scope === 'playbooks' ? 'Playbooks (every project)' : rec.name(s.name)}
                   </option>
                 ))}
-              </select>
+              </Select>
               <p className="muted bc-field-hint" data-testid="distill-scope-hint">
                 {scope === 'playbooks'
                   ? 'Every chat in every project can read it.'
@@ -345,7 +346,7 @@ export function DistillDialog({
                 <div className="bc-field">
                   <label htmlFor={`${idPrefix}-folder`}>Folder</label>
                   {folders.length > 0 ? (
-                    <select
+                    <Select
                       id={`${idPrefix}-folder`}
                       className="text-input"
                       value={folder}
@@ -358,7 +359,7 @@ export function DistillDialog({
                           {f || '(root folder)'}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   ) : (
                     <input
                       id={`${idPrefix}-folder`}
@@ -374,7 +375,7 @@ export function DistillDialog({
 
                 <div className="bc-field">
                   <label htmlFor={`${idPrefix}-type`}>Type</label>
-                  <select
+                  <Select
                     id={`${idPrefix}-type`}
                     className="text-input"
                     value={type}
@@ -387,7 +388,7 @@ export function DistillDialog({
                         {CARD_TYPE_LABEL[t]}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 <div className="bc-field">
@@ -412,7 +413,7 @@ export function DistillDialog({
 
                 <div className="bc-field">
                   <label htmlFor={`${idPrefix}-status`}>Status</label>
-                  <select
+                  <Select
                     id={`${idPrefix}-status`}
                     className="text-input"
                     value={status}
@@ -424,7 +425,7 @@ export function DistillDialog({
                         {CARD_STATUS_LABEL[s]}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 <div className="bc-field">

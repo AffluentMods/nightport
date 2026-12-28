@@ -15,6 +15,7 @@ import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import { Icon } from './Icon';
 import { EXAMPLES_CHECKED, authLabel, type McpRegistryEntry, type ToolServerExample } from './toolServerExamples';
+import { Select } from './Select';
 
 // Add or edit a tool server, top to bottom in one dialog: what its page gives me (setup text, a
 // command or a web address), its key, a test, and which chats may use it. Nothing is saved until
@@ -530,7 +531,7 @@ export function ToolServerDialog({
               </div>
               <div className="ts-field">
                 <label htmlFor={`${id}-speaks`}>Kind</label>
-                <select
+                <Select
                   id={`${id}-speaks`}
                   value={d.urlTransport}
                   onChange={(e) => edit({ urlTransport: e.target.value as 'http' | 'sse' })}
@@ -538,7 +539,7 @@ export function ToolServerDialog({
                 >
                   <option value="http">Standard</option>
                   <option value="sse">SSE (older servers)</option>
-                </select>
+                </Select>
               </div>
             </div>
           )}

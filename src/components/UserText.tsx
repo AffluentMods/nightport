@@ -3,6 +3,8 @@
 // handoff prompt doesn't spill raw asterisks and hashes. A long message shows its start with a
 // "Show all" to open the rest. Messages from other chats show as who said what and when.
 import { useContext, useMemo, useState } from 'react';
+import { isMarkdown } from '../../electron/shared/find-text';
+import { useRevealed } from '../chat/find';
 import { useRedactor } from '../recording';
 import { type Relayed, relayedMessages } from '../relayed';
 import { InlineHotlinkText } from './ChatHotlink';
@@ -10,15 +12,13 @@ import { MODEL_NAMES, ModelIcon, type ModelId } from './Icon';
 import { Markdown } from './Markdown';
 import { ChatHotlinkContext } from './snippetContext';
 
-/** Enough Markdown that rendering it reads better than showing it: a heading, a list, a fence, or bold. */
-const MARKDOWN = /^#{1,6}\s|^\s*[-*+]\s|^\s*\d+\.\s|^```|\*\*[^*\n]+\*\*/m;
 /** Longer than this, it starts folded. */
 const LONG_CHARS = 1400;
 const LONG_LINES = 18;
 
 const Words = ({ text }: { text: string }) =>
   // Chat links ([@Title](chat:id)) render as chips either way: Markdown knows them too.
-  MARKDOWN.test(text) ? <Markdown text={text} /> : <InlineHotlinkText text={text} />;
+  isMarkdown(text) ? <Markdown text={text} /> : <InlineHotlinkText text={text} />;
 
 const modelOf = (name: string | null) =>
   (Object.keys(MODEL_NAMES) as ModelId[]).find((k) => MODEL_NAMES[k] === name) ?? null;
@@ -76,11 +76,15 @@ function RelayedText({ messages }: { messages: Relayed[] }) {
   );
 }
 
-export function UserText({ text }: { text: string }) {
+export function UserText({ text, messageId }: { text: string; messageId: number }) {
   const relayed = useMemo(() => relayedMessages(text), [text]);
   const shown = relayed ? relayed.map((m) => m.text).join('\n\n\n') : text;
   const long = shown.length > LONG_CHARS || shown.split('\n').length > LONG_LINES;
   const [open, setOpen] = useState(false);
+  useRevealed(
+    (key) => key === `m:${messageId}`,
+    () => setOpen(true),
+  );
   return (
     <div className={`user-text${long && !open ? ' is-folded' : ''}`} data-testid="user-text">
       <div className="user-text-body">{relayed ? <RelayedText messages={relayed} /> : <Words text={text} />}</div>

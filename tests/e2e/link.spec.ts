@@ -24,6 +24,7 @@ const ENV = { SWITCHBOARD_FAKE_PROVIDERS: '1', NIGHTPORT_LINK_HOST: '127.0.0.1',
 let userData: string;
 let app: ElectronApplication;
 let page: Page;
+let projectId: number;
 let chatId: number;
 let fingerprint: string;
 let key: string;
@@ -71,6 +72,33 @@ function call(method: string, p: string, body?: unknown, auth = true): Promise<R
   });
 }
 
+/** The event stream as the phone keeps it open: its lines as they come, and what ends it. */
+function openStream(): { lines: Record<string, unknown>[]; close(): void } {
+  const lines: Record<string, unknown>[] = [];
+  const stream = https.request({
+    host: '127.0.0.1',
+    port: PORT,
+    path: '/api/v1/events',
+    rejectUnauthorized: false,
+    checkServerIdentity: () => undefined,
+    headers: { authorization: `Bearer ${key}` },
+  });
+  stream.on('response', (res) => {
+    let buf = '';
+    res.on('data', (c: Buffer) => {
+      buf += c.toString();
+      let i: number;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        lines.push(JSON.parse(buf.slice(0, i)));
+        buf = buf.slice(i + 1);
+      }
+    });
+  });
+  stream.on('error', () => undefined);
+  stream.end();
+  return { lines, close: () => stream.destroy() };
+}
+
 test.skip(NO_KEYRING, 'Playwright starts the app without a keyring on Linux');
 
 test.beforeAll(async () => {
@@ -81,9 +109,10 @@ test.beforeAll(async () => {
   ({ app, page } = await launch(userData, ENV));
   const added = await page.evaluate((p) => window.switchboard.projects.add({ path: p }), repo);
   if (!added.ok) throw new Error(added.error);
+  projectId = added.data.id;
   const chat = await page.evaluate(
     (id) => window.switchboard.chats.create({ projectId: id, title: 'Linked chat' }),
-    added.data.id,
+    projectId,
   );
   if (!chat.ok) throw new Error(chat.error);
   chatId = chat.data.id;
@@ -126,28 +155,7 @@ test('the phone lists chats, sends, and gets the reply on the event stream', asy
   expect(chats.map((c) => c.title)).toContain('Linked chat');
 
   // Open the stream first, as the phone does, then send.
-  const lines: Record<string, unknown>[] = [];
-  const stream = https.request({
-    host: '127.0.0.1',
-    port: PORT,
-    path: '/api/v1/events',
-    rejectUnauthorized: false,
-    checkServerIdentity: () => undefined,
-    headers: { authorization: `Bearer ${key}` },
-  });
-  stream.on('response', (res) => {
-    let buf = '';
-    res.on('data', (c: Buffer) => {
-      buf += c.toString();
-      let i: number;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        lines.push(JSON.parse(buf.slice(0, i)));
-        buf = buf.slice(i + 1);
-      }
-    });
-  });
-  stream.on('error', () => undefined);
-  stream.end();
+  const { lines, close } = openStream();
   await expect.poll(() => lines.length).toBeGreaterThan(0);
   expect(lines[0]).toMatchObject({ kind: 'reset' });
 
@@ -162,10 +170,40 @@ test('the phone lists chats, sends, and gets the reply on the event stream', asy
   await expect
     .poll(() => messages().map((m) => `${m.author}:${m.text}`), { timeout: 15_000 })
     .toEqual(['me:hello from the phone', 'model:Echo from claude: hello from the phone']);
-  stream.destroy();
+  close();
 
   const page1 = (await call('GET', `/api/v1/chats/${chatId}/messages`)).data as { messages: { name: string }[] };
   expect(page1.messages.map((m) => m.name)).toEqual(['You', 'Claude']);
+});
+
+test('a chat moved to another folder or given to another AI on the PC is told to the phone', async () => {
+  const { lines, close } = openStream();
+  await expect.poll(() => lines.length).toBeGreaterThan(0);
+  const made = await page.evaluate(async (projectId) => {
+    const chat = await window.switchboard.chats.create({ projectId, title: 'Moved about' });
+    if (!chat.ok) throw new Error(chat.error);
+    const folder = await window.switchboard.projectFolders.create({ name: 'Elsewhere' });
+    if (!folder.ok) throw new Error(folder.error);
+    return { chat: chat.data.id, folder: folder.data.id };
+  }, projectId);
+  const latest = () =>
+    lines
+      .filter((l) => l.chatId === String(made.chat) && (l.event as { kind?: string } | undefined)?.kind === 'chat')
+      .map((l) => (l.event as { chat: { provider: string; listFolderId: string | null } }).chat)
+      .at(-1);
+  const placed = await page.evaluate(
+    (m) => window.switchboard.chats.place({ chatId: m.chat, folderId: m.folder, beforeId: null }),
+    made,
+  );
+  expect(placed.ok).toBe(true);
+  await expect.poll(() => latest()?.listFolderId).toBe(String(made.folder));
+  const given = await page.evaluate(
+    (m) => window.switchboard.chats.retarget({ chatId: m.chat, provider: 'codex' }),
+    made,
+  );
+  expect(given.ok).toBe(true);
+  await expect.poll(() => latest()?.provider).toBe('codex');
+  close();
 });
 
 test('the phone can neither manage the link nor change keys, and a removed phone is refused', async () => {

@@ -33,8 +33,7 @@ export function sendQuote(text: string, from: Element): void {
   window.dispatchEvent(new CustomEvent<QuoteDetail>(EVENT, { detail: { text, from } }));
 }
 
-/** The chat page an element is in (where its message box is), or null. */
-export const chatPageOf = (el: Element | null) => el?.closest('[data-testid="chat-pane"]') ?? null;
+export { chatPageOf } from './page';
 
 export function onQuote(listener: (d: QuoteDetail) => void): () => void {
   const h = (e: Event) => listener((e as CustomEvent<QuoteDetail>).detail);

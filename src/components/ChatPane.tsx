@@ -1,36 +1,53 @@
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import type { ChatCandidate } from '../../electron/shared/chat-resolver';
+import { currentModel } from '../../electron/shared/models';
 import type {
-  DiffStat,
   CardLink,
   Chat,
   ChatPermissionMode,
+  ChatUsage,
+  DiffStat,
   EffortLevel,
   HelperInfo,
+  HuddleSummary,
   ModelOption,
   OperatorCard,
   PlanUsage,
   Project,
   RunningTask,
+  SavePoint,
+  Schedule,
   SessionInfo,
   Tier,
-  Schedule,
-  HuddleSummary,
 } from '../../electron/shared/types';
 import { EDITOR_PROVIDERS, EFFORT_LEVELS } from '../../electron/shared/types';
 import { accountName, useClaudeAccounts } from '../claudeAccounts';
 import { api, unwrap } from '../api';
-import { useRedactor } from '../recording';
+import { useRecording, useRedactor } from '../recording';
 import { Rested } from '../rested';
+import { useFind } from '../chat/find';
+import { hasKeys } from '../chat/page';
+import { keybindings, matchesShortcut, useKeybindings } from '../keybindings';
 import { useChat } from '../chat/useChat';
 import { type StepFiles, StepFilesContext } from './ToolCard';
 import { PermissionCard } from './PermissionCard';
 import { Composer } from './Composer';
 import { ContextRing } from './ContextRing';
-import { ModelPicker, type UltraChoice, currentModel } from './ModelMenu';
-import { NewChatSetup } from './NewChatSetup';
+import { ModelPicker, type UltraChoice } from './ModelMenu';
+import { NewChatSetup, StarterSkills } from './NewChatSetup';
 import { ChangesPane } from './ChangesPane';
+import { CopyBar } from './CopyBar';
 import './studio.css';
 import { huddlePromptOf } from './HuddleFold';
 import { relayedMessages } from '../relayed';
@@ -43,25 +60,30 @@ import { isAnswering, switchQuestion, useAnswerers, type Answerer } from '../ans
 import { AskPanel } from './AskPanel';
 import { ResearchPanel } from './ResearchPanel';
 import { Icon, MODEL_MAKERS, MODEL_NAMES, ModelDot, ModelIcon, ModelTag, isModelId, type ModelId } from './Icon';
+import { ChatMark } from './ChatMark';
 import { ProfileChip, ProfileGlyph } from './ProfileGlyph';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { confirmDialog } from './ConfirmDialog';
 import { WorkspaceAccessButton } from './WorkspaceAccess';
 import { FilesPane, SaveSnippetContext, fileMenuItems, fileName } from './FilesPane';
+import { TroubleCard } from './TroubleCard';
+import { FindBar } from './FindBar';
 import { LinkMenuContext, OpenLinkContext, type LinkPlace } from './snippetContext';
 import { folderMenuItems, menuPoint } from './FileLinks';
 import { useContextMenu } from './ContextMenu';
 import { TextViewer } from './TextViewer';
 import { HandoffBanner, SecondOpinionReview } from './Handoffs';
 import { OperatorCardView } from './Router';
-import { Menu } from './Menu';
+import { Menu, type MenuItem } from './Menu';
 import { HuddleEnding } from './HuddleEnding';
 import { QueueList } from './QueueList';
 import { TeamStrip } from './TeamBoard';
-import { progressWords } from './TasksPanel';
+import { progressWords } from './TasksPane';
+import { formatWhen } from '../format';
 import { formatDuration, toolWords } from '../words';
 import { useSmartScroll } from './useSmartScroll';
 import { RetryButton, SettledTranscript, StreamingDraft } from './ChatTranscript';
+import { Select } from './Select';
 
 interface Props {
   chatId: number;
@@ -86,6 +108,10 @@ interface Props {
   onOpenNote(path: string): void;
   /** A handoff draft from this chat, on its review screen. */
   onOpenHandoff(id: number): void;
+  /** It leads its project, which has other chats too. */
+  leadsProject?: boolean;
+  /** Its project: the crew and what they work on. Absent for a chat that is about no project. */
+  onOpenProject?(): void;
   /** Another chat (the router sent a message there, or a card links to it). */
   onOpenChat(projectId: number, chatId: number, messageId?: number): void;
   /** A huddle this chat leads whose rounds are over: it waits for me to end it or keep talking. */
@@ -96,11 +122,9 @@ interface Props {
   tasks?: RunningTask[];
   /** Account & Usage, on a Claude account (null: the default). */
   onOpenUsage?(accountId: string | null): void;
+  /** Search, with the words in the find bar. */
+  onSearchAll?(): void;
   onOpenTasks?(): void;
-  /** The Tasks panel's state and switch: no longer shown in the chat (Tasks lives once, in the header). */
-  tasksOpen?: boolean;
-  tasksCount?: number;
-  onToggleTasks?(): void;
   /** A page an operator card links to. */
   /** A page, and for Settings the id of the part to show. */
   onOpenPage(page: 'handoffs' | 'notes' | 'settings', at?: string): void;
@@ -110,6 +134,9 @@ interface Props {
   chatsById?: ReadonlyMap<number, Chat>;
   /** Current chat's sidebar folder name when filed (null when unfiled). */
   currentFolderName?: string | null;
+  /** Rendered inside the right side of a split view: keeps its own inline header instead of portaling into TopBar. */
+  secondary?: boolean;
+  onCloseSplit?(): void;
   /** A new chat with another model, in the same project (from the model menu). */
   onError(message: string): void;
 }
@@ -124,6 +151,7 @@ const MODES: { value: ChatPermissionMode; label: string }[] = [
   { value: 'acceptEdits', label: 'Accept edits' },
   { value: 'plan', label: 'Plan only' },
   { value: 'auto', label: 'Auto' },
+  { value: 'fullAuto', label: 'Full auto' },
 ];
 
 export function credentialLabel(credential: string | null): string {
@@ -146,6 +174,9 @@ export function credentialLabel(credential: string | null): string {
   }
 }
 
+/** "5 minutes ago", from a time in milliseconds. */
+const whenWas = (ms: number) => formatWhen(new Date(ms).toISOString().slice(0, 19)).replace('Just now', 'just now');
+
 function SessionBadge({ session, account }: { session: SessionInfo; account: string | null }) {
   const label = credentialLabel(session.credential);
   return (
@@ -154,7 +185,9 @@ function SessionBadge({ session, account }: { session: SessionInfo; account: str
       data-testid="credential"
       title={`Credential source: ${session.credential ?? 'not reported yet'}`}
     >
-      {account ? (label === 'Claude plan (/login)' ? `Claude plan: ${account}` : `${label} (${account})`) : label}
+      <span className="badge-words">
+        {account ? (label === 'Claude plan (/login)' ? `Claude plan: ${account}` : `${label} (${account})`) : label}
+      </span>
     </span>
   );
 }
@@ -177,6 +210,7 @@ function mergeRequest(h: HelperInfo): string {
  * is for, what it's doing now, for how long, and its tokens so far (Claude Code reports them).
  */
 function AgentsStrip({ tasks, onOpen }: { tasks: RunningTask[]; onOpen?(): void }) {
+  const r = useRedactor();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!tasks.length) return;
@@ -188,11 +222,8 @@ function AgentsStrip({ tasks, onOpen }: { tasks: RunningTask[]; onOpen?(): void 
     <div className="agents-strip" data-testid="agents-strip">
       {tasks.map((t) => {
         const kind = t.kind === 'agent' ? 'Subagent' : t.kind === 'shell' ? 'Command' : 'Task';
-        const parts = [
-          t.lastTool ? toolWords(t.lastTool) : null,
-          formatDuration(now - t.startedAt),
-          progressWords(t) || null,
-        ].filter(Boolean);
+        const doing = t.doing ?? (t.lastTool ? toolWords(t.lastTool) : null);
+        const parts = [formatDuration(now - t.startedAt), progressWords(t) || null].filter(Boolean);
         return (
           <button
             key={t.taskId}
@@ -204,7 +235,8 @@ function AgentsStrip({ tasks, onOpen }: { tasks: RunningTask[]; onOpen?(): void 
           >
             <span className="dot busy" aria-hidden="true" />
             <span className="agent-kind">{kind}</span>
-            <span className={`agent-title ${t.kind === 'shell' ? 'mono' : ''}`}>{t.description}</span>
+            <span className={`agent-title ${t.kind === 'shell' ? 'mono' : ''}`}>{r.text(t.description)}</span>
+            {doing && <span className="agent-doing">{r.text(doing)}</span>}
             <span className="agent-meta">{parts.join(' · ')}</span>
           </button>
         );
@@ -312,6 +344,18 @@ const TRANSCRIPT_PAGE = 60;
 type SidePanel = 'changes' | 'files' | 'device';
 /** The side panel each chat has open, while the app runs. */
 const openSide = new Map<number, SidePanel>();
+/** The chats whose terminal is open. */
+const openTerminals = new Set<number>();
+
+/** What Sum up asks a model that has no compacting of its own. */
+const SUM_UP =
+  'Sum up this chat so I can go on in a new one: where we are, what was decided, the files that changed, and what is left to do.';
+/** From this part of its context full, a chat offers to be made shorter. */
+const FULL_ENOUGH = 0.3;
+const roomToSave = (usage: ChatUsage | undefined) =>
+  Boolean(usage?.contextUsed && usage.contextMax && usage.contextUsed / usage.contextMax >= FULL_ENOUGH);
+// With the first terminal: most chats never open one.
+const TerminalPanel = lazy(() => import('./TerminalPanel'));
 
 const NO_CHATS: ReadonlyMap<number, Chat> = new Map();
 
@@ -331,6 +375,8 @@ export function ChatPane({
   onOpenNote,
   onOpenHandoff,
   onOpenChat,
+  leadsProject = false,
+  onOpenProject,
   huddle = null,
   onOpenHuddle,
   onHuddleEnded,
@@ -339,11 +385,23 @@ export function ChatPane({
   tasks,
   onOpenTasks,
   onOpenUsage,
+  onSearchAll,
   allChats = [],
   chatsById = NO_CHATS,
   currentFolderName = null,
+  secondary = false,
+  onCloseSplit,
 }: Props) {
-  const { snap, replaceChat, loadMore, failed, retry: loadAgain } = useChat(chatId, onError, focusMessageId ?? null);
+  const keys = useKeybindings();
+  const {
+    snap,
+    replaceChat,
+    loadMore,
+    loadTo,
+    loadingMore,
+    failed,
+    retry: loadAgain,
+  } = useChat(chatId, onError, focusMessageId ?? null);
   // A second opinion on its way into this chat, on the review editor first.
   const [opinion, setOpinion] = useState<{ reviewer: ModelId; text: string } | null>(null);
   // Command cards for this chat, for as long as it's open. Never stored, never sent to a model.
@@ -398,6 +456,35 @@ export function ChatPane({
     if (side) openSide.set(chatId, side);
     else openSide.delete(chatId);
   }, [chatId, side]);
+  const chatRef = useRef<HTMLElement>(null);
+  const [terminal, setTerminal] = useState(() => !isRemote && openTerminals.has(chatId));
+  const [terminalShare, setTerminalShare] = useSideShare('terminal', 0.36);
+  const showTerminal = useCallback(
+    (on: boolean) => {
+      if (on) openTerminals.add(chatId);
+      else openTerminals.delete(chatId);
+      setTerminal(on);
+      if (!on) chatRef.current?.querySelector<HTMLElement>('.composer textarea')?.focus();
+    },
+    [chatId],
+  );
+  // Ctrl+` (or the keys I gave it) opens the terminal, goes to it when it's open, and from inside it hides it
+  // again. With two chats side by side, for the one I'm in.
+  useEffect(() => {
+    if (isRemote) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!matchesShortcut(e, keybindings().toggleTerminal)) return;
+      if (document.querySelector('dialog:modal, [aria-modal="true"]')) return;
+      if (!hasKeys(chatRef.current)) return;
+      const panel = chatRef.current?.querySelector('.terminal-panel');
+      e.preventDefault();
+      if (!panel) showTerminal(true);
+      else if (panel.contains(document.activeElement)) showTerminal(false);
+      else panel.querySelector<HTMLElement>('.xterm-helper-textarea')?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showTerminal]);
   const [fileFocus, setFileFocus] = useState<{ path: string; n: number } | null>(null);
   // The side panel's share of the width: Files starts at half (previews need room), Changes and Device a bit less.
   const splitRef = useRef<HTMLDivElement>(null);
@@ -521,6 +608,26 @@ export function ChatPane({
     },
     [chatId, onError, report],
   );
+  /** Goes up when the copy was merged, discarded or put back: its files are counted again. */
+  const [copyMoves, setCopyMoves] = useState(0);
+  const copyMoved = useCallback(() => setCopyMoves((n) => n + 1), []);
+  const goBackTo = useCallback(
+    async (point: SavePoint) => {
+      const ok = await confirmDialog({
+        title: 'Put the files back from this checkpoint?',
+        body: `They go back to how they were ${whenWas(point.id)}. How they are now is saved as a checkpoint first.`,
+        confirm: 'Put the files back',
+      });
+      if (!ok) return;
+      try {
+        await unwrap(api.git.restorePoint({ chatId, id: point.id }));
+      } catch (e) {
+        report(e);
+      }
+      copyMoved();
+    },
+    [chatId, copyMoved, report],
+  );
   const editMessage = useCallback(
     (messageId: number, text: string) =>
       unwrap(api.chats.editResend({ chatId, messageId, text })).then(
@@ -567,18 +674,19 @@ export function ChatPane({
   const haveLimits = useRef(false);
   haveLimits.current = limits !== null;
   // Another AI or account: its own reading, not the last chat's while it's asked.
-  const limitsFor = `${chat?.provider}:${chat?.claudeAccount ?? ''}`;
+  const limitsAccount = (chat?.provider === 'codex' ? chat.codexAccount : chat?.claudeAccount) ?? null;
+  const limitsFor = `${chat?.provider}:${limitsAccount ?? ''}`;
   useEffect(() => setLimits(null), [limitsFor]);
   useEffect(() => {
     if (!chat || (snap?.busy && haveLimits.current)) return;
     let live = true;
-    unwrap(api.providers.limits({ provider: chat.provider, accountId: chat.claudeAccount ?? null }))
+    unwrap(api.providers.limits({ provider: chat.provider, accountId: limitsAccount }))
       .then((l) => live && setLimits(l))
       .catch(() => live && setLimits(null));
     return () => {
       live = false;
     };
-  }, [chat?.provider, chat?.claudeAccount, snap?.busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [limitsFor, snap?.busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [exported, setExported] = useState<string | null>(null);
   useEffect(() => {
@@ -601,7 +709,17 @@ export function ChatPane({
     unwrap(api.git.diffStat({ chatId }))
       .then((d) => same() && setDiff(d))
       .catch(() => same() && setDiff(null));
-  }, [chatId, busy, changesOpen]);
+  }, [chatId, busy, changesOpen, copyMoves]);
+  const ownCopy = Boolean(snap?.chat.worktreePath && snap.chat.branch && snap.chat.baseBranch);
+  const [saves, setSaves] = useState<SavePoint[]>([]);
+  useEffect(() => setSaves([]), [chatId, ownCopy]);
+  useEffect(() => {
+    if (!ownCopy) return;
+    const same = () => chatNow.current === chatId;
+    unwrap(api.git.checkpoints({ chatId }))
+      .then((l) => same() && setSaves(l))
+      .catch(() => undefined);
+  }, [chatId, ownCopy, copyMoves, busy]);
   const focused = useRef<number | null>(null);
 
   // Following the chat (Discord-style): stays at the bottom while you're near the bottom, keeps your
@@ -645,12 +763,56 @@ export function ChatPane({
     io.observe(target);
     return () => io.disconnect();
   }, [shown, snap?.items.length, snap?.hasEarlier, showEarlier]); // eslint-disable-line react-hooks/exhaustive-deps
-  const prevSeen = useRef<{ items: number; draft: string; pending: number } | null>(null);
+  const { redactor: rec, version: recordingVersion } = useRecording();
+  const recOnRef = useRef(rec.on);
+  recOnRef.current = rec.on;
+  // Ctrl+F in this chat. An older message or tool step it goes to is loaded and put on the page.
+  const [wanted, setWanted] = useState<{ kind: 'message' | 'tool'; id: number } | null>(null);
+  useLayoutEffect(() => {
+    const items = snap?.items ?? [];
+    const at = wanted === null ? -1 : items.findIndex((i) => i.type === wanted.kind && i.id === wanted.id);
+    const need = at < 0 ? 0 : items.length - at + 5;
+    if (need <= shownRef.current) return;
+    const el = scroll.containerRef.current;
+    keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;
+    setShown(need);
+  }, [wanted, snap?.items, scroll.containerRef]);
+  const ords = useMemo(
+    () => new Map<string, number>((snap?.items ?? []).map((i) => [`${i.type === 'tool' ? 't' : 'm'}:${i.id}`, i.ord])),
+    [snap?.items],
+  );
+  const find = useFind({
+    box: scroll.containerRef,
+    selector: '[data-mid], [data-tid]',
+    idOf: (el) => (el.dataset.tid ? `t:${el.dataset.tid}` : el.dataset.mid ? `m:${el.dataset.mid}` : ''),
+    containerOf: (key) =>
+      key.startsWith('t:')
+        ? (scroll.containerRef.current?.querySelector<HTMLElement>(`[data-tids~="${key.slice(2)}"]`) ?? null)
+        : null,
+    ordOf: (key) => ords.get(key),
+    lookup: (query) => unwrap(api.chats.find({ chatId, query })),
+    reach: (key) => {
+      const kind = key.startsWith('t:') ? 'tool' : 'message';
+      const id = Number(key.slice(2));
+      if (!Number.isInteger(id) || id <= 0) return;
+      const target = { kind, id } as const;
+      setWanted(target);
+      loadTo.current(target);
+    },
+    loading: () => loadingMore.current,
+    follow: scroll.follow,
+    version: `${ords.size}:${snap?.items.at(-1)?.id ?? 0}:${recordingVersion}`,
+    onError: report,
+  });
+  const prevSeen = useRef<{ last: string; draft: string; pending: number } | null>(null);
 
   useEffect(() => {
     if (!snap) return;
+    // The newest step: older ones that were loaded are nothing new.
+    const newest = snap.items.at(-1);
+    const last = newest ? `${newest.type}:${newest.id}` : '';
     if (focusMessageId && focused.current !== focusMessageId) {
-      const el = document.querySelector(`[data-mid="${focusMessageId}"]`);
+      const el = chatRef.current?.querySelector(`[data-mid="${focusMessageId}"]`);
       if (el) {
         focused.current = focusMessageId;
         // Opened at a message (from Search): reading there, not following.
@@ -658,18 +820,16 @@ export function ChatPane({
         el.scrollIntoView({ block: 'center' });
         el.classList.add('focus');
         setTimeout(() => el.classList.remove('focus'), 2500);
-        prevSeen.current = { items: snap.items.length, draft: snap.draft, pending: snap.pending.length };
+        prevSeen.current = { last, draft: snap.draft, pending: snap.pending.length };
         return;
       }
     }
     const prev = prevSeen.current;
-    prevSeen.current = { items: snap.items.length, draft: snap.draft, pending: snap.pending.length };
+    prevSeen.current = { last, draft: snap.draft, pending: snap.pending.length };
     if (focused.current !== null && focused.current === focusMessageId) return;
     if (prev && !scroll.followingRef.current) {
       const grew =
-        snap.items.length > prev.items ||
-        (Boolean(snap.draft) && snap.draft !== prev.draft) ||
-        snap.pending.length > prev.pending;
+        last !== prev.last || (Boolean(snap.draft) && snap.draft !== prev.draft) || snap.pending.length > prev.pending;
       if (grew) scroll.markNew();
       return;
     }
@@ -677,7 +837,6 @@ export function ChatPane({
   }, [snap?.items.length, snap?.draft, snap?.pending.length, focusMessageId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { loaded: profilesLoaded, profiles, profileById } = useProfilesStore();
-  const rec = useRedactor();
 
   const chatProvider = chat?.provider ?? 'claude';
   const chatClaudeAccount = chat?.claudeAccount ?? null;
@@ -706,18 +865,21 @@ export function ChatPane({
   );
   const hasMessages = (snap?.items.length ?? 0) > 0;
   const switchTo = useCallback(
-    async (to: Answerer) => {
+    async (to: Answerer): Promise<boolean> => {
       try {
         if (hasMessages) {
           const cost = await unwrap(api.chats.switchCost({ chatId, provider: to.provider }));
-          if (!(await confirmDialog({ ...switchQuestion(to.name, cost), confirm: `Switch to ${to.name}` }))) return;
+          if (!(await confirmDialog({ ...switchQuestion(to.name, cost), confirm: `Switch to ${to.name}` })))
+            return false;
         }
         const { key: _key, name: _name, ...target } = to;
         const c = await unwrap(api.chats.switchTo({ chatId, ...target }));
         replaceChat(c);
         onChanged(c);
+        return true;
       } catch (e) {
         report(e);
+        return false;
       }
     },
     [chatId, hasMessages, onChanged, replaceChat, report],
@@ -800,7 +962,7 @@ export function ChatPane({
       claude
         ? MODES
         : chatProvider === 'gemini' || chatProvider === 'codex'
-          ? MODES.filter((m) => m.value === 'default' || m.value === 'auto')
+          ? MODES.filter((m) => m.value === 'default' || m.value === 'auto' || m.value === 'fullAuto')
           : [],
     [chatProvider, claude],
   );
@@ -830,7 +992,7 @@ export function ChatPane({
           profiles.length > 0 && (
             <label className="control chat-profile-picker" title="Switch model profile for this chat">
               {chatProfile && <ProfileGlyph icon={chatProfile.icon} color={chatProfile.color} size={13} />}
-              <select
+              <Select
                 aria-label="Model profile"
                 value={chatProfileId ?? ''}
                 onChange={(e) => {
@@ -856,7 +1018,7 @@ export function ChatPane({
                     ))}
                   </optgroup>
                 )}
-              </select>
+              </Select>
             </label>
           )
         ) : (
@@ -884,7 +1046,7 @@ export function ChatPane({
         {chatProvider === 'api' && <WorkspaceAccessButton chatId={chatId} profileId={chatProfileId} onError={report} />}
         {modes.length > 0 && (
           <label className="control" title="Permissions: what the model may do without asking">
-            <select
+            <Select
               aria-label="Permissions"
               value={chatPermissionMode}
               onChange={(e) => void setOptions({ permissionMode: e.target.value as ChatPermissionMode })}
@@ -895,7 +1057,7 @@ export function ChatPane({
                   {m.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
       </>
@@ -923,35 +1085,89 @@ export function ChatPane({
     ],
   );
 
+  const [drawerTab, setDrawerTab] = useState<'terminal' | 'tasks'>('terminal');
   const openChatUsage = useMemo(
     () => (chatProvider === 'claude' && onOpenUsage ? () => onOpenUsage(chatClaudeAccount) : undefined),
     [chatClaudeAccount, chatProvider, onOpenUsage],
   );
   const snapUsage = snap?.usage;
   const snapCredential = snap?.session.credential ?? null;
+  const shrink = roomToSave(snapUsage) && !snap?.busy;
   const meter = useMemo(
     () =>
       snapUsage ? (
-        <ContextRing
-          provider={chatProvider}
-          usage={snapUsage}
-          credential={snapCredential}
-          limits={limits}
-          onOpenUsage={openChatUsage}
-        />
+        <span className="composer-meter-group">
+          <ContextRing
+            provider={chatProvider}
+            usage={snapUsage}
+            credential={snapCredential}
+            limits={limits}
+            onOpenUsage={openChatUsage}
+          />
+          {shrink &&
+            (chatProvider === 'claude' ? (
+              <button
+                type="button"
+                className="ghost small compact-btn"
+                title="Claude sums up this chat so far and goes on from the summary, with room again. Uses some of your plan."
+                onClick={() => void send('/compact')}
+                data-testid="composer-compact"
+              >
+                Compact
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ghost small compact-btn"
+                title="Puts a request for a short summary in the message box. Take the answer into a new chat to go on with room again."
+                onClick={() => setFill((f) => ({ text: SUM_UP, n: (f?.n ?? 0) + 1 }))}
+                data-testid="composer-sum-up"
+              >
+                Sum up
+              </button>
+            ))}
+        </span>
       ) : null,
-    [chatProvider, limits, openChatUsage, snapCredential, snapUsage],
+    [chatProvider, limits, openChatUsage, send, shrink, snapCredential, snapUsage],
   );
 
   if (!snap || !chat)
     return (
-      <section className="chat" data-testid="chat-pane">
+      <section
+        className="chat"
+        data-testid={secondary ? 'split-chat-pane' : 'chat-pane'}
+        data-chat-page={chatId}
+        ref={chatRef}
+      >
         {failed && <LoadFailed what="this chat" onRetry={loadAgain} />}
       </section>
     );
   // Claude, Gemini and Codex change files; the others (Ollama, Claude through the API) only answer.
   const readOnly = !(EDITOR_PROVIDERS as readonly string[]).includes(chat.provider);
   const cwd = chat.worktreePath ?? project.path;
+  // What the files can go back to, the newest first: before one of my messages (Claude keeps
+  // those itself, Nightport does for the others in a copy), or before something replaced this chat's copy.
+  const checkpoints: MenuItem[] = [
+    ...saves.map((p) => ({
+      at: p.id,
+      item: { id: `save-${p.id}`, label: rec.text(p.label), detail: whenWas(p.id), run: () => void goBackTo(p) },
+    })),
+    ...(claude ? snap.items : []).flatMap((i) => {
+      if (i.type !== 'message' || i.author !== 'affluent' || !i.providerMessageId) return [];
+      const words = rec.text(i.text).replace(/\s+/g, ' ').trim();
+      const label = `Before "${words.length > 48 ? `${words.slice(0, 48)}...` : words}"`;
+      return [
+        {
+          at: Date.parse(`${i.createdAt.replace(' ', 'T')}Z`) || 0,
+          item: { id: `msg-${i.id}`, label, detail: formatWhen(i.createdAt), run: () => void rewind(i.id) },
+        },
+      ];
+    }),
+  ]
+    .sort((a, b) => b.at - a.at)
+    // The list scrolls: all that Nightport keeps of a copy, and as many of Claude's own.
+    .slice(0, 30)
+    .map(({ item }) => ({ ...item, disabled: snap.busy, testId: `checkpoint-${item.id}` }));
 
   const togglePause = () =>
     void unwrap(api.chats.setPaused({ chatId, paused: !chat.pausedAt }))
@@ -994,11 +1210,53 @@ export function ChatPane({
     // A long chat opens with only its newest items: my message may sit before them.
     (snap.hasEarlier === true || snap.items.some((i) => i.type === 'message' && i.author === 'affluent' && !i.held));
   const retryInFooter = canRetry && lastItem?.type === 'message' && isModelId(lastItem.author);
+  /** The error the last turn ended on: the card under it has the ways on. */
+  const failedItem =
+    lastItem?.type === 'message' && lastItem.author === 'app' && lastItem.kind === 'error' ? lastItem.id : null;
   const showAll = focusMessageId !== undefined && focusMessageId !== null;
 
   return (
-    <section className="chat" data-testid="chat-pane">
-      {topSlot &&
+    <section
+      className={`chat ${secondary ? 'is-secondary' : ''}`}
+      data-testid={secondary ? 'split-chat-pane' : 'chat-pane'}
+      data-chat-page={chatId}
+      ref={chatRef}
+      style={terminal ? ({ '--terminal-h': `${terminalShare * 100}%` } as CSSProperties) : undefined}
+    >
+      {secondary && (
+        <div className="split-chat-bar" data-testid="split-chat-header">
+          <span className="split-chat-title">
+            <ChatMark chat={chat} size={14} />
+            <strong>{rec.name(chat.title)}</strong>
+            <span className="muted small-label">{rec.name(project.name)}</span>
+          </span>
+          <div className="split-chat-actions">
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => onOpenChat(chat.projectId, chat.id)}
+              title="Put this chat on the left, with its full bar and side panels"
+              data-testid="swap-split-chat"
+            >
+              Swap sides
+            </button>
+            {onCloseSplit && (
+              <button
+                type="button"
+                className="ghost icon-only"
+                onClick={onCloseSplit}
+                aria-label="Close split view"
+                title={`Close split view (${keys.toggleSplit})`}
+                data-testid="close-split-chat"
+              >
+                <Icon name="x" size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {!secondary &&
+        topSlot &&
         createPortal(
           <header className="chat-header">
             <span className="chat-crumb" title={rec.path(project.path)}>
@@ -1038,7 +1296,28 @@ export function ChatPane({
                   {chat.teamRoleName}
                 </span>
               )}
+              {leadsProject && !/^lead$/i.test(chat.teamRoleName ?? '') && (
+                <span
+                  className="chat-team-role is-lead"
+                  title="It leads the project: the project's row in the sidebar opens it, and it hears what the other chats finish"
+                  data-testid="chat-leads"
+                >
+                  Lead
+                </span>
+              )}
             </div>
+            {onOpenProject && (
+              <button
+                type="button"
+                className="ghost small chat-crew"
+                data-testid="chat-open-crew"
+                onClick={onOpenProject}
+                title={`Open ${rec.name(project.name)}: its chats and what they are doing`}
+              >
+                <Icon name="users" size={14} />
+                <span className="chat-crew-word">Crew</span>
+              </button>
+            )}
             {roomMates.length > 1 && (
               <span className="room-faces chat-room-faces" role="group" aria-label="This work on other models">
                 {roomMates.map((c) => {
@@ -1074,8 +1353,11 @@ export function ChatPane({
                   Read-only
                 </span>
               )}
-              {/* The sign-in, only when it isn't the usual one (an API key, the stand-in provider). */}
-              {!['Claude plan (/login)', 'Not started'].includes(credentialLabel(snap.session.credential)) && (
+              {/* The sign-in, only when it isn't the usual one (an API key, the stand-in provider), nor the
+                  profile's own name, which stands beside it already. */}
+              {!['Claude plan (/login)', 'Not started', chatProfile?.name].includes(
+                credentialLabel(snap.session.credential),
+              ) && (
                 <SessionBadge
                   session={snap.session}
                   account={
@@ -1088,7 +1370,7 @@ export function ChatPane({
               {chat.branch && (
                 <span className="badge" title={`Worktree: ${rec.path(chat.worktreePath)}`}>
                   <Icon name="branch" size={12} />
-                  <span className="mono">{rec.name(chat.branch)}</span>
+                  <span className="mono badge-words">{rec.name(chat.branch)}</span>
                 </span>
               )}
             </div>
@@ -1144,9 +1426,21 @@ export function ChatPane({
           topSlot,
         )}
       {/* The chat's own buttons go to the right of the bar, so the ask box keeps the middle. */}
-      {actionsSlot &&
+      {!secondary &&
+        actionsSlot &&
         createPortal(
           <div className="chat-actions">
+            {checkpoints.length > 0 && (
+              <Menu
+                label="Checkpoints: put the files back"
+                testId="checkpoints"
+                className="ghost small"
+                items={checkpoints}
+              >
+                <Icon name="undo" size={14} />
+                <span className="btn-label">Checkpoints</span>
+              </Menu>
+            )}
             <button
               type="button"
               className="ghost small"
@@ -1163,7 +1457,16 @@ export function ChatPane({
               testId="chat-more"
               items={[
                 {
+                  id: 'find',
+                  label: 'Find in this chat',
+                  icon: 'search',
+                  hint: 'Ctrl+F',
+                  testId: 'find-in-chat',
+                  run: find.start,
+                },
+                {
                   id: 'ask',
+                  separatorBefore: true,
                   label: showAsk ? 'Close the second opinion' : 'Second opinion',
                   icon: 'opinion',
                   testId: 'toggle-ask',
@@ -1176,6 +1479,24 @@ export function ChatPane({
                   testId: 'toggle-research',
                   run: () => togglePanel('research'),
                 },
+                ...(!isRemote && !rec.on
+                  ? [
+                      {
+                        id: 'pick-element',
+                        label: 'Pick element from browser',
+                        hint: 'Selector & styles',
+                        icon: 'eye' as const,
+                        testId: 'pick-browser-element',
+                        run: () =>
+                          void unwrap(api.browser.pickElement())
+                            .then((picked) => {
+                              if (recOnRef.current) return;
+                              setFill((f) => ({ text: picked.text, n: (f?.n ?? 0) + 1 }));
+                            })
+                            .catch(report),
+                      },
+                    ]
+                  : []),
                 {
                   id: 'working',
                   separatorBefore: true,
@@ -1186,7 +1507,7 @@ export function ChatPane({
                 },
                 {
                   id: 'terminal',
-                  label: 'Open a terminal here',
+                  label: 'Open a terminal window here',
                   icon: 'terminal',
                   testId: 'open-terminal',
                   run: () => void unwrap(api.chats.openIn({ chatId, where: 'terminal' })).catch(report),
@@ -1255,6 +1576,17 @@ export function ChatPane({
           onError={onError}
         />
       )}
+      {ownCopy && diff !== null && diff.files > 0 && (
+        <CopyBar
+          chat={chat}
+          base={chat.baseBranch!}
+          files={diff.files}
+          busy={snap.busy}
+          onReview={() => setSide('changes')}
+          onChanged={copyMoved}
+          onError={onError}
+        />
+      )}
       {viewing && <TextViewer path={viewing.path} text={viewing.text} onClose={() => setViewing(null)} />}
       <div
         ref={splitRef}
@@ -1268,6 +1600,7 @@ export function ChatPane({
         }
       >
         <div className="chat-main">
+          <FindBar find={find} where="chat" onAllChats={onSearchAll} />
           <OpenLinkContext.Provider value={openMessageLink}>
             <LinkMenuContext.Provider value={openLinkMenu}>
               <SaveSnippetContext.Provider value={saveSnippet}>
@@ -1275,6 +1608,7 @@ export function ChatPane({
                   <div
                     className="transcript"
                     data-testid="transcript"
+                    data-finding={find.open || undefined}
                     ref={scroll.containerRef}
                     {...scroll.scrollProps}
                   >
@@ -1296,7 +1630,7 @@ export function ChatPane({
                       <div className="hint-box" role="status" data-testid="missing-profile-banner">
                         <span>This chat's model profile was removed. Pick another profile to keep chatting.</span>
                         {profiles.length > 0 && (
-                          <select
+                          <Select
                             aria-label="Choose a replacement profile"
                             value=""
                             onChange={(e) => {
@@ -1309,7 +1643,7 @@ export function ChatPane({
                                 {p.name} ({p.model})
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         )}
                       </div>
                     )}
@@ -1340,6 +1674,7 @@ export function ChatPane({
                             onError={onError}
                           />
                         )}
+                        <StarterSkills chatId={chat.id} />
                       </div>
                     )}
                     <SettledTranscript
@@ -1419,7 +1754,18 @@ export function ChatPane({
                         </div>
                       )
                     )}
-                    {canRetry && !retryInFooter && (
+                    {canRetry && failedItem !== null && (
+                      <TroubleCard
+                        chatId={chatId}
+                        lastId={failedItem}
+                        providerName={providerName}
+                        others={others}
+                        onRetry={retry}
+                        onGoOnWith={(to) => void switchTo(to).then((ok) => ok && retry())}
+                        onError={report}
+                      />
+                    )}
+                    {canRetry && !retryInFooter && failedItem === null && (
                       <div className="retry-row">
                         <RetryButton providerName={providerName} onRetry={retry} />
                       </div>
@@ -1467,7 +1813,13 @@ export function ChatPane({
             queue={snap.queue}
             busy={snap.busy}
             providerName={providerName}
+            chats={allChats}
+            folderId={chat.listFolderId}
+            projectId={chat.projectId}
+            hereName={currentFolderName ?? project.name}
             onOpenFile={openFile}
+            onOpenChat={onOpenChat}
+            onPicking={() => onChanged(chat)}
             onError={onError}
           />
 
@@ -1562,7 +1914,7 @@ export function ChatPane({
             chat={chat}
             refreshKey={panelKey}
             busy={snap.busy}
-            onAskChat={(text) => void send(text)}
+            onAskChat={(text) => send(text)}
             onError={onError}
           />
         )}
@@ -1596,6 +1948,7 @@ export function ChatPane({
             data-testid="toggle-changes"
           >
             <Icon name="panel" size={17} />
+            <span className="rail-word">Changes</span>
             {diff && (diff.added > 0 || diff.removed > 0) && (
               <span className="diffstat rail-diffstat" data-testid="chat-diffstat">
                 <span className="added">+{diff.added}</span>
@@ -1613,6 +1966,7 @@ export function ChatPane({
             data-testid="toggle-files"
           >
             <Icon name="file" size={17} />
+            <span className="rail-word">Files</span>
           </button>
           {!isRemote && (
             <button
@@ -1625,10 +1979,81 @@ export function ChatPane({
               data-testid="toggle-device"
             >
               <Icon name="phone" size={17} />
+              <span className="rail-word">Device</span>
+            </button>
+          )}
+          {!isRemote && (
+            <button
+              type="button"
+              className={`rail-btn ${terminal ? 'active' : ''}`}
+              onClick={() => showTerminal(!terminal)}
+              aria-pressed={terminal}
+              title={`Terminal: a shell in this chat's folder (${keys.toggleTerminal})`}
+              aria-label="Terminal"
+              data-testid="toggle-terminal"
+            >
+              <Icon name="terminal" size={17} />
+              <span className="rail-word">Terminal</span>
             </button>
           )}
         </nav>
       </div>
+      {terminal && (
+        <Suspense fallback={null}>
+          <SideResizer
+            axis="bottom"
+            share={terminalShare}
+            fallback={0.36}
+            label="Bottom drawer"
+            container={chatRef}
+            onShare={setTerminalShare}
+          />
+          <div className="bottom-drawer-shell" data-testid="bottom-drawer">
+            {(tasks?.length ?? 0) > 0 && (
+              <div className="bottom-drawer-tabs" role="tablist" aria-label="Bottom drawer">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'terminal'}
+                  className={`bottom-drawer-tab ${drawerTab === 'terminal' ? 'active' : ''}`}
+                  onClick={() => setDrawerTab('terminal')}
+                  data-testid="drawer-tab-terminal"
+                >
+                  Terminal
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'tasks'}
+                  className={`bottom-drawer-tab ${drawerTab === 'tasks' ? 'active' : ''}`}
+                  onClick={() => setDrawerTab('tasks')}
+                  data-testid="drawer-tab-tasks"
+                >
+                  Background tasks ({tasks!.length})
+                </button>
+              </div>
+            )}
+            {drawerTab === 'tasks' && (tasks?.length ?? 0) > 0 ? (
+              <div className="bottom-drawer-tasks" data-testid="drawer-tasks-list">
+                {tasks!.map((t) => (
+                  <div key={t.taskId} className="bottom-drawer-task-row">
+                    <span className="dot busy" aria-hidden="true" />
+                    <span className="label">{rec.text(t.description || t.kind)}</span>
+                    {t.doing && <span className="muted small-label">{rec.text(t.doing)}</span>}
+                    {onOpenTasks && (
+                      <button type="button" className="ghost small" onClick={onOpenTasks}>
+                        Details
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <TerminalPanel key={chatId} chatId={chatId} onError={onError} onClose={() => showTerminal(false)} />
+            )}
+          </div>
+        </Suspense>
+      )}
     </section>
   );
 }

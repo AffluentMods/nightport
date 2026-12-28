@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AccountUsage, PlanUsage, PlanWindow, UsageReport } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
-import { useClaudeAccounts } from '../claudeAccounts';
+import { useClaudeAccounts, useProviderAccounts } from '../claudeAccounts';
 import { useRedactor } from '../recording';
 import { contextLevel, resetWords } from '../words';
 import { Icon, MODEL_NAMES, ModelIcon, isModelId } from './Icon';
@@ -64,26 +64,31 @@ const OTHER_PLAN: Record<Other, (p: string) => string> = {
   codex: (p) => `ChatGPT ${p[0]!.toUpperCase()}${p.slice(1)}`,
 };
 
-/** Gemini's or Codex's tab: its plan's windows as that tool reports them. */
-function OtherUsage({ provider }: { provider: Other }) {
+/** Gemini's or Codex's tab: its plan's windows as that tool reports them, for one of my Codex accounts. */
+function OtherUsage({ provider, accountId }: { provider: Other; accountId: string | null }) {
+  const r = useRedactor();
+  const accounts = useProviderAccounts().filter((a) => a.provider === provider);
+  const who =
+    accounts.length > 1 ? (accounts.find((a) => (accountId ? a.id === accountId : a.builtIn))?.name ?? null) : null;
   const [plan, setPlan] = useState<PlanUsage | null | undefined>(undefined);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     setPlan(undefined);
     setFailed(null);
-    unwrap(api.providers.limits({ provider }))
+    unwrap(api.providers.limits({ provider, accountId }))
       .then((p) => live && setPlan(p))
       .catch((e: unknown) => live && setFailed(e instanceof Error ? e.message : String(e)));
     return () => {
       live = false;
     };
-  }, [provider]);
+  }, [provider, accountId]);
   const name = OTHER_NAMES[provider];
   return (
     <section className="au-section" aria-labelledby="au-usage" data-testid={`au-${provider}`}>
       <h3 id="au-usage" className="au-label">
-        Usage{plan?.plan ? `: ${OTHER_PLAN[provider](plan.plan)}` : ''}
+        Usage{who ? ` (${r.name(who)})` : ''}
+        {plan?.plan ? `: ${OTHER_PLAN[provider](plan.plan)}` : ''}
       </h3>
       {failed ? (
         <p className="au-note is-danger">{failed}</p>
@@ -102,13 +107,19 @@ function OtherUsage({ provider }: { provider: Other }) {
 
 export function AccountUsageDialog({
   accountId,
+  codexAccount = null,
   tab = null,
   onClose,
+  onOpenPage,
 }: {
   accountId: string | null;
+  /** The Codex account the open chat runs on (null: Codex's own sign-in). */
+  codexAccount?: string | null;
   /** Open on Codex's or Gemini's tab instead of a Claude account's. */
   tab?: Other | null;
   onClose(): void;
+  /** The Usage page: every model's tokens and cost, and the monthly cap. */
+  onOpenPage(): void;
 }) {
   const accounts = useClaudeAccounts();
   const r = useRedactor();
@@ -225,7 +236,7 @@ export function AccountUsageDialog({
           </div>
         )}
 
-        {other && <OtherUsage provider={other} />}
+        {other && <OtherUsage provider={other} accountId={other === 'codex' ? codexAccount : null} />}
 
         {!other && !data && !failed && (
           <p className="au-note" role="status">
@@ -354,7 +365,11 @@ export function AccountUsageDialog({
                       <li key={r.provider}>
                         <span className="au-model">
                           {isModelId(r.provider) && <ModelIcon provider={r.provider} size={13} />}
-                          {isModelId(r.provider) ? MODEL_NAMES[r.provider] : r.provider}
+                          {r.provider === 'api'
+                            ? 'API connections'
+                            : isModelId(r.provider)
+                              ? MODEL_NAMES[r.provider]
+                              : r.provider}
                         </span>
                         <span className="au-pct">
                           {r.messages} turn{r.messages === 1 ? '' : 's'}, {compact(r.inputTokens + r.outputTokens)}{' '}
@@ -370,6 +385,10 @@ export function AccountUsageDialog({
             )}
           </>
         )}
+        <button type="button" className="ghost small au-link au-page" onClick={onOpenPage} data-testid="au-open-page">
+          Every model's tokens and cost, and the monthly API cap
+          <Icon name="chevronRight" size={13} />
+        </button>
       </div>
     </div>
   );

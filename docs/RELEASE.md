@@ -17,10 +17,11 @@ committed.
 
 1. **Version:** set `version` in `package.json` (plain `x.y.z`). All three scripts read it from
    there; the Windows and Mac scripts also check that the packaged app reports the same version.
-2. **License:** `LICENSE` at the repo root (GPL-3.0) is the page the Windows installer shows. What
+2. **License:** `LICENSE` at the repo root (GPL-3.0) goes into every package; Setup shows no licence page. What
    others made is in `THIRD_PARTY_NOTICES.md`: add to it when something new comes in.
 3. **Tests:** the usual suites pass on the commit being released, including the public edition's
-   end-to-end tests (`tests/e2e/public-edition.spec.ts`).
+   end-to-end tests (`tests/e2e/public-edition.spec.ts`), and the phone app against the packaged app
+   (`tests/e2e/phone-app.spec.ts`, with `NIGHTPORT_FLUTTER` set to flutter's path; skipped without).
 4. Build every platform from **the same commit**.
 
 ## Windows
@@ -35,7 +36,7 @@ powershell -ExecutionPolicy Bypass -File scripts\release\build-windows.ps1
 ```
 
 The script packages the public edition into `out\Nightport-win32-x64`, draws the wizard pictures
-(`installer\generate_wizard_images.ps1`, from `assets\logo.png`; not kept in git), and compiles
+(`installer\generate_wizard_images.ps1`, the harbor behind Setup's pages; not kept in git), and compiles
 `installer\nightport.iss`. `-SkipPackage` reuses an existing package.
 
 The installer installs for the current user by default (no administrator prompt) into
@@ -75,7 +76,7 @@ or later** with its npm (Ubuntu's own `nodejs` package is too old: with Node 22 
 unpacked into the home folder and put first in `PATH`, is enough:
 
 ```bash
-sudo apt install dpkg fakeroot curl xvfb
+sudo apt install build-essential python3 dpkg fakeroot curl xvfb
 export PATH="$HOME/.local/node-v24/bin:$PATH"   # wherever Node 24 was unpacked
 rm -rf ~/nightport-build
 git clone -b <release branch or tag> <path to the repo>/.git ~/nightport-build

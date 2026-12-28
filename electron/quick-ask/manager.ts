@@ -1,11 +1,20 @@
 // Main-process controller for the global Quick-Ask overlay, its global shortcut, and screen region
 // screenshot capture. Windows are created lazily on first open so startup window count stays 1.
-import { BrowserWindow, app, desktopCapturer, globalShortcut, nativeImage, screen } from 'electron';
+import {
+  BrowserWindow,
+  app,
+  clipboard,
+  desktopCapturer,
+  globalShortcut,
+  nativeImage,
+  screen,
+  type NativeImage,
+} from 'electron';
 import { randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import type { Logger } from '../log';
 import { APP_ENTRY } from '../security-policy';
-import type { QuickAskScreenshot, QuickAskStatus, UiEvent } from '../shared/types';
+import type { ChatEventEnvelope, QuickAskScreenshot, QuickAskStatus } from '../shared/types';
 import {
   type CropRect,
   type QuickAskMode,
@@ -91,6 +100,10 @@ export class QuickAskManager {
   private snip: BrowserWindow | null = null;
   private pendingSnip: PendingSnip | null = null;
   private screenshots = new Map<string, StoredScreenshot>();
+  /** How big the overlay is to be: as it was made, or as I last made it. */
+  private size = { width: OVERLAY_WIDTH, height: OVERLAY_HEIGHT };
+  /** How big it was made on its last opening: smaller than that where the screen is. */
+  private placed = this.size;
   private registeredShortcut: string | null = null;
   private shortcutError: string | null = null;
   private disposed = false;
@@ -216,6 +229,17 @@ export class QuickAskManager {
     win.on('closed', () => {
       if (this.overlay === win) this.overlay = null;
     });
+    // Only my own dragging counts, not what a move to another screen makes of it. Linux doesn't say
+    // which it was: there, what it was made to be on its opening is not my doing.
+    win.on('will-resize', (_e, { width, height }) => {
+      this.size = { width, height };
+    });
+    if (process.platform === 'linux')
+      win.on('resize', () => {
+        const { width, height } = win.getBounds();
+        if (Math.abs(width - this.placed.width) > 2 || Math.abs(height - this.placed.height) > 2)
+          this.size = { width, height };
+      });
     void win.loadURL(windowUrl(this.deps.devServerUrl, 'quick-ask'));
     this.overlay = win;
     return win;
@@ -224,10 +248,16 @@ export class QuickAskManager {
   private positionOverlay(win: BrowserWindow): void {
     const cursor = screen.getCursorScreenPoint();
     const { workArea } = screen.getDisplayNearestPoint(cursor);
-    const [w = OVERLAY_WIDTH, h = OVERLAY_HEIGHT] = win.getSize();
-    const x = Math.round(workArea.x + (workArea.width - w) / 2);
-    const y = Math.round(workArea.y + Math.max(36, Math.min(workArea.height - h - 24, workArea.height * 0.16)));
+    const width = Math.min(this.size.width, workArea.width);
+    // With room for what is kept free above it (36) and below it (24).
+    const height = Math.min(this.size.height, workArea.height - 60);
+    this.placed = { width, height };
+    const x = Math.round(workArea.x + (workArea.width - width) / 2);
+    const y = Math.round(workArea.y + Math.max(36, Math.min(workArea.height - height - 24, workArea.height * 0.16)));
+    // On Windows a window that moves to a screen of another scale is resized on the way there (640 by 460
+    // became 480 by 305), so it gets its size once it is on that screen.
     win.setPosition(x, y);
+    win.setBounds({ x, y, width, height });
   }
 
   open(): void {
@@ -262,21 +292,26 @@ export class QuickAskManager {
   }
 
   /** Forwards live chat streaming events to the Quick-Ask overlay while it is visible. */
-  forwardChatEvent(chatId: number, event: UiEvent): void {
+  forwardChatEvent(envelope: ChatEventEnvelope): void {
     if (this.overlay && !this.overlay.isDestroyed() && this.overlay.isVisible()) {
-      this.overlay.webContents.send('chat:event', { chatId, event });
+      this.overlay.webContents.send('chat:event', envelope);
     }
   }
 
   /** Opens a chat in the main Nightport window and hides the Quick-Ask overlay. */
   focusChatInMain(chatId: number): void {
     this.hide();
+    this.showMain()?.webContents.send('quickAsk:focusChat', { chatId });
+  }
+
+  /** Nightport's own window, brought to the front. */
+  showMain(): BrowserWindow | null {
     const main = this.deps.mainWindow();
-    if (!main || main.isDestroyed()) return;
+    if (!main || main.isDestroyed()) return null;
     if (main.isMinimized()) main.restore();
     main.show();
     main.focus();
-    main.webContents.send('quickAsk:focusChat', { chatId });
+    return main;
   }
 
   /** Starts an interactive region screenshot capture on the active display. */
@@ -344,7 +379,7 @@ export class QuickAskManager {
         alwaysOnTop: true,
         show: false,
         backgroundColor: '#111111',
-        title: 'Capture region',
+        title: 'Part of the screen',
         webPreferences: {
           preload: this.deps.preloadPath,
           contextIsolation: true,
@@ -406,35 +441,51 @@ export class QuickAskManager {
       return;
     }
 
-    const cropped = pending.image.crop(croppedRect);
-    const png = new Uint8Array(cropped.toPNG());
-    const previewImg = croppedRect.width > 480 ? cropped.resize({ width: 480, quality: 'good' }) : cropped;
-    const previewDataUrl = previewImg.toDataURL();
+    pending.resolve(this.keepPicture(pending.image.crop(croppedRect), 'screenshot'));
+  }
 
+  /**
+   * Paste, from its button: a copied picture is kept for the question, anything else goes straight
+   * into the box. The words never pass through the page's own calls: it can't read the clipboard.
+   */
+  async paste(): Promise<QuickAskScreenshot | null> {
+    if ((await clipboard.has('image/png')) && !(await clipboard.has('text/plain'))) {
+      const item = (await clipboard.read()).find((i) => i.types.includes('image/png'));
+      const png = item && Buffer.from(await (await item.getType('image/png')).arrayBuffer());
+      const image = png && nativeImage.createFromBuffer(png);
+      if (!image || image.isEmpty()) throw new UserError("That picture couldn't be read. Copy it again.");
+      return this.keepPicture(image, 'copied-picture');
+    }
+    if (this.overlay && !this.overlay.isDestroyed()) this.overlay.webContents.paste();
+    return null;
+  }
+
+  /** Keeps a picture until its question has gone; the page only gets a small one to show. */
+  private keepPicture(image: NativeImage, kind: string): QuickAskScreenshot {
+    const { width, height } = image.getSize();
+    const png = new Uint8Array(image.toPNG());
+    const previewDataUrl = (width > 480 ? image.resize({ width: 480, quality: 'good' }) : image).toDataURL();
     const id = randomUUID();
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const name = `screenshot-${stamp}.png`;
-    this.screenshots.set(id, { name, png, width: croppedRect.width, height: croppedRect.height });
+    const name = `${kind}-${stamp}.png`;
+    this.screenshots.set(id, { name, png, width, height });
     while (this.screenshots.size > MAX_STORED_SHOTS) {
       const oldest = this.screenshots.keys().next().value;
       if (oldest) this.screenshots.delete(oldest);
     }
 
-    pending.resolve({
-      id,
-      name,
-      width: croppedRect.width,
-      height: croppedRect.height,
-      previewDataUrl,
-    });
+    return { id, name, width, height, previewDataUrl };
   }
 
-  /** Consumes a captured screenshot by id when submitting from Quick-Ask. */
-  takeScreenshot(id: string): StoredScreenshot {
+  /** A captured screenshot. It is kept until the question it is for has gone (forgetScreenshot). */
+  screenshot(id: string): StoredScreenshot {
     const shot = this.screenshots.get(id);
     if (!shot) throw new UserError('That screenshot is no longer available. Capture it again.');
-    this.screenshots.delete(id);
     return shot;
+  }
+
+  forgetScreenshot(id: string): void {
+    this.screenshots.delete(id);
   }
 
   dispose(): void {

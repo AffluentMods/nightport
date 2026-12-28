@@ -16,6 +16,12 @@ export const LATEST_VERSION = list[0]?.version ?? '';
  * @type {Record<string, string>}
  */
 const HEADLINES = {
+	'1.5.0': 'One row per project, chat tabs, and a setup for any kind of work',
+	'1.4.0': 'A new design on every page, and a terminal under every chat',
+	'1.2.99': 'Help for everything, a short tour, and pull requests',
+	'1.2.98': 'Updates go in when you quit, or with one click',
+	'1.2.97': 'Ctrl+F finds every match in a chat, however old',
+	'1.2.96': 'Quick Ask answers the question you just asked',
 	'1.2.95': 'Typing stays quick with many chats at work',
 	'1.2.94': 'Teams: one chat leads and the others build',
 	'1.2.93': 'A new look for the Brain, and chats that answer each other',

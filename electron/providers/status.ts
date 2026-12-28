@@ -4,7 +4,7 @@ import type { ProviderId, ProviderStatus } from '../shared/types';
 import type { OllamaProvider } from './ollama';
 
 export const SIGN_IN: Record<ProviderId, string> = {
-  api: 'Add a connection with your API key in Settings, Connections.',
+  api: 'Add a connection with your API key in Settings, AIs and accounts.',
   claude:
     "Install Claude Code (claude.com/claude-code) if it isn't, then in a terminal run `claude`, type `/login` and finish the sign-in.",
   // Installed for good, so Nightport finds it later (a one-off npx run leaves nothing on PATH). The

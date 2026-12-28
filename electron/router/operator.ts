@@ -25,11 +25,12 @@ import { LAB_FOR_CLAUDE_KEY } from '../mcp/servers';
 import type { Handoffs } from '../store/handoffs';
 import { redactText } from '../store/redact';
 import type { Store } from '../store/repo';
+import { EDITION } from '../edition';
 import type { Tiers } from '../store/tiers';
 import { MENTIONS, type Router } from './router';
 import { usageReport } from '../usage';
 
-export const COMMANDS: [string, string][] = [
+const ALL_COMMANDS: [string, string][] = [
   ['/status', "Models and their tiers, paused chats, budgets, what's waiting for you, rule denials, this week by tier"],
   [
     '/usage [model]',
@@ -56,6 +57,9 @@ export const COMMANDS: [string, string][] = [
   ],
   ['/help', 'This list'],
 ];
+
+/** What / and /help offer: the homelab's command is only there in the private edition. */
+export const COMMANDS = ALL_COMMANDS.filter(([c]) => EDITION === 'private' || !c.startsWith('/lab'));
 
 export interface OperatorDeps {
   db: DatabaseSync;
@@ -377,7 +381,7 @@ export class Operator {
         {
           rows: [
             { text },
-            { text: 'Settings, MCP servers, Lab AI', link: { kind: 'page', page: 'settings', at: 'lab-for-claude' } },
+            { text: 'Settings, Tools and MCP, Lab AI', link: { kind: 'page', page: 'settings', at: 'lab-for-claude' } },
           ],
         },
       ],
@@ -783,7 +787,9 @@ export class Operator {
       return {
         command: '/route',
         title: `No model in Tier ${tier} is on and ready`,
-        sections: [{ rows: [{ text: 'Nothing changed. Check /status or the tier map in Settings.' }] }],
+        sections: [
+          { rows: [{ text: 'Nothing changed. /status shows the models of each tier, and which are on and ready.' }] },
+        ],
       };
     this.deps.router.setOverride(from.id, tier);
     return {

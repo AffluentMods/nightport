@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nightport",
-  "version": "1.6.0",
+  "version": "1.7.2",
   "description": "Lets your Nightport chats use this browser, only in its own Nightport tab group.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsixiu0n/VDuQBlM/zl3JqHIxPqrfytLQ9MnWQyH5xCRBvJ+i9aAF+vWnL707ssyviHSnpG/12uvP0iWSumYuTmYsiKYzBEjb3a+BdBa3aYVO+QwnmTgsxl5/9bFYrPFjepoRjHmB1Boz8OcQpYQmTLCBtTSgdferY0w1YqR1YpwYRx+Kpqh6ennQ6ITMD5MN59lg6tMcvSGiMIJHCvJrjFIOrZXGJrqT5wrh+DrO/tDrZfDbjewpdLEInMz7Q1gHrrhq0BEBniOB141+6uu6M/dKuJC5HEBOy4QWh3hM2nxrxPv1hvRjw5WWykSjh2NBH5HqyBltvGqPggZEpzsfgwIDAQAB",
   "minimum_chrome_version": "120",

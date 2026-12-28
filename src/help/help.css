@@ -1,0 +1,427 @@
+/* Help, the steps card and the tour. Defined tokens only (src/styles.css). */
+.help-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 32px 32px 0;
+  color: var(--color-text);
+}
+
+.help-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.help-head-row .segmented {
+  align-self: center;
+}
+
+/* Every key, by where it works. */
+.help-keys {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: 24px;
+  padding-bottom: 40px;
+  /* A grid, not text columns: those keep to the page's height and put the rest out of sight at the side. */
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  align-content: start;
+  gap: 26px 24px;
+}
+
+.help-keys h2 {
+  margin: 0 0 10px;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.help-keys dl {
+  margin: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+
+.help-keys dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 46px;
+  padding: 8px 16px;
+}
+
+.help-keys dl > div + div {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.help-keys dd {
+  flex: none;
+  display: flex;
+  gap: 5px;
+  margin: 0;
+}
+
+.help-keys kbd {
+  min-width: 24px;
+  box-sizing: border-box;
+  padding: 1px 8px;
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.help-head h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.help-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 24px;
+  padding: 0 14px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  color: var(--color-text-3);
+}
+
+.help-search:focus-within {
+  border-color: var(--color-brand);
+}
+
+.help-search input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.help-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-text);
+  font-size: var(--text-md);
+}
+
+.help-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 40px;
+}
+
+.help-list {
+  overflow-y: auto;
+  padding: 0 8px 32px 0;
+}
+
+.help-list section + section {
+  margin-top: 20px;
+}
+
+.help-list h2 {
+  margin: 0 0 6px 10px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-2);
+}
+
+.help-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.help-link {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+}
+
+.help-link:hover {
+  background: var(--color-hover);
+}
+
+.help-link.active {
+  background: var(--color-selected);
+  font-weight: 550;
+}
+
+.help-none {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding-left: 10px;
+  color: var(--color-text-2);
+}
+
+.help-none p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.help-topic {
+  overflow-y: auto;
+  padding: 0 12px 48px 0;
+}
+
+.help-topic > * {
+  max-width: 640px;
+}
+
+.help-topic > h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.help-what {
+  margin: 0 0 22px;
+  font-size: var(--text-md);
+  line-height: 1.6;
+  color: var(--color-text-2);
+}
+
+.help-steps {
+  list-style: none;
+  counter-reset: step;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.help-steps li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 12px;
+  line-height: 1.6;
+}
+
+.help-steps li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.help-topic > .primary {
+  margin-top: 24px;
+}
+
+.help-topic code,
+.guide-card code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--color-raised);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+.help-notes {
+  margin-top: 30px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.help-notes h3 {
+  margin: 0 0 10px;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.help-notes ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  line-height: 1.6;
+  color: var(--color-text-2);
+}
+
+.help-foot .link-button {
+  display: inline;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  color: var(--color-brand-text);
+}
+
+.help-foot {
+  margin: 30px 0 0;
+  color: var(--color-text-2);
+}
+
+@media (max-width: 900px) {
+  .help-pane {
+    overflow-y: auto;
+    padding: 24px 20px 0;
+  }
+
+  .help-split {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 28px;
+  }
+
+  .help-list,
+  .help-topic {
+    overflow: visible;
+  }
+}
+
+/* The steps beside the page they are about: over Settings too, which is where many of them are. */
+.guide-card {
+  position: fixed;
+  /* At the left, over the sidebar: what the steps say to press is in the page or dialog beside it. */
+  left: 12px;
+  bottom: 140px;
+  z-index: 95;
+  box-sizing: border-box;
+  width: min(316px, calc(100vw - 24px));
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  color: var(--color-text);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.5);
+  font-size: var(--text-sm);
+}
+
+.guide-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: var(--text-md);
+}
+
+.guide-card .help-steps {
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.guide-card .help-steps li {
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  line-height: 1.5;
+}
+
+.guide-card .help-steps li::before {
+  width: 22px;
+  height: 22px;
+}
+
+/* The tour covers the window: only its card can be used while it runs. */
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+.tour-ring {
+  position: absolute;
+  border-radius: var(--radius-lg);
+  box-shadow:
+    0 0 0 2px var(--color-brand),
+    0 0 0 9999px rgb(4 5 12 / 0.66);
+  transition:
+    left 220ms ease-out,
+    top 220ms ease-out,
+    width 220ms ease-out,
+    height 220ms ease-out;
+}
+
+.tour-card {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  color: var(--color-text);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.5);
+}
+
+.tour-card h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.tour-card p {
+  margin: 0;
+  line-height: 1.6;
+  color: var(--color-text-2);
+}
+
+.tour-card p strong {
+  color: var(--color-text);
+}
+
+.tour-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.tour-count {
+  margin-right: auto;
+  font-size: var(--text-sm);
+  color: var(--color-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-ring {
+    transition: none;
+  }
+}
+
+/* With Ask Nightport open, its panel is what I am using: the card goes under it. */
+:root:has(.asst-panel) .guide-card {
+  z-index: 20;
+}

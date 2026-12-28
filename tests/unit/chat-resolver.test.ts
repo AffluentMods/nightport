@@ -16,6 +16,7 @@ const makeCandidate = (overrides: Partial<ChatCandidate> & { chatId: number; tit
   projectId: 1,
   provider: 'claude',
   model: 'claude-sonnet-4-5',
+  profileId: null,
   listFolderId: null,
   folderLabel: 'harbor-app',
   projectName: 'harbor-app',

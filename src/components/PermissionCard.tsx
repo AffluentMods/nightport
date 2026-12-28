@@ -15,6 +15,7 @@ interface Props {
     remember?: boolean;
     always?: boolean;
     server?: 'once' | 'always';
+    browserSite?: boolean;
   }): void;
 }
 
@@ -23,7 +24,7 @@ function crewTitle(tool: string, input: unknown): string | null {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
   const to = typeof i.to === 'string' ? i.to : '';
   if (tool === 'mcp__switchboard__message_chat')
-    return `send this to ${/^\d+$/.test(to) ? `chat ${to}` : to === 'codex' ? 'Codex (ChatGPT)' : to || 'another chat'}${i.wait === false ? '' : ' and wait for its answer'}`;
+    return `send this to ${/^\d+$/.test(to) ? `chat ${to}${typeof i.title === 'string' && i.title ? ` ("${i.title}")` : ''}` : to === 'codex' ? 'Codex (ChatGPT)' : to || 'another chat'}${i.wait === false ? '' : ' and wait for its answer'}`;
   if (tool === 'mcp__switchboard__start_helper')
     return 'start a helper on your helper account, in its own worktree, with this task';
   if (tool === 'mcp__switchboard__start_huddle') {
@@ -58,6 +59,8 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
   const summary = toolSummary(request.tool, request.input);
   const crew = crewTitle(request.tool, request.input);
   const mcp = /^mcp__(.+?)__(.+)$/.exec(request.tool);
+  // The command itself is in full under the title: the title doesn't repeat it.
+  const command = request.tool === 'Bash' || request.tool === 'PowerShell';
   return (
     <div
       className="permission-card"
@@ -71,6 +74,8 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
           <span data-testid="permission-crew">
             {providerName} wants to {r.text(crew)}
           </span>
+        ) : command ? (
+          <span>{providerName} wants to run this command</span>
         ) : (
           <span>
             {providerName} wants to use <strong>{mcp ? mcp[2]!.replace(/_/g, ' ') : request.tool}</strong>
@@ -81,6 +86,16 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
           </span>
         )}
       </div>
+      {request.risk && (
+        <div className="permission-risk" data-testid="permission-risk">
+          <span className={`badge ${request.risk.once ? 'error' : 'warn'}`}>{request.risk.label}</span>
+          <span className="small-label">
+            {request.risk.once
+              ? 'It may be impossible to undo, so your yes counts for this one time.'
+              : "Nightport's own rules read this from the command."}
+          </span>
+        </div>
+      )}
       {request.description && <div className="muted">{request.description}</div>}
       <ToolDetails tool={request.tool} input={request.input} />
       {cwd && leaf && (
@@ -95,6 +110,7 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
       <input
         className="text-input"
         placeholder={`Tell ${providerName} why, if you deny (optional)`}
+        aria-label={`Tell ${providerName} why, if you deny`}
         value={message}
         maxLength={2000}
         onChange={(e) => setMessage(e.target.value)}
@@ -126,7 +142,7 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
         ) : (
           <button type="button" onClick={() => onAnswer({ allow: true })} data-testid="permission-allow">
             <Icon name="check" size={14} />
-            Allow
+            {request.risk?.once ? 'Allow once' : 'Allow'}
           </button>
         )}
         {request.canRemember && (
@@ -139,11 +155,22 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
             Allow for this chat
           </button>
         )}
+        {request.browserSite && !request.mcpServer && !request.risk?.once && (
+          <button
+            type="button"
+            className="secondary"
+            title={`Allow chats to open and act on ${request.browserSite} without asking. Mail, money and sign-in pages, sending a file, and clicks that buy, pay, delete or publish still ask. Remove anytime in Settings, Browser or the extension Sites tab.`}
+            onClick={() => onAnswer({ allow: true, browserSite: true })}
+            data-testid="permission-allow-site"
+          >
+            Always allow {request.browserSite}
+          </button>
+        )}
         {request.file && (
           <button
             type="button"
             className="secondary"
-            title={`Never ask again about ${r.path(request.file)}, in any chat. Settings, Deny rules lists these and removes them.`}
+            title={`Never ask again about ${r.path(request.file)}, in any chat. Settings, Recording and privacy lists these and removes them.`}
             onClick={() => onAnswer({ allow: true, always: true })}
             data-testid="permission-allow-file"
           >

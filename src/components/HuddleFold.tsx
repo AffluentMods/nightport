@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { HistoryItem } from '../../electron/shared/types';
+import { useRevealed } from '../chat/find';
 import { Icon } from './Icon';
 
 /**
@@ -25,14 +26,21 @@ export function HuddleFold({
   topic,
   rounds,
   live,
+  itemKeys,
   children,
 }: {
   topic: string;
   rounds: number;
   live: boolean;
+  /** The items in it (messages and tool steps): it opens when Ctrl+F gets to one. */
+  itemKeys: readonly string[];
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  useRevealed(
+    (key) => itemKeys.includes(key),
+    () => setOpen(true),
+  );
   return (
     <div className={`huddle-fold${open ? ' open' : ''}`} data-testid="huddle-fold">
       <button type="button" className="huddle-fold-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>

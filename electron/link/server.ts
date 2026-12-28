@@ -107,6 +107,9 @@ export class LinkServer {
     );
     server.headersTimeout = 20_000;
     server.requestTimeout = 120_000;
+    // A phone reuses a quiet connection for up to 15 seconds. Node lets go after 6, and what the phone sends in
+    // that same moment is lost: so the phone is always the one to hang up first.
+    server.keepAliveTimeout = 30_000;
     server.maxConnections = MAX_CONNECTIONS;
     server.on('connection', (socket: Socket) => {
       const ip = socket.remoteAddress ?? '';

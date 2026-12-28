@@ -185,7 +185,7 @@ const UserMessage = memo(function UserMessage({
         </span>
       )}
       <div className="msg-text">
-        <UserText text={item.text} />
+        <UserText text={item.text} messageId={item.id} />
       </div>
       {item.route && <RouteChip route={item.route} onChange={(tier) => onChangeRoute(item.route!.eventId, tier)} />}
       {item.attachments && item.attachments.length > 0 && (
@@ -395,7 +395,13 @@ export const SettledTranscript = memo(function SettledTranscript({
       }
       if (item.kind === 'error') {
         return [
-          <div key={`m${item.id}`} className="msg error" role="alert" data-testid={`message-${item.id}`}>
+          <div
+            key={`m${item.id}`}
+            className="msg error"
+            role="alert"
+            data-testid={`message-${item.id}`}
+            data-mid={item.id}
+          >
             <Icon name="alert" />
             <Markdown text={item.text} />
           </div>,
@@ -403,7 +409,7 @@ export const SettledTranscript = memo(function SettledTranscript({
       }
       if (item.author === 'app') {
         return [
-          <div key={`m${item.id}`} className="msg note" data-testid={`message-${item.id}`}>
+          <div key={`m${item.id}`} className="msg note" data-testid={`message-${item.id}`} data-mid={item.id}>
             {item.text}
           </div>,
         ];
@@ -498,6 +504,7 @@ export const SettledTranscript = memo(function SettledTranscript({
           topic={huddleTopicOf(item.type === 'message' ? item.text : '')}
           rounds={rounds}
           live={busy && foldEnd === items.length}
+          itemKeys={items.slice(n, foldEnd).map((i) => `${i.type === 'tool' ? 't' : 'm'}:${i.id}`)}
         >
           {renderRange(n, foldEnd)}
         </HuddleFold>,

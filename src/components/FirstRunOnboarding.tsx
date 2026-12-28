@@ -11,6 +11,7 @@ import { validateConnectionDraft, type ProfilesStoreValue } from '../public-ui/p
 import { confirmDiscard } from './ConfirmDialog';
 import { BrandMark, Icon } from './Icon';
 import { ProfileChip, ProfileGlyph } from './ProfileGlyph';
+import { Select } from './Select';
 
 export function FirstRunOnboarding({
   store,
@@ -186,7 +187,7 @@ export function FirstRunOnboarding({
           </p>
           <p className="muted" data-testid="onboard-cli-note">
             Already use Claude Code, Codex or Google&apos;s Antigravity CLI? Nightport uses them with your own plan once
-            they&apos;re installed and signed in, no key needed. Check them in Settings, Connections.
+            they&apos;re installed and signed in, no key needed. Check them in Settings, AIs and accounts.
           </p>
         </div>
 
@@ -301,7 +302,7 @@ export function FirstRunOnboarding({
                 <label className="pub-label" htmlFor={`${baseId}-model`}>
                   Default model
                 </label>
-                <select
+                <Select
                   id={`${baseId}-model`}
                   className="select mono"
                   value={model}
@@ -313,7 +314,7 @@ export function FirstRunOnboarding({
                       {m}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div className="pub-field">

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import { ChatManager, recapOf } from '../../electron/chat/manager';
+import { LeadNews } from '../../electron/chat/project-lead';
 import type { Logger } from '../../electron/log';
 import { FakeProvider } from '../../electron/providers/fake';
 import type { UiEvent } from '../../electron/shared/types';
@@ -150,6 +151,50 @@ describe('retry', () => {
     expect(claude.sessions.at(-1)!.sent.map((s) => s.text)).toEqual(['two']);
   });
 
+  it("a lead that is asked again hears again what the others finished, and never a local model's words", async () => {
+    const boat = store.createChat(projectId, 'Boat', 'codex').id;
+    const local = new Set<number>();
+    const news = new LeadNews({
+      db,
+      store,
+      others: (id) => (id === chatId ? store.listChats(projectId).filter((c) => c.id !== id) : []),
+      busy: (id) => manager.isBusy(id),
+      isLocal: (id) => local.has(id),
+    });
+    manager.closeAll();
+    manager = new ChatManager({
+      store,
+      history,
+      providers: { claude, codex },
+      reviewDiff: async () => '',
+      preamble: () => '',
+      log,
+      denyRules: () => [],
+      emit: () => undefined,
+      notify: () => undefined,
+      forModel: (id, text, itemId) => [news.take(id, itemId), text].filter(Boolean).join('\n\n'),
+      onCut: (id, messageId) => news.cut(id, messageId),
+      onModelChanges: (id) => news.modelChanges(id),
+    });
+    await turn('paint it', boat);
+    await turn('how far?');
+    const heard = () => claude.sessions.at(-1)!.sent.at(-1)!.text;
+    expect(heard()).toContain('"Boat" (Codex): Echo from codex: paint it');
+    manager.retry(chatId);
+    await idle();
+    expect(heard()).toContain('"Boat" (Codex): Echo from codex: paint it');
+    await turn('and now?');
+    expect(heard()).toBe('and now?');
+    // An answer from a model of mine, in a chat I then move to a company's.
+    local.add(boat);
+    await turn('read my diary', boat);
+    manager.switchTo(boat, { provider: 'claude', claudeAccount: null, codexAccount: null, profileId: null });
+    local.delete(boat);
+    await turn('what else?');
+    expect(heard()).toContain('It came from a local model');
+    expect(heard()).not.toContain('diary');
+  });
+
   it('says so when there is nothing to retry', () => {
     expect(() => manager.retry(chatId)).toThrow('nothing to retry');
   });
@@ -190,6 +235,26 @@ describe('moving a chat to another AI', () => {
     expect(texts()).toContain('app: Switched from Claude to Codex, which reads this chat with your next message.');
     await turn('three');
     expect(codex.sessions).toHaveLength(1);
+  });
+
+  it("how full the chat was with the last one isn't said of the new one", async () => {
+    await turn('one');
+    expect(manager.snapshot(chatId).usage.contextUsed).toBeGreaterThan(0);
+    events.length = 0;
+    const to = { claudeAccount: null, codexAccount: null, profileId: null };
+    manager.switchTo(chatId, { provider: 'codex', ...to });
+    const { usage } = manager.snapshot(chatId);
+    expect(usage).toMatchObject({ contextUsed: null, contextMax: null });
+    expect(usage.inputTokens).toBeGreaterThan(0);
+    expect(events).toContainEqual({ kind: 'usage', usage });
+    // Nor when the chat comes back: that session starts from a recap.
+    manager.switchTo(chatId, { provider: 'claude', ...to });
+    expect(manager.snapshot(chatId).usage.contextUsed).toBeNull();
+    // A chat moved by an earlier version still has the old numbers: they are another AI's.
+    await turn('two');
+    expect(manager.snapshot(chatId).usage.contextUsed).toBeGreaterThan(0);
+    store.retargetChat(chatId, { projectId, provider: 'codex', ...to });
+    expect(history.usage(chatId).contextUsed).toBeNull();
   });
 
   it('the recap still comes when Nightport was closed between the switch and my message', async () => {

@@ -17,6 +17,7 @@ vi.mock('../../src/api', () => ({
     deliverables: { list: asked.deliverables },
     handoffs: { list: async () => [] },
     // What Nightport remembers of the phones, and what it finds when it asks for them.
+    skills: { list: async () => ({ cards: [] }) },
     android: { status: async () => ({ devices: [], adbFound: true }), refresh: asked.devices },
   },
   unwrap: <T>(p: T) => p,
@@ -24,7 +25,7 @@ vi.mock('../../src/api', () => ({
 vi.mock('../../src/recording', () => ({ useRedactor: () => ({ name: (n: string) => n, text: (n: string) => n }) }));
 vi.mock('../../src/public-ui/profilesStore', () => ({ useProfilesStore: () => ({ profileById: new Map() }) }));
 
-import type { Chat, DiffStat, Project, ProjectAssetEntry } from '../../electron/shared/types';
+import type { Chat, DiffStat, HuddleSummary, Project, ProjectAssetEntry } from '../../electron/shared/types';
 import { ProjectOverviewPane } from '../../src/components/ProjectOverviewPane';
 import { calls, draw, words } from '../fakes/page-hooks';
 
@@ -39,17 +40,22 @@ describe("a project's page while its agents work", () => {
   /** The chats working now, with the turn each is in. */
   let working: Record<number, number>;
   let hidden: boolean;
-  const open = (profile: 'mobile' | null = null) => {
+  const open = (profile: 'mobile' | null = null, huddles: HuddleSummary[] = []) => {
     const pane = draw(ProjectOverviewPane, {
       project: { id: 1, name: 'Game', path: 'C:\\game' } as Project,
       profile,
       chats: [1, 2, 3].map((id) => ({ id, title: `Chat ${id}`, provider: 'claude' }) as Chat),
       folderNames: [],
       activity: {},
+      huddles,
       onOpenChat: vi.fn(),
+      onOpenHuddle: vi.fn(),
       onOpenShip: vi.fn(),
+      game: null,
+      onOpenChecks: vi.fn(),
       onOpenAssets: vi.fn(),
       onOpenNeeds: vi.fn(),
+      onOpenSkills: vi.fn(),
       onNewChat: vi.fn(),
       onError: vi.fn(),
     });
@@ -99,6 +105,21 @@ describe("a project's page while its agents work", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('says that a huddle of this project waits for me, and not one of another project', async () => {
+    const huddle = (id: number, chatId: number) =>
+      ({ id, folderId: 0, chatId, topic: `Topic ${id}`, ready: true }) as HuddleSummary;
+    const quiet = open(null, [huddle(1, 99)]);
+    await quiet.settle();
+    expect(quiet.page()).toContain('Nothing is waiting here');
+    expect(quiet.find('ov-approvals')).toBeNull();
+    const waits = open(null, [huddle(1, 99), huddle(2, 3)]);
+    await waits.settle();
+    expect(waits.page()).toContain('1 thing is waiting');
+    // What is counted is listed, with its name.
+    expect(words(waits.find('ov-approvals')?.children)).toContain('Topic 2');
+    expect(waits.find('ov-huddle-1')).toBeNull();
   });
 
   it("goes through the project's folder when it opens and once an agent finished, not when one starts", async () => {

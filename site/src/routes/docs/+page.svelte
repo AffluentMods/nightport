@@ -1,167 +1,88 @@
 <script>
+	import Shot from '$lib/components/Shot.svelte';
+	import { GUIDE, guideHref } from '$lib/guide.js';
 	import { SITE_URL } from '$lib/site.js';
 </script>
 
 <svelte:head>
-	<title>Getting started with Nightport</title>
-	<meta name="description" content="Install Nightport, add a connection with your API key, make a model profile, start a chat, turn on project access, run huddles and crews, and pair a phone with Desktop link." />
+	<title>Your first ten minutes with Nightport</title>
+	<meta name="description" content="A short tutorial: install Nightport, connect Claude, ChatGPT, Gemini or a local model, give it a first job, check what it changed, and have two AIs agree on something." />
 	<link rel="canonical" href={`${SITE_URL}/docs`} />
 </svelte:head>
 
-<h1 class="title">Getting started</h1>
+<h1 class="title">Your first ten minutes</h1>
 <p class="lead">
-	From install to your first chat in a few minutes. All you need is one of these: Claude Code, Codex
-	or Antigravity installed and signed in, an API key from one provider, or Ollama on your own computer.
-	A huddle on one chat needs a second model: another of those programs, or a model profile on a key
-	or Ollama. Two chats in one sidebar folder can also huddle, on the same model too. Ollama chats join
-	through a model profile, not the built-in Ollama choice.
+	From install to an AI doing real work in your own folder. You need one of these: a Claude, ChatGPT or
+	Gemini plan, an API key, or Ollama on your computer. Nightport itself is free and needs no account.
 </p>
 
-<h2 id="install">Install</h2>
+<h2 id="install">1. Install it</h2>
 <p>
-	Get the installer for your system from the <a href="/download">downloads page</a>: an installer on
-	Windows, and an AppImage or a <code>.deb</code> package on Linux. macOS isn't out yet. Nightport
-	is free and needs no account.
-</p>
-<p>
-	On Linux, Nightport encrypts your keys with the system keyring (for example GNOME Keyring or KWallet).
-	If no keyring is running, it refuses to save a key rather than store it in plain text.
+	Get the installer from the <a href="/download">downloads page</a>: Windows, or an AppImage or
+	<code>.deb</code> package on Linux. macOS isn't out yet. The first time it opens, <strong>Take the
+	tour</strong> on Home shows where everything is in about a minute.
 </p>
 
-<h2 id="connection">Add a connection</h2>
-<p>
-	A connection is a provider plus its key. Open <strong>Settings, AIs and accounts</strong> and add
-	one under <strong>API keys and model servers</strong>:
-</p>
+<h2 id="connection">2. Connect one AI</h2>
+<p>Pick the one you already have. One is enough to start.</p>
 <ul>
-	<li><strong>Anthropic</strong>, <strong>OpenAI</strong> or <strong>Gemini</strong>: paste the API key from that provider's console.</li>
-	<li><strong>OpenRouter or another OpenAI-compatible service</strong>: enter its address and your key.</li>
-	<li><strong>Ollama</strong>: no key needed. The address defaults to <code>http://127.0.0.1:11434</code>, Ollama on this computer.</li>
+	<li><strong>Claude:</strong> install Claude Code from <a href="https://claude.com/claude-code">claude.com/claude-code</a>.</li>
+	<li><strong>ChatGPT:</strong> run <code>npm install -g @openai/codex</code> in a terminal.</li>
+	<li><strong>Gemini:</strong> install Google's Antigravity CLI, then run <code>agy</code> in a terminal and sign in.</li>
+	<li><strong>A key, or Ollama:</strong> follow <a href={`${guideHref('start')}#api-keys`}>Use an API key or a local model</a>.</li>
 </ul>
 <p>
-	Give it a name you'll recognize, like "Work key" or "Home Ollama", and test it: Nightport makes one
-	tiny request to check the key works. The key is encrypted with your operating system's own protection
-	before it is saved, and is never shown again. A key is only ever sent to the address it was entered
-	for, so changing a connection's address asks for the key again.
+	Then open <strong>Settings</strong>, <strong>AIs and accounts</strong>. For Claude and ChatGPT, press
+	<strong>Sign in</strong> and finish in the browser. Press <strong>Check all</strong>: it says who is
+	signed in.
 </p>
+
+<h2 id="chat">3. Give it a job</h2>
+<p>
+	On <strong>Home</strong>, write what you want. Pick the project folder it should work in, or
+	<strong>No project</strong> for a plain question. Pick the AI and press <strong>Start chat</strong>.
+</p>
+<Shot name="guide-home" alt="Home in Nightport: a job written in the box, with the project Skylark and an AI picked under it, and the Start chat button." caption="The job, the folder and the AI. That is all a chat needs." />
 <div class="note">
-	<strong>Plain http is only for your own network.</strong> An address that starts with
-	<code>http://</code> must point at this computer or your local network (or your Tailscale). Anything
-	on the internet has to use https.
+	<strong>It works on its own at first.</strong> New Claude, Codex and Gemini chats start on Auto: they
+	change files and run commands without asking. To be asked, pick <strong>Ask first</strong> under the
+	message box. <a href={`${guideHref('chats')}#permissions`}>What each AI may do on each setting</a>.
 </div>
 
-<h2 id="profile">Make a profile</h2>
+<h2 id="changes">4. Check what it did</h2>
 <p>
-	A profile is a model the way you use it. In <strong>Settings, Model profiles</strong>, pick a
-	connection and one of its models, then give it:
+	You see every step while it works, and you can write more at any time. When it is done, press
+	<strong>Changes</strong> at the right edge: every file it changed, line by line. Keep it with
+	<strong>Commit</strong>, or put a file back with <strong>Discard</strong>. This needs a git project.
 </p>
-<ul>
-	<li>a <strong>name</strong>, like "Planner" or "Quick answers",</li>
-	<li>an <strong>icon</strong>, a plain shape,</li>
-	<li>a <strong>color</strong>,</li>
-	<li>and, for models that have one, an <strong>effort</strong> level.</li>
+<Shot name="guide-changes" alt="A chat with the Changes panel open beside it, showing the files changed in the project Skylark and the lines added and removed." />
+
+<h2 id="huddles">5. Have two AIs agree</h2>
+<p>
+	For a plan or a decision, one opinion is often not enough. Right-click a chat, choose
+	<strong>Huddle</strong>, pick who joins and write the topic. They answer in rounds and read each
+	other, and stop when they agree. Then <strong>End huddle</strong> gives you the result written up.
+</p>
+<Shot name="tab-huddles" alt="A huddle in Nightport: three AIs answering in rounds about an offline caching plan, and agreeing." />
+
+<h2 id="help">6. Find out anything else</h2>
+<p>
+	Press <strong>Help</strong> at the bottom of the sidebar and write what you want to do. Every topic has
+	its steps and a button that takes you to the right place. Or ask <strong>Ask Nightport</strong> at the
+	top of the window (<kbd>Ctrl</kbd>+<kbd>J</kbd>): it knows the same guide and can set many things up for
+	you.
+</p>
+<Shot name="guide-help" alt="Help in Nightport: a search for using an API key, the topics that fit, and the steps of the first one with a button that goes there." />
+
+<h2 id="more">The whole guide</h2>
+<ul class="groups">
+	{#each GUIDE as g (g.id)}
+		<li>
+			<a href={guideHref(g.id)}>{g.title}</a>
+			<span>{g.topics.map((t) => t.title).join(' · ')}</span>
+		</li>
+	{/each}
 </ul>
-<p>
-	The name and color are what tell profiles apart, so make them distinct. You can have as many as you
-	like, several on the same connection too. Removing a profile keeps the chats that used it; they ask
-	for a new profile next time.
-</p>
-
-<h2 id="chat">Start a chat</h2>
-<p>
-	Start a new chat and pick the profile that answers in the picker next to the message box. If the
-	chat is about a project, choose its folder before your first message: it is fixed once the chat
-	has started.
-</p>
-<p>
-	Your messages in a chat go straight from your computer to the provider behind its profile. See
-	<a href="/docs/security#providers">what else goes to a provider</a>.
-</p>
-
-<h2 id="project-access">Turn on project access</h2>
-<p>
-	A chat on a model profile (an API key, or Ollama added under API keys and model servers) can't see
-	your files until you say so. To let it read a project, press <strong>Project: off</strong> next to the
-	profile picker and confirm. The dialog says what this means: files the model reads are sent to that
-	profile's provider. The built-in Ollama choice has no such button: it can look up your notes, past
-	chats and a project's docs, and can't change files.
-</p>
-<ul>
-	<li><strong>Read-only.</strong> The model can list, read and search files. It can't change, create or delete anything.</li>
-	<li><strong>One folder.</strong> Only the chat's own project folder. Links that lead outside it are refused.</li>
-	<li><strong>Secrets stay out.</strong> Files that usually hold secrets, like <code>.env</code> files and keys, can't be read.</li>
-	<li><strong>Per chat.</strong> Access belongs to that chat, its folder and its connection. If any of them changes, access turns off again.</li>
-	<li><strong>Limited.</strong> Each reply has a cap on tool calls and on how much it can read.</li>
-</ul>
-<p>
-	Claude Code, Codex and Antigravity chats don't use this button. They work with their own tools: they
-	can change files and run commands. New ones start on Auto, which doesn't ask before that and doesn't
-	hold them to the project folder. Pick <strong>Ask first</strong> under the message box for tighter
-	limits: <a href="/faq#privacy">what it does for each of them</a>.
-</p>
-
-<h2 id="huddles">Huddles and crews</h2>
-<p>
-	A huddle is several profiles talking a question through. In a chat, start a huddle, write the
-	topic, and pick up to seven other profiles to join. They answer in rounds and see each other's
-	replies, marked as input to weigh, not as instructions.
-</p>
-<ul>
-	<li>Write into a running huddle at any time. Your words reach every member with the next round.</li>
-	<li>The rounds stop when everyone agrees, after 30 minutes or 8 rounds, or when you press <strong>Stop all</strong>. In the last 5 minutes you can give it 30 more.</li>
-	<li>Then the huddle waits for you. Press <strong>End huddle and create final handoff</strong> above the message box to have the result written up, or keep writing and they go on. In a huddle for a plan the button is <strong>End huddle and start the plan</strong> when they all agreed, and <strong>End huddle and create final plan</strong> when they didn't, which starts nobody.</li>
-	<li>You start a huddle, or a chat asks you for one on a card. Only you can give it more time.</li>
-</ul>
-<p>
-	A <strong>crew</strong> is a saved, ordered group of one to eight profiles. Make one in
-	<strong>Settings, Model profiles</strong>, under the profiles, then pick it when you start a huddle
-	instead of choosing the profiles one by one.
-</p>
-
-<h2 id="teams">Teams</h2>
-<p>
-	A team is for building something big together, a game for example. One chat leads and up to eight
-	others build, all in one project folder. On the Crew page choose <strong>New team</strong>, or
-	right-click a folder in the sidebar and choose <strong>Set up a team</strong>. The chats on it have
-	to be Claude Code, Codex or Antigravity: a chat on an API key or Ollama can't change files, so it
-	can't join.
-</p>
-<ul>
-	<li>Tell the lead what to make. It splits the work into tasks, and Nightport gives each one to a builder that is free, never two at once in the same files.</li>
-	<li>The lead checks every result, then accepts it or sends it back.</li>
-	<li>The lead can open a short huddle with other models for ideas, up to five a day. A switch on the team turns that off.</li>
-	<li><strong>Pause</strong> holds what hasn't gone out. After a restart the team waits until you say go on.</li>
-	<li>Being on a team allows nothing new: every chat still asks you for what it had to ask before.</li>
-</ul>
-
-<h2 id="desktop-link">Pair a phone with Desktop link</h2>
-<p>
-	The free Android and iOS apps are coming soon. With Desktop link, a phone can follow and drive your
-	desktop's chats and huddles, send files and images into a chat, and copy your profiles and crews.
-</p>
-<ol>
-	<li>On the computer, open <strong>Settings, Devices and phone</strong> and turn on <strong>Let the Nightport phone app connect</strong>. It is off until you do.</li>
-	<li>Pick the network it listens on: your home network, or your own Tailscale. "All networks" is there too, and says what it means.</li>
-	<li>Press <strong>Show pairing code</strong> and scan the QR code in the phone app. A phone that can't scan can type the same details, shown as text.</li>
-	<li>The computer shows the phone as paired, under Settings, Devices and phone.</li>
-</ol>
-<p>
-	The QR code holds a one-time pairing code, good for 10 minutes and spent on the first try, and the
-	fingerprint of your computer's own certificate. The phone only accepts that certificate, so the
-	connection is encrypted end to end and nothing can stand in for your computer. Each phone gets its
-	own key, and you can remove a phone in Settings, Devices and phone at any time. Do that at once if a
-	phone is lost.
-</p>
-<div class="note">
-	<strong>Keys never cross.</strong> Profiles copied to the phone ask for each connection's key on the
-	phone itself. A paired phone can't see keys, change connections or change the computer's settings. It can open the
-	files of a chat's project and start new chats, so pair only phones you trust.
-	There is no server of ours in between: the phone talks straight to your computer.
-</div>
-
-<p class="next">
-	Next: <a href="/docs/security">privacy and security in the app</a>.
-</p>
 
 <style>
 	.title {
@@ -171,7 +92,22 @@
 	.lead {
 		margin-bottom: 8px;
 	}
-	.next {
-		margin-top: 48px;
+	.groups {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.groups li {
+		padding: 14px 0;
+		border-top: 1px solid var(--color-border-subtle);
+	}
+	.groups a {
+		display: block;
+		font-weight: 600;
+	}
+	.groups span {
+		color: var(--color-text-3);
+		font-size: 14.5px;
+		line-height: 1.6;
 	}
 </style>

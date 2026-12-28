@@ -6,7 +6,7 @@ import { AccountService, pkcePair, signInUrl } from '../../electron/account/acco
 import { relayUrlFor } from '../../electron/account/endpoints';
 
 // The Nightport account on a PC: browser sign-in with PKCE through a one-time loopback redirect,
-// tokens kept only in the encrypted store, rotation on refresh, Pro kept through outages.
+// tokens kept only in the encrypted store, rotation on refresh.
 
 interface Seen {
   method: string;
@@ -21,15 +21,12 @@ function fakeBackend() {
   const state = {
     challenge: '',
     code: 'one-time-code',
-    pro: false,
     down: false,
     refreshRefused: false,
     access: 1,
     refresh: 1,
     pcsRefused: false,
     slow: 0,
-    /** How long the plan's answer takes, in ms. */
-    slowPlan: 0,
   };
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -56,10 +53,7 @@ function fakeBackend() {
             return send(401, { ok: false, error: 'Sign-in code is invalid or expired.', code: 'pkce_mismatch' });
           return send(200, {
             ok: true,
-            data: {
-              ...tokens(),
-              account: { appUserId: 'firebase-uid-1', entitlementActive: state.pro, entitlementUntil: null },
-            },
+            data: { ...tokens(), account: { appUserId: 'firebase-uid-1' } },
           });
         }
         case '/v1/auth/refresh': {
@@ -73,25 +67,8 @@ function fakeBackend() {
           return state.pcsRefused
             ? send(409, { ok: false, error: 'This account already has 3 PCs.', code: 'too_many' })
             : send(200, { ok: true, data: { pcId: body.pcId } });
-        case '/v1/account/entitlement':
-          if (state.slowPlan) await new Promise((r) => setTimeout(r, state.slowPlan));
-          return send(200, {
-            ok: true,
-            data: {
-              active: state.pro,
-              status: state.pro ? 'active' : 'none',
-              until: state.pro ? '2027-01-11T00:00:00Z' : null,
-              appUserId: 'firebase-uid-1',
-            },
-          });
         case '/v1/auth/relay-token':
-          return state.pro
-            ? send(200, { ok: true, data: { token: 'relay-token', expiresIn: 3600 } })
-            : send(403, {
-                ok: false,
-                error: 'An active Nightport subscription is required to use the relay.',
-                code: 'no_pro',
-              });
+          return send(200, { ok: true, data: { token: 'relay-token', expiresIn: 3600 } });
         case '/v1/push/wake':
           return send(200, { ok: true, data: { sent: 1, removed: 0, failed: 0 } });
         case '/v1/auth/revoke':
@@ -114,9 +91,9 @@ describe('the Nightport account', () => {
   /** What the browser does with the sign-in page: by default, comes back with the code. */
   let browser: (url: URL) => Promise<void>;
 
-  const make = (extra: { purchaseUrl?: string | null; signInTimeoutMs?: number } = {}) =>
+  const make = (extra: { signInTimeoutMs?: number } = {}) =>
     new AccountService({
-      endpoints: { api, site: 'https://site.test', purchaseUrl: extra.purchaseUrl ?? null },
+      endpoints: { api, site: 'https://site.test' },
       secrets: { get: () => secret, set: (_n, v) => (secret = v) },
       settings: {
         getSetting: <T>(k: string, f: T) => (k in settings ? (settings[k] as T) : f),
@@ -174,18 +151,11 @@ describe('the Nightport account', () => {
     expect(relayUrlFor('http://127.0.0.1:8787')).toBe('ws://127.0.0.1:8787/v1/link');
   });
 
-  it('knows how long Pro lasts by the time the sign-in is done, however slowly that answer comes', async () => {
-    // The page reads the account once the sign-in is done: an end date that came later was never shown.
-    backend.state.pro = true;
-    backend.state.slowPlan = 150;
-    expect(await make().startSignIn()).toMatchObject({ pro: true, proUntil: '2027-01-11T00:00:00Z' });
-  });
-
   it('signs in through the browser, keeps the tokens only in the encrypted store, and registers this PC', async () => {
     const a = make();
     expect(a.status()).toMatchObject({ available: true, signedIn: false });
     const st = await a.startSignIn();
-    expect(st).toMatchObject({ signedIn: true, signingIn: false, pro: false, problem: null });
+    expect(st).toMatchObject({ signedIn: true, signingIn: false, problem: null });
     expect(opened[0]).toMatch(/^https:\/\/site\.test\/signin\?challenge=/);
     expect(JSON.parse(secret!)).toMatchObject({
       accessToken: 'access-1',
@@ -261,20 +231,16 @@ describe('the Nightport account', () => {
     expect(a.status().problem).toMatch(/signed out/);
   });
 
-  it('keeps the last Pro answer through an outage, and the relay token needs Pro', async () => {
-    backend.state.pro = true;
+  it('any signed-in account gets a relay token; signed out there is none', async () => {
     const a = make();
+    expect(await a.relayToken()).toBeNull();
     await a.startSignIn();
-    await a.refreshEntitlement();
-    expect(a.status()).toMatchObject({ pro: true, proUntil: '2027-01-11T00:00:00Z' });
     expect(await a.relayToken()).toBe('relay-token');
     backend.state.down = true;
-    await a.refreshEntitlement();
-    expect(a.status().pro).toBe(true);
-    backend.state.down = false;
-    backend.state.pro = false;
-    expect(await a.relayToken()).toBeNull();
-    expect(a.status().pro).toBe(false);
+    await expect(a.relayToken()).rejects.toThrow('down');
+    expect(a.status().signedIn).toBe(true);
+    // Nothing is sold: the app never asks what the account bought.
+    expect(backend.seen.map((s) => s.path)).not.toContain('/v1/account/entitlement');
   });
 
   it('three PCs already: signed in all the same, and the card says why the relay will not work here', async () => {
@@ -286,26 +252,13 @@ describe('the Nightport account', () => {
     });
   });
 
-  it('Get Pro opens the purchase link for this account; with no link there is no button', async () => {
-    const plain = make();
-    await plain.startSignIn();
-    expect(plain.status().canUpgrade).toBe(false);
-    await expect(plain.upgrade()).rejects.toThrow('not available');
-    const a = make({ purchaseUrl: 'https://pay.rev.cat/abc123/' });
-    expect(a.status().canUpgrade).toBe(true);
-    await a.upgrade();
-    expect(opened.at(-1)).toBe('https://pay.rev.cat/abc123/firebase-uid-1');
-  });
-
-  it('signing out revokes the session and forgets the tokens and the Pro answer', async () => {
-    backend.state.pro = true;
+  it('signing out revokes the session and forgets the tokens', async () => {
     const a = make();
     await a.startSignIn();
-    await a.refreshEntitlement();
     await a.signOut();
     expect(backend.seen.at(-1)).toMatchObject({ path: '/v1/auth/revoke', auth: 'Bearer access-1' });
     expect(secret).toBeNull();
-    expect(a.status()).toMatchObject({ signedIn: false, pro: false });
+    expect(a.status()).toMatchObject({ signedIn: false });
     // Offline sign-out still forgets everything here.
     await a.startSignIn();
     backend.state.down = true;
@@ -379,7 +332,7 @@ describe('the Nightport account', () => {
   it('a browser that fails to open stops the loopback at once', async () => {
     let redirect = '';
     const a = new AccountService({
-      endpoints: { api, site: 'https://site.test', purchaseUrl: null },
+      endpoints: { api, site: 'https://site.test' },
       secrets: { get: () => secret, set: (_n, v) => (secret = v) },
       settings: { getSetting: <T>(_k: string, f: T) => f, setSetting: () => undefined },
       log: { info: () => undefined, warn: () => undefined },
@@ -405,19 +358,5 @@ describe('the Nightport account', () => {
     await new Promise((r) => setTimeout(r, 150));
     expect(secret).toBeNull();
     expect(a.status().signedIn).toBe(false);
-  });
-
-  it('the service refusing the session forgets Pro too, and says so', async () => {
-    backend.state.pro = true;
-    const changed: boolean[] = [];
-    const a = make();
-    await a.startSignIn();
-    await a.refreshEntitlement();
-    clock += 15 * 60_000;
-    backend.state.refreshRefused = true;
-    await expect(a.accessToken()).rejects.toThrow();
-    expect(a.status()).toMatchObject({ signedIn: false, pro: false });
-    expect(settings['account.entitlement']).toBeNull();
-    expect(changed).toEqual([]);
   });
 });

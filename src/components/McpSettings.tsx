@@ -39,7 +39,7 @@ import './toolservers.css';
 import { LoadFailed } from './LoadFailed';
 import { useLoadingPhase } from './loadingPhase';
 
-// Settings, Tool servers (MCP servers): what a tool server is in a sentence, the ones I have (each
+// Settings, Tools and MCP: what a tool server is in a sentence, the ones I have (each
 // a row: what it is, whether it works, Edit, an on and off switch), ready-made examples, and one
 // button to add another. Adding and editing happen in one dialog (ToolServerDialog). The homelab's
 // own tools sit below, apart. Keys are stored encrypted and never come back to this page: only
@@ -55,6 +55,10 @@ interface LabTools {
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What the list of a server's tools costs, in words; nothing when it wasn't measured. */
+const costOf = (r: McpProbeResult | null) =>
+  r?.ok && r.tools.length && r.tokens ? `About ${r.tokens.toLocaleString('en-US')} tokens` : null;
 
 function ToolList({ tools }: { tools: { name: string; description: string; readOnly?: boolean }[] }) {
   return (
@@ -310,6 +314,7 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
                     <strong>{s.name}</strong>
                     <span className="ts-line">
                       <Status test={tests[s.name]} enabled={s.enabled} testId={`mcp-status-${s.name}`} />
+                      {costOf(done) && <span data-testid={`mcp-cost-${s.name}`}>{costOf(done)}</span>}
                       <span>{s.transport === 'stdio' ? 'A program on this PC' : 'A web address'}</span>
                       <span>{who(s)}</span>
                       {s.oauthSignedIn && (
@@ -360,6 +365,12 @@ export function McpSettings({ onError }: { onError(message: string): void }) {
                           <Icon name="check" size={13} />
                           See its {plural(done.tools.length, 'tool')}
                         </summary>
+                        {costOf(done) && (
+                          <p className="mcp-cost">
+                            {costOf(done)} is the size of this list. A chat that carries it spends that on each message;
+                            a chat with many tools looks them up when it needs one instead.
+                          </p>
+                        )}
                         <ToolList tools={done.tools} />
                       </details>
                     )}

@@ -20,15 +20,15 @@
 		<h1>Privacy</h1>
 		<p class="lead">
 			Nightport runs on your computer, and what you do in it never reaches us. You only share anything
-			with us if you make a Nightport account for Pro, and then as little as it needs. No analytics, no
+			with us if you make a Nightport account for the relay, and then as little as it needs. No analytics, no
 			tracking, no advertising, anywhere.
 		</p>
 
 		<h2 id="short">In short</h2>
 		<ul>
 			<li><strong>No account needed.</strong> Nightport works fully without one.</li>
-			<li><strong>Your chats, keys, files and notes never reach us,</strong> with or without an account. Chats go from your computer to the providers you pick.</li>
-			<li><strong>The account</strong> is for Pro and the relay. Our server knows it by a sign-in ID, not by your email address.</li>
+			<li><strong>Your chats, keys, files and notes never reach us,</strong> with or without an account. Chats go from your computer or phone to the providers you pick. The one exception is yours to make: an AI answer you choose to report from the phone app.</li>
+			<li><strong>The account</strong> is for the relay. Our server knows it by a sign-in ID, not by your email address.</li>
 			<li><strong>The relay can't read</strong> what passes between your phone and your computer: it is end-to-end encrypted.</li>
 			<li><strong>No analytics, telemetry, crash reports or tracking,</strong> in the app or on this site.</li>
 		</ul>
@@ -61,18 +61,17 @@
 
 		<h2 id="account">The Nightport account</h2>
 		<p>
-			The account is optional, only for Pro and the relay, and not open yet. You sign in with Google or Apple through
+			The account is optional, only for the relay, and not open yet. You sign in with Google or Apple through
 			Firebase Authentication, Google's sign-in service, which keeps your email address, name, the ID
 			of the Google or Apple account you used, and when you signed in.
 		</p>
 		<p>Our own server keeps only:</p>
 		<ul>
-			<li>your account: a random ID, the Firebase sign-in ID it belongs to, the day it was made, and whether you have Pro;</li>
+			<li>your account: a random ID, the Firebase sign-in ID it belongs to, and the day it was made;</li>
 			<li>each signed-in device: whether it is a computer or a phone, a scrambled (hashed) copy of its sign-in token, the day it signed in, and when that sign-in ends;</li>
 			<li>the computers you use the relay with, up to three, each by a random ID and the day it was added;</li>
-			<li>with Pro, if you turn wake-ups on in the phone app: each phone's message token, whether it is Android or iOS, and when it was added or last refreshed;</li>
-			<li>how many bytes the relay carried for your account each day and each month, to keep it within its limits;</li>
-			<li>a list of payment events already handled (each one's ID, type and time), which names no account.</li>
+			<li>if you turn wake-ups on in the phone app: each phone's message token, whether it is Android or iOS, and when it was added or last refreshed;</li>
+			<li>how many bytes the relay carried for your account each day and each month, to keep it within its limits.</li>
 		</ul>
 		<p>
 			It keeps no email address, no IP addresses, no record of when you were online, and no log of
@@ -86,7 +85,7 @@
 
 		<h2 id="relay">The relay</h2>
 		<p>
-			With Pro, your phone reaches your computer through our relay when it isn't on your network.
+			The relay isn't open yet. With it, your phone reaches your computer when it isn't on your network.
 			Everything between them is end-to-end encrypted with keys that only your phone and your computer
 			hold, so the relay passes along data it can't read: your chats, files and approvals stay
 			between your own devices. The relay sees which account and which computer a connection belongs
@@ -99,11 +98,7 @@
 		</p>
 
 		<h2 id="purchases">Purchases</h2>
-		<p>
-			Pro bought on the desktop goes through RevenueCat's checkout, with Stripe taking the payment. On
-			a phone, Google Play or the App Store takes it. They see what is needed to bill you; we never see
-			your card. RevenueCat tells our server whether your account has Pro, and that is what we keep.
-		</p>
+		<p>Nightport sells nothing, so there is no payment and no payment data.</p>
 
 		<h2 id="app">The app</h2>
 		<p>
@@ -112,6 +107,15 @@
 			computer, encrypted, your chats go only to the providers you choose, and its logs stay on your
 			computer. Checking for updates downloads public files from this site and sends nothing about you.
 		</p>
+
+		<h2 id="phone">The phone app</h2>
+		<ul>
+			<li><strong>Chats on the phone</strong> go straight from it to the AI provider or server you set up, with your own key. The app tells you where before the first message. The chats stay on the phone, and your keys in its Keychain or Keystore.</li>
+			<li><strong>Paired with your computer,</strong> it talks to that computer alone, over your own network.</li>
+			<li><strong>The camera</strong> is used to scan the pairing code and for a photo you add to a chat. The app only gets the photos and files you pick.</li>
+			<li><strong>Reporting an answer.</strong> If you report something an AI wrote, that answer, the model's and the provider's name, the app's version, the reason you pick and what you type reach us as an email. Not your question, not your key, and nothing that says who you are. We use it only to look into the report.</li>
+			<li><strong>Deleting the app</strong> deletes its chats and settings. Saved keys are cleared too, on iPhone the next time the app is installed and opened.</li>
+		</ul>
 
 		<h2 id="services">Outside services</h2>
 		<p>

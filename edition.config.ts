@@ -97,6 +97,7 @@ export function resolveRuntimePackages(
  */
 export const RUNTIME_PACKAGES: readonly string[] = [
   '@openai/codex-sdk',
+  'node-pty',
   ...(EDITION === 'private' && existsSync(PRIVATE_RUNTIME)
     ? (JSON.parse(readFileSync(PRIVATE_RUNTIME, 'utf8')) as string[])
     : []),
@@ -108,3 +109,27 @@ export const RUNTIME_PACKAGES: readonly string[] = [
  */
 export const isCliProgram = (name: string) =>
   name === '@openai/codex' || (name.startsWith('@openai/codex-') && name !== '@openai/codex-sdk');
+
+/** Needed to compile node-pty and never to run it. */
+export const isBuildOnly = (name: string) => name === 'node-addon-api';
+
+/**
+ * Whether a file of a runtime package goes into the app. All of it, but for node-pty, which comes with
+ * its sources, debug symbols and every system's native files (64 MB): of that, only what runs on the
+ * system the app is packaged for.
+ */
+export function shipsFile(name: string, file: string, platform: string, arch: string): boolean {
+  if (name !== 'node-pty') return true;
+  const at = file.replaceAll('\\', '/');
+  if (['', 'package.json', 'LICENSE', 'lib'].includes(at)) return true;
+  if (at.startsWith('lib/')) return !/\.(test\.js|map)$/i.test(at) && !/testUtils/.test(at);
+  const native = platform === 'linux' ? 'build/Release' : `prebuilds/${platform}-${arch}`;
+  // The folders on the way to it.
+  if (`${native}/`.startsWith(`${at}/`)) return true;
+  if (!at.startsWith(`${native}/`)) return false;
+  const inside = at.slice(native.length + 1);
+  // On Windows its own console host and nothing of the older one (electron/terminal/terminals.ts).
+  return platform === 'win32'
+    ? /^(conpty\.node|conpty(\/(conpty\.dll|OpenConsole\.exe))?)$/i.test(inside)
+    : ['pty.node', 'spawn-helper'].includes(inside);
+}

@@ -11,17 +11,19 @@ import type {
   PlanUsage,
   ProviderId,
 } from '../../electron/shared/types';
+import { currentModel } from '../../electron/shared/models';
 import { api, unwrap } from '../api';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { Icon, ModelIcon } from './Icon';
 import { ProfileGlyph } from './ProfileGlyph';
-import { EFFORT_WORDS, currentModel } from './ModelMenu';
+import { EFFORT_WORDS } from './ModelMenu';
 
 const MODES: { value: ChatPermissionMode; label: string }[] = [
   { value: 'default', label: 'Ask first' },
   { value: 'acceptEdits', label: 'Accept edits' },
   { value: 'plan', label: 'Plan only' },
   { value: 'auto', label: 'Auto' },
+  { value: 'fullAuto', label: 'Full auto' },
 ];
 
 /** How an AI is named to me: Codex runs on my ChatGPT plan. */
@@ -34,6 +36,7 @@ export type HuddleSeat = Pick<
 > & {
   /** Not a chat yet: its label. Its picks go to onGuest. */
   guest?: string;
+  codexAccount?: string | null;
 };
 
 interface Props {
@@ -54,8 +57,10 @@ interface Props {
   refreshKey: string;
 }
 
-/** The plans in play: one per AI, and per Claude account. */
-const planKey = (c: HuddleSeat) => `${c.provider}:${c.provider === 'claude' ? (c.claudeAccount ?? '') : ''}`;
+const accountOf = (c: HuddleSeat) =>
+  (c.provider === 'claude' ? c.claudeAccount : c.provider === 'codex' ? c.codexAccount : null) ?? null;
+/** The plans in play: one per AI, and per Claude or Codex account. */
+const planKey = (c: HuddleSeat) => `${c.provider}:${accountOf(c) ?? ''}`;
 
 export function HuddleControls({
   members,
@@ -90,7 +95,7 @@ export function HuddleControls({
   useEffect(() => {
     let live = true;
     for (const m of plansWanted)
-      void unwrap(api.providers.limits({ provider: m.provider, accountId: m.claudeAccount ?? null }))
+      void unwrap(api.providers.limits({ provider: m.provider, accountId: accountOf(m) }))
         .then((l) => live && setPlans((cur) => ({ ...cur, [planKey(m)]: l })))
         .catch(() => live && setPlans((cur) => ({ ...cur, [planKey(m)]: null })));
     return () => {

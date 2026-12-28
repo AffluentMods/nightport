@@ -20,6 +20,7 @@ import { FullView, fileSize } from '../components/FilesPane';
 import { LinkFromContext } from '../components/snippetContext';
 import { Icon, MODEL_NAMES, ModelIcon, isModelId } from '../components/Icon';
 import { Markdown } from '../components/Markdown';
+import { Menu } from '../components/Menu';
 import { MODEL_COLORS, colorOf, lobeColorOf } from '../graph/draw';
 import { computeTimelineRange, earliestProjectTimes, isNodeVisibleAtTime } from './brainLayout';
 import { labelWidth, placeLabels as placeLabels2D, type LabelItem } from './labelPlace';
@@ -28,6 +29,7 @@ import { FILE_KIND_WORD, FileCard, fileLine } from './FileCard';
 import { agoWords } from './ago';
 import { addToComposer, composerRoom } from '../components/Composer';
 import { isRemote } from '../remote/bridge';
+import { has3d } from '../has3d';
 import './brain.css';
 import './brain-glow.css';
 
@@ -36,6 +38,8 @@ interface Props {
   waitingChatIds: number[];
   onOpenChat(chatId: number): void;
   onOpenNote(path: string): void;
+  /** What my AIs remember: the page with the notes every new chat starts with. */
+  onOpenNotes(): void;
   onError(message: string): void;
   /** The Brain's voice assistant docked below the core. */
   assistant?: ReactNode;
@@ -192,7 +196,15 @@ interface SatDomCache {
   hidden: boolean;
 }
 
-export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote, onError, assistant }: Props) {
+export function BrainView({
+  busyChatIds,
+  waitingChatIds,
+  onOpenChat,
+  onOpenNote,
+  onOpenNotes,
+  onError,
+  assistant,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const core = useRef<NeuralCore | null>(null);
   const projectTagsRef = useRef(new Map<string, HTMLButtonElement>());
@@ -207,6 +219,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
   // Recording mode: everything below draws from the masked copy.
   const { redactor: rec, version: recVersion } = useRecording();
   const [rawGraph, setGraph] = useState<KnowledgeGraph | null>(null);
+  const [no3d, setNo3d] = useState(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the masker's state
   const graph = useMemo(() => maskGraph(rawGraph, rec), [rawGraph, rec, recVersion]);
   const [activity, setActivity] = useState<Record<number, number[]>>({});
@@ -842,7 +855,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
   // Mount WebGL NeuralCore engine once.
   useEffect(() => {
     if (!host.current) return;
-    const engine = new NeuralCore(host.current, {
+    const callbacks: ConstructorParameters<typeof NeuralCore>[1] = {
       motion,
       onHoverChange: (id, x, y) => {
         hoverPosRef.current = { x, y };
@@ -888,7 +901,17 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
       onFrame: (cameraMoved) => {
         if (cameraMoved) placeLabels();
       },
-    });
+    };
+    let engine: NeuralCore;
+    try {
+      engine = new NeuralCore(host.current, callbacks);
+    } catch (e) {
+      // Some computers have no WebGL for a page to use (no graphics driver, a remote desktop, a blocked
+      // card): then there is no picture, and the list and the question box go on without it.
+      if (has3d()) throw e;
+      setNo3d(true);
+      return;
+    }
     core.current = engine;
     // The stage element holds its engine, so an end-to-end test can find where a node is drawn.
     (host.current as HTMLDivElement & { brainCore?: NeuralCore }).brainCore = engine;
@@ -1211,7 +1234,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
           <kbd>/</kbd>
           {query.trim() && (
             <ul className="core-search-results" role="listbox" data-testid="core-search-results">
-              {searchResults.length === 0 && <li className="empty">No matching nodes</li>}
+              {searchResults.length === 0 && <li className="empty">Nothing here has that name</li>}
               {searchResults.map((n, i) => (
                 <li
                   key={n.id}
@@ -1230,7 +1253,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
                 </li>
               ))}
               {searchMatches && searchMatches.length > searchResults.length && (
-                <li className="empty">+{searchMatches.length - searchResults.length} more illuminated in 3D</li>
+                <li className="empty">And {searchMatches.length - searchResults.length} more, lit up on the map</li>
               )}
             </ul>
           )}
@@ -1242,7 +1265,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
             className={topology === 'brain' ? 'on' : ''}
             onClick={() => setTopology('brain')}
             aria-pressed={topology === 'brain'}
-            title="Cortical brain view (U)"
+            title="Everything in the shape of a brain (U)"
             data-testid="core-mode-brain"
           >
             Brain
@@ -1252,14 +1275,14 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
             className={topology === 'constellation' ? 'on' : ''}
             onClick={() => setTopology('constellation')}
             aria-pressed={topology === 'constellation'}
-            title="Separated project clusters (U)"
+            title="Each project in a group of its own (U)"
             data-testid="core-mode-constellation"
           >
             Clusters
           </button>
         </div>
 
-        <div className="core-seg" role="group" aria-label="Highlight lens" data-testid="core-lenses">
+        <div className="core-seg" role="group" aria-label="What to light up" data-testid="core-lenses">
           <button
             type="button"
             className={lens === 'network' ? 'on' : ''}
@@ -1274,7 +1297,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
             className={lens === 'bridges' ? 'on' : ''}
             onClick={() => setLens('bridges')}
             aria-pressed={lens === 'bridges'}
-            title="Highlight cross-project links (B)"
+            title="Light up what connects your projects (B)"
             data-testid="core-lens-bridges"
           >
             Bridges
@@ -1287,7 +1310,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
             className={lens === 'activity' ? 'on' : ''}
             onClick={() => setLens('activity')}
             aria-pressed={lens === 'activity'}
-            title="Highlight active and recent work"
+            title="Light up what is being worked on, or was lately"
             data-testid="core-lens-activity"
           >
             Active
@@ -1304,13 +1327,24 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
               toggleTimeline();
             }}
             aria-pressed={timelineOpen}
-            title="Replay graph growth over time (T)"
+            title="Play back how it grew (T)"
             data-testid="core-timeline-toggle"
           >
             <Icon name="clock" size={13} />
-            Timeline
+            <span className="core-btn-word">Timeline</span>
           </button>
         )}
+
+        <button
+          type="button"
+          className="core-btn"
+          onClick={onOpenNotes}
+          title="The short facts and rules every new chat starts with"
+          data-testid="core-notes"
+        >
+          <Icon name="notes" size={13} />
+          <span className="core-btn-word">What your AIs remember</span>
+        </button>
 
         <button
           type="button"
@@ -1321,7 +1355,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
           data-testid="core-side-toggle"
         >
           <Icon name="sidebar" size={13} />
-          {sideHidden ? 'Show panel' : 'Hide panel'}
+          <span className="core-btn-word last">{sideHidden ? 'Show panel' : 'Hide panel'}</span>
         </button>
 
         <button
@@ -1338,7 +1372,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
           data-testid="core-fit"
         >
           <Icon name="fit" size={13} />
-          Fit to window
+          <span className="core-btn-word last">Fit to window</span>
         </button>
       </header>
 
@@ -1432,6 +1466,12 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
 
         <div className="core-main">
           <div className="core-stage" ref={host} data-testid="core-stage" />
+          {no3d && (
+            <p className="core-no3d" role="note" data-testid="core-no3d">
+              The Brain&apos;s picture needs 3D graphics (WebGL), and this computer has none that Nightport can use.
+              Everything else works.
+            </p>
+          )}
           {touches.length > 0 && (
             <ul className="core-live" aria-live="polite" data-testid="core-live">
               {touches.map((t) => (
@@ -1565,22 +1605,22 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
                     <Icon name={focusedId === selNode.id ? 'fit' : 'eye'} size={13} />
                     {focusedId === selNode.id ? 'Back out' : 'Focus'}
                   </button>
-                  <div className="core-hops" role="group" aria-label="Neighborhood depth">
+                  <div className="core-hops" role="group" aria-label="How far to follow the links">
                     <button
                       type="button"
                       className={hopDepth === 1 ? 'on' : ''}
                       onClick={() => setHopDepth(1)}
-                      title="1-hop links (key 1)"
+                      title="Only what is linked to it (1)"
                     >
-                      1-hop
+                      Direct links
                     </button>
                     <button
                       type="button"
                       className={hopDepth === 2 ? 'on' : ''}
                       onClick={() => setHopDepth(2)}
-                      title="2-hop web (key 2)"
+                      title="Also what those are linked to (2)"
                     >
-                      2-hop
+                      One step further
                     </button>
                   </div>
                   {(selNode.type === 'chat' || selNode.type === 'note') && (
@@ -1619,7 +1659,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
                         }
                       >
                         <Icon name="folder" size={13} />
-                        Reveal
+                        Show in folder
                       </button>
                     </>
                   )}
@@ -1627,31 +1667,36 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
                     type="button"
                     className="core-btn"
                     onClick={() => copyBrief(selNode.id)}
-                    title="Copy the exact context pack AI models receive"
+                    title="Copy what an AI is told about it, to paste into any chat"
                     data-testid="core-brief"
                   >
                     <Icon name={copied === 'brief' ? 'check' : 'sparkle'} size={13} />
                     {copied === 'brief' ? 'Copied' : 'Copy for AI'}
                   </button>
-                  <button
-                    type="button"
-                    className="core-btn"
-                    onClick={() => copySubgraphForAI(selNode)}
-                    title="Copy this node's connected graph neighborhood with node IDs"
-                  >
-                    <Icon name={copied === 'subgraph' ? 'check' : 'branch'} size={13} />
-                    {copied === 'subgraph' ? 'Copied' : 'Subgraph'}
-                  </button>
-                  {selNode.type !== 'project' && (
-                    <button
-                      type="button"
-                      className="core-btn mono"
-                      onClick={() => copyId(selNode.id)}
-                      title="Copy graph node id"
-                    >
-                      <Icon name={copied === 'id' ? 'check' : 'copy'} size={12} />
-                      {selNode.id.length > 20 ? `${selNode.id.slice(0, 19)}…` : selNode.id}
-                    </button>
+                  <Menu
+                    label="More to copy"
+                    testId="core-copy-more"
+                    items={[
+                      {
+                        id: 'links',
+                        label: 'Copy everything linked to it',
+                        detail: "A list an AI can follow, with each one's id.",
+                        icon: 'branch',
+                        run: () => copySubgraphForAI(selNode),
+                      },
+                      {
+                        id: 'id',
+                        label: 'Copy its id',
+                        detail: 'For the graph tools your AIs use.',
+                        icon: 'copy',
+                        run: () => copyId(selNode.id),
+                      },
+                    ]}
+                  />
+                  {(copied === 'subgraph' || copied === 'id') && (
+                    <span className="core-copied" role="status">
+                      Copied
+                    </span>
                   )}
                 </div>
               )}
@@ -2000,7 +2045,7 @@ export function BrainView({ busyChatIds, waitingChatIds, onOpenChat, onOpenNote,
               </button>
             </div>
           )}
-          {!timelineOpen && (
+          {!timelineOpen && !no3d && (
             <div className="core-bottom-hint" data-testid="core-bottom-hint">
               Drag to orbit · Scroll to zoom · Click a node to inspect
             </div>

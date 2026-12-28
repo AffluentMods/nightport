@@ -6,7 +6,7 @@ import { openDatabase } from '../../electron/store/db';
 import { Store } from '../../electron/store/repo';
 import { History } from '../../electron/store/history';
 import { AssistantError, type AssistantClient } from '../../electron/brain/assistant';
-import { distillDraft, parseDistillJson, sanitizeSuggestedFolder } from '../../electron/brain/distill';
+import { distillDraft, distillKey, parseDistillJson, sanitizeSuggestedFolder } from '../../electron/brain/distill';
 import {
   formatVerifiedText,
   isSafeCoverUrl,
@@ -86,6 +86,23 @@ describe('Brain card distillation (electron/brain/distill.ts)', () => {
     expect(() => parseDistillJson('{"title": ""}', 'adr')).toThrow(AssistantError);
   });
 
+  it('takes the key of the first Anthropic connection that has one, else the old key', () => {
+    const keys: Record<string, string> = { a: 'key a', b: 'key b', c: 'key c' };
+    const keyOf = (id: string) => keys[id] ?? null;
+    const connections = [
+      { id: 'a', kind: 'openai', hasKey: true },
+      { id: 'b', kind: 'anthropic', hasKey: false },
+      { id: 'gone', kind: 'anthropic', hasKey: true },
+      { id: 'c', kind: 'anthropic', hasKey: true },
+    ];
+    // The old one can't be changed any more, so a dead one must not stand in the way.
+    expect(distillKey('old key', connections, keyOf)).toBe('key c');
+    expect(distillKey('old key', connections.slice(0, 3), keyOf)).toBe('old key');
+    expect(distillKey(null, connections, keyOf)).toBe('key c');
+    expect(distillKey(null, connections.slice(0, 3), keyOf)).toBeNull();
+    expect(distillKey(null, [], keyOf)).toBeNull();
+  });
+
   it('distills raw text and chat transcripts, fences untrusted data, redacts secrets, and enforces caps', async () => {
     const db = openDatabase(':memory:');
     try {
@@ -121,8 +138,7 @@ describe('Brain card distillation (electron/brain/distill.ts)', () => {
           db,
           key: 'test-key',
           client: fake.factory,
-          budget: { spentElsewhere: 0, cap: 5 },
-          monthStart: '2026-12-01 00:00:00',
+          budget: { spent: 0, cap: 5 },
         },
         { chatId: chat.id, kind: 'adr' },
       );
@@ -143,7 +159,7 @@ describe('Brain card distillation (electron/brain/distill.ts)', () => {
       // Missing API key and exhausted cap are refused cleanly.
       await expect(
         distillDraft(
-          { db, key: null, client: fake.factory, budget: { spentElsewhere: 0, cap: 5 }, monthStart: '2026-12-01' },
+          { db, key: null, client: fake.factory, budget: { spent: 0, cap: 5 } },
           { text: 'Some note', kind: 'rule-card' },
         ),
       ).rejects.toThrow(/Claude API key/i);
@@ -154,8 +170,7 @@ describe('Brain card distillation (electron/brain/distill.ts)', () => {
             db,
             key: 'test-key',
             client: fake.factory,
-            budget: { spentElsewhere: 5, cap: 5 },
-            monthStart: '2026-12-01',
+            budget: { spent: 5, cap: 5 },
           },
           { text: 'Some note', kind: 'rule-card' },
         ),
@@ -169,8 +184,7 @@ describe('Brain card distillation (electron/brain/distill.ts)', () => {
             db,
             key: 'test-key',
             client: refused.factory,
-            budget: { spentElsewhere: 0, cap: 5 },
-            monthStart: '2026-12-01',
+            budget: { spent: 0, cap: 5 },
           },
           { text: 'Some note', kind: 'rule-card' },
         ),

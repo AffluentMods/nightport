@@ -36,7 +36,8 @@ export const DOWNLOAD_BASE = 'https://nightport.affluentlabs.dev/downloads/';
 export const RELEASE_PAGE = 'https://nightport.affluentlabs.dev/download';
 export const MANIFEST_NOTES_MAX = 2000;
 export const DEFAULT_NOTES_FILE = resolve(import.meta.dirname, '..', '..', 'release', 'notes.json');
-// linux-deb is for the download page only: the app updates from the AppImage and skips this key.
+// linux-deb is for the download page, and for a Nightport installed from the .deb (1.2.98 on; versions
+// before that skip this key).
 const FILE_KIND = { windows: /\.exe$/, macos: /\.dmg$/, linux: /\.AppImage$/, 'linux-deb': /\.deb$/ };
 
 /**

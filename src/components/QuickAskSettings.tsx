@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { QuickAskMode, QuickAskStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { SettingRow, SettingsGroup } from './SettingsKit';
+import { Select } from './Select';
 
 const DEFAULT_ACCELERATOR = 'CommandOrControl+Alt+Space';
 
@@ -175,7 +176,7 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
         </SettingRow>
 
         <SettingRow label="When you send" htmlFor="quick-ask-mode">
-          <select
+          <Select
             id="quick-ask-mode"
             value={status.defaultMode}
             onChange={(e) => void save({ defaultMode: e.target.value as QuickAskMode })}
@@ -183,7 +184,7 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
           >
             <option value="overlay">Show the answer in the overlay</option>
             <option value="chat">Open the chat in Nightport</option>
-          </select>
+          </Select>
         </SettingRow>
 
         <SettingRow label="Try it">

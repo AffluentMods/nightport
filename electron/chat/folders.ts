@@ -14,6 +14,7 @@ import {
   rmdirSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises';
@@ -275,7 +276,7 @@ export function folderNoteMarkdown(
     `These chats are all in the user's **${name}** folder in Nightport: they belong to the same work. ` +
       "Each one's folder sits beside this file, with its transcript (named after the folder), the user's notes.md, " +
       "the files the user attached (files) and what the models made (artifacts). Read another chat's transcript to see " +
-      'what it knows or has done before repeating it. Claude and Codex chats can also send one a message with ' +
+      'what it knows or has done before repeating it. Claude, Codex and Gemini chats can also send one a message with ' +
       'message_chat.',
     '',
     `The \`${SHARED_DIR}\` folder here belongs to all of them: a file every chat should use (the current plan, the latest build) goes there.`,
@@ -1197,32 +1198,42 @@ export class ChatFolders {
     return this.attachments.add({ chatId, name: file, path: `${sub}/${file}`, mime: mimeOf(file), size });
   }
 
-  /**
-   * Pasted images are quick screenshots, not keepers: they go in the chat folder's temp\ (not files\,
-   * so the Files panel and the vault stay clean) and are deleted once older than `maxAgeMs`. One
-   * still waiting to be sent goes from its draft too.
-   */
-  sweepTemp(maxAgeMs: number, now = Date.now()): number {
+  /** Only previously sent, app-managed pastes. A failed trash operation leaves the original alone. */
+  async sweepTemp(maxAgeMs: number, trash: (file: string) => Promise<void>, now = Date.now()): Promise<number> {
     let gone = 0;
     for (const a of this.attachments.temporary()) {
-      let abs: string;
+      if (a.path !== 'temp/' + a.name || path.basename(a.name) !== a.name) continue;
       try {
-        abs = this.resolve(a.chatId, a.path);
+        const abs = this.resolve(a.chatId, a.path);
+        const dir = path.dirname(abs);
+        if (
+          lstatSync(dir).isSymbolicLink() ||
+          !insideFolder(realpathSync.native(this.chatsDir), realpathSync.native(abs))
+        )
+          continue;
+        const st = lstatSync(abs);
+        // The week begins when it was sent, not when it was pasted into a draft.
+        if (!st.isFile() || st.size !== a.size || now - Math.max(st.mtimeMs, a.sentAt) <= maxAgeMs) continue;
+        await trash(abs);
+        gone++;
       } catch {
-        continue;
+        // Already gone, unavailable, or the OS cannot recycle it. Never fall back to permanent deletion.
       }
-      let old = true;
-      try {
-        old = now - statSync(abs).mtimeMs > maxAgeMs;
-      } catch {
-        // Already gone: only its row is left.
-      }
-      if (!old) continue;
-      rmSync(abs, { force: true });
-      if (a.messageId === null) this.attachments.remove(a.id);
-      gone++;
     }
     return gone;
+  }
+
+  /** A message a paused chat held goes out now, maybe weeks after I wrote it: its pasted images' week begins. */
+  sentNow(chatId: number, files: readonly AttachmentInfo[]): void {
+    const now = new Date();
+    for (const a of files) {
+      if (!a.path.startsWith('temp/')) continue;
+      try {
+        utimesSync(this.resolve(chatId, a.path), now, now);
+      } catch {
+        // Not there any more: there is nothing to keep.
+      }
+    }
   }
 
   /** Copies a file I dropped or picked into files\. */

@@ -1,6 +1,8 @@
 // The docs' sections, for the sidebar, each page's "On this page" list and the search (/search).
 // Each part names a heading id on its page; the words are what the search matches besides the label.
 
+import { GUIDE, guideHref } from './guide.js';
+
 /** @type {{ title: string, pages: { href: string, label: string, parts: { id: string, label: string, words?: string }[] }[] }[]} */
 export const DOCS = [
 	{
@@ -8,19 +10,30 @@ export const DOCS = [
 		pages: [
 			{
 				href: '/docs',
-				label: 'Getting started',
+				label: 'Your first ten minutes',
 				parts: [
-					{ id: 'install', label: 'Install', words: 'download installer windows macos linux setup' },
-					{ id: 'connection', label: 'Add a connection', words: 'api key provider anthropic openai gemini openrouter ollama' },
-					{ id: 'profile', label: 'Make a profile', words: 'model name color icon' },
-					{ id: 'chat', label: 'Start a chat', words: 'message composer' },
-					{ id: 'project-access', label: 'Turn on project access', words: 'files folder read only change auto ask first' },
-					{ id: 'huddles', label: 'Huddles and crews', words: 'rounds agree crew several models' },
-					{ id: 'teams', label: 'Teams', words: 'lead builders tasks work list game together' },
-					{ id: 'desktop-link', label: 'Pair a phone', words: 'qr code tailscale phone desktop link' }
+					{ id: 'install', label: 'Install it', words: 'download installer windows macos linux setup getting started tutorial' },
+					{ id: 'connection', label: 'Connect one AI', words: 'claude chatgpt codex gemini ollama api key sign in' },
+					{ id: 'chat', label: 'Give it a job', words: 'first chat project folder auto ask first' },
+					{ id: 'changes', label: 'Check what it did', words: 'files diff commit discard git' },
+					{ id: 'huddles', label: 'Have two AIs agree', words: 'huddle rounds several models' },
+					{ id: 'help', label: 'Find out anything else', words: 'help guide ask nightport' },
+					{ id: 'more', label: 'The whole guide' }
 				]
 			}
 		]
+	},
+	{
+		title: 'Guide',
+		pages: GUIDE.map((g) => ({
+			href: guideHref(g.id),
+			label: g.title,
+			parts: g.topics.map((t) => ({
+				id: t.id,
+				label: t.title,
+				words: [t.words, t.what, ...t.steps, ...(t.notes ?? [])].join(' ').replace(/\*\*|`/g, '')
+			}))
+		}))
 	},
 	{
 		title: 'Trust',

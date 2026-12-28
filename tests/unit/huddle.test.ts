@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { isUsageLimit } from '../../electron/shared/trouble';
 import type { Chat } from '../../electron/shared/types';
 import {
   Huddle,
@@ -8,7 +9,6 @@ import {
   toggleGuest,
   roundMessage,
   verdictOf,
-  isUsageLimit,
   isBare,
   memberName,
   planHandout,
@@ -73,6 +73,69 @@ describe('huddles', () => {
     });
     expect((await h.run()).round).toBe(2);
     expect(h.state.ready).toBe(true);
+  });
+
+  it('is one round when I ask for one: nobody votes, and it says that was it', async () => {
+    const w = world({ 1: ['A.'], 2: ['B.'] });
+    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Tabs?', memberIds: [1, 2], rounds: 1 });
+    const end = await h.run();
+    expect(end).toMatchObject({ round: 1, outOfRounds: true, ready: true });
+    expect(end.entries.at(-1)!.text).toBe('That was the one round you asked for.');
+    expect(w.sent).toHaveLength(2);
+    expect(w.sent[0]!.text).toContain('It is one round');
+    expect(w.sent[0]!.text).toContain('end with no AGREE or DISAGREE line');
+    expect(w.sent[0]!.text).not.toContain('next round');
+    // Keeping on is one more, not eight.
+    h.carryOn('And spaces?');
+    expect(h.state.outOfRounds).toBe(false);
+    expect((await h.run()).round).toBe(2);
+  });
+
+  it('ends after three when I say so, and before that when they agree', async () => {
+    const never = Array.from({ length: 9 }, () => 'Hm.\nDISAGREE: not yet');
+    const w = world({ 1: never, 2: never }, 3_600_000);
+    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Tabs?', memberIds: [1, 2], rounds: 3 });
+    expect((await h.run()).round).toBe(3);
+    expect(h.endNote).toBe('No agreement after 3 rounds.');
+    expect(w.sent[0]!.text).toContain('3 rounds at most');
+    const agree = world({ 1: ['Tabs.', 'AGREE'], 2: ['Tabs.', 'AGREE'] });
+    const end = await new Huddle(agree.deps, { id: 1, folderId: 7, topic: 'x', memberIds: [1, 2], rounds: 3 }).run();
+    expect(end).toMatchObject({ status: 'agreed', round: 2 });
+    expect(end.outOfRounds).toBeFalsy();
+  });
+
+  it('asks one to disagree on purpose, in every round, and only that one', async () => {
+    const w = world({
+      1: ['Tabs.', 'Still tabs.\nDISAGREE: no', 'AGREE'],
+      2: ['No.', 'Why?\nDISAGREE: cost', 'AGREE'],
+    });
+    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Tabs?', memberIds: [1, 2], critic: 2 });
+    await h.run();
+    const to = (id: number) => w.sent.filter((s) => s.to === id).map((s) => s.text.includes('disagree on purpose'));
+    expect(to(2).length).toBeGreaterThan(1);
+    expect(to(2).every(Boolean)).toBe(true);
+    expect(to(1).some(Boolean)).toBe(false);
+    expect(h.state.critic).toBe(2);
+  });
+
+  it('takes in one more while it runs: it hears the topic and the others, and has its say before the end', async () => {
+    const w = world({ 1: ['Tabs.', 'AGREE', 'AGREE'], 2: ['Tabs.', 'AGREE', 'AGREE'], 3: ['Spaces lose.\nAGREE'] });
+    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Tabs or spaces?', memberIds: [1, 2] });
+    const send = w.deps.send;
+    // I add it while round 2, in which they agree, is being answered.
+    w.deps.send = (to, text, files) => {
+      if (h.state.round === 2 && !h.state.members.includes(3)) expect(h.add(3, [9])).toBe(true);
+      return send(to, text, files);
+    };
+    const end = await h.run();
+    const its = w.sent.filter((s) => s.to === 3);
+    expect(its).toHaveLength(1);
+    expect(its[0]!.files).toEqual([9]);
+    expect(its[0]!.text).toContain('asked you to join a huddle that is going already, in round 3');
+    expect(its[0]!.text).toContain('Tabs or spaces?');
+    expect(its[0]!.text).toContain('Claude ("DemoApp 1")\'s last answer:');
+    expect(end).toMatchObject({ status: 'agreed', round: 3 });
+    expect(h.add(3)).toBe(false);
   });
 
   it("gives a lead's own topic as the lead's, and says how short it is", async () => {

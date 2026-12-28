@@ -8,6 +8,7 @@ import {
   MAX_BUILDERS,
   MAX_NUDGES,
   MAX_OPEN_TASKS,
+  PLAN_EVERY_MS,
   STILL_MS,
   TEAM_LIMIT,
   Teams,
@@ -42,6 +43,8 @@ let w: {
   helpers: Set<number>;
   stopped: Set<number>;
   changed: number;
+  /** How full the weekly plan is; null when nobody says. */
+  week: number | null;
 };
 let teams: Teams;
 let id: number;
@@ -73,6 +76,7 @@ const make = () =>
       },
       tellLead: (_l, _f, about, text, quiet) => void w.told.push({ about, text, quiet }),
       nudge: (_l, text) => void w.nudges.push(text),
+      weekUsed: () => Promise.resolve(w.week === null ? null : { percent: w.week, whose: 'Claude (Work)' }),
       alert: (_l, text) => void w.alerts.push(text),
       jobGiven: (t, chatId, was) => void w.jobs.push({ chatId, name: t.jobs[chatId]!.name, was }),
       changed: () => void w.changed++,
@@ -104,9 +108,72 @@ beforeEach(() => {
     helpers: new Set(),
     stopped: new Set(),
     changed: 0,
+    week: null,
   };
   teams = make();
   id = teams.store.create({ projectId, folderId: null, leadChatId: lead, builders: [b1, b2], ideas: true }).id;
+});
+
+describe('before and while it builds', () => {
+  const start = (more: { planFirst?: boolean; stopAt?: number }) => {
+    teams.store.end(id);
+    id = teams.store.create({
+      projectId,
+      folderId: null,
+      leadChatId: lead,
+      builders: [b1, b2],
+      ideas: true,
+      ...more,
+    }).id;
+  };
+
+  it('sends nothing of a plan until I say yes, whatever I write, also after a restart', () => {
+    start({ planFirst: true });
+    expect(run({ action: 'hand_out', tasks: [task('Map'), task('Boat')] })).toContain('press Start building');
+    teams.wrote(lead);
+    teams.recover();
+    teams.look();
+    expect(w.sent).toEqual([]);
+    expect(teams.get(id).paused).toBe('plan');
+    teams.setPaused(id, false);
+    expect(teams.get(id).paused).toBeNull();
+    expect(w.sent.map((s) => s.to)).toEqual([b1, b2]);
+    expect(w.nudges).toEqual([]);
+    // Once said, it holds: a pause and a go on later is only that.
+    teams.setPaused(id, true);
+    expect(teams.get(id).paused).toBe('me');
+  });
+
+  it('tells the lead to put a plan on the list that it only wrote down', () => {
+    start({ planFirst: true });
+    expect(teamNote(teams.get(id), { id: lead }, (c) => store.getChat(c), false)).toContain('see the plan first');
+    teams.setPaused(id, false);
+    expect(w.nudges).toEqual([expect.stringContaining('said yes to the plan')]);
+  });
+
+  it('stops once when a weekly plan is as full as I said, and Go on lets it use more', async () => {
+    start({ stopAt: 75 });
+    w.week = 74;
+    run({ action: 'hand_out', tasks: [task('Map', { to: b1 }), task('Boat', { to: b1 })] });
+    await Promise.resolve();
+    expect(teams.get(id).paused).toBeNull();
+    w.week = 75;
+    // Not asked again within the minute.
+    teams.look();
+    await new Promise((done) => setTimeout(done));
+    expect(teams.get(id).paused).toBeNull();
+    w.now += PLAN_EVERY_MS;
+    teams.look();
+    await new Promise((done) => setTimeout(done));
+    expect(teams.get(id).paused).toBe('limit');
+    expect(w.alerts).toEqual([expect.stringContaining('Claude (Work) has used 75% of its weekly plan')]);
+    teams.setPaused(id, false);
+    w.now += PLAN_EVERY_MS;
+    teams.look();
+    await new Promise((done) => setTimeout(done));
+    expect(teams.get(id).paused).toBeNull();
+    expect(w.alerts).toHaveLength(1);
+  });
 });
 
 afterEach(() => {
@@ -261,9 +328,7 @@ describe('handing out', () => {
     // It is the lead's word, and is told as that.
     run({ action: 'job', to: b2, name: 'Playtester', about: 'Plays every build' });
     const note = teamNote(teams.get(id), { id: b2 }, (c) => store.getChat(c), false);
-    expect(note).toContain(
-      'The lead gave you a standing job on the team: "Playtester", in its words: "Plays every build"',
-    );
+    expect(note).toContain('You have a standing job on the team: "Playtester", which means: "Plays every build"');
     expect(note).toContain('allows nothing new');
     expect(run({ action: 'list' })).toContain('Codex, Playtester: free');
     expect(() => run({ action: 'job', to: lead, name: 'Playtester' })).toThrow("doesn't build on this team");
@@ -687,6 +752,17 @@ describe('the words', () => {
     expect(forBuilder).toContain(`The other builders: chat ${b1}`);
     // Being on a team grants nothing, and both are told.
     for (const s of [forLead, forBuilder]) expect(s).toContain('publishing, spending, deleting');
+  });
+
+  it('tell a lead that starts again how the work stands, and what waits for it', () => {
+    const chat = (c: number) => store.getChat(c);
+    const note = () => teamNote(teams.get(id), { id: lead }, chat, false);
+    expect(note()).not.toContain('The work as you start here');
+    run({ action: 'hand_out', tasks: [task('Map', { files: ['maps'] }), task('Lights', { after: [1] })] });
+    expect(note()).toContain('- The work as you start here: 1 being built, 1 waiting. It moves on while you talk');
+    const on = teams.get(id).tasks[0]!.chatId!;
+    report(on, said('Map is in. Walked it.'));
+    expect(note()).toMatch(new RegExp(`For you: task 1 [^.]*\\(chat ${on}\\)\\.`));
   });
 
   it('count the list, and say why nothing goes out', () => {

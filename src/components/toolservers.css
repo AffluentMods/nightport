@@ -71,6 +71,13 @@
   margin-top: 6px;
 }
 
+.mcp-cost {
+  max-width: 62ch;
+  margin: 6px 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
 .ts-ctl {
   flex: none;
   display: flex;

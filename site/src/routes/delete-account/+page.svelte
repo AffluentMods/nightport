@@ -26,13 +26,6 @@
 			WeldBox, on every platform.
 		</p>
 
-		<h2 id="pro-first">If you bought Pro</h2>
-		<p>
-			Pro is a one-time purchase, so there's nothing to cancel and nothing is charged again. It belongs
-			to the account: deleting the account removes it, and nothing is refunded. See
-			<a href="/account#pro">your account</a>.
-		</p>
-
 		<h2 id="in-app">In the phone app</h2>
 		<p>
 			Once the phone apps are out, open Settings, then Nightport account, then
@@ -62,7 +55,7 @@
 		<h2 id="deleted">What is deleted</h2>
 		<p>From our server, in one step:</p>
 		<ul>
-			<li>your account: its ID, the sign-in ID it is tied to, the day it was made, and your Pro status;</li>
+			<li>your account: its ID, the sign-in ID it is tied to, and the day it was made;</li>
 			<li>every sign-in session, on every device;</li>
 			<li>the computers registered for the relay;</li>
 			<li>the phone wake-up tokens;</li>
@@ -73,19 +66,9 @@
 			email address, name and the Google or Apple ID you signed in with.
 		</p>
 
-		<h2 id="kept">What is kept, and why</h2>
-		<ul>
-			<li>
-				<strong>Purchase records.</strong> RevenueCat, Stripe, Google Play and the App Store keep their
-				own records of what was bought, when and for how much, as tax and accounting rules require and
-				under their own policies.
-			</li>
-			<li>
-				<strong>A list of payment events we already handled.</strong> It holds each event's ID, its
-				type and its time, so the same event is never applied twice. It names no account and no person.
-			</li>
-		</ul>
-		<p>A deleted account can't be brought back, and Pro bought with it doesn't move to a new account.</p>
+		<h2 id="kept">What is kept</h2>
+		<p>Nothing. Nightport sells nothing, so there are no purchase records either.</p>
+		<p>A deleted account can't be brought back.</p>
 
 		<h2 id="devices">Your devices</h2>
 		<ul>

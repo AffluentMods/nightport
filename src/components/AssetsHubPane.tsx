@@ -1,82 +1,42 @@
-// The Assets area: Project Assets (the files in projects' assets/ folders and Create runs), Vault &
-// Store (the Official Cloud catalog and my own installed packs, with the 3D turntable), and Create
-// (Tripo3D, Meshy, ElevenLabs). Opened inside a project, every tab is scoped to it,
-// with a pill to see all projects.
+// The Assets area: In my projects (the files in projects' assets/ folders and Make's runs, with one
+// file's details beside them), My packs (my own installed packs and the Official Cloud catalog), and
+// Make (a chat for pictures; Tripo3D, Meshy and ElevenLabs for models and sounds). Opened inside a
+// project, every tab is scoped to it, with a pill to see all projects.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { CreateJobRecord, Project, ProjectAssetEntry } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import { ArtworkVaultPane, GlbPreviewCanvas } from './ArtworkVaultPane';
-import { dataUrlBuffer, glbThumb } from './glbThumb';
+import { AssetDetails } from './AssetDetails';
+import { KIND, fmtBytes, isGlb, kindWords, loadModel, useMedia } from './assetMedia';
+import { glbThumb } from './glbThumb';
 import { isTexture } from '../assetsFilter';
 import { kindOf, makerOf, stateOf } from '../createWords';
-import { CreateStudioPane } from './CreateStudioPane';
+import { CreateStudioPane, type MakeStart } from './CreateStudioPane';
 import { OfficialCloudPane } from './OfficialCloudPane';
-import { Icon, type IconName } from './Icon';
+import { Icon } from './Icon';
 import { LoadFailed } from './LoadFailed';
+import { Select } from './Select';
 import './studio.css';
+import './assets.css';
 
 export type AssetsTab = 'all' | 'vault' | 'create';
-
-function fmtBytes(n: number): string {
-  if (n >= 1_048_576) return `${(n / 1_048_576).toFixed(1)} MB`;
-  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
-  return `${n} B`;
-}
-
-const KIND: Record<ProjectAssetEntry['kind'], { label: string; icon: IconName }> = {
-  '3d': { label: '3D', icon: 'city' },
-  image: { label: 'Image', icon: 'image' },
-  audio: { label: 'Audio', icon: 'mic' },
-};
-
-/** Pictures and sounds already read, so a card scrolled past and back doesn't read its file again. */
-const mediaCache = new Map<string, string | null>();
-
-/** A binary glTF model, the one 3D format drawn here. */
-const isGlb = (a: { ext: string }) => a.ext.toLowerCase() === '.glb';
-
-/** A project's model file, read from its assets folder on this PC (up to 24 MB). */
-async function loadModel(a: ProjectAssetEntry): Promise<ArrayBuffer | null> {
-  return dataUrlBuffer(await unwrap(api.artworkVault.projectMedia({ projectId: a.projectId, relPath: a.relPath })));
-}
-
-function useMedia(a: ProjectAssetEntry, want: boolean): string | null | undefined {
-  const [url, setUrl] = useState<string | null | undefined>(() => mediaCache.get(a.id));
-  useEffect(() => {
-    if (!want || mediaCache.has(a.id)) {
-      if (mediaCache.has(a.id)) setUrl(mediaCache.get(a.id));
-      return;
-    }
-    let alive = true;
-    void unwrap(api.artworkVault.projectMedia({ projectId: a.projectId, relPath: a.relPath }))
-      .then((u) => {
-        mediaCache.set(a.id, u);
-        if (alive) setUrl(u);
-      })
-      .catch(() => {
-        mediaCache.set(a.id, null);
-        if (alive) setUrl(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [a.id, a.projectId, a.relPath, want]);
-  return url;
-}
 
 /** One asset as a media card: its picture (on a checkerboard, so transparency shows), or its kind. */
 function MediaCard({
   a,
+  chosen,
   copied,
   onCopy,
-  onPreview,
+  onChoose,
   showProject,
 }: {
   a: ProjectAssetEntry;
+  /** Its details are the ones shown beside the grid. */
+  chosen: boolean;
   copied: boolean;
   onCopy(): void;
-  onPreview(): void;
+  onChoose(): void;
   /** Say which project it's in (when more than one project is shown). */
   showProject: boolean;
 }) {
@@ -112,8 +72,6 @@ function MediaCard({
     };
   }, [seen, a]);
   const k = KIND[a.kind];
-  const canPreview = a.kind !== '3d' || isGlb(a);
-  const ext = a.ext.replace('.', '').toUpperCase();
   const visual = (
     <>
       {shot ? (
@@ -136,26 +94,20 @@ function MediaCard({
     </>
   );
   const visualClass = `media-visual kind-${a.kind} ${a.kind === 'image' ? 'checker' : ''} ${shot ? 'studio' : ''}`;
-  // The picture is the way in: a click opens it large (or in the 3D viewer). Name and size under it,
-  // the path behind Copy path, as an asset store shows a card.
+  // The picture is the way in: a press shows its details beside the grid. Name and size under it, the
+  // path behind Copy path, as an asset store shows a card.
   return (
-    <article ref={ref} className="asset-card media-card" data-testid={`asset-card-${a.id}`}>
-      {canPreview ? (
-        <button
-          type="button"
-          className={`${visualClass} media-open`}
-          onClick={onPreview}
-          aria-label={`Preview ${rec.name(a.name)}`}
-          title="Preview"
-          data-testid={`asset-preview-${a.id}`}
-        >
-          {visual}
-        </button>
-      ) : (
-        <div className={visualClass} title="Only .glb models open in the 3D viewer here; others open in your 3D app">
-          {visual}
-        </div>
-      )}
+    <article ref={ref} className={`asset-card media-card${chosen ? ' chosen' : ''}`} data-testid={`asset-card-${a.id}`}>
+      <button
+        type="button"
+        className={`${visualClass} media-open`}
+        onClick={onChoose}
+        aria-pressed={chosen}
+        aria-label={`About ${rec.name(a.name)}`}
+        data-testid={`asset-open-${a.id}`}
+      >
+        {visual}
+      </button>
       <div className="media-body">
         <div className="media-text">
           <strong
@@ -166,8 +118,7 @@ ${rec.path(a.relPath)}`}
             {rec.name(a.name)}
           </strong>
           <span className="asset-card-sub">
-            {ext} {k.label === '3D' ? 'model' : k.label.toLowerCase()} ·{' '}
-            <span className="media-size">{fmtBytes(a.bytes)}</span>
+            {kindWords(a)} · <span className="media-size">{fmtBytes(a.bytes)}</span>
             {showProject ? <> · {rec.name(a.projectName)}</> : null}
           </span>
         </div>
@@ -251,24 +202,27 @@ function MediaPreview({ a, onClose }: { a: ProjectAssetEntry; onClose(): void })
 }
 
 const TABS: readonly (readonly [AssetsTab, string])[] = [
-  ['all', 'Project Assets'],
-  ['vault', 'Vault & Store'],
-  ['create', 'Create'],
+  ['all', 'In my projects'],
+  ['vault', 'My packs'],
+  ['create', 'Make'],
 ];
 
 /** Which projects a tab shows: only the open one, or every project. */
-export type AssetsScope = 'project' | 'all';
+export type AssetsScope = 'project' | 'all' | 'shared';
 
 export function AssetsHubPane({
   initialTab = 'all',
   projectId = null,
   onTabChange,
+  onAsk,
   onError,
 }: {
   initialTab?: AssetsTab;
   /** The project open in the shell; every tab starts scoped to it. Null: no project open. */
   projectId?: number | null;
   onTabChange?(tab: AssetsTab): void;
+  /** A new chat in a project with these words in its box, not sent. */
+  onAsk(projectId: number, words: string): void;
   onError(message: string): void;
 }) {
   const rec = useRedactor();
@@ -279,7 +233,7 @@ export function AssetsHubPane({
   const [jobs, setJobs] = useState<CreateJobRecord[]>([]);
   /** Whether the files below were read at all: an empty list means nothing before that. */
   const [loaded, setLoaded] = useState<'no' | 'yes' | 'failed'>('no');
-  const [kindFilter, setKindFilter] = useState<'all' | '3d' | 'image' | 'audio'>('all');
+  const [kindFilter, setKindFilter] = useState<'all' | ProjectAssetEntry['kind']>('all');
   // Textures and generated skin sets (flat colour squares mostly) are hidden by default, so the grid
   // shows the models, art and sounds; one click shows them again.
   const [hideTextures, setHideTextures] = useState(true);
@@ -287,6 +241,13 @@ export function AssetsHubPane({
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<ProjectAssetEntry | null>(null);
+  /** The file whose details show; the first one when I haven't chosen, or mine is filtered out. */
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  /** With every project shown: only this one's files ('' for all). */
+  const [onlyProject, setOnlyProject] = useState('');
+  const [packCount, setPackCount] = useState<number | null>(null);
+  /** What Make opens with, when I asked for another one like a file. */
+  const [makeStart, setMakeStart] = useState<MakeStart | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
@@ -296,17 +257,29 @@ export function AssetsHubPane({
   // Opening another project (or none) starts over in its scope.
   useEffect(() => {
     setScope(projectId != null ? 'project' : 'all');
+    setOnlyProject('');
   }, [projectId]);
 
+  // Read again when I come back from My packs, where packs come and go.
+  useEffect(() => {
+    void unwrap(api.artworkVault.listPacks())
+      .then((p) => setPackCount(p.length))
+      .catch(() => setPackCount(null));
+  }, [tab]);
+
   /** Scoped to the open project: every tab shows and targets it alone. */
-  const scopedId = projectId != null && scope === 'project' ? projectId : null;
+  const shared = tab === 'all' && scope === 'shared';
+  const request = useRef(0);
+  const scopedId = shared ? 0 : projectId != null && scope === 'project' ? projectId : null;
 
   const setTab = (next: AssetsTab) => {
+    if (scope === 'shared' && next !== 'all') setScope(projectId != null ? 'project' : 'all');
     setTabState(next);
     onTabChange?.(next);
   };
 
   const loadAllAssets = useCallback(async () => {
+    const ticket = ++request.current;
     setLoading(true);
     try {
       const [projs, files, jobList] = await Promise.all([
@@ -314,15 +287,17 @@ export function AssetsHubPane({
         unwrap(api.artworkVault.listProjectAssets(scopedId != null ? { projectId: scopedId } : undefined)),
         unwrap(api.createStudio.listJobs({ limit: 80 })),
       ]);
+      if (ticket !== request.current) return;
       setProjects(projs);
       setProjectAssets(files);
       setJobs(jobList);
       setLoaded('yes');
     } catch (e) {
+      if (ticket !== request.current) return;
       setLoaded((cur) => (cur === 'yes' ? cur : 'failed'));
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (ticket === request.current) setLoading(false);
     }
   }, [onError, scopedId]);
 
@@ -337,10 +312,13 @@ export function AssetsHubPane({
   const openProject = projectId != null ? (projects.find((p) => p.id === projectId) ?? null) : null;
   const openName = openProject ? rec.name(openProject.name) : 'this project';
 
+  const [shown, setShown] = useState(100);
+  useEffect(() => setShown(100), [shared, query, kindFilter, hideTextures]);
   const filteredAssets = useMemo(() => {
     const q = query.trim().toLowerCase();
     return projectAssets.filter((a) => {
       if (scopedId != null && a.projectId !== scopedId) return false;
+      if (scopedId == null && onlyProject && a.projectId !== Number(onlyProject)) return false;
       if (kindFilter !== 'all' && a.kind !== kindFilter) return false;
       if (hideTextures && isTexture(a)) return false;
       if (
@@ -352,7 +330,15 @@ export function AssetsHubPane({
         return false;
       return true;
     });
-  }, [projectAssets, kindFilter, query, hideTextures, scopedId]);
+  }, [projectAssets, kindFilter, query, hideTextures, scopedId, onlyProject]);
+  const chosen =
+    (shared ? filteredAssets.slice(0, shown) : filteredAssets).find((a) => a.id === chosenId) ??
+    filteredAssets[0] ??
+    null;
+  const withAssets = useMemo(
+    () => projects.filter((p) => projectAssets.some((a) => a.projectId === p.id)),
+    [projects, projectAssets],
+  );
   const inScope = useMemo(
     () => projectAssets.filter((a) => scopedId == null || a.projectId === scopedId).length,
     [projectAssets, scopedId],
@@ -382,6 +368,21 @@ export function AssetsHubPane({
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
   };
 
+  /** Another one like it: with the words it was made from when Make made it, else a chat looks at it. */
+  const makeAnother = (a: ProjectAssetEntry) => {
+    const same = (x: string) => x.replaceAll('\\', '/').toLowerCase();
+    const job = jobs.find((j) => j.outputPath && same(j.outputPath) === same(a.absPath));
+    if (job) {
+      setMakeStart({ kind: job.assetKind === 'sfx' ? 'sound' : '3d', prompt: job.prompt, key: Date.now() });
+      setTab('create');
+    } else onAsk(a.projectId, `Look at ${a.relPath} and make another ${KIND[a.kind].word} like it, but: `);
+  };
+
+  const counts: Partial<Record<AssetsTab, number>> = {
+    ...(loaded === 'yes' ? { all: inScope } : {}),
+    ...(packCount !== null ? { vault: packCount } : {}),
+  };
+
   /** Arrow keys, Home and End move between the tabs, as a tablist does. */
   const onTabKey = (e: ReactKeyboardEvent, at: number) => {
     const last = TABS.length - 1;
@@ -409,6 +410,7 @@ export function AssetsHubPane({
   return (
     <section className="assets-hub" data-testid="assets-hub-pane">
       <header className="assets-hub-bar">
+        <h1>Assets</h1>
         <div className="assets-tabs" role="tablist" aria-label="Assets sections">
           {TABS.map(([id, label], i) => (
             <button
@@ -428,21 +430,24 @@ export function AssetsHubPane({
               data-testid={`assets-tab-${id}`}
             >
               {label}
+              {counts[id] != null ? ` (${counts[id]})` : ''}
             </button>
           ))}
         </div>
         <span className="spacer" />
-        {projectId != null && (
+        {(tab === 'all' || projectId != null) && (
           <div className="segmented assets-scope" role="group" aria-label="Which projects" data-testid="assets-scope">
-            <button
-              type="button"
-              aria-pressed={scope === 'project'}
-              onClick={() => setScope('project')}
-              title={`Only ${openName}`}
-              data-testid="assets-scope-project"
-            >
-              This project
-            </button>
+            {projectId != null && (
+              <button
+                type="button"
+                aria-pressed={scope === 'project'}
+                onClick={() => setScope('project')}
+                title={`Only ${openName}`}
+                data-testid="assets-scope-project"
+              >
+                This project
+              </button>
+            )}
             <button
               type="button"
               aria-pressed={scope === 'all'}
@@ -451,12 +456,39 @@ export function AssetsHubPane({
             >
               All projects
             </button>
+            {tab === 'all' && (
+              <button
+                type="button"
+                aria-pressed={shared}
+                data-testid="assets-scope-shared"
+                onClick={() => {
+                  setScope('shared');
+                  setOnlyProject('');
+                }}
+              >
+                Shared
+              </button>
+            )}
           </div>
         )}
         {tab === 'all' && (
           <button type="button" className="secondary small" disabled={loading} onClick={() => void loadAllAssets()}>
             <Icon name="refresh" size={13} />
-            {loading ? 'Scanning...' : 'Refresh'}
+            {loading ? 'Looking...' : 'Look again'}
+          </button>
+        )}
+        {tab !== 'create' && (
+          <button
+            type="button"
+            className="primary small"
+            onClick={() => {
+              setMakeStart(null);
+              setTab('create');
+            }}
+            data-testid="assets-make"
+          >
+            <Icon name="sparkle" size={13} />
+            Make something
           </button>
         )}
       </header>
@@ -471,16 +503,37 @@ export function AssetsHubPane({
         {tab === 'all' && (
           <section className="assets-page-wrap">
             <div className="assets-page assets-all-page" data-testid="assets-all-view">
-              {scopedId != null && (
+              {shared ? (
                 <div className="assets-head">
                   <div>
-                    <h1>Assets in {openName}</h1>
+                    <h2>Shared assets</h2>
                     <p className="page-intro">
-                      The 3D models, images, textures and sounds in this project&apos;s <code>assets/</code> folder, and
-                      its Create runs.
+                      All local chats can use these files. Add scans, videos or complete texture sets in the shared
+                      folder, then choose Look again.{' '}
+                      {projectAssets.length >= 5000 &&
+                        'Showing up to 5,000 files. Open the folder for the full library.'}
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => void unwrap(api.artworkVault.openShared()).catch((e) => onError(String(e)))}
+                  >
+                    Open shared folder
+                  </button>
                 </div>
+              ) : (
+                scopedId != null && (
+                  <div className="assets-head">
+                    <div>
+                      <h2>Assets in {openName}</h2>
+                      <p className="page-intro">
+                        The 3D models, pictures, videos and sounds in this project&apos;s <code>assets/</code> folder,
+                        and what Make made for it.
+                      </p>
+                    </div>
+                  </div>
+                )
               )}
 
               <div className="assets-filters">
@@ -489,19 +542,34 @@ export function AssetsHubPane({
                   className="text-input"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={
-                    scopedId != null ? 'Filter by file name or path...' : 'Filter by file name, path, or project...'
-                  }
+                  placeholder={scopedId != null ? 'Filter by name or folder' : 'Filter by name, folder or project'}
                   aria-label="Filter project assets"
                   data-testid="assets-search"
                 />
+                {scopedId == null && withAssets.length > 1 && (
+                  <Select
+                    className="text-input assets-project"
+                    value={onlyProject}
+                    onChange={(e) => setOnlyProject(e.target.value)}
+                    aria-label="Which project"
+                    data-testid="assets-only-project"
+                  >
+                    <option value="">All projects</option>
+                    {withAssets.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {rec.name(p.name)}
+                      </option>
+                    ))}
+                  </Select>
+                )}
                 <div className="segmented" role="group" aria-label="Asset type">
                   {(
                     [
                       ['all', 'All'],
-                      ['3d', '3D'],
-                      ['image', 'Images'],
-                      ['audio', 'Audio'],
+                      ['image', KIND.image.label],
+                      ['3d', KIND['3d'].label],
+                      ['audio', KIND.audio.label],
+                      ['video', KIND.video.label],
                     ] as const
                   ).map(([k, label]) => (
                     <button
@@ -550,6 +618,7 @@ export function AssetsHubPane({
                         setQuery('');
                         setKindFilter('all');
                         setHideTextures(false);
+                        setOnlyProject('');
                       }}
                       data-testid="assets-clear-filters"
                     >
@@ -557,11 +626,19 @@ export function AssetsHubPane({
                     </button>
                   </div>
                 </div>
+              ) : shared && !filteredAssets.length ? (
+                <div className="set-card assets-empty">
+                  <strong>No shared files yet</strong>
+                  <p>
+                    Choose Save to Shared on a project asset, or copy files into the shared folder. Keep related files
+                    together.
+                  </p>
+                </div>
               ) : filteredAssets.length === 0 ? (
                 <div className="set-card assets-empty" data-testid="assets-empty">
                   <strong>{scopedId != null ? `No assets in ${openName} yet.` : 'No project assets yet'}</strong>
                   <p className="muted">
-                    Generated models, images, textures, and sounds in
+                    Models, pictures, videos and sounds in
                     {scopedId != null ? " this project's " : " your projects' "}
                     <code>assets/</code> folders appear here automatically.
                   </p>
@@ -573,7 +650,7 @@ export function AssetsHubPane({
                       data-testid="assets-empty-create"
                     >
                       <Icon name="sparkle" size={14} />
-                      Create asset
+                      Make something
                     </button>
                     <button
                       type="button"
@@ -581,28 +658,47 @@ export function AssetsHubPane({
                       onClick={() => setTab('vault')}
                       data-testid="assets-empty-vault"
                     >
-                      Browse Vault &amp; Store
+                      Open my packs
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="assets-grid media-grid">
-                  {filteredAssets.map((a) => (
-                    <MediaCard
-                      key={a.id}
-                      a={a}
-                      copied={copiedId === a.id}
-                      onCopy={() => copyPath(a.id, a.absPath)}
-                      onPreview={() => setPreviewing(a)}
-                      showProject={scopedId == null}
+                <div className="assets-split">
+                  <div className="assets-grid media-grid">
+                    {(shared ? filteredAssets.slice(0, shown) : filteredAssets).map((a) => (
+                      <MediaCard
+                        key={a.id}
+                        a={a}
+                        chosen={chosen?.id === a.id}
+                        copied={copiedId === a.id}
+                        onCopy={() => copyPath(a.id, a.absPath)}
+                        onChoose={() => setChosenId(a.id)}
+                        showProject={scopedId == null}
+                      />
+                    ))}
+                    {shared && filteredAssets.length > shown && (
+                      <button type="button" className="secondary" onClick={() => setShown((n) => n + 100)}>
+                        Show more ({filteredAssets.length - shown} left)
+                      </button>
+                    )}
+                  </div>
+                  {chosen && (
+                    <AssetDetails
+                      key={chosen.id}
+                      a={chosen}
+                      projects={projects}
+                      onLarge={() => setPreviewing(chosen)}
+                      onAgain={() => makeAnother(chosen)}
+                      onCopied={() => void loadAllAssets()}
+                      onError={onError}
                     />
-                  ))}
+                  )}
                 </div>
               )}
 
               {completedJobs.length > 0 && (
                 <div className="assets-jobs">
-                  <h2>Recent Create runs</h2>
+                  <h2>Made here lately</h2>
                   <ul className="assets-job-list">
                     {completedJobs.slice(0, 12).map((j) => (
                       <li key={j.id} className="assets-job-row">
@@ -636,7 +732,16 @@ export function AssetsHubPane({
         {tab === 'vault' && (
           <VaultStore projectId={projectId} scopedId={scopedId} projectName={openName} onError={onError} />
         )}
-        {tab === 'create' && <CreateStudioPane projectId={projectId} scopedId={scopedId} onError={onError} />}
+        {tab === 'create' && (
+          <CreateStudioPane
+            key={makeStart?.key ?? 0}
+            projectId={projectId}
+            scopedId={scopedId}
+            start={makeStart}
+            onAsk={onAsk}
+            onError={onError}
+          />
+        )}
       </div>
     </section>
   );
@@ -644,7 +749,7 @@ export function AssetsHubPane({
 
 type VaultView = 'cloud' | 'local';
 
-/** Vault & Store: the Official Cloud catalog and my own installed packs, one at a time. */
+/** My packs: my own installed packs and the Official Cloud catalog, one at a time. */
 function VaultStore({
   projectId,
   scopedId,
@@ -672,7 +777,7 @@ function VaultStore({
   return (
     <div className="vault-store" data-testid="vault-store">
       <div className="vault-store-switch">
-        <div className="segmented" role="group" aria-label="Vault & Store view">
+        <div className="segmented" role="group" aria-label="Which packs">
           <button
             type="button"
             aria-pressed={shown === 'cloud'}
@@ -687,7 +792,7 @@ function VaultStore({
             onClick={() => setView('local')}
             data-testid="vault-view-local"
           >
-            My Local Packs
+            On this PC
           </button>
         </div>
       </div>

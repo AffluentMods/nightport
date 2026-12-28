@@ -1,6 +1,6 @@
 // Reminders: a chat's remind_me. In so many minutes, Nightport sends the chat's own text back into it
 // as a message, so a model can check on a build or another chat later instead of waiting now. Up to
-// MAX_PENDING per chat, at most a day ahead; gone with the chat. No Electron imports.
+// MAX_PENDING per chat, at most a day ahead (mine can be further); gone with the chat. No Electron imports.
 import type { DatabaseSync } from 'node:sqlite';
 import { fromSqlUtc } from '../vault/markdown';
 
@@ -12,7 +12,7 @@ export interface Reminder {
   text: string;
   dueAt: number;
   createdAt: number;
-  /** Set by me on the Reminders page, not by the chat. */
+  /** Set by me on the Schedules page, not by the chat. */
   mine: boolean;
 }
 
@@ -93,7 +93,7 @@ export const clock = (t: number) => new Date(t).toLocaleTimeString('en-US', { ho
 /** What the chat gets when a reminder is due. */
 export const reminderMessage = (r: Reminder) =>
   r.mine
-    ? `A reminder the user set for this chat at ${clock(r.createdAt)}, on Nightport's Reminders page (Nightport sent it for them):
+    ? `A reminder the user set for this chat at ${clock(r.createdAt)}, on Nightport's Schedules page (Nightport sent it for them):
 
 ${r.text}`
     : `A reminder this chat set at ${clock(r.createdAt)} (Nightport sent it on its own, as the chat asked):\n\n${r.text}`;

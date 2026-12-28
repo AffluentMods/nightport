@@ -12,6 +12,7 @@ import type {
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import { useChat } from '../chat/useChat';
+import { ariaKeys, useKeybindings } from '../keybindings';
 import { Icon, type IconName } from './Icon';
 import { GrowingMarkdown, Markdown } from './Markdown';
 import { LinkChatContext } from './snippetContext';
@@ -27,6 +28,7 @@ import {
   unresolvedOutcomeAttention,
 } from './assistantOutcomeView';
 import './assistant-bar.css';
+import { Select } from './Select';
 
 // The assistant at the top of the window: a labeled box in the top bar that opens a wide panel
 // under it. You ask for something to be set up (a folder, chats, a huddle, a reminder, a word to a
@@ -45,11 +47,14 @@ const BUILT_IN: { provider: ProviderId; label: string }[] = [
 // 620 at a normal size, so the panel sits over the chat under its box instead of spreading over the sidebar.
 const panelWidth = (w: number): number => Math.min(w >= 2200 ? 1000 : w >= 1600 ? 860 : 620, w - 32);
 
+/** Sent on window to open the panel from elsewhere. */
+export const ASK_EVENT = 'nightport:ask';
+
 const EXAMPLES = [
   'Get the shop tested and its menu designed, by whoever fits',
   'Make a folder called Harbor with a Claude and a Codex chat in it',
   'Which chats are waiting for me?',
-  'Set up Cloudflare or Tripo3D MCP for me and tell me what it can do',
+  'How do I use my chats from my phone?',
 ];
 
 /** One thing it did: said once, as a row with a button for what it made. */
@@ -834,6 +839,7 @@ export function AssistantBar({
   onOpenPage,
   onChanged,
   onError,
+  onSearch,
 }: {
   edition: 'public' | 'private' | null;
   profiles: readonly ModelProfile[];
@@ -842,7 +848,10 @@ export function AssistantBar({
   /** It made or moved something the sidebar shows. */
   onChanged(): void;
   onError(message: string): void;
+  /** Opens search (Ctrl+K), the bar's larger part. */
+  onSearch(): void;
 }) {
+  const keys = useKeybindings();
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<AssistantState | null>(null);
   const [text, setText] = useState('');
@@ -877,7 +886,11 @@ export function AssistantBar({
       if (event.kind === 'assistant-changed') onChanged();
       if (event.kind === 'assistant-open') {
         if (event.chatId !== null && event.projectId !== null) onOpenChat(event.projectId, event.chatId);
-        else if (event.page) onOpenPage(event.page);
+        else if (event.page) {
+          // Settings is a dialog, and a guide topic brings its steps along: the panel would lie over both.
+          if (event.page === 'settings' || event.page.startsWith('guide:')) setOpen(false);
+          onOpenPage(event.page);
+        }
       }
     });
   }, [chatId, load, onChanged, onOpenChat, onOpenPage]);
@@ -917,6 +930,18 @@ export function AssistantBar({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
+
+  // Help and the guide open it too.
+  useEffect(() => {
+    // From search it brings what I typed: in the box, for me to send, as a slip of Enter shouldn't act.
+    const show = (e: Event) => {
+      const said = e instanceof CustomEvent && typeof e.detail === 'string' ? e.detail.trim() : '';
+      if (said) setText(said);
+      setOpen(true);
+    };
+    window.addEventListener(ASK_EVENT, show);
+    return () => window.removeEventListener(ASK_EVENT, show);
+  }, []);
 
   // Ctrl+J opens it from anywhere.
   useEffect(() => {
@@ -1016,7 +1041,21 @@ export function AssistantBar({
   const carryoverOutcomes = chatId === null ? outcomes : [];
   const hasResettable = chatId !== null || outcomes.length > 0;
   return (
-    <div className="asst">
+    <div className="asst asst-bar">
+      <button
+        type="button"
+        className="asst-search"
+        onClick={onSearch}
+        aria-label="Find a chat, or ask Nightport to do something"
+        aria-keyshortcuts={ariaKeys(keys.palette)}
+        title={`Find a chat, a page or a command, or say what you want done (${keys.palette})`}
+        data-testid="open-palette"
+      >
+        <Icon name="search" size={15} />
+        <span className="asst-search-long">Find a chat, or ask for anything</span>
+        <span className="asst-search-short">Find or ask</span>
+        <span className="asst-field-key">{keys.palette}</span>
+      </button>
       <button
         ref={button}
         type="button"
@@ -1024,13 +1063,12 @@ export function AssistantBar({
         aria-expanded={open}
         aria-controls="assistant-panel"
         onClick={() => setOpen((o) => !o)}
-        title="Ask Nightport to get something done (Ctrl+J)"
+        title="Ask Nightport to get something done, or how something works (Ctrl+J)"
         aria-label="Ask Nightport"
         data-testid="assistant-button"
       >
         <Icon name="sparkle" size={15} />
-        <span className="asst-field-long">Ask Nightport to get something done</span>
-        <span className="asst-field-short">Ask Nightport</span>
+        <span>Ask</span>
         {waiting > 0 ? (
           <span className="asst-field-wait" data-testid="assistant-waiting">
             {waiting} waiting for you
@@ -1044,9 +1082,7 @@ export function AssistantBar({
           >
             {attention === 'interrupted' ? 'Interrupted' : 'Needs retry'}
           </span>
-        ) : (
-          <span className="asst-field-key">Ctrl+J</span>
-        )}
+        ) : null}
       </button>
       {open && <div className="asst-dim" onMouseDown={() => setOpen(false)} aria-hidden="true" />}
       {open && (
@@ -1066,7 +1102,7 @@ export function AssistantBar({
             </strong>
             <label className="asst-model">
               <span className="visually-hidden">Model it uses</span>
-              <select
+              <Select
                 className="text-input"
                 value={current}
                 onChange={(e) => pickModel(e.target.value)}
@@ -1078,12 +1114,12 @@ export function AssistantBar({
                     {o.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             {onOllama && (
               <label className="asst-model">
                 <span className="visually-hidden">Ollama model</span>
-                <select
+                <Select
                   className="text-input"
                   value={state?.model.model ?? ''}
                   onChange={(e) => pickOllamaModel(e.target.value)}
@@ -1102,7 +1138,7 @@ export function AssistantBar({
                       {m.label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
             <button

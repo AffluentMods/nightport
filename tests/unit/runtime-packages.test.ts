@@ -80,7 +80,7 @@ describe('resolveRuntimePackages', () => {
 
   it('the public edition ships only the Codex SDK; the private one adds its own packages, all installed', () => {
     expect(RUNTIME_PACKAGES[0]).toBe('@openai/codex-sdk');
-    if (EDITION === 'public') expect(RUNTIME_PACKAGES).toEqual(['@openai/codex-sdk']);
+    if (EDITION === 'public') expect(RUNTIME_PACKAGES).toEqual(['@openai/codex-sdk', 'node-pty']);
     else {
       expect(RUNTIME_PACKAGES.length).toBeGreaterThan(1);
       expect(() => resolveRuntimePackages(ROOT, RUNTIME_PACKAGES)).not.toThrow();

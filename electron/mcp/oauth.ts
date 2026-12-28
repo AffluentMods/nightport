@@ -25,7 +25,7 @@ import type {
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { OFFICIAL_BUILD } from '../edition';
 import type { Secrets } from '../secrets';
-import type { McpProbeResult, McpTransport } from '../shared/mcp';
+import { type McpProbeResult, type McpTransport, toolTokens } from '../shared/mcp';
 import { UserError } from '../store/repo';
 
 export type OAuthSecrets = Pick<Secrets, 'getMcpOAuth' | 'setMcpOAuth' | 'hasMcpOAuth'>;
@@ -334,7 +334,7 @@ export function storedOAuthProvider(
     },
     redirectToAuthorization() {
       throw new UserError(
-        `Sign-in is required for ${serverName}. Open Settings, Tool servers, and click Sign in in browser.`,
+        `Sign-in is required for ${serverName}. Open Settings, Tools and MCP, and click Sign in in browser.`,
       );
     },
     saveCodeVerifier() {
@@ -681,10 +681,12 @@ export async function signInMcpOAuth(opts: {
 
 async function listToolsFromClient(client: Client): Promise<McpProbeResult> {
   const tools: McpProbeResult['tools'] = [];
+  let tokens = 0;
   let cursor: string | undefined;
   for (let page = 0; page < 20; page++) {
     const r = await client.listTools(cursor ? { cursor } : undefined);
     for (const t of r.tools) {
+      tokens += toolTokens(t);
       tools.push({
         name: t.name,
         description: (t.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 300),
@@ -694,7 +696,7 @@ async function listToolsFromClient(client: Client): Promise<McpProbeResult> {
     cursor = r.nextCursor;
     if (!cursor) break;
   }
-  return { ok: true, tools, error: null };
+  return { ok: true, tools, tokens, error: null };
 }
 
 export interface RefreshMcpOAuthResult {

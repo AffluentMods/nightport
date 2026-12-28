@@ -10,7 +10,9 @@ import {
   PAUSED,
   canJoin,
   inOrder,
+  isOpenTask,
   loadTeams,
+  planWords,
   taskWords,
   teamOf,
   teamTally,
@@ -20,7 +22,8 @@ import {
 } from '../teams';
 import type { TrioAccount } from '../../electron/chat/trio';
 import { confirmDialog } from './ConfirmDialog';
-import { Icon, MODEL_NAMES, ModelIcon } from './Icon';
+import { ChatMark, useModelName } from './ChatMark';
+import { Icon } from './Icon';
 import { Menu, type MenuItem } from './Menu';
 import { SeatSelect } from './TeamSetup';
 import './team.css';
@@ -39,12 +42,19 @@ const useNames = (team: Team | null, chats: ChatsById) => {
 
 function PausedLine({ team, onGoOn }: { team: Team; onGoOn(): void }) {
   if (!team.paused) return null;
+  const plan = team.paused === 'plan';
   return (
     <div className="team-paused" role="status" data-testid="team-paused">
-      <span>{PAUSED[team.paused]}</span>
-      <button type="button" className="small" onClick={onGoOn} data-testid="team-go-on">
+      <span>{team.paused === 'plan' ? planWords(team.tasks) : PAUSED[team.paused]}</span>
+      <button
+        type="button"
+        className="small"
+        onClick={onGoOn}
+        disabled={plan && !team.tasks.some(isOpenTask)}
+        data-testid="team-go-on"
+      >
         <Icon name="play" size={13} />
-        Go on
+        {plan ? 'Start building' : 'Go on'}
       </button>
     </div>
   );
@@ -128,8 +138,10 @@ export function TeamStrip({
   const team = teamOf(useTeams(), chatId);
   const nameOf = useNames(team, chats);
   const r = useRedactor();
-  const [open, setOpen] = useState(false);
+  const [openPicked, setOpen] = useState<boolean | null>(null);
   if (!team) return null;
+  // A plan that waits for my yes is there to be read.
+  const open = openPicked ?? (team.paused === 'plan' && team.tasks.length > 0);
   const setPaused = (paused: boolean) =>
     void unwrap(api.teams.setPaused({ id: team.id, paused }))
       .then(loadTeams)
@@ -212,7 +224,7 @@ export function TeamStrip({
               return (
                 <li key={b}>
                   <button type="button" className="ghost small" onClick={() => onOpenChat(b)} title="Open this chat">
-                    {c && <ModelIcon provider={c.provider} account={c.claudeAccount} size={13} />}
+                    {c && <ChatMark chat={c} size={13} />}
                     {nameOf(b)}
                     {t && <span className="muted">on {t.n}</span>}
                   </button>
@@ -247,6 +259,7 @@ export function TeamBoard({
   const { choices, connected } = useModelChoices(claudeAccounts);
   const byId: ChatsById = new Map(chats.map((c) => [c.id, c]));
   const nameOf = useNames(team, byId);
+  const modelName = useModelName();
   const [adding, setAdding] = useState(false);
   const [seat, setSeat] = useState<SeatKey>('');
   const [busy, setBusy] = useState(false);
@@ -364,11 +377,11 @@ export function TeamBoard({
         <li className="team-person is-lead" data-testid="team-lead-row">
           {lead ? (
             <>
-              <ModelIcon provider={lead.provider} account={lead.claudeAccount} size={15} />
+              <ChatMark chat={lead} />
               <button type="button" className="team-person-name" onClick={() => onOpenChat(lead.id)}>
                 {nameOf(lead.id)}
               </button>
-              <span className="muted">{MODEL_NAMES[lead.provider]}, hands out the work and checks it</span>
+              <span className="muted">{modelName(lead)}, hands out the work and checks it</span>
             </>
           ) : (
             <span className="team-no-lead">
@@ -382,12 +395,12 @@ export function TeamBoard({
           const who = nameOf(b)!;
           return (
             <li key={b} className="team-person" data-testid={`team-builder-row-${b}`}>
-              {c && <ModelIcon provider={c.provider} account={c.claudeAccount} size={15} />}
+              {c && <ChatMark chat={c} />}
               <button type="button" className="team-person-name" onClick={() => onOpenChat(b)}>
                 {who}
               </button>
               <span className="muted">
-                {c ? `${MODEL_NAMES[c.provider]}, ` : ''}
+                {c ? `${modelName(c)}, ` : ''}
                 {t ? `on task ${t.n}` : c?.pausedAt ? 'paused' : 'no task right now'}
               </span>
               <Menu
@@ -417,6 +430,9 @@ export function TeamBoard({
         })}
       </ul>
       {team.tasks.length > 0 && <TaskList team={team} chats={byId} onOpenChat={onOpenChat} />}
+      {team.stopAt !== null && (
+        <p className="muted team-stop-at">Stops and asks you when a weekly plan it uses reaches {team.stopAt}%.</p>
+      )}
       <label className="team-ideas">
         <span>
           <strong>The lead may ask other AIs for ideas</strong>

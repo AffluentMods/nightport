@@ -1,3 +1,4 @@
+import { GUIDE, guideHref } from '$lib/guide.js';
 import { SITE_URL } from '$lib/site.js';
 
 // Built once at deploy time as a static file.
@@ -12,6 +13,7 @@ const PAGES = [
 	'/download',
 	'/changelog',
 	'/docs',
+	...GUIDE.map((g) => guideHref(g.id)),
 	'/docs/security',
 	'/faq',
 	'/support',

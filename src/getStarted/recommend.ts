@@ -6,7 +6,7 @@ import type { ModelRef, ProviderId, TaskDomain } from '../../electron/shared/typ
 
 export type ClaudePlan = 'none' | 'pro' | 'max' | 'ultra' | 'team';
 export type CreativeTool = 'tripo' | 'elevenlabs' | 'meshy' | 'blender' | 'roblox-studio';
-export type Focus = 'software' | 'mobile-games' | 'roblox' | 'research';
+export type Focus = 'phone-app' | 'website' | 'software' | 'mobile-games' | 'roblox' | 'research';
 
 /** What the person told Get Started, plus what it found on this computer. */
 export interface Inventory {
@@ -217,9 +217,9 @@ export function recommend(inv: Inventory, config: OnboardingConfig = NIGHTPORT_O
   if (inv.creative.some((c) => c === 'tripo' || c === 'meshy' || c === 'elevenlabs')) {
     steps.push({
       key: 'create',
-      text: 'Add your Tripo3D, Meshy or ElevenLabs key in Assets, Create. Every job asks before it spends.',
+      text: 'Add your Tripo3D, Meshy or ElevenLabs key in Assets, Make. Every job asks before it spends.',
       target: 'create',
-      action: 'Open Create',
+      action: 'Open Make',
     });
   }
   if (inv.creative.includes('blender')) {
@@ -283,7 +283,7 @@ export function setupPrompt(opts: {
     '',
     `4. When I agree, call propose_setup with the profiles, crew and project folders. ${app} shows me every change and nothing happens until I press Approve there.`,
     '',
-    `Never ask me for an API key or password, and never put one in a tool call. I type keys into ${app} myself, in Settings, Connections. If the tools are not available, guide me step by step through ${app}'s Get Started screen instead.`,
+    `Never ask me for an API key or password, and never put one in a tool call. I type keys into ${app} myself, in Settings, AIs and accounts. If the tools are not available, guide me step by step through ${app}'s Get Started screen instead.`,
   ].join('\n');
 }
 
@@ -315,8 +315,10 @@ export function describeInventory(inv: Inventory): string {
   };
   if (inv.creative.length) parts.push(`tools: ${inv.creative.map((c) => tools[c]).join(', ')}`);
   const focus: Record<Focus, string> = {
-    software: 'software and apps',
-    'mobile-games': 'mobile games',
+    'phone-app': 'phone apps',
+    website: 'websites and web apps',
+    software: 'programs and tools',
+    'mobile-games': 'games',
     roblox: 'Roblox games',
     research: 'research and notes',
   };

@@ -582,7 +582,9 @@ export const Composer = memo(function Composer({
                   {c.args && <span className="command-args"> {c.args}</span>}
                 </span>
                 <span className="command-desc">{c.description}</span>
-                {c.source === 'claude' && <span className="command-source">Claude Code</span>}
+                {c.source !== 'nightport' && (
+                  <span className="command-source">{c.source === 'skill' ? 'Skill' : 'Claude Code'}</span>
+                )}
               </button>
             </li>
           ))}

@@ -16,10 +16,12 @@ export interface Command {
 interface Props {
   commands: Command[];
   onClose(): void;
+  /** Sends what I typed to Nightport's own helper: always the last row, so typing never leads nowhere. */
+  onAsk?(text: string): void;
 }
 
 /** Ctrl+K: type to filter, arrows to move, Enter to run, Esc to close. */
-export function CommandPalette({ commands, onClose }: Props) {
+export function CommandPalette({ commands, onClose, onAsk }: Props) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -36,7 +38,7 @@ export function CommandPalette({ commands, onClose }: Props) {
     };
   }, []);
 
-  const shown = useMemo(
+  const found = useMemo(
     () =>
       query.trim()
         ? commands
@@ -48,6 +50,16 @@ export function CommandPalette({ commands, onClose }: Props) {
         : commands.slice(0, 12),
     [commands, query],
   );
+  const shown = useMemo<Command[]>(() => {
+    const q = query.trim();
+    if (!onAsk) return found;
+    return [
+      ...found,
+      q
+        ? { id: 'ask', label: `Ask Nightport: ${q}`, hint: 'It does it, or tells you how', run: () => onAsk(q) }
+        : { id: 'ask', label: 'Ask Nightport to do something', hint: 'Ctrl+J', run: () => onAsk('') },
+    ];
+  }, [found, query, onAsk]);
 
   const run = (c: Command | undefined) => {
     if (!c) return;
@@ -70,7 +82,7 @@ export function CommandPalette({ commands, onClose }: Props) {
             ref={input}
             className="text-input"
             value={query}
-            placeholder="Type a command or a chat name"
+            placeholder="Find a chat, or say what you want done"
             aria-label="Command"
             role="combobox"
             aria-expanded="true"
@@ -112,6 +124,7 @@ export function CommandPalette({ commands, onClose }: Props) {
                 {/* A chat's model color; a command keeps the same place, empty. */}
                 <span className="palette-mark" aria-hidden="true">
                   {c.provider && <span className={`model-dot m-${c.provider}`} />}
+                  {c.id === 'ask' && <Icon name="sparkle" size={14} />}
                 </span>
                 <span className="label">{r.text(c.label)}</span>
                 {c.hint && <span className="muted palette-hint">{r.text(c.hint)}</span>}

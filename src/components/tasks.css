@@ -1,0 +1,233 @@
+/* Tasks: one card per chat at work, and plain rows for what waits and what is over. */
+.settings > .page.tasks-page {
+  max-width: 920px;
+  gap: 16px;
+}
+
+.tasks-top-row,
+.tasks-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.tasks-page h1:focus {
+  outline: none;
+}
+
+.tasks-lede {
+  margin: 4px 0 0;
+  color: var(--color-text-2);
+  font-size: var(--text-base);
+}
+
+.tasks-page .seg .muted {
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks-empty {
+  margin: 0;
+  padding: 24px 4px;
+  color: var(--color-text-2);
+  font-size: var(--text-base);
+}
+
+.tasks-cards,
+.task-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tasks-cards {
+  gap: 12px;
+}
+
+.tasks-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+
+.tasks-card.is-waiting {
+  border-color: color-mix(in oklch, var(--color-warn) 45%, transparent);
+}
+
+.tasks-card.is-error {
+  border-color: color-mix(in oklch, var(--color-danger) 45%, transparent);
+}
+
+.tasks-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tasks-card-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.task-title {
+  overflow: hidden;
+  color: var(--color-text);
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-title.mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* What it does, how long, how many tools: apart by room, not by dots. */
+.tasks-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  color: var(--color-text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks-facts.is-warn > :first-child {
+  color: var(--color-warn);
+}
+
+.tasks-asks {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* The card around it already says it waits. */
+.tasks-asks .permission-card {
+  border-color: var(--color-border-subtle);
+  background: var(--color-page);
+  box-shadow: none;
+}
+
+.tasks-reason {
+  margin: 0;
+  padding-left: 30px;
+  color: var(--color-text-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.tasks-sub {
+  padding-left: 30px;
+}
+
+.tasks-rows {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 9px 0;
+}
+
+.tasks-rows > .task-row {
+  padding-inline: 16px;
+}
+
+.task-row + .task-row,
+.tasks-sub > .task-row:first-child {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+/* One column for the marker, so every row's words line up. */
+.task-lead {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+}
+
+.task-icon {
+  color: var(--color-text-2);
+}
+
+.task-status,
+.task-meta {
+  overflow: hidden;
+  color: var(--color-text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+
+.task-meta {
+  white-space: nowrap;
+}
+
+.tasks-ended {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 13px;
+}
+
+.tasks-card button,
+.task-row button {
+  flex-shrink: 0;
+  gap: 5px;
+}
+
+.tasks-more {
+  align-self: flex-start;
+}
+
+@container settings (max-width: 560px) {
+  .tasks-card-head,
+  .task-row {
+    flex-wrap: wrap;
+  }
+
+  .tasks-card-head > .task-main,
+  .task-row > .task-main {
+    flex-basis: calc(100% - 42px);
+  }
+
+  .tasks-ended {
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: 0 8px;
+    padding-left: 30px;
+  }
+
+  .tasks-card-actions,
+  .task-row > button {
+    margin-left: 30px;
+  }
+}

@@ -1,5 +1,5 @@
 // Times, durations and activity in words, as the writing rules ask ("4 minutes", not "4m").
-import type { TurnActivity } from '../electron/shared/types';
+export { activityWords, toolWords } from '../electron/shared/activity-words';
 
 /** "45 seconds", "4 minutes", "1 hour 5 minutes". */
 export function formatDuration(ms: number): string {
@@ -11,61 +11,6 @@ export function formatDuration(ms: number): string {
   const h = Math.floor(m / 60);
   return m % 60 ? `${plural(h, 'hour')} ${plural(m % 60, 'minute')}` : plural(h, 'hour');
 }
-
-const TOOL_WORDS: Record<string, string> = {
-  Bash: 'Running a command',
-  Read: 'Reading a file',
-  Write: 'Writing a file',
-  Edit: 'Editing a file',
-  MultiEdit: 'Editing a file',
-  NotebookEdit: 'Editing a notebook',
-  Glob: 'Finding files',
-  Grep: 'Searching the code',
-  WebFetch: 'Reading a web page',
-  WebSearch: 'Searching the web',
-  Agent: 'Working with a subagent',
-  Task: 'Working with a subagent',
-  TodoWrite: 'Updating its to-do list',
-  Shell: 'Running a command',
-  mcp__switchboard__search_vault: 'Searching the vault',
-  mcp__switchboard__read_note: 'Reading a note',
-  mcp__switchboard__graph_map: 'Looking at the map',
-  mcp__switchboard__graph_find: 'Searching the map',
-  mcp__switchboard__graph_node: 'Reading from the map',
-  mcp__switchboard__project_brief: 'Reading a project brief',
-  graph_map: 'Looking at the map',
-  mcp__switchboard__update_memory: 'Updating your memory',
-  mcp__switchboard__save_skill: 'Saving a skill',
-  update_memory: 'Updating your memory',
-  save_skill: 'Saving a skill',
-  graph_find: 'Searching the map',
-  graph_node: 'Reading from the map',
-  project_brief: 'Reading a project brief',
-  mcp__switchboard__search_history: 'Searching earlier chats',
-  mcp__switchboard__get_chat: 'Reading an earlier chat',
-  mcp__switchboard__propose_note: 'Proposing a note',
-  mcp__switchboard__ask_local: 'Asking the local model',
-  mcp__switchboard__make_image: 'Making an image',
-  mcp__switchboard__list_chats: 'Looking at the other chats',
-  mcp__switchboard__message_chat: 'Asking another chat',
-  mcp__switchboard__message_queue: 'Checking waiting messages',
-  mcp__switchboard__usage: 'Checking usage',
-  mcp__switchboard__remind_me: 'Setting a reminder',
-  mcp__switchboard__rename_chat: 'Renaming this chat',
-  mcp__switchboard__submit_for_review: 'Handing work in for review',
-  submit_for_review: 'Handing work in for review',
-  mcp__switchboard__start_helper: 'Starting a helper',
-  mcp__switchboard__start_huddle: 'Starting a huddle',
-  mcp__switchboard__team_work: "Working on the team's list",
-  mcp__lab__list_tools: "Listing the lab's tools",
-  mcp__lab__run_tool: 'Looking something up in the lab',
-  search_vault: 'Searching the vault',
-  search_history: 'Searching earlier chats',
-  propose_handoff: 'Proposing a handoff',
-};
-
-/** A server's tool (mcp__brave_search__web_search) by its own name; server names may hold an underscore. */
-export const toolWords = (tool: string) => TOOL_WORDS[tool] ?? `Using ${tool.replace(/^mcp__.+?__/, '')}`;
 
 /** What a finished step did, once and several times ("{n}" is the count). Same-kind tools share one. */
 const DONE_WORDS: Record<string, [string, string]> = {
@@ -107,6 +52,9 @@ const DONE_WORDS: Record<string, [string, string]> = {
   start_helper: ['started a helper', 'started {n} helpers'],
   start_huddle: ['started a huddle', 'started {n} huddles'],
   team_work: ["worked on the team's list", "worked on the team's list {n} times"],
+  game_state: ['looked at the game checks', 'looked at the game checks {n} times'],
+  run_game_checks: ['ran the game checks', 'ran the game checks {n} times'],
+  game_proof: ['kept track of what the work has to show', 'kept track of what the work has to show {n} times'],
   list_tools: ["listed the lab's tools", "listed the lab's tools"],
   run_tool: ['looked something up in the lab', 'looked things up in the lab {n} times'],
   lab_tool: ['looked something up in the lab', 'looked things up in the lab {n} times'],
@@ -142,21 +90,6 @@ export function stepsWords(tools: string[]): string {
   const more = phrases.length - shown.length;
   const text = shown.join(', ') + (more > 0 ? `, and ${more} more kind${more === 1 ? '' : 's'} of step` : '');
   return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-export function activityWords(a: TurnActivity): string {
-  switch (a.kind) {
-    case 'starting':
-      return 'Starting';
-    case 'thinking':
-      return 'Thinking';
-    case 'writing':
-      return 'Writing a reply';
-    case 'tool':
-      return toolWords(a.tool);
-    case 'waiting':
-      return `Waiting for your OK to use ${a.tool}`;
-  }
 }
 
 /** "just now", "4 minutes ago", "at 7:52 PM". */

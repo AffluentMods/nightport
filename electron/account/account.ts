@@ -1,6 +1,6 @@
 // The Nightport account on this PC: signing in through the browser (the website signs in with
 // Google or Apple and hands back a one-time code, which this PC redeems with its PKCE verifier),
-// keeping the backend's tokens in the OS's encrypted storage, the Pro entitlement, and the relay's
+// keeping the backend's tokens in the OS's encrypted storage, and the relay's
 // short sign-in token. Nothing local ever waits on the backend: signed out, offline or the backend
 // down, every feature on this PC works; only the relay (the phone app away from home) needs it.
 // No Electron imports, so it is tested on plain Node.
@@ -16,8 +16,6 @@ export interface AccountEndpoints {
   api: string;
   /** The website, whose /signin page signs in. */
   site: string;
-  /** RevenueCat's Web Purchase Link for Pro, or null when there is none (no Upgrade button). */
-  purchaseUrl: string | null;
 }
 
 interface Settings {
@@ -33,7 +31,7 @@ export interface AccountDeps {
   log: { info(e: string, d?: Record<string, unknown>): void; warn(e: string, d?: Record<string, unknown>): void };
   /** This PC's id for the relay (LinkService), registered with the account at sign-in. */
   pcId(): string;
-  /** Told when the account's state changed (signed in or out, Pro or not). */
+  /** Told when the account's state changed (signed in or out). */
   changed?(): void;
   fetch?: typeof fetch;
   now?: () => number;
@@ -51,13 +49,6 @@ interface Stored {
   appUserId: string | null;
 }
 
-interface Entitlement {
-  active: boolean;
-  until: string | null;
-  checkedAt: number;
-}
-
-const ENTITLEMENT_KEY = 'account.entitlement';
 export const CALLBACK_PATH = '/callback';
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
 /** An access token is renewed this long before it lapses. */
@@ -191,8 +182,8 @@ export class AccountService {
   private renewing: Promise<string> | null = null;
   private lastWake = -Infinity;
   /**
-   * Bumped by every sign-in and sign-out: work begun under an older one (an exchange, a renewal, a
-   * Pro check still in flight) writes nothing when it finishes.
+   * Bumped by every sign-in and sign-out: work begun under an older one (an exchange, or a
+   * renewal still in flight) writes nothing when it finishes.
    */
   private gen = 0;
 
@@ -227,24 +218,12 @@ export class AccountService {
     this.d.secrets.set('account', s ? JSON.stringify(s) : null);
   }
 
-  private entitlement(): Entitlement | null {
-    const e = this.d.settings.getSetting<Partial<Entitlement> | null>(ENTITLEMENT_KEY, null);
-    return e && typeof e.active === 'boolean'
-      ? { active: e.active, until: typeof e.until === 'string' ? e.until : null, checkedAt: e.checkedAt ?? 0 }
-      : null;
-  }
-
   status(): AccountStatus {
     const signedIn = this.stored() !== null;
-    const e = signedIn ? this.entitlement() : null;
-    const pro = e?.active ?? false;
     return {
       available: true,
       signedIn,
       signingIn: this.signIn !== null,
-      pro,
-      proUntil: e?.until ?? null,
-      canUpgrade: signedIn && !pro && Boolean(this.d.endpoints.purchaseUrl),
       problem: this.problem,
     };
   }
@@ -314,7 +293,7 @@ export class AccountService {
         accessToken: string;
         refreshToken: string;
         expiresIn: number;
-        account?: { appUserId?: string; entitlementActive?: boolean; entitlementUntil?: string | null };
+        account?: { appUserId?: string };
       }>('POST', '/v1/auth/exchange', {
         body: { code: back.code, verifier, state: back.state, redirectUri, platform: 'desktop' },
       });
@@ -327,18 +306,11 @@ export class AccountService {
         accessExpiresAt: this.now() + r.data.expiresIn * 1000,
         appUserId: r.data.account?.appUserId ?? null,
       });
-      if (r.data.account && typeof r.data.account.entitlementActive === 'boolean') {
-        this.saveEntitlement(r.data.account.entitlementActive, r.data.account.entitlementUntil ?? null);
-      }
       this.d.log.info('account_signed_in');
-      // This PC is registered for the relay; a refusal (three PCs already) is said, not fatal. With it,
-      // until when Pro lasts: the page reads the account once this is done.
-      await Promise.all([
-        this.registerPc().catch((e) => {
-          this.problem = e instanceof Error ? e.message : String(e);
-        }),
-        this.refreshEntitlement().catch(() => undefined),
-      ]);
+      // This PC is registered for the relay; a refusal (three PCs already) is said, not fatal.
+      await this.registerPc().catch((e) => {
+        this.problem = e instanceof Error ? e.message : String(e);
+      });
       if (this.signIn === abort) this.signIn = null;
       return this.status();
     } catch (e) {
@@ -383,7 +355,6 @@ export class AccountService {
       if (r.status === 401 || r.status === 403) {
         this.gen += 1;
         this.store(null);
-        this.d.settings.setSetting(ENTITLEMENT_KEY, null);
         this.problem = 'You were signed out. Sign in again to use the phone app away from home.';
         this.d.log.warn('account_signed_out_by_server', { code: r.code });
         this.changed();
@@ -400,30 +371,6 @@ export class AccountService {
     return next.accessToken;
   }
 
-  private saveEntitlement(active: boolean, until: string | null): void {
-    const before = this.entitlement();
-    this.d.settings.setSetting(ENTITLEMENT_KEY, { active, until, checkedAt: this.now() });
-    if (before?.active !== active) this.changed();
-  }
-
-  /** Asks the backend for Pro. On any failure the last answer stands. */
-  async refreshEntitlement(): Promise<AccountStatus> {
-    const gen = this.gen;
-    const token = await this.accessToken().catch(() => null);
-    if (!token) return this.status();
-    const r = await this.call<{ active: boolean; until: string | null; appUserId?: string }>(
-      'GET',
-      '/v1/account/entitlement',
-      { token },
-    ).catch(() => null);
-    if (r?.ok && gen === this.gen) {
-      this.saveEntitlement(Boolean(r.data.active), r.data.until ?? null);
-      const s = this.stored();
-      if (s && r.data.appUserId && s.appUserId !== r.data.appUserId) this.store({ ...s, appUserId: r.data.appUserId });
-    }
-    return this.status();
-  }
-
   private async registerPc(): Promise<void> {
     const token = await this.accessToken();
     if (!token) return;
@@ -431,16 +378,12 @@ export class AccountService {
     if (!r.ok) throw new UserError(r.error);
   }
 
-  /** The relay's short sign-in token, or null (signed out, or no Pro: the relay says why). */
+  /** The relay's short sign-in token, or null when signed out. */
   async relayToken(): Promise<string | null> {
     const token = await this.accessToken();
     if (!token) return null;
     const r = await this.call<{ token: string }>('POST', '/v1/auth/relay-token', { token });
     if (r.ok) return r.data.token;
-    if (r.code === 'no_pro') {
-      this.saveEntitlement(false, null);
-      return null;
-    }
     throw new UserError(r.error);
   }
 
@@ -464,24 +407,10 @@ export class AccountService {
     }
   }
 
-  /** Opens the Pro purchase page for this account in the browser. */
-  async upgrade(): Promise<void> {
-    const link = this.d.endpoints.purchaseUrl;
-    if (!link) throw new UserError('Buying Pro is not available in this build.');
-    let s = this.stored();
-    if (!s) throw new UserError('Sign in first.');
-    if (!s.appUserId) {
-      await this.refreshEntitlement();
-      s = this.stored();
-    }
-    if (!s?.appUserId) throw new UserError("Nightport couldn't reach its service to start the purchase. Try again.");
-    await this.d.openExternal(`${link.replace(/\/+$/, '')}/${encodeURIComponent(s.appUserId)}`);
-  }
-
   /** Signs this PC out: the session is revoked when the backend can be reached, and forgotten here either way. */
   async signOut(): Promise<AccountStatus> {
     this.signIn?.abort();
-    // Anything still in flight (a renewal, a Pro check) now writes nothing back.
+    // Anything still in flight (a renewal) now writes nothing back.
     this.gen += 1;
     await this.renewing?.catch(() => null);
     const s = this.stored();
@@ -490,7 +419,6 @@ export class AccountService {
       if (token) await this.call('POST', '/v1/auth/revoke', { token, body: {} }).catch(() => undefined);
     }
     this.store(null);
-    this.d.settings.setSetting(ENTITLEMENT_KEY, null);
     this.problem = null;
     this.d.log.info('account_signed_out');
     this.changed();

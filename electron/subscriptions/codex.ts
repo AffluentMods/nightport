@@ -6,7 +6,14 @@
 import { goAheadNote } from '../chat/go-ahead';
 import path from 'node:path';
 import type { ThreadEvent, ThreadItem, ThreadOptions } from '@openai/codex-sdk';
-import type { ChatPermissionMode, EffortLevel, ModelOption, PlanUsage, RewindPreview } from '../shared/types';
+import {
+  isAutoMode,
+  type ChatPermissionMode,
+  type EffortLevel,
+  type ModelOption,
+  type PlanUsage,
+  type RewindPreview,
+} from '../shared/types';
 import type {
   SendAttachment,
   ChatEvent,
@@ -18,6 +25,7 @@ import type {
 import type { MemoryService } from '../memory/service';
 import { ChatSeat, type PipeAccess } from '../chat/seat';
 import { artifactsOf, chatFolderNote, isInlineImage, listFolderNote, withAttachments } from '../providers/attachments';
+import { sharedMediaNote } from '../chat/shared-media';
 import { askedAt, keepReading } from './plan-reading';
 import { NoAnswerError, codexModelOptions, codexPlanUsage, listCodexModels, readCodexLimits } from './codex-models';
 
@@ -76,12 +84,12 @@ export function threadOptions(
     workingDirectory: cwd,
     model: model ?? undefined,
     modelReasoningEffort: ultra ? 'ultra' : effort ? EFFORT[effort] : undefined,
-    sandboxMode: readOnly ? 'read-only' : mode === 'auto' ? 'danger-full-access' : 'workspace-write',
+    sandboxMode: readOnly ? 'read-only' : isAutoMode(mode) ? 'danger-full-access' : 'workspace-write',
     approvalPolicy: 'never',
     networkAccessEnabled: !readOnly,
     webSearchMode: 'disabled',
     skipGitRepoCheck: true,
-    ...(!readOnly && mode !== 'auto' && extra.length ? { additionalDirectories: extra } : {}),
+    ...(!readOnly && !isAutoMode(mode) && extra.length ? { additionalDirectories: extra } : {}),
   };
 }
 
@@ -319,6 +327,7 @@ export class CodexSession implements ProviderSession {
     const artifacts = [
       ...(this.opts.chatFolder ? [artifactsOf(this.opts.chatFolder)] : []),
       ...(this.opts.listFolder?.shared ? [this.opts.listFolder.shared] : []),
+      ...(this.opts.sharedMedia ? [this.opts.sharedMedia] : []),
     ];
     const options = threadOptions(
       this.opts.cwd,
@@ -349,6 +358,7 @@ export class CodexSession implements ProviderSession {
             this.opts.preamble,
             this.opts.skills?.note,
             chatFolderNote(this.opts.chatFolder, !this.opts.readOnly, !this.opts.readOnly),
+            sharedMediaNote(this.opts.sharedMedia, !this.opts.readOnly),
             listFolderNote(this.opts.listFolder, this.crewOn),
             this.crewOn ? goAheadNote(this.opts.goAheadCode) : '',
             this.opts.teamRoleNote ?? '',
@@ -439,6 +449,9 @@ export class CodexSession implements ProviderSession {
 /** How long a Codex that didn't say its limits is left alone, unless they are asked for afresh. */
 const PLAN_RETRY_MS = 2 * 60_000;
 
+/** Codex saying that nobody is signed in with a plan, among the errors it gives for its limits. */
+const SIGNED_OUT = /authentication required|not logged in|unauthorized|\b401\b|sign in again/i;
+
 const noCodex = (): PlanUsage => ({
   available: false,
   plan: null,
@@ -484,43 +497,72 @@ export class CodexProvider implements Provider {
     return this.modelList.list.catch(() => []);
   }
 
-  private plan: PlanUsage | null = null;
-  /** The question on its way: whoever asks meanwhile gets its answer too. */
-  private planAsk: Promise<PlanUsage> | null = null;
   /**
-   * The last question, when no answer came in time: without it, a Codex that hangs is started at every turn.
-   * One that says no at once (not signed in) is asked again, so signing in shows right away.
+   * Each account's plan (by its CODEX_HOME; '' for the codex command's own): the last reading, the
+   * question on its way (whoever asks meanwhile gets its answer too), and the last question when no
+   * answer came in time: without it, a Codex that hangs is started at every turn. One that says no at
+   * once (not signed in) is asked again, so signing in shows right away.
    */
-  private planFailed: { at: number; error: unknown } | null = null;
+  private readonly plans = new Map<
+    string,
+    { plan: PlanUsage | null; ask: Promise<PlanUsage> | null; failed: { at: number; error: unknown } | null }
+  >();
+
+  private planFor(home: string | null) {
+    const known = this.plans.get(home ?? '');
+    if (known) return known;
+    const fresh = { plan: null, ask: null, failed: null };
+    this.plans.set(home ?? '', fresh);
+    return this.plans.get(home ?? '')!;
+  }
 
   /** The ChatGPT plan's 5-hour and weekly limits, as Codex reports them (account/rateLimits/read). */
-  async planUsage(maxAgeMs: number): Promise<PlanUsage> {
-    if (this.plan && Date.now() - askedAt(this.plan) < maxAgeMs) return this.plan;
-    if (this.planAsk) return this.planAsk;
-    const failed = this.planFailed;
-    if (failed && Date.now() - failed.at < Math.min(maxAgeMs, PLAN_RETRY_MS)) {
+  async planUsage(maxAgeMs: number, home: string | null = null): Promise<PlanUsage> {
+    const own = this.planFor(home);
+    if (own.plan && Date.now() - askedAt(own.plan) < maxAgeMs) return own.plan;
+    if (own.ask) return own.ask;
+    if (own.failed && Date.now() - own.failed.at < Math.min(maxAgeMs, PLAN_RETRY_MS)) {
+      const { error } = own.failed;
       if (!(await this.program())) return noCodex();
-      throw failed.error;
+      return this.lastGood(home, error);
     }
-    this.planAsk = this.askPlan().finally(() => (this.planAsk = null));
-    return this.planAsk;
+    own.ask = this.askPlan(home).finally(() => (own.ask = null));
+    return own.ask;
   }
 
-  private async askPlan(): Promise<PlanUsage> {
+  private async askPlan(home: string | null): Promise<PlanUsage> {
     const command = await this.program();
     if (!command) return noCodex();
+    const own = this.planFor(home);
     try {
-      const limits = await readCodexLimits({ command, args: ['app-server'] });
-      this.planFailed = null;
-      return (this.plan = keepReading(this.plan, codexPlanUsage(limits)));
+      const limits = await readCodexLimits({
+        command,
+        args: ['app-server'],
+        ...(home ? { env: codexEnv(home) } : {}),
+      });
+      own.failed = null;
+      return (own.plan = keepReading(own.plan, codexPlanUsage(limits)));
     } catch (error) {
-      this.planFailed = error instanceof NoAnswerError ? { at: Date.now(), error } : null;
-      throw error;
+      own.failed = error instanceof NoAnswerError ? { at: Date.now(), error } : null;
+      // Signed out is an answer, and those numbers go. Anything else (offline, a server's error) isn't one.
+      if (SIGNED_OUT.test(error instanceof Error ? error.message : String(error))) {
+        own.plan = null;
+        throw error;
+      }
+      return this.lastGood(home, error);
     }
   }
 
-  lastPlanUsage(): PlanUsage | null {
-    return this.plan;
+  /** No answer this once: the last reading stands while it still says something, else the error does. */
+  private lastGood(home: string | null, error: unknown): PlanUsage {
+    const none: PlanUsage = { available: false, plan: null, windows: [], note: null, checkedAt: Date.now() };
+    const kept = keepReading(this.planFor(home).plan, none);
+    if (!kept.available) throw error;
+    return kept;
+  }
+
+  lastPlanUsage(home: string | null = null): PlanUsage | null {
+    return this.plans.get(home ?? '')?.plan ?? null;
   }
 
   async oneShot(prompt: string, opts: { cwd: string; model?: string | null }): Promise<string> {

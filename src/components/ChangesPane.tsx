@@ -3,18 +3,20 @@ import type { Chat, FileDiff, GitFile, GitStatus } from '../../electron/shared/t
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import { Rested } from '../rested';
-import { useDraft } from './useDraft';
-import { DiffView } from './DiffView';
+import { changeDraft, useDraft } from './useDraft';
+import { DiffView, formatDiffComments, readComments, type DiffComment } from './DiffView';
 import { Icon } from './Icon';
 import { confirmDialog } from './ConfirmDialog';
+import { confirmMerge } from './CopyBar';
 import { LoadFailed } from './LoadFailed';
+import { PullRequestBox } from './PullRequestBox';
 
 interface Props {
   chat: Chat;
   /** Changes whenever the chat may have touched files (a turn finished, a tool ran). */
   refreshKey: string;
   busy: boolean;
-  onAskChat(text: string): void;
+  onAskChat(text: string): Promise<boolean> | boolean | void;
   onError(message: string): void;
 }
 
@@ -43,6 +45,35 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
+  // My notes on lines, kept like the commit message below: through closing the panel or opening another chat.
+  const notesKey = `nightport:draft:review:${chat.id}`;
+  const [notes] = useDraft(notesKey);
+  const comments = useMemo(() => readComments(notes), [notes]);
+  const setComments = (change: (was: DiffComment[]) => DiffComment[]) =>
+    changeDraft(notesKey, (was) => {
+      const next = change(readComments(was));
+      return next.length ? JSON.stringify(next) : '';
+    });
+  const [sendingComments, setSendingComments] = useState(false);
+  const saveComment = (comment: DiffComment) =>
+    setComments((prev) => [...prev.filter((c) => c.id !== comment.id), comment]);
+  const deleteComment = (id: string) => setComments((prev) => prev.filter((c) => c.id !== id));
+  const sendComments = async () => {
+    if (rec.on || sendingComments) return;
+    const submitted = new Map(comments.map((c) => [c.id, c.body]));
+    const prompt = formatDiffComments(comments);
+    if (!prompt) return;
+    setSendingComments(true);
+    try {
+      const ok = await onAskChat(prompt);
+      // Only clear comments whose exact submitted body is unchanged; preserve any added or edited mid-send.
+      if (ok !== false) {
+        setComments((prev) => prev.filter((c) => submitted.get(c.id) !== c.body));
+      }
+    } finally {
+      setSendingComments(false);
+    }
+  };
   // The commit message I was writing, through closing the panel or opening another chat (useDraft.ts).
   const [message, setMessage] = useDraft(`nightport:draft:commit:${chat.id}`);
   const [all, setAll] = useState(true);
@@ -182,13 +213,7 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
 
   const merge = async () => {
     if (!status?.base) return;
-    const ok = await confirmDialog({
-      title: `Merge into ${status.base}?`,
-      body: 'Fast-forward only. Nothing is pushed.',
-      lists: [{ label: 'Commits', items: status.commits.map((c) => `${c.sha.slice(0, 7)} ${c.subject}`) }],
-      confirm: `Merge into ${status.base}`,
-    });
-    if (ok) void act(() => unwrap(api.git.mergeBack({ chatId: chat.id })));
+    if (await confirmMerge(status.base, status.commits)) void act(() => unwrap(api.git.mergeBack({ chatId: chat.id })));
   };
 
   if (!status)
@@ -223,13 +248,44 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
       {status.installHint && (
         <div className="hint-box">
           No dependencies installed in this folder.
-          <button
-            type="button"
-            className="ghost small"
-            onClick={() => onAskChat(`Run \`${status.installHint}\` in this folder to install dependencies.`)}
-          >
-            Ask the chat to run {status.installHint}
-          </button>
+          <div className="row-actions">
+            {status.isWorktree && (
+              <button
+                type="button"
+                className="secondary small"
+                disabled={working}
+                data-testid="link-worktree-deps"
+                onClick={() =>
+                  void act(async () => {
+                    const ok = await confirmDialog({
+                      title: 'Link shared dependencies from the main checkout?',
+                      body: 'This creates a writable folder link into your main project dependency folder (such as node_modules) so you do not have to reinstall. Changes written inside that linked folder affect the main checkout.',
+                      confirm: 'Link shared folder',
+                      cancel: 'Cancel',
+                    });
+                    if (!ok) return;
+                    const res = await unwrap(api.chats.linkWorktreeDeps({ chatId: chat.id }));
+                    if (res.linkedDirs.length === 0) {
+                      onError(
+                        res.refused
+                          ? `Not linked: ${res.refused}. Install the dependencies in this folder instead.`
+                          : 'The main project folder has no installed dependencies to link. Install them in this folder instead.',
+                      );
+                    }
+                  })
+                }
+              >
+                Link from main repo
+              </button>
+            )}
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => onAskChat(`Run \`${status.installHint}\` in this folder to install dependencies.`)}
+            >
+              Ask the chat to run {status.installHint}
+            </button>
+          </div>
         </div>
       )}
 
@@ -283,7 +339,51 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
         {status.files.length === 0 && <li className="hint">Nothing changed.</li>}
       </ul>
 
-      {diff && selected && <DiffView diff={diff} />}
+      {diff &&
+        selected &&
+        (rec.on ? (
+          <div className="diff-view" data-testid="diff-recording-hidden">
+            <div className="diff-toolbar">
+              <span className="muted small-label">Diff hidden while Recording mode is on.</span>
+            </div>
+          </div>
+        ) : (
+          <DiffView
+            diff={diff}
+            path={selected}
+            comments={comments}
+            onSaveComment={saveComment}
+            onDeleteComment={deleteComment}
+          />
+        ))}
+
+      {comments.length > 0 && !rec.on && (
+        <div className="diff-review-bar" data-testid="diff-review-bar">
+          <span>
+            {comments.length} review {comments.length === 1 ? 'comment' : 'comments'} ready
+          </span>
+          <div className="row-actions">
+            <button
+              type="button"
+              className="ghost small"
+              disabled={sendingComments}
+              onClick={() => setComments(() => [])}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className="small"
+              disabled={busy || sendingComments}
+              title={busy ? whileBusy : 'Send all review comments to this chat'}
+              onClick={() => void sendComments()}
+              data-testid="send-diff-comments"
+            >
+              Send {comments.length} {comments.length === 1 ? 'comment' : 'comments'} to chat
+            </button>
+          </div>
+        </div>
+      )}
 
       {status.files.length > 0 && (
         <div className="commit-box">
@@ -371,6 +471,16 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
           </button>
         </div>
       )}
+
+      <PullRequestBox
+        key={chat.id}
+        chat={chat}
+        status={status}
+        busy={busy}
+        refreshKey={refreshKey}
+        onAskChat={onAskChat}
+        onError={onError}
+      />
     </aside>
   );
 }

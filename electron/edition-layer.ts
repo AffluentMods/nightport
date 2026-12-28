@@ -117,7 +117,44 @@ export interface BrowserLayerDeps {
   announce?(server: ResolvedMcpServer): void;
 }
 
+/** What the extension's popup needs from my chats, when I press something in it. */
+export interface BrowserPopupHooks {
+  /** The chats I used last, newest first. */
+  chats(): { id: number; title: string; project: string }[];
+  /** Sends my question with these files, to a chat or (null) a new one that asks before it acts. */
+  ask(q: { chatId: number | null; question: string; files: { name: string; data: Uint8Array }[] }): Promise<{
+    chatId: number;
+    title: string;
+    /** The message it became, or the one waiting in the chat's queue. */
+    messageId?: number;
+    queuedId?: number;
+  }>;
+  answer(asked: { chatId: number; messageId?: number; queuedId?: number }): BrowserPopupAnswer;
+  open(chatId: number): void;
+  /** Asks me in Nightport's own window. */
+  confirmSite(site: string): Promise<boolean>;
+}
+export interface BrowserPopupAnswer {
+  state: 'queued' | 'paused' | 'working' | 'needs-you' | 'done' | 'failed';
+  text: string;
+}
+
+export interface BrowserActDecision {
+  allowed: boolean;
+  description: string;
+  /** Non-guarded site host when "Always allow <site>" may be offered on the card. */
+  site?: string;
+  /** True on mail, money, sign-in, account or settings pages (Full auto still asks). */
+  guarded?: boolean;
+  /** True for file uploads from this PC to a page (Full auto and site allowlist still ask). */
+  upload?: boolean;
+  /** True when what it clicks says it buys, pays, deletes or publishes, or it would answer Yes for me (Full auto still asks). */
+  risky?: boolean;
+}
+
 export interface BrowserApi {
+  /** Connects the extension's popup to my chats, once they are there. */
+  setPopup(hooks: BrowserPopupHooks): void;
   /** Opens the link when it's on (at launch). */
   start(): Promise<void>;
   status(): BrowserStatus;
@@ -128,6 +165,8 @@ export interface BrowserApi {
   /** A new key: the extension has to be paired again. */
   resetPairing(): Promise<BrowserStatus>;
   setAllowedSites(sites: string[]): BrowserStatus;
+  /** Adds one cleaned host to the allowed-sites list (from "Always allow <site>" on a card). */
+  allowSite(site: string): BrowserStatus;
   /** Writes the extension's files into Nightport's data folder; the folder to load in the browser. */
   extensionFolder(): string;
   /** The built-in MCP server "browser", while it's on. */
@@ -136,7 +175,9 @@ export interface BrowserApi {
    * For a card: null when the step isn't one that acts on a page; else whether the site lets it go
    * without one, and what to say on the card.
    */
-  act(tool: string, input: unknown): { allowed: boolean; description: string } | null;
+  act(tool: string, input: unknown): BrowserActDecision | null;
+  /** Activates interactive element picking in the connected browser extension (desktop only). */
+  pickElement?(): Promise<{ url: string; title: string; text: string }>;
   dispose(): Promise<void>;
 }
 

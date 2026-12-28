@@ -167,14 +167,14 @@ describe('relay client', () => {
     expect(pcClient!.push(DEVICE, encodeJson({}))).toBe(false);
   });
 
-  it('reconnects after a drop, and stops for good on "no Pro" with a reason', async () => {
+  it('reconnects after a drop, and stops for good, with a reason, on a relay that refuses the account', async () => {
     await setup();
     relay!.kick(1012);
     await until(() => pcClient!.status().state === 'waiting');
     await until(() => pcClient!.status().state === 'online');
     relay!.kick(RELAY_CLOSE.noPro);
     await until(() => pcClient!.status().state === 'stopped');
-    expect(pcClient!.status().reason).toMatch(/needs Pro/);
+    expect(pcClient!.status().reason).toMatch(/isn't open to your account/);
   });
 
   it('a sign-in that cannot be checked just now (no network) is tried again, not given up on', async () => {

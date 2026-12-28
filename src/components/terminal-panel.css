@@ -1,0 +1,139 @@
+/* The terminals under a chat (TerminalPanel.tsx). Its height is a share of the chat's, from the drag
+   handle above it (--terminal-h). */
+
+.terminal-panel {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  height: clamp(140px, var(--terminal-h, 36%), calc(100% - 260px));
+  min-height: 0;
+  background: var(--color-page);
+}
+
+.terminal-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 8px;
+  background: var(--color-chrome);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.terminal-tabs {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* Room for the focus ring, which the scrolling would cut off. */
+  padding: 3px;
+}
+
+.terminal-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-right: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.terminal-tab.on {
+  background: var(--color-tab-on);
+  border-color: var(--color-tab-on-border);
+}
+
+.terminal-tab button[role='tab'] {
+  min-height: 28px;
+  padding: 0 6px 0 10px;
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.terminal-tab.on button[role='tab'] {
+  color: var(--color-tab-on-text);
+}
+
+.terminal-tab.ended button[role='tab'] {
+  text-decoration: line-through;
+}
+
+.terminal-tab button.icon-only {
+  width: 24px;
+  min-height: 24px;
+}
+
+.terminal-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.terminal-bar > button {
+  flex: none;
+}
+
+.terminal-view {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 4px 6px 12px;
+}
+
+.terminal-screen,
+.terminal-host {
+  width: 100%;
+  height: 100%;
+}
+
+.terminal-host .xterm {
+  height: 100%;
+}
+
+.terminal-hidden {
+  margin: 12px 0;
+  color: var(--color-text-2);
+}
+
+.terminal-resizer {
+  position: relative;
+  flex: none;
+  height: 6px;
+  margin: -3px 0;
+  z-index: 3;
+  cursor: row-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.terminal-resizer::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 1px;
+  background: var(--color-border-subtle);
+}
+
+.terminal-resizer:hover::after,
+.terminal-resizer:focus-visible::after,
+.terminal-resizer.dragging::after {
+  top: 1px;
+  height: 3px;
+  background: var(--color-brand);
+}
+
+/* The rest of the last row's height, and the scrollbar, on the page's own color. */
+.terminal-host .xterm .xterm-viewport {
+  background-color: transparent;
+}

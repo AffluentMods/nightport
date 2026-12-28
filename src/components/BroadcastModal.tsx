@@ -2,20 +2,22 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { resolveChatCandidates, type ChatCandidate } from '../../electron/shared/chat-resolver';
 import type { BroadcastSnapshot } from '../../electron/shared/broadcast';
 import { api, unwrap } from '../api';
+import { startOrder } from '../start-order';
 import { confirmDiscard } from './ConfirmDialog';
 import { useRedactor } from '../recording';
 import { Icon, MODEL_NAMES, ModelDot } from './Icon';
 import './broadcast.css';
 
-/** "Idle · 4m ago", from when the chat last did something. */
+/** "Last used 4 minutes ago", from when the chat last did something. */
 function idleWords(at: number | null | undefined): string {
-  if (!at) return 'Idle';
+  if (!at) return 'Not used yet';
+  const ago = (n: number, unit: string) => `Last used ${n} ${unit}${n === 1 ? '' : 's'} ago`;
   const mins = Math.max(0, Math.round((Date.now() - at) / 60_000));
-  if (mins < 1) return 'Idle · just now';
-  if (mins < 60) return `Idle · ${mins}m ago`;
+  if (mins < 1) return 'Used just now';
+  if (mins < 60) return ago(mins, 'minute');
   const hours = Math.round(mins / 60);
-  if (hours < 48) return `Idle · ${hours}h ago`;
-  return `Idle · ${Math.round(hours / 24)}d ago`;
+  if (hours < 48) return ago(hours, 'hour');
+  return ago(Math.round(hours / 24), 'day');
 }
 
 export function BroadcastModal({
@@ -25,6 +27,7 @@ export function BroadcastModal({
   currentProjectId,
   currentProjectName,
   onStarted,
+  onCompare,
   onClose,
   onError,
 }: {
@@ -34,6 +37,8 @@ export function BroadcastModal({
   currentProjectId: number;
   currentProjectName: string | null;
   onStarted(snapshot: BroadcastSnapshot): void;
+  /** To the page that gives one task to several models, each on its own copy. */
+  onCompare(): void;
   onClose(): void;
   onError(message: string): void;
 }) {
@@ -77,6 +82,18 @@ export function BroadcastModal({
     [query, currentFolderId, currentFolderName, currentProjectId, currentProjectName, candidates],
   );
 
+  const order = useMemo(() => startOrder(selected, candidates), [selected, candidates]);
+  const nameOf = (id: number) => r.name(candidates.find((c) => c.chatId === id)?.title ?? '');
+  const whenWords = (id: number): string | null => {
+    const o = order.get(id);
+    if (!o) return null;
+    if (o.when === 'after') return `Starts after ${nameOf(o.chatId)}, in the same folder`;
+    if (o.when === 'now') return 'Starts now';
+    if (o.when === 'busy') return 'Starts when it has finished what it is on';
+    return "Paused, so it won't get this";
+  };
+  const reached = selected.filter((id) => order.get(id)?.when !== 'paused').length;
+
   const toggle = (chatId: number) => {
     setSelected((cur) => (cur.includes(chatId) ? cur.filter((id) => id !== chatId) : [...cur, chatId]));
   };
@@ -115,12 +132,21 @@ export function BroadcastModal({
           {/* What tells two chats of the same name apart: their branch and what they are doing. */}
           <span className="bc-pick-sub">
             {c.branch && <span className="mono">{r.name(c.branch)}</span>}
-            <span className={c.busy ? 'bc-busy' : undefined}>{c.busy ? 'Working' : idleWords(c.lastAt)}</span>
+            {checked ? (
+              <span className="bc-when" data-testid={`broadcast-when-${c.chatId}`}>
+                {whenWords(c.chatId)}
+              </span>
+            ) : (
+              <span className={c.busy ? 'bc-busy' : undefined}>
+                {c.paused ? 'Paused' : c.busy ? 'Working' : idleWords(c.lastAt)}
+              </span>
+            )}
           </span>
         </span>
         <span className="bc-pick-model">
-          {MODEL_NAMES[c.provider]}
-          {c.account ? ` · ${r.name(c.account)}` : ''}
+          {/* A chat on a model profile is known by the profile's name, which is its account here. */}
+          {c.provider === 'api' && c.account ? r.name(c.account) : MODEL_NAMES[c.provider]}
+          {c.provider !== 'api' && c.account ? ` · ${r.name(c.account)}` : ''}
         </span>
       </label>
     );
@@ -142,8 +168,19 @@ export function BroadcastModal({
       >
         <div className="bc-head">
           <div className="bc-head-title">
-            <strong>Broadcast to multiple chats</strong>
-            <span>Pick exact recipient chats. Chats sharing a folder run one at a time; others run in parallel.</span>
+            <strong>Send one message to several chats</strong>
+            <span>
+              Pick the chats. Two in the same folder go one after the other, so they never edit at the same time.
+            </span>
+            <button
+              type="button"
+              className="link-button bc-compare"
+              disabled={sending}
+              onClick={onCompare}
+              data-testid="broadcast-compare"
+            >
+              Compare models on one task instead
+            </button>
           </div>
           <button
             type="button"
@@ -237,11 +274,11 @@ export function BroadcastModal({
             <button
               type="button"
               className="bc-submit"
-              disabled={sending || selected.length === 0 || !text.trim()}
+              disabled={sending || reached === 0 || !text.trim()}
               onClick={() => void submit()}
               data-testid="broadcast-submit"
             >
-              {sending ? 'Starting...' : `Send to ${selected.length || ''} ${selected.length === 1 ? 'chat' : 'chats'}`}
+              {sending ? 'Starting...' : `Send to ${reached || ''} ${reached === 1 ? 'chat' : 'chats'}`}
             </button>
           </div>
         </div>

@@ -68,6 +68,33 @@ describe('the usage report', () => {
     expect(p.month!.total.messages).toBe(5);
   });
 
+  it("counts what the Brain spent with the API's chats, once", () => {
+    const brain = db.prepare(
+      'INSERT INTO assistant_usage (model, input_tokens, output_tokens, cost_usd, created_at) VALUES (?, ?, ?, ?, ?)',
+    );
+    const ago = (hours: number) => sqlTime(new Date(now.getTime() - hours * 3600_000));
+    brain.run('x', 100, 10, 1, ago(1));
+    brain.run('x', 200, 20, 2, ago(3 * 24));
+    const alone = Object.fromEntries(usageReport(db, now).periods.map((x) => [x.key, x]));
+    expect(alone.today!.rows).toEqual([
+      {
+        provider: 'claude-api',
+        messages: 1,
+        inputTokens: 100,
+        outputTokens: 10,
+        costUsd: 1,
+        spentUsd: 1,
+        exact: true,
+        cachedTokens: 0,
+      },
+    ]);
+    expect(alone.month!.total).toMatchObject({ messages: 2, inputTokens: 300, spentUsd: 3 });
+    row(chatB, 'claude-api', 1, 500, 50, 4, true);
+    const today = usageReport(db, now).periods.find((x) => x.key === 'today')!;
+    expect(today.rows).toHaveLength(1);
+    expect(today.rows[0]).toMatchObject({ messages: 2, inputTokens: 600, spentUsd: 5 });
+  });
+
   it("the totals equal the sum over every chat's own usage", () => {
     row(chatA, 'claude', 1, 1234, 56, 0.1);
     row(chatB, 'claude-api', 1, 789, 10, 0.02, true);

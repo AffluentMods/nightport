@@ -20,6 +20,7 @@ import { SettingsGroup } from './SettingsKit';
 import './limits.css';
 import { useLoadingPhase } from './loadingPhase';
 import { createBusyDebouncer } from './needsYouLogic';
+import { Select } from './Select';
 
 const PLAN_SIZE_LABEL: Record<BudgetTierId, string> = {
   tier_20: 'About $20 a month',
@@ -224,7 +225,7 @@ function PlanRow({
             data-testid={`limit-plan-cap-${plan.provider}`}
           />
         )}
-        <select
+        <Select
           id={`${idPrefix}-size`}
           className="text-input ul-plan-select"
           value={plan.tierId}
@@ -238,7 +239,7 @@ function PlanRow({
                 : PLAN_SIZE_LABEL[id]}
             </option>
           ))}
-        </select>
+        </Select>
         <UsageMeter percent={plan.projectedPercent} label={`${name} plan usage`} />
       </div>
     </div>
@@ -402,7 +403,7 @@ function LimitDialog({
 
           <div className="ul-field">
             <label htmlFor={`${idPrefix}-window`}>Counted over</label>
-            <select
+            <Select
               id={`${idPrefix}-window`}
               className="text-input"
               value={windowKind}
@@ -417,12 +418,12 @@ function LimitDialog({
                   {WINDOW_LABEL[w]}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className="ul-field">
             <label htmlFor={`${idPrefix}-policy`}>When it gets there</label>
-            <select
+            <Select
               id={`${idPrefix}-policy`}
               className="text-input"
               value={onLimitReached}
@@ -437,7 +438,7 @@ function LimitDialog({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {meteredProviders.length > 0 && (
@@ -742,7 +743,7 @@ export function UsageLimitsPane({
             <SettingsGroup title="Project limits" testId="limits-projects-group">
               {!state || state.games.length === 0 ? (
                 <div className="ul-empty-row muted" data-testid="limits-empty-projects">
-                  No projects yet. Add a project folder in the sidebar to set optional usage limits.
+                  No projects yet. Add one on Home, then you can set a limit for it here.
                 </div>
               ) : (
                 state.games.map((proj) => {

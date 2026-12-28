@@ -4,7 +4,7 @@
 'use strict';
 (() => {
   // Kept in step with manifest.json (a test checks): a page that still has an older one gets this one.
-  const VERSION = '1.6.0';
+  const VERSION = '1.7.2';
   if (globalThis.__nightport && globalThis.__nightport.v === VERSION) return;
 
   const MOST = 400;
@@ -1288,6 +1288,147 @@
       .filter(Boolean)
       .slice(0, 6);
 
+  /** Interactive element picker: highlights hovered elements and returns sanitized info on click (Esc cancels). */
+  function pickElement() {
+    return new Promise((resolve) => {
+      const box = document.createElement('div');
+      Object.assign(box.style, {
+        position: 'fixed',
+        pointerEvents: 'none',
+        zIndex: '2147483647',
+        border: '2px solid #8b92ff',
+        background: 'rgba(139, 146, 255, 0.14)',
+        borderRadius: '4px',
+        transition: 'all 40ms ease-out',
+        display: 'none',
+      });
+      const tip = document.createElement('div');
+      Object.assign(tip.style, {
+        position: 'fixed',
+        top: '12px',
+        left: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: '2147483647',
+        padding: '6px 12px',
+        borderRadius: '8px',
+        background: '#181b23',
+        color: '#f2f3f5',
+        border: '1px solid #8b92ff',
+        font: '600 13px/1.3 system-ui, sans-serif',
+        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+        pointerEvents: 'none',
+      });
+      tip.textContent = 'Nightport: click any element to send to chat (Esc to cancel)';
+      document.documentElement.append(box, tip);
+
+      const cleanup = () => {
+        document.removeEventListener('mousemove', onMove, true);
+        document.removeEventListener('click', onClick, true);
+        document.removeEventListener('keydown', onKey, true);
+        clearTimeout(timer);
+        box.remove();
+        tip.remove();
+      };
+
+      const selectorFor = (el) => {
+        const tag = el.tagName.toLowerCase();
+        if (el.id) return `${tag}#${el.id}`;
+        const cls =
+          typeof el.className === 'string'
+            ? el.className
+                .trim()
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 3)
+                .map((c) => `.${c}`)
+                .join('')
+            : '';
+        return `${tag}${cls}`;
+      };
+
+      const onMove = (e) => {
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        if (!el || el === box || el === tip) return;
+        const r = el.getBoundingClientRect();
+        box.style.display = 'block';
+        box.style.left = `${r.left}px`;
+        box.style.top = `${r.top}px`;
+        box.style.width = `${r.width}px`;
+        box.style.height = `${r.height}px`;
+      };
+
+      const safePageUrl = () => {
+        try {
+          const u = new URL(pageUrl());
+          return `${u.origin}${u.pathname}`;
+        } catch {
+          return '';
+        }
+      };
+
+      const onKey = (e) => {
+        if (!e.isTrusted || e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        cleanup();
+        resolve({ error: 'Cancelled element picker.' });
+      };
+
+      const onClick = (e) => {
+        if (!e.isTrusted) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        cleanup();
+        if (!el) {
+          resolve({ error: 'No element at click point.' });
+          return;
+        }
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const styles = {
+          display: cs.display,
+          color: cs.color,
+          backgroundColor: cs.backgroundColor,
+          fontSize: cs.fontSize,
+          fontWeight: cs.fontWeight,
+          padding: cs.padding,
+          margin: cs.margin,
+          borderRadius: cs.borderRadius,
+        };
+        // Never capture form inputs, password fields, or raw outerHTML that could hold hidden tokens or values.
+        const isFormOrEditable = Boolean(
+          el.closest('input, textarea, select, [contenteditable]') ||
+          (el.querySelector && el.querySelector('input, textarea, select, [contenteditable]')),
+        );
+        const text = isFormOrEditable ? '' : norm(el.innerText || el.textContent || '').slice(0, 240);
+        const role = (el.getAttribute && el.getAttribute('role')) || '';
+        const ariaLabel =
+          !isFormOrEditable && el.getAttribute ? norm(el.getAttribute('aria-label') || '').slice(0, 120) : '';
+        resolve({
+          url: safePageUrl(),
+          title: document.title,
+          selector: selectorFor(el),
+          tag: el.tagName.toLowerCase(),
+          role: role.slice(0, 40),
+          ariaLabel,
+          rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+          styles,
+          text,
+        });
+      };
+
+      const timer = setTimeout(() => {
+        cleanup();
+        resolve({ error: 'Element picker timed out after 45 seconds.' });
+      }, 45000);
+
+      document.addEventListener('mousemove', onMove, true);
+      document.addEventListener('click', onClick, true);
+      document.addEventListener('keydown', onKey, true);
+    });
+  }
+
   globalThis.__nightport = {
     v: VERSION,
     read,
@@ -1305,6 +1446,7 @@
     scroll,
     boxFor,
     says,
+    pickElement,
     state: () => ({ doc, url: pageUrl(), notices: notices(), width: innerWidth, height: innerHeight }),
   };
 })();

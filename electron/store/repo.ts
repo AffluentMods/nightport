@@ -89,10 +89,11 @@ interface ChatRow {
   team_role_prompt: string | null;
   active_at: string | null;
   named: number;
+  snoozed_until: string | null;
 }
 
 const CHAT_COLUMNS =
-  'id, project_id, title, provider, worktree_path, branch, model, effort, ultra, permission_mode, base_branch, allow_edits, group_id, folder, role, paused_at, starred, opened_at, created_at, claude_account, codex_account, helper_of, list_folder_id, active_at, list_ord, profile_id, team_role_name, team_role_prompt, named';
+  'id, project_id, title, provider, worktree_path, branch, model, effort, ultra, permission_mode, base_branch, allow_edits, group_id, folder, role, paused_at, starred, opened_at, created_at, claude_account, codex_account, helper_of, list_folder_id, active_at, list_ord, profile_id, team_role_name, team_role_prompt, named, snoozed_until';
 
 const toProject = (r: ProjectRow): Project => ({
   id: r.id,
@@ -147,6 +148,7 @@ const toChat = (r: ChatRow): Chat => ({
   teamRolePrompt: r.team_role_prompt,
   named: r.named === 1,
   activeAt: r.active_at,
+  snoozedUntil: r.snoozed_until,
 });
 
 export class Store {
@@ -363,6 +365,17 @@ export class Store {
     return rows.map(toChat);
   }
 
+  /** When something was last said in a chat, or when it was made; as a full UTC time. */
+  lastUsedAt(chatId: number): string {
+    const row = this.db
+      .prepare(
+        `SELECT strftime('%Y-%m-%dT%H:%M:%SZ', COALESCE(MAX(m.created_at), c.created_at)) AS at
+         FROM chats c LEFT JOIN messages m ON m.chat_id = c.id WHERE c.id = ?`,
+      )
+      .get(chatId) as { at: string | null } | undefined;
+    return row?.at ?? '';
+  }
+
   getChat(id: number): Chat {
     const row = this.db
       .prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE id = ? AND archived_at IS NULL`)
@@ -533,6 +546,14 @@ export class Store {
     return row?.temp === 1;
   }
 
+  /** A temporary chat created to take part in a huddle (never the assistant's or a skill writer's scratch chat). */
+  isHuddleChat(id: number): boolean {
+    const row = this.db.prepare('SELECT huddle_of FROM chats WHERE id = ? AND temp = 1').get(id) as
+      | { huddle_of: number | null }
+      | undefined;
+    return row?.huddle_of !== null && row?.huddle_of !== undefined;
+  }
+
   /** Removes a huddle chat and everything stored for it. Only temporary chats. */
   purgeTempChat(id: number): void {
     const row = this.db.prepare('SELECT temp FROM chats WHERE id = ?').get(id) as { temp: number } | undefined;
@@ -684,12 +705,12 @@ export class Store {
     return toChat(row);
   }
 
-  /** Lets a Gemini chat edit files. Only Gemini chats with their own worktree may (D1: Codex never edits). */
+  /** Lets a Gemini chat edit files. Only Gemini chats with their own worktree may (Claude and Codex go by their permission mode). */
   setAllowEdits(id: number, allow: boolean): Chat {
     const chat = this.getChat(id);
     if (allow && chat.provider !== 'gemini') {
       throw new UserError(
-        'Only Gemini chats can be given editing. Codex plans and reviews but never edits.',
+        'Only Gemini chats have an editing switch. Claude and Codex go by the mode under the message box.',
         'sb_never_edits',
       );
     }
@@ -720,6 +741,25 @@ export class Store {
       .get(id) as unknown as ChatRow | undefined;
     if (!row) throw new UserError('That chat no longer exists.');
     return toChat(row);
+  }
+
+  /** Snoozes a chat until an ISO UTC timestamp, or clears snooze with null. */
+  setSnoozedUntil(id: number, until: string | null): Chat {
+    const row = this.db
+      .prepare(`UPDATE chats SET snoozed_until = ? WHERE id = ? AND archived_at IS NULL RETURNING ${CHAT_COLUMNS}`)
+      .get(until, id) as unknown as ChatRow | undefined;
+    if (!row) throw new UserError('That chat no longer exists.');
+    return toChat(row);
+  }
+
+  /** A snoozed chat has something new: it's awake again. Null when it wasn't snoozed. */
+  wakeSnoozed(id: number): Chat | null {
+    const row = this.db
+      .prepare(
+        `UPDATE chats SET snoozed_until = NULL WHERE id = ? AND snoozed_until IS NOT NULL RETURNING ${CHAT_COLUMNS}`,
+      )
+      .get(id) as unknown as ChatRow | undefined;
+    return row ? toChat(row) : null;
   }
 
   setGroup(id: number, groupId: string): Chat {

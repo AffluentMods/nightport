@@ -10,6 +10,7 @@ import type {
   TeamSeat,
   TeamTask,
 } from '../electron/shared/types';
+import { STUDIO_ROLES } from '../electron/shared/game-studio';
 import { api, unwrap } from './api';
 
 export const MAX_BUILDERS = 8;
@@ -75,12 +76,20 @@ export function teamTally(tasks: readonly TeamTask[]): string {
 }
 
 /** Why the team stands still, and what gets it going. */
-export const PAUSED: Record<TeamPause, string> = {
+export const PAUSED: Record<Exclude<TeamPause, 'plan'>, string> = {
   me: 'You paused the team. What is being built now still finishes.',
   closed: 'Nightport was closed, so the team waits. Press Go on, or write to the lead.',
   limit: "The team waits for a word from you: the lead's chat says why. Press Go on, or write to the lead.",
   error: "A task couldn't be sent: the lead's chat says why. Press Go on once that is fixed.",
 };
+
+/** Until I say yes to the plan: whether there is one to read yet. */
+export function planWords(tasks: readonly TeamTask[]): string {
+  const n = tasks.filter(isOpenTask).length;
+  return n
+    ? `The plan is ready: ${n} ${n === 1 ? 'task' : 'tasks'}. To change it, write to the lead.`
+    : 'The lead is writing the plan. No builder starts until you say yes.';
+}
 
 /** Where a task stands, and what holds a waiting one. */
 export function taskWords(t: TeamTask): string {
@@ -107,6 +116,99 @@ export function inOrder(tasks: readonly TeamTask[]): TeamTask[] {
 }
 
 // ---------- Setting one up ----------
+
+/** What a builder can be from the start. The lead may give any of them another job later. */
+export const TEAM_ROLES: readonly { id: string; name: string; about: string }[] = [
+  { id: 'builder', name: 'Builder', about: '' },
+  {
+    id: 'tester',
+    name: 'Tester',
+    about: 'Runs what the others built and reports what breaks, and how to see it again.',
+  },
+  { id: 'designer', name: 'Designer', about: 'Draws the screens first, and keeps them looking like one app.' },
+  {
+    id: 'security',
+    name: 'Security reviewer',
+    about: 'Looks for ways to misuse it: what people type in, sign-in, secrets, and what can be reached from outside.',
+  },
+  { id: 'writer', name: 'Writer', about: 'Words in the app, help text and release notes.' },
+];
+
+const ORIGINAL_GAME_ROLE_IDS = new Set([
+  'gameplay',
+  'world',
+  'artist-3d',
+  'animator',
+  'ui-ux',
+  'vfx',
+  'audio',
+  'systems',
+  'performance',
+  'reviewer',
+  'playtester',
+]);
+
+/** What a builder can be on a game as well, filtered to the original game specialist roles. */
+export const GAME_ROLES: typeof TEAM_ROLES = STUDIO_ROLES.filter((r) => ORIGINAL_GAME_ROLE_IDS.has(r.id)).map(
+  ({ id, name, about }) => ({ id, name, about }),
+);
+
+const ALL_ROLES = [...TEAM_ROLES, ...GAME_ROLES];
+export const roleOf = (id: string) => ALL_ROLES.find((r) => r.id === id) ?? null;
+
+/** The jobs of the builders as the team starts: none for one that just builds, and a second tester is "Tester 2". */
+export function jobsOf(roles: readonly string[]): ({ name: string; about: string } | null)[] {
+  const seen = new Map<string, number>();
+  return roles.map((id) => {
+    const role = roleOf(id);
+    if (!role || role.id === 'builder') return null;
+    const n = (seen.get(id) ?? 0) + 1;
+    seen.set(id, n);
+    return { name: n === 1 ? role.name : `${role.name} ${n}`, about: role.about };
+  });
+}
+
+/** A team as I saved it for the next one: places for new chats only, since a chat has one team. */
+export interface SavedTeam {
+  lead: SeatKey;
+  builders: { seat: SeatKey; role: string }[];
+  ideas: boolean;
+  planFirst: boolean;
+  stopAt: number | null;
+}
+const SAVED_TEAM = 'nightport.team-setup';
+/** A game's team has jobs of its own, so it is kept apart from the others'. */
+const savedKey = (game: boolean) => (game ? `${SAVED_TEAM}.game` : SAVED_TEAM);
+
+export function saveTeam(team: SavedTeam | null, game = false): void {
+  try {
+    if (team) localStorage.setItem(savedKey(game), JSON.stringify(team));
+    else localStorage.removeItem(savedKey(game));
+  } catch {
+    // Without storage it is only for this time.
+  }
+}
+
+/** The saved one, unless a model on it is gone: then the usual team is the better start. */
+export function savedTeam(models: ReadonlySet<string>, game = false): SavedTeam | null {
+  try {
+    const t = JSON.parse(localStorage.getItem(savedKey(game)) ?? 'null') as SavedTeam | null;
+    if (!t || !Array.isArray(t.builders) || !t.builders.length || t.builders.length > MAX_BUILDERS) return null;
+    const here = (seat: unknown) => typeof seat === 'string' && seat.startsWith('new:') && models.has(seat.slice(4));
+    if (!here(t.lead) || !t.builders.every((b) => here(b?.seat) && roleOf(b.role) !== null)) return null;
+    // One with a game's jobs, kept before there were two: not for a project that isn't a game.
+    if (!game && t.builders.some((b) => GAME_ROLES.some((r) => r.id === b.role))) return null;
+    return {
+      lead: t.lead,
+      builders: t.builders.map(({ seat, role }) => ({ seat, role })),
+      ideas: t.ideas !== false,
+      planFirst: t.planFirst === true,
+      stopAt: typeof t.stopAt === 'number' && t.stopAt >= 10 && t.stopAt <= 100 ? Math.round(t.stopAt) : null,
+    };
+  } catch {
+    return null;
+  }
+}
 
 /** A place in the dialog: "new:claude:default" or "chat:12". */
 export type SeatKey = string;
@@ -145,4 +247,23 @@ export function defaultTeam(
     lead: newSeat(pool[0]!.key),
     builders: Array.from({ length: BUILDERS }, (_, i) => newSeat(pool[(i + 1) % pool.length]!.key)),
   };
+}
+
+/**
+ * The same team on a game: each of the four has a job, and the reviewer is on another AI when one is
+ * connected, since a model overlooks its own kind of mistake. Chats I already have keep building.
+ */
+export function gameTeam(
+  usual: { lead: SeatKey; builders: SeatKey[] },
+  models: readonly { key: string; provider: ProviderId; off: boolean }[],
+): { seat: SeatKey; role: string }[] {
+  const jobs = ['gameplay', 'world', 'reviewer', 'playtester'];
+  if (usual.builders.length !== jobs.length || usual.builders.some((b) => !b.startsWith('new:')))
+    return usual.builders.map((seat) => ({ seat, role: 'builder' }));
+  const kind = (seat: SeatKey) => models.find((m) => newSeat(m.key) === seat)?.provider;
+  const other = models.find((m) => !m.off && canJoin(m.provider) && m.provider !== kind(usual.builders[0]!));
+  return usual.builders.map((seat, i) => ({
+    seat: jobs[i] === 'reviewer' && other ? newSeat(other.key) : seat,
+    role: jobs[i]!,
+  }));
 }

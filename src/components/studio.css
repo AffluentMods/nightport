@@ -6,7 +6,7 @@
 
 .activity-rail {
   flex: none;
-  width: 44px;
+  width: 72px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -18,9 +18,9 @@
 
 button.rail-btn {
   position: relative;
-  width: 34px;
-  min-height: 34px;
-  padding: 6px 0;
+  width: 64px;
+  min-height: 48px;
+  padding: 7px 0 6px;
   flex-direction: column;
   gap: 3px;
   background: transparent;
@@ -40,13 +40,17 @@ button.rail-btn.active {
   color: var(--color-text);
 }
 
+.rail-word {
+  font-size: 12px;
+  line-height: 1.2;
+}
+
 .rail-diffstat {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 0;
-  font-size: 10px;
-  line-height: 1.15;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
@@ -207,119 +211,43 @@ button.scope-back {
   padding: 24px;
 }
 
-.crew-grid {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
-  gap: 14px;
-}
-
-.crew-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-raised);
-}
-
-.crew-card-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 .crew-model {
   display: inline-flex;
   flex: none;
 }
 
 .crew-title {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 650;
-}
-
-.crew-status {
-  flex: none;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--color-border-subtle);
-  color: var(--color-text-2);
-  font-size: var(--text-xs);
   font-weight: 600;
 }
 
 .crew-status.is-working {
   color: var(--color-brand-text);
-  border-color: color-mix(in oklch, var(--color-brand) 45%, transparent);
 }
 
-.crew-status.is-waiting {
+.crew-status.is-waiting,
+.crew-meta .is-full {
   color: var(--color-warn);
-  border-color: color-mix(in oklch, var(--color-warn) 45%, transparent);
 }
 
-.crew-meta,
-.crew-where {
-  margin: 0;
-  color: var(--color-text-2);
-  font-size: var(--text-sm);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.crew-where {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-.crew-context {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 4px 8px;
-  font-size: var(--text-xs);
-  color: var(--color-text-2);
-}
-
-.crew-context-num {
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text);
-}
-
-.crew-bar,
 .ship-progress {
-  grid-column: 1 / -1;
-  height: 4px;
+  height: 8px;
   border-radius: 999px;
   background: var(--color-selected);
   overflow: hidden;
 }
 
-.crew-bar > span,
 .ship-progress > span {
   display: block;
   height: 100%;
   background: var(--color-brand);
 }
 
-button.crew-open {
-  align-self: stretch;
-}
-
 .ship-page .studio-page-head {
-  max-width: 720px;
+  max-width: 820px;
 }
 
 .ship-count {
@@ -329,7 +257,7 @@ button.crew-open {
 }
 
 .ship-progress {
-  max-width: 720px;
+  max-width: 820px;
   margin-bottom: 14px;
 }
 
@@ -340,7 +268,25 @@ button.crew-open {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 720px;
+  max-width: 820px;
+}
+
+.ship-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  max-width: 820px;
+  margin-bottom: 14px;
+}
+
+.ship-bar .studio-note {
+  margin: 0;
+}
+
+.ship-item.done .ship-title {
+  color: var(--color-text-2);
 }
 
 .ship-item {
@@ -694,12 +640,7 @@ button.assets-tab:focus-visible {
 
 .vault-store-switch {
   display: flex;
-  justify-content: center;
   padding: 14px 24px 0;
-}
-
-.vault-store-switch .segmented {
-  align-self: center;
 }
 
 .vault-cloud-closed {
@@ -904,6 +845,7 @@ button.create-chip:hover,
 
 .assets-page-wrap {
   display: block;
+  container: assets / inline-size;
 }
 
 .assets-page {
@@ -919,7 +861,7 @@ button.create-chip:hover,
   margin-bottom: 28px;
 }
 
-.assets-page .assets-head h1 {
+.assets-page .assets-head h2 {
   margin: 0 0 6px;
   font-size: 28px;
   font-weight: 600;
@@ -1176,7 +1118,7 @@ button.assets-tab {
   margin-bottom: 24px;
 }
 
-.create-head h1 {
+.create-head h2 {
   margin: 0 0 6px;
   font-size: 28px;
   font-weight: 600;
@@ -1277,27 +1219,21 @@ button.assets-tab {
   padding: 36px 48px 64px;
 }
 
-.crew-page .crew-grid {
-  gap: 20px;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+.crew-who {
+  max-width: 1080px;
 }
 
-.crew-page .crew-card {
-  gap: 10px;
-  padding: 18px 20px;
+.crew-who-head {
+  margin-bottom: 14px;
 }
 
-.crew-roles {
-  margin-bottom: 32px;
-}
-
-.crew-roles h2 {
+.crew-who h2 {
   margin: 0 0 4px;
   font-size: var(--text-lg);
 }
 
 .crew-roles-lead {
-  margin: 0 0 14px;
+  margin: 0;
   color: var(--color-text-2);
   font-size: var(--text-sm);
 }
@@ -1348,15 +1284,115 @@ button.assets-tab {
   font-size: var(--text-sm);
 }
 
-.crew-role-pick {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+/* Which chat leads the project, or that none does yet. */
+.crew-lead {
+  margin: 0 0 16px;
   color: var(--color-text-2);
   font-size: var(--text-sm);
 }
 
-.crew-role-pick select {
-  flex: 1;
-  min-height: 34px;
+.crew-lead p {
+  max-width: 88ch;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.crew-lead strong {
+  color: var(--color-text);
+  font-weight: 550;
+}
+
+.crew-lead.is-open {
+  padding: 12px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+
+.crew-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crew-tag {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-hover);
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+}
+
+.crew-list {
+  margin: 20px 0 0;
+  padding: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  list-style: none;
+}
+
+.crew-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 16px;
+}
+
+.crew-row + .crew-row {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.crew-row-main {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 2px;
+  min-width: 0;
+}
+
+.crew-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.crew-row select {
+  width: 200px;
+}
+
+/* A chat on its own copy: what it changed so far, and what can happen to it (CopyBar.tsx). */
+.copy-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-chrome);
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+
+.copy-bar strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.copy-bar-words {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.copy-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }

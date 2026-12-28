@@ -6,6 +6,7 @@ import { LoadFailed } from './LoadFailed';
 import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { isRemote } from '../remote/bridge';
 import { useLoadingPhase } from './loadingPhase';
+import { Select } from './Select';
 
 const when = (t: number) =>
   new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -123,7 +124,7 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
                 </span>
               }
             >
-              <select
+              <Select
                 id="remote-listen"
                 value={status.listen ?? ''}
                 onChange={(e) =>
@@ -142,7 +143,7 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
                     {a.address} ({a.name})
                   </option>
                 ))}
-              </select>
+              </Select>
             </SettingRow>
           )}
           {status.enabled && (

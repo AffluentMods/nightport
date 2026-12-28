@@ -1,6 +1,6 @@
 // The public edition's layer (electron/edition-layer.ts): the same subscription models as the
 // private edition, run through the CLIs the person installed and signed in to themselves (this
-// build ships none of them), and the browser extension (off until turned on in Settings, Tools).
+// build ships none of them), and the browser extension (off until turned on in Settings, Browser).
 // No homelab. Model profiles on API keys and local Ollama are in the core.
 import type { EditionLayer } from './edition-layer';
 import { BrowserService } from './browser/service';

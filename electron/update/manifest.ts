@@ -52,6 +52,11 @@ export const UPDATE_MANIFEST_URL = `https://${UPDATE_HOST}/app/latest.json`;
 export function officialUpdateManifestUrl(officialBuild: boolean): string | null {
   return officialBuild ? UPDATE_MANIFEST_URL : null;
 }
+
+/** The page About opens for help. Null for community/source builds: we can't support those. */
+export function officialSupportUrl(officialBuild: boolean): string | null {
+  return officialBuild ? `https://${UPDATE_HOST}/support` : null;
+}
 /** The folder the release files are served from on UPDATE_HOST. */
 export const UPDATE_DOWNLOAD_PATH = '/downloads/';
 /** The largest manifest read. */
@@ -60,21 +65,22 @@ export const MANIFEST_MAX_BYTES = 64 * 1024;
 export const UPDATE_MAX_SIZE = 1024 * 1024 * 1024;
 
 /** The computers that update themselves, as the manifest names them. */
-export type UpdatePlatform = 'windows' | 'macos' | 'linux';
-export const UPDATE_PLATFORMS: readonly UpdatePlatform[] = ['windows', 'macos', 'linux'];
+export type UpdatePlatform = 'windows' | 'macos' | 'linux' | 'linux-deb';
+export const UPDATE_PLATFORMS: readonly UpdatePlatform[] = ['windows', 'macos', 'linux', 'linux-deb'];
 
-/** The file kind each platform's release is: the Inno Setup installer, the dmg, the AppImage. */
+/** The file kind each platform's release is: the Inno Setup installer, the dmg, the AppImage, the .deb. */
 const FILE_KIND: Record<UpdatePlatform, RegExp> = {
   windows: /\.exe$/,
   macos: /\.dmg$/,
   linux: /\.AppImage$/,
+  'linux-deb': /\.deb$/,
 };
 
-/** The manifest's name for this computer, or null where Nightport has no update for it. */
-export function platformOf(platform: string, arch: string): UpdatePlatform | null {
+/** The manifest's name for this computer (and whether the .deb put it there), or null where Nightport has no update for it. */
+export function platformOf(platform: string, arch: string, deb = false): UpdatePlatform | null {
   if (platform === 'win32' && arch === 'x64') return 'windows';
   if (platform === 'darwin') return 'macos';
-  if (platform === 'linux' && arch === 'x64') return 'linux';
+  if (platform === 'linux' && arch === 'x64') return deb ? 'linux-deb' : 'linux';
   return null;
 }
 

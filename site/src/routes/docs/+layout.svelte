@@ -9,6 +9,19 @@
 	const here = $derived(DOCS.flatMap((g) => g.pages).find((p) => p.href === page.url.pathname) ?? null);
 </script>
 
+{#snippet sections()}
+	{#each DOCS as g (g.title)}
+		<p class="group-title">{g.title}</p>
+		<ul>
+			{#each g.pages as p (p.href)}
+				<li>
+					<a href={p.href} aria-current={page.url.pathname === p.href ? 'page' : undefined}>{p.label}</a>
+				</li>
+			{/each}
+		</ul>
+	{/each}
+{/snippet}
+
 <div class="container">
 	<div class="docs-top">
 		<p class="eyebrow">Docs</p>
@@ -24,18 +37,14 @@
 
 	<div class="docs">
 		<aside class="side">
-			<nav aria-label="Docs">
-				{#each DOCS as g (g.title)}
-					<p class="group-title">{g.title}</p>
-					<ul>
-						{#each g.pages as p (p.href)}
-							<li>
-								<a href={p.href} aria-current={page.url.pathname === p.href ? 'page' : undefined}>{p.label}</a>
-							</li>
-						{/each}
-					</ul>
-				{/each}
-			</nav>
+			<nav class="wide" aria-label="Docs">{@render sections()}</nav>
+			<!-- On a phone the sections fold away, so the page itself comes first. A new page starts folded. -->
+			{#key page.url.pathname}
+				<details class="fold">
+					<summary><span>All pages</span><strong>{here?.label ?? 'Docs'}</strong></summary>
+					<nav aria-label="Docs">{@render sections()}</nav>
+				</details>
+			{/key}
 		</aside>
 
 		<article class="prose body">
@@ -82,6 +91,7 @@
 		margin: 0;
 	}
 	.search {
+		box-sizing: border-box;
 		display: flex;
 		align-items: center;
 		gap: 8px;
@@ -116,6 +126,42 @@
 	.toc nav {
 		position: sticky;
 		top: 88px;
+	}
+	.fold {
+		display: none;
+		border: 1px solid var(--color-border-control);
+		border-radius: var(--radius-sm);
+	}
+	.fold summary {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 48px;
+		padding: 0 14px;
+		cursor: pointer;
+		list-style: none;
+	}
+	.fold summary::-webkit-details-marker {
+		display: none;
+	}
+	.fold summary span {
+		color: var(--color-text-3);
+	}
+	.fold summary::after {
+		content: '';
+		width: 8px;
+		height: 8px;
+		margin-left: auto;
+		border: solid var(--color-text-2);
+		border-width: 0 2px 2px 0;
+		transform: translateY(-2px) rotate(45deg);
+	}
+	.fold[open] summary::after {
+		transform: translateY(2px) rotate(225deg);
+	}
+	.fold nav {
+		padding: 12px 6px 10px;
+		border-top: 1px solid var(--color-border-subtle);
 	}
 	.group-title {
 		margin: 18px 0 6px 10px;
@@ -213,16 +259,17 @@
 			gap: 24px;
 			padding-top: 24px;
 		}
-		.side nav {
+		.side .wide {
+			display: none;
+		}
+		.fold {
+			display: block;
+		}
+		.fold nav {
 			position: static;
 		}
-		.side ul {
-			display: flex;
-			flex-wrap: wrap;
-			gap: 6px;
-		}
 		.side a {
-			border: 1px solid var(--color-border-subtle);
+			padding: 11px 10px;
 		}
 		.search {
 			flex-basis: 100%;

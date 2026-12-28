@@ -1,21 +1,23 @@
-// The public edition's updater: asks for the signed manifest (electron/update/manifest.ts) once a
-// day, when I ask in Settings, and a minute after each start while an update waits. It downloads a
-// newer release's file to a folder of its own, and offers to run it only once its size and SHA-256
-// are the ones the signed manifest names. No Electron imports: running the file is the caller's
-// (`launch`), so this is tested on plain Node.
+// The public edition's updater: asks for the signed manifest (electron/update/manifest.ts) every six
+// hours, when I ask in Settings, and a minute after each start while an update waits. It downloads a
+// newer release's file to a folder of its own, and offers it only once its size and SHA-256 are the
+// ones the signed manifest names. It goes in when I press Restart to update, or as Nightport closes
+// (my switch in Settings). No Electron imports: putting it in place is the caller's (`launch`,
+// electron/update/installer.ts), so this is tested on plain Node.
 //
-// A verified download is kept across restarts, so putting off Install doesn't download it again. The
+// A verified download is kept across restarts, so putting it off doesn't download it again. The
 // settings only say which folder it is in: it is offered again only once a newly fetched signed
 // manifest names its version, size and SHA-256.
 //
 // Nothing about the computer is sent: plain GET requests with no headers of ours, no version, no
 // id. https only, and a redirect is followed only to the same host.
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, lstatSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import type { Edition } from '../shared/profiles';
 import type { UpdateStatus } from '../shared/types';
+import { UpdateError, isPackage } from './installer';
 import {
   MANIFEST_MAX_BYTES,
   UPDATE_HOST,
@@ -37,19 +39,28 @@ export const LAST_CHECK_KEY = 'update.lastCheck';
 export const PENDING_KEY = 'update.pending';
 /** The one download folder there is (see Kept), so a restart finds it again. */
 export const KEPT_KEY = 'update.kept';
-export const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+/** My switch: install a downloaded update as Nightport closes. On unless I turned it off. */
+export const AT_QUIT_KEY = 'update.installAtQuit';
+/** An install that was begun, until the next start sees how it went. */
+export const STARTED_KEY = 'update.started';
+/** The version whose install at a quit failed: only Restart to update tries it again. */
+export const FAILED_AT_QUIT_KEY = 'update.failedAtQuit';
+export const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+/** How long a download folder nothing names any more is left alone. */
+export const FOLDER_KEPT_MS = 24 * 60 * 60 * 1000;
+/** Progress is told this often at most. */
+const PROGRESS_EVERY_MS = 500;
 /** Shown in Settings for community and source builds (without NIGHTPORT_OFFICIAL=1). */
 export const COMMUNITY_BUILD_UPDATE_REASON = 'This copy was built from source. Update it the way you built it.';
 const MANIFEST_TIMEOUT_MS = 10_000;
 const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
 const MAX_REDIRECTS = 3;
-/** Downloads by itself that may break off and be tried again within the hour. After that, once a day. */
+/** Downloads by itself that may break off and be tried again within the hour. After that, with the next check. */
 const HOURLY_TRIES = 3;
 /** The names mkdtemp gives the download folders. */
 const FOLDER = /^nightport-update-\w{6}$/;
 
-/** A refusal or a failure with a sentence fit to show. */
-export class UpdateError extends Error {}
+export { UpdateError };
 
 type Fetch = (url: string, init: { redirect: 'manual'; signal: AbortSignal }) => Promise<Response>;
 
@@ -79,8 +90,21 @@ export interface UpdaterDeps {
   oldRoot?: string;
   /** The AppImage this Nightport runs from, if it does. The folder it is in is never deleted. */
   runningFrom?: string | null;
-  /** Runs (or opens) a verified file. Only ever called with a file checked a moment before. */
-  launch(file: string, platform: UpdatePlatform): Promise<void>;
+  /** Whether the .deb put this Nightport here: it is updated by the next .deb. */
+  deb?: boolean;
+  /** What installing does here (UpdateStatus.way). By platform when it isn't given. */
+  way?: UpdateStatus['way'];
+  /** Whether an update can go in as Nightport closes. */
+  canInstallAtQuit?: boolean;
+  /** Whether Setup put the last install at a quit off, because Nightport was open again. */
+  wasPutOff?: () => boolean;
+  /** Told whenever the status changes. */
+  onChange?: (status: UpdateStatus) => void;
+  /**
+   * Installs, opens or shows a verified file. Only ever called with a file checked a moment before.
+   * Where the way is a restart, Nightport is closing once this comes back.
+   */
+  launch(file: string, platform: UpdatePlatform, pkg: UpdatePackage): Promise<void>;
   log: {
     info(event: string, data?: Record<string, unknown>): void;
     warn(event: string, data?: Record<string, unknown>): void;
@@ -108,7 +132,19 @@ export function unavailableStatus(version: string, reason: string): UpdateStatus
     progress: null,
     error: null,
     platform: null,
+    way: 'show',
+    atQuit: null,
+    installsAtQuit: false,
+    failed: null,
+    file: null,
   };
+}
+
+/** An install begun: from the settings, so a start after it can tell. */
+interface Started {
+  version: string;
+  atQuit: boolean;
+  at: number;
 }
 
 interface Ready {
@@ -137,7 +173,9 @@ export class Updater {
   private offer: UpdateStatus['offer'] = null;
   private progress: UpdateStatus['progress'] = null;
   private error: string | null = null;
+  private failed: UpdateStatus['failed'] = null;
   private ready: Ready | null = null;
+  private toldAt = 0;
   private inFlight: Promise<UpdateStatus> | null = null;
   /** Automatic downloads that broke off since the last whole one. */
   private brokenOff = 0;
@@ -148,7 +186,7 @@ export class Updater {
     this.host = deps.host ?? UPDATE_HOST;
     this.manifestUrl = deps.manifestUrl ?? UPDATE_MANIFEST_URL;
     this.now = deps.now ?? Date.now;
-    this.platform = platformOf(deps.platform, deps.arch);
+    this.platform = platformOf(deps.platform, deps.arch, deps.deb);
   }
 
   /** Why this build does not check, or null where it does. */
@@ -176,15 +214,92 @@ export class Updater {
       progress: this.progress,
       error: this.error,
       platform: this.platform,
+      way: this.way(),
+      atQuit: this.deps.canInstallAtQuit ? this.atQuitOn() : null,
+      installsAtQuit: this.installsAtQuit(),
+      failed: this.failed,
+      file: this.way() === 'show' && this.state === 'ready' ? (this.ready?.file ?? null) : null,
     };
   }
 
-  /** Checks once a minute after start and then every hour whether a day has passed since the last check. */
+  private way(): UpdateStatus['way'] {
+    if (this.deps.way) return this.deps.way;
+    return this.platform === 'windows' ? 'restart' : this.platform === 'macos' ? 'open' : 'show';
+  }
+
+  private changed(): void {
+    this.toldAt = this.now();
+    this.deps.onChange?.(this.status());
+  }
+
+  private atQuitOn(): boolean {
+    return this.deps.settings.getSetting<boolean>(AT_QUIT_KEY, true) !== false;
+  }
+
+  setAtQuit(on: boolean): UpdateStatus {
+    this.deps.settings.setSetting(AT_QUIT_KEY, on);
+    this.changed();
+    return this.status();
+  }
+
+  private installsAtQuit(): boolean {
+    return (
+      Boolean(this.deps.canInstallAtQuit) &&
+      this.state === 'ready' &&
+      this.ready !== null &&
+      this.atQuitOn() &&
+      this.deps.settings.getSetting<string | null>(FAILED_AT_QUIT_KEY, null) !== this.ready.version
+    );
+  }
+
+  /**
+   * The file to install as Nightport closes, or null for none. Checked once more, all at once, since
+   * nothing can be waited for by then, and noted, so the next start can tell how it went.
+   */
+  forQuit(): { file: string; pkg: UpdatePackage; version: string } | null {
+    if (this.refusal() || !this.installsAtQuit()) return null;
+    const { file, dir, pkg, version } = this.ready!;
+    if (!isOwnNow(dir) || !isPackage(file, pkg)) {
+      this.deps.log.warn('update_file_changed', { version, atQuit: true });
+      return null;
+    }
+    this.begun({ version, atQuit: true, at: this.now() });
+    this.deps.log.info('update_install_at_quit', { version });
+    return { file, pkg, version };
+  }
+
+  private begun(started: Started | null): void {
+    this.deps.settings.setSetting(STARTED_KEY, started);
+  }
+
+  /** How the last install went, read once at the start after it. */
+  private readStarted(): void {
+    const s = this.deps.settings.getSetting<Partial<Started> | null>(STARTED_KEY, null);
+    if (!s) return;
+    this.begun(null);
+    if (typeof s.version !== 'string' || !parseVersion(s.version)) return;
+    const atQuit = s.atQuit === true;
+    if (!isNewer({ version: s.version, build: 0 }, this.deps.currentVersion, null)) {
+      this.deps.settings.setSetting(FAILED_AT_QUIT_KEY, null);
+      this.deps.log.info('update_installed', { version: s.version, atQuit });
+    } else if (atQuit && this.deps.wasPutOff?.()) {
+      // Nightport was open again before the installer began: it goes in at a later quit.
+      this.deps.log.info('update_put_off', { version: s.version });
+    } else {
+      this.failed = { version: s.version, atQuit };
+      if (atQuit) this.deps.settings.setSetting(FAILED_AT_QUIT_KEY, s.version);
+      this.deps.log.warn('update_not_installed', { version: s.version, atQuit });
+    }
+  }
+
+  /** Checks a minute after start, and looks every hour whether it is time for the next check. */
   start(): void {
     if (this.refusal()) return;
+    this.readStarted();
     const tick = () => void this.checkIfDue();
     void this.sweep();
-    const first = setTimeout(tick, 60_000);
+    // After an install that failed, at once: what to do about it is in the window that offers it.
+    const first = setTimeout(tick, this.failed ? 1_000 : 60_000);
     const every = setInterval(tick, 60 * 60_000);
     first.unref?.();
     every.unref?.();
@@ -206,7 +321,7 @@ export class Updater {
         if (!FOLDER.test(name) || (await this.runsFrom(dir))) continue;
         if (root === this.deps.downloadRoot && name === this.kept()?.folder) continue;
         try {
-          if (this.now() - (await stat(dir)).mtimeMs > CHECK_EVERY_MS) await rm(dir, { recursive: true, force: true });
+          if (this.now() - (await stat(dir)).mtimeMs > FOLDER_KEPT_MS) await rm(dir, { recursive: true, force: true });
         } catch {
           // In use, or gone by now: another day.
         }
@@ -231,10 +346,10 @@ export class Updater {
     this.timers = [];
   }
 
-  /** The automatic check: at most once a day, and quiet when it fails. */
+  /** The automatic check: at most every six hours, and quiet when it fails. */
   async checkIfDue(): Promise<UpdateStatus> {
     if (this.refusal()) return this.status();
-    // An update found before Nightport was closed is offered again, not forgotten until tomorrow.
+    // An update found before Nightport was closed is offered again, not forgotten until the next check.
     const pending = this.deps.settings.getSetting<string | null>(PENDING_KEY, null);
     if (pending && pending !== this.deps.currentVersion && this.state === 'idle' && !this.offer)
       return this.check(false);
@@ -246,18 +361,21 @@ export class Updater {
   /** A check (and, for a newer release, its download). Asked for by hand, a failure is shown. */
   check(manual = true): Promise<UpdateStatus> {
     const reason = this.refusal();
-    if (reason) return Promise.resolve(this.status());
+    if (reason || this.state === 'installing') return Promise.resolve(this.status());
     if (this.inFlight) return this.inFlight;
     this.inFlight = this.run(manual).finally(() => {
       this.inFlight = null;
+      this.changed();
     });
     return this.inFlight;
   }
 
-  /** Runs the downloaded file, after checking its size and SHA-256 once more. */
+  /** Installs the downloaded file, after checking its size and SHA-256 once more. */
   async install(): Promise<UpdateStatus> {
     const reason = this.refusal();
     if (reason) throw new UpdateError(reason);
+    // The window was open as the six-hourly look began: it takes a moment.
+    if (this.state === 'checking') await this.inFlight;
     const ready = this.ready;
     if (!ready || this.state !== 'ready' || !this.platform) throw new UpdateError('No verified update is ready.');
     const ok = await isOwn(ready.dir, ready.file)
@@ -268,10 +386,29 @@ export class Updater {
       this.state = 'error';
       this.error = 'The downloaded update changed on disk, so it was deleted. Check again to download it anew.';
       this.deps.log.warn('update_file_changed', { version: ready.version });
+      this.changed();
       throw new UpdateError(this.error);
     }
     this.deps.log.info('update_install', { version: ready.version });
-    await this.deps.launch(ready.file, this.platform);
+    const restarts = this.way() === 'restart';
+    this.error = null;
+    this.failed = null;
+    if (restarts) {
+      this.state = 'installing';
+      this.begun({ version: ready.version, atQuit: false, at: this.now() });
+      this.changed();
+    }
+    try {
+      await this.deps.launch(ready.file, this.platform, ready.pkg);
+    } catch (e) {
+      if (restarts) this.begun(null);
+      this.state = 'ready';
+      this.error = e instanceof UpdateError ? e.message : "The update couldn't be started.";
+      this.deps.log.warn('update_install_failed', { error: e instanceof Error ? e.message : String(e) });
+      this.changed();
+      throw e;
+    }
+    this.changed();
     return this.status();
   }
 
@@ -280,6 +417,8 @@ export class Updater {
     let newer = false;
     this.state = 'checking';
     this.error = null;
+    // By itself, with an update waiting: the title bar goes on saying so meanwhile.
+    if (manual || !this.ready) this.changed();
     try {
       const text = await this.readManifest();
       const parsed = parseManifest(text, this.key, this.host);
@@ -298,7 +437,7 @@ export class Updater {
       const pkg = this.platform ? m.platforms[this.platform] : undefined;
       if (!pkg) {
         // One kept from an earlier run has no signed manifest naming it any more, and an offer without a
-        // download is no longer the newest: nothing is pending, so the next look is tomorrow's.
+        // download is no longer the newest: nothing is pending, so the next look is the next check's.
         if (!this.ready) {
           this.offer = null;
           this.deps.settings.setSetting(PENDING_KEY, null);
@@ -318,6 +457,7 @@ export class Updater {
         await this.discard();
         this.state = 'downloading';
         this.progress = { received: 0, total: pkg.size };
+        this.changed();
         this.ready = await this.download(m.version, pkg);
         this.progress = null;
         this.brokenOff = 0;
@@ -386,6 +526,7 @@ export class Updater {
           hash.update(chunk);
           await fh.write(chunk);
           this.progress = { received, total: pkg.size };
+          if (this.now() - this.toldAt >= PROGRESS_EVERY_MS) this.changed();
         }
       } finally {
         await fh.close();
@@ -507,6 +648,16 @@ async function isOwn(dir: string, file: string): Promise<boolean> {
   const s = await lstat(dir);
   if (!s.isDirectory() || !(await lstat(file)).isFile()) return false;
   return !process.getuid || (s.uid === process.getuid() && (s.mode & 0o022) === 0);
+}
+
+/** The same of the folder alone, at once (the file is looked at by isPackage). */
+function isOwnNow(dir: string): boolean {
+  try {
+    const s = lstatSync(dir);
+    return s.isDirectory() && (!process.getuid || (s.uid === process.getuid() && (s.mode & 0o022) === 0));
+  } catch {
+    return false;
+  }
 }
 
 /** Whether the file at [file] is [pkg]'s size and SHA-256. Read in pieces, so the window never waits. */

@@ -91,6 +91,16 @@ export function isLocalHost(host: string): boolean {
   return /^(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(h);
 }
 
+/** A connection to a model on this computer or in my own network: what it reads goes to no company. */
+export function isLocalConnection(c: { kind: ConnectionKind; baseUrl: string | null }): boolean {
+  if (c.kind === 'ollama') return true;
+  try {
+    return isLocalHost(new URL(c.baseUrl ?? '').hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * A base URL a connection may use: http(s) only, no credentials or fragments in it, only for
  * kinds that use one, and plain http:// only to a local host.

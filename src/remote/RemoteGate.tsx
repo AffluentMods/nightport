@@ -19,7 +19,8 @@ export function RemoteGate({ children }: { children: ReactNode }) {
       <h1>Nightport</h1>
       <p>This phone isn't paired with Nightport.</p>
       <p className="muted">
-        On the PC, open Settings, then Phone access, and choose Pair a phone. Scan the code with this phone's camera.
+        On the PC, open Settings, Devices and phone, and choose Pair a phone under &quot;A phone&apos;s browser&quot;.
+        Scan the code with this phone&apos;s camera.
       </p>
     </main>
   );

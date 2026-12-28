@@ -47,11 +47,15 @@ export class NoAnswerError extends Error {}
  * one at a time, and stops it. Rejects on a JSON-RPC error, an early exit, or the timeout.
  */
 export function codexAppServer<T>(
-  o: { command: string; args: string[]; timeoutMs?: number },
+  o: { command: string; args: string[]; timeoutMs?: number; env?: Record<string, string> },
   work: (ask: Ask) => Promise<T>,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const child = spawn(o.command, o.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(o.command, o.args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(o.env ? { env: o.env } : {}),
+    });
     const waiting = new Map<number, { ok(v: unknown): void; fail(e: Error): void }>();
     let next = 1;
     let done = false;
@@ -141,7 +145,12 @@ export interface CodexRateLimits {
 }
 
 /** The ChatGPT plan's limits as Codex reports them (account/rateLimits/read). */
-export function readCodexLimits(o: { command: string; args: string[]; timeoutMs?: number }): Promise<CodexRateLimits> {
+export function readCodexLimits(o: {
+  command: string;
+  args: string[];
+  timeoutMs?: number;
+  env?: Record<string, string>;
+}): Promise<CodexRateLimits> {
   return codexAppServer(o, async (ask) => ((await ask('account/rateLimits/read')) ?? {}) as CodexRateLimits);
 }
 

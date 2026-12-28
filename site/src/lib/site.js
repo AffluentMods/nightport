@@ -15,16 +15,7 @@ export const REPO_URL = 'https://github.com/AffluentMods/nightport';
  * The version of the code in that repository. While it is older than the app offered here, every
  * page that points at the source names it. Change it when newer source is published.
  */
-export const SOURCE_VERSION = '1.2.95';
-
-/**
- * Nightport Pro: one payment, kept for good, no subscription.
- * The stores show their own price string; this is the list price. The same purchase unlocks WeldBox.
- */
-export const PRO_PRICE = 'US$20';
-
-/** RevenueCat's Web Purchase Link. The desktop app opens it with the account attached. */
-export const PURCHASE_HOST = 'pay.rev.cat';
+export const SOURCE_VERSION = '1.5.0';
 
 /** When the legal pages last changed. */
-export const LEGAL_UPDATED = '23 December 2026';
+export const LEGAL_UPDATED = '24 December 2026';

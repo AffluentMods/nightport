@@ -1,8 +1,8 @@
 // Every outside service Nightport's own servers and this site rely on, for /subprocessors and
 // /privacy. Only what is in use: Cloudflare (wrangler.jsonc, and the tunnel in front of the
 // server), OVH (the server), Firebase Authentication (src/lib/signin.js, the phone apps), Firebase
-// Cloud Messaging (the backend's /v1/push/wake), RevenueCat and Stripe (electron/account/endpoints.ts),
-// Google Play and the App Store (the phone apps). Add a service here before it is used.
+// Cloud Messaging (the backend's /v1/push/wake), Google Play and
+// the App Store (the phone apps). Add a service here before it is used.
 
 /**
  * @typedef {{ id: string, company: string, name: string, does: string, sees: string, terms: 'ours' | 'theirs' }} Service
@@ -18,6 +18,14 @@ export const SERVICES = [
 		name: 'Cloudflare Workers, R2 and Tunnel',
 		does: 'Hosts this website and the downloads, and sits in front of our server, so every request to the site or the relay passes through it.',
 		sees: 'Your IP address and request details, as any web host does. What goes through the relay is end-to-end encrypted, so it can\'t read that.',
+		terms: 'ours'
+	},
+	{
+		id: 'cloudflare-email',
+		company: 'Cloudflare, Inc.',
+		name: 'Cloudflare Email Routing',
+		does: 'Carries mail to our contact address, and the AI answers you report in the phone app, to our mailbox at Google.',
+		sees: 'What is in the mail or the report. A report says nothing about who sent it.',
 		terms: 'ours'
 	},
 	{
@@ -40,24 +48,8 @@ export const SERVICES = [
 		id: 'fcm',
 		company: 'Google LLC',
 		name: 'Firebase Cloud Messaging',
-		does: 'Wakes your phone when a chat on your computer needs you, with Pro, if you turn it on in the phone app.',
+		does: 'Wakes your phone when a chat on your computer needs you, if you turn it on in the phone app.',
 		sees: 'Your phone\'s message token and a message that only says "wake". Never chat content.',
-		terms: 'ours'
-	},
-	{
-		id: 'revenuecat',
-		company: 'RevenueCat, Inc.',
-		name: 'Purchases',
-		does: 'Keeps track of who bought Pro across the desktop, Google Play and the App Store, and runs the desktop checkout.',
-		sees: 'Your account\'s ID, what you bought and when, and the email address you give at checkout.',
-		terms: 'ours'
-	},
-	{
-		id: 'stripe',
-		company: 'Stripe, Inc.',
-		name: 'Payments',
-		does: 'Takes the payment when you buy Pro on the desktop.',
-		sees: 'Your card or other payment details, your email address, and your billing country.',
 		terms: 'ours'
 	},
 	{
@@ -80,16 +72,16 @@ export const SERVICES = [
 		id: 'google-play',
 		company: 'Google LLC',
 		name: 'Google Play',
-		does: 'Sells Pro in the Android app, and bills and refunds it.',
-		sees: 'Your purchase, under your Google account.',
+		does: 'Hands out the Android app and its updates.',
+		sees: 'That you installed Nightport, under your Google account.',
 		terms: 'theirs'
 	},
 	{
 		id: 'app-store',
 		company: 'Apple Inc.',
 		name: 'App Store',
-		does: 'Sells Pro in the iPhone and iPad app, and bills and refunds it.',
-		sees: 'Your purchase, under your Apple ID.',
+		does: 'Hands out the iPhone and iPad app and its updates.',
+		sees: 'That you installed Nightport, under your Apple ID.',
 		terms: 'theirs'
 	}
 ];

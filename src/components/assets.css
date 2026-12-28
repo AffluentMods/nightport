@@ -1,0 +1,172 @@
+/* The Assets page: the grid with one file's details beside it. */
+
+.assets-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 312px;
+  align-items: start;
+  gap: 32px;
+}
+
+.asset-details {
+  position: sticky;
+  top: 24px;
+  padding: 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+
+.asset-details-visual {
+  display: grid;
+  place-items: center;
+  height: 200px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background-color: var(--color-chrome);
+  color: var(--color-text-3);
+}
+
+.asset-details-visual.checker {
+  background-color: oklch(0.24 0.008 272);
+  background-image:
+    linear-gradient(45deg, oklch(0.27 0.008 272) 25%, transparent 25%),
+    linear-gradient(-45deg, oklch(0.27 0.008 272) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, oklch(0.27 0.008 272) 75%),
+    linear-gradient(-45deg, transparent 75%, oklch(0.27 0.008 272) 75%);
+  background-size: 20px 20px;
+  background-position:
+    0 0,
+    0 10px,
+    10px -10px,
+    -10px 0;
+}
+
+.asset-details-visual img {
+  max-width: 90%;
+  max-height: 184px;
+  object-fit: contain;
+}
+
+.asset-details-visual img.tiny {
+  width: 128px;
+  height: 128px;
+  image-rendering: pixelated;
+}
+
+.asset-details-visual audio {
+  width: calc(100% - 24px);
+}
+
+.asset-details h2 {
+  margin: 16px 0 10px;
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+
+.asset-details dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.asset-details dt {
+  color: var(--color-text-2);
+}
+
+.asset-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.asset-details-uses {
+  margin: 14px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.asset-details-uses p {
+  margin: 0;
+}
+
+.asset-details-uses ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.asset-details-uses li {
+  overflow: hidden;
+  padding: 2px 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.asset-details-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.asset-details-actions > button {
+  justify-content: center;
+}
+
+.asset-details-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-page);
+}
+
+.asset-details-copy-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.asset-details-said {
+  margin: 12px 0 0;
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.assets-page .asset-card.chosen .media-visual {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 1px var(--color-brand);
+}
+
+.assets-page button.media-open {
+  cursor: pointer;
+}
+
+.assets-hub-bar h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.assets-page .assets-filters .assets-project {
+  width: auto;
+  max-width: 220px;
+}
+
+.create-kinds {
+  align-self: flex-start;
+  margin-bottom: 14px;
+}
+
+/* Not enough room for both: the details come first, side by side with their picture. */
+@container assets (max-width: 860px) {
+  .assets-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .asset-details {
+    position: static;
+  }
+}

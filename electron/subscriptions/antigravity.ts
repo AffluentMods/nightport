@@ -36,6 +36,7 @@ import { askedAt, keepReading } from './plan-reading';
 import { touchesMemory } from '../chat/memory-guard';
 import { changesHumanRules, HUMAN_RULES_DIR, inHumanRules, readsOnly } from '../chat/human-rules-guard';
 import { chatFolderDirs, chatFolderNote, listFolderNote, withAttachments } from '../providers/attachments';
+import { sharedMediaNote } from '../chat/shared-media';
 import { placesOnPath, Program } from '../providers/find';
 import { asOpened, editGuard, OTHER_SIGN_INS, readGuard, rulePatterns, type ReadGuard } from '../providers/read-guard';
 
@@ -568,6 +569,7 @@ export class AgySession implements ProviderSession {
       this.opts.preamble,
       this.opts.skills?.note,
       chatFolderNote(this.opts.chatFolder, !this.opts.readOnly, !this.opts.readOnly),
+      sharedMediaNote(this.opts.sharedMedia, !this.opts.readOnly),
       listFolderNote(this.opts.listFolder, this.seat !== null),
       this.seat !== null ? goAheadNote(this.opts.goAheadCode) : '',
       this.opts.teamRoleNote ?? '',
@@ -619,6 +621,7 @@ export class AgySession implements ProviderSession {
       ...chatFolderDirs(this.opts.chatFolder),
       ...(this.opts.listFolder ? [this.opts.listFolder.dir] : []),
       ...(this.opts.skills?.note ? [this.opts.skills.folder] : []),
+      ...(this.opts.sharedMedia ? [this.opts.sharedMedia] : []),
       ...(this.opts.projectFolders ?? []),
     ];
     const child = spawn(cmd.command, [...cmd.prefix, ...agyAcpArgs({ home, include })], {
@@ -727,6 +730,7 @@ export class AgySession implements ProviderSession {
       folders: [
         ...(this.opts.chatFolder ? [this.opts.chatFolder] : []),
         ...(this.opts.listFolder?.shared ? [this.opts.listFolder.shared] : []),
+        ...(this.opts.sharedMedia ? [this.opts.sharedMedia] : []),
       ],
       memory: this.opts.memoryFiles ?? [],
       closed,

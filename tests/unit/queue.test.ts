@@ -178,6 +178,21 @@ describe('the queue in a chat', () => {
     await vi.waitFor(() => expect(mine()).toEqual(['slow one', 'urgent', 'later']), { timeout: 8000 });
   });
 
+  it('says which message a queued one became, and nothing of one that waits or was removed', async () => {
+    manager.send(chatId, 'slow one');
+    const next = manager.enqueue(chatId, 'next');
+    const now = manager.enqueue(chatId, 'now');
+    const never = manager.enqueue(chatId, 'never');
+    expect(manager.sentFromQueue(next.id)).toBeNull();
+    manager.removeQueued(never.id);
+    const sent = await manager.sendQueuedNow(now.id);
+    expect(manager.sentFromQueue(now.id)).toBe(sent.id);
+    await vi.waitFor(() => expect(mine()).toEqual(['slow one', 'now', 'next']), { timeout: 8000 });
+    const item = manager.snapshot(chatId).items.find((i) => i.type === 'message' && i.text === 'next');
+    expect(manager.sentFromQueue(next.id)).toBe(item!.id);
+    expect(manager.sentFromQueue(never.id)).toBeNull();
+  });
+
   it('a message queued after the turn already ended goes at once', () => {
     manager.enqueue(chatId, 'nothing running');
     expect(mine()).toEqual(['nothing running']);
@@ -197,6 +212,45 @@ describe('the queue in a chat', () => {
     manager.holdQueued(q.id, false);
     await vi.waitFor(() => expect(mine()).toEqual(['first', 'second, edited']), { timeout: 8000 });
     expect(manager.snapshot(chatId).queue).toEqual([]);
+  });
+
+  it("a page that crashed lets go of what it held, but nothing goes out by itself; a phone's hold stays", async () => {
+    manager.send(chatId, 'first');
+    const edited = manager.enqueue(chatId, 'half edited');
+    const phones = manager.enqueue(chatId, 'open on the phone');
+    manager.holdQueued(edited.id, true);
+    manager.holdQueued(phones.id, true, chatId);
+    await idle();
+    manager.dropHolds();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mine()).toEqual(['first']);
+    expect(manager.snapshot(chatId).queue.map((q) => Boolean(q.held))).toEqual([false, true]);
+    // Free again: it can be sent.
+    manager.sendQueuedNow(edited.id);
+    await vi.waitFor(() => expect(mine()).toEqual(['first', 'half edited']), { timeout: 8000 });
+  });
+
+  it('a page that crashes the moment a turn ends still sends nothing by itself', async () => {
+    manager.send(chatId, 'first');
+    const edited = manager.enqueue(chatId, 'half edited');
+    manager.holdQueued(edited.id, true);
+    // Between the turn's end and the next message going out there is one tick: crash in it.
+    await new Promise<void>((resolve) => {
+      const look = () => {
+        if (manager.isBusy(chatId)) return void queueMicrotask(() => setImmediate(look));
+        manager.dropHolds();
+        resolve();
+      };
+      const setBusy = vi.spyOn(store, 'setRunning').mockImplementation((id, running) => {
+        if (id === chatId && !running) queueMicrotask(look);
+      });
+      expect(setBusy).toBeDefined();
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mine()).toEqual(['first']);
+    expect(manager.snapshot(chatId).queue.map((q) => q.text)).toEqual(['half edited']);
+    manager.sendQueuedNow(edited.id);
+    await vi.waitFor(() => expect(mine()).toEqual(['first', 'half edited']), { timeout: 8000 });
   });
 
   it("letting go of a held message after a stop doesn't send it: the queue still waits for me", async () => {

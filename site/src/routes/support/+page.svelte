@@ -29,12 +29,12 @@
 	<ul class="ways">
 		<li>
 			<h2>Questions and answers</h2>
-			<p>Keys, sign-ins, huddles, the phone, Pro and billing.</p>
+			<p>Keys, sign-ins, huddles, the phone and what it costs.</p>
 			<a href="/faq">Read the answers</a>
 		</li>
 		<li>
-			<h2>Getting started</h2>
-			<p>From install to your first huddle, step by step.</p>
+			<h2>Your first ten minutes</h2>
+			<p>From install to your first huddle, step by step, and a guide to everything else.</p>
 			<a href="/docs">Open the guide</a>
 		</li>
 		<li>
@@ -54,7 +54,7 @@
 		<ul>
 			<li>Say which version you have (Settings, About and updates) and which system it runs on.</li>
 			<li>Say what you did, what you expected, and what happened instead. A screenshot helps. Turn on <strong>Recording mode</strong> (Settings, Recording and privacy) first if it would show names or folders you'd rather keep to yourself.</li>
-			<li>For a sign-in or billing question, say whether you bought Pro on the desktop, in Google Play or in the App Store. Never send a password, an API key or a card number.</li>
+			<li>Never send a password, an API key or a card number.</li>
 		</ul>
 
 		<h2 id="logs">Where the logs are</h2>
@@ -80,7 +80,7 @@
 			<li><strong>macOS:</strong> not out yet.</li>
 			<li><strong>Linux:</strong> the AppImage on most distributions, or the <code>.deb</code> on Debian and Ubuntu. Saving a key needs a running keyring, such as GNOME Keyring or KWallet: without one, Nightport refuses to save keys rather than keep them in plain text.</li>
 			<li><strong>Models:</strong> an API key from at least one provider, Ollama on your own computer, or Claude Code, Codex or Antigravity installed and signed in.</li>
-			<li><strong>Phones:</strong> the Android and iOS apps are coming soon. They pair with your computer over your home network or your own Tailscale, or through the relay with Pro.</li>
+			<li><strong>Phones:</strong> the Android and iOS apps are coming soon. They pair with your computer over your home network or your own Tailscale.</li>
 		</ul>
 
 		<h2 id="source">Source code</h2>

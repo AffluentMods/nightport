@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { isRemote } from '../remote/bridge';
+import { ariaKeys, useKeybindings } from '../keybindings';
 import { BrandMark, Icon, type IconName } from './Icon';
 
 export interface Location {
@@ -19,8 +20,8 @@ interface NavProps {
 
 /**
  * The window's title bar, one bar across the whole window: the sidebar switch, the app and the
- * project switcher on the left, the box that asks Nightport in the middle, and the window-wide
- * buttons (recording, Broadcast, Tasks) on the right. Windows draws the caption buttons over its
+ * project switcher on the left, the box that searches and asks in the middle, and the window-wide
+ * buttons (recording, Tasks) on the right. Windows draws the caption buttons over its
  * right end, in the colors set in electron/main.ts. It is a drag region except for its controls.
  */
 export function WindowBar({
@@ -35,12 +36,13 @@ export function WindowBar({
   onBeforeControl?(): void;
   /** After the app's name: the project switcher. */
   lead?: ReactNode;
-  /** In the middle: the box that asks Nightport. */
+  /** In the middle: the box that searches, and asks Nightport. */
   center?: ReactNode;
   /** On the right, before the caption buttons. */
   end?: ReactNode;
   onOpenPalette(): void;
 }) {
+  const keys = useKeybindings();
   return (
     <header
       className="window-bar"
@@ -62,7 +64,7 @@ export function WindowBar({
           className="ghost icon-only"
           onClick={nav.onToggleSidebar}
           aria-label={nav.sidebarOpen ? 'Hide the sidebar' : 'Show the sidebar'}
-          title={`${nav.sidebarOpen ? 'Hide' : 'Show'} the sidebar (Ctrl+B)`}
+          title={`${nav.sidebarOpen ? 'Hide' : 'Show'} the sidebar (${keys.toggleSidebar})`}
           data-testid="toggle-sidebar"
         >
           <Icon name="sidebar" size={17} />
@@ -95,17 +97,20 @@ export function WindowBar({
           >
             <Icon name="chevronRight" size={16} />
           </button>
-          <button
-            type="button"
-            className="ghost icon-only"
-            onClick={onOpenPalette}
-            aria-label="Search chats and commands"
-            aria-keyshortcuts="Control+K"
-            title="Search chats and commands (Ctrl+K)"
-            data-testid="open-palette"
-          >
-            <Icon name="search" size={16} />
-          </button>
+          {/* On the phone's page the box in the middle isn't there, so search keeps a button. */}
+          {isRemote && (
+            <button
+              type="button"
+              className="ghost icon-only"
+              onClick={onOpenPalette}
+              aria-label="Search chats and commands"
+              aria-keyshortcuts={ariaKeys(keys.palette)}
+              title={`Search chats and commands (${keys.palette})`}
+              data-testid="open-palette"
+            >
+              <Icon name="search" size={16} />
+            </button>
+          )}
         </span>
       </div>
       <div className="window-bar-center">{center}</div>

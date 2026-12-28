@@ -28,6 +28,7 @@ describe("Nightport's assistant: what it can be asked to do", () => {
         'new_folder',
         'open',
         'overview',
+        'help',
         'propose_plugin',
         'read_chat',
         'remind_chat',
@@ -41,6 +42,7 @@ describe("Nightport's assistant: what it can be asked to do", () => {
         'schedule_chat',
         'delegate',
         'set_role',
+        'workspace',
         'save_note',
       ].sort(),
     );
@@ -51,6 +53,12 @@ describe("Nightport's assistant: what it can be asked to do", () => {
   });
 
   it('checks each action and explains what is missing', () => {
+    expect(parseAssistantCall({ action: 'workspace', project: 'Demo', workspaces: ['mobile', 'web', 'web'] })).toEqual({
+      action: 'workspace',
+      project: 'Demo',
+      workspaces: ['mobile', 'web'],
+    });
+    expect(() => parseAssistantCall({ action: 'workspace', project: 'Demo', workspaces: ['unknown'] })).toThrow();
     expect(parseAssistantCall({ action: 'overview' })).toEqual({ action: 'overview' });
     expect(parseAssistantCall({ action: 'Message_Chat', chat: 'chat 12', text: ' hi ' })).toEqual({
       action: 'message_chat',

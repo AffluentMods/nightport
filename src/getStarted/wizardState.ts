@@ -17,11 +17,13 @@ export interface WizardState {
   client: SetupPasteClientId;
   /** The model order before "Use this setup", so Undo can put it back. Null: not applied. */
   applied: { before: { taskDomain: TaskDomain; ranking: ModelRef[] }[] } | null;
+  /** The skills my picks made Always ready, so unpicking puts back only those. */
+  skillsOn: string[];
 }
 
 const PLANS: readonly ClaudePlan[] = ['none', 'pro', 'max', 'ultra', 'team'];
 const TOOLS: readonly CreativeTool[] = ['tripo', 'meshy', 'elevenlabs', 'blender', 'roblox-studio'];
-const FOCUS: readonly Focus[] = ['software', 'mobile-games', 'roblox', 'research'];
+const FOCUS: readonly Focus[] = ['phone-app', 'website', 'software', 'mobile-games', 'roblox', 'research'];
 const CLIENTS: readonly SetupPasteClientId[] = ['claude', 'codex', 'gemini', 'cursor', 'other'];
 const isStep = (v: unknown): v is Step => v === 0 || v === 1 || v === 2 || v === 3;
 
@@ -34,6 +36,7 @@ export function defaultWizardState(robloxMode: boolean): WizardState {
     focus: robloxMode ? ['roblox'] : [],
     client: 'claude',
     applied: null,
+    skillsOn: [],
   };
 }
 
@@ -73,6 +76,7 @@ export function parseWizardState(raw: string | null, robloxMode: boolean): Wizar
     focus: list(v.focus, FOCUS) ?? d.focus,
     client: CLIENTS.includes(v.client as SetupPasteClientId) ? (v.client as SetupPasteClientId) : d.client,
     applied,
+    skillsOn: Array.isArray(v.skillsOn) ? v.skillsOn.filter((x): x is string => typeof x === 'string') : [],
   };
 }
 

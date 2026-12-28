@@ -20,6 +20,7 @@ interface ChatRow {
   title: string;
   provider: ProviderId;
   model: string | null;
+  profile_id: string | null;
   created_at: string;
   starred: number;
   group_id: string | null;
@@ -37,7 +38,8 @@ export function cityWork(db: DatabaseSync): CityWork {
   const tokens = chatTokens(db);
   const rows = db
     .prepare(
-      `SELECT c.id, c.project_id, c.title, c.provider, c.model, c.created_at, c.starred, c.group_id, c.role,
+      `SELECT c.id, c.project_id, c.title, c.provider, c.model, c.profile_id, c.created_at, c.starred, c.group_id,
+              c.role,
               n.memories
          FROM chats c
          JOIN projects p ON p.id = c.project_id AND p.archived_at IS NULL
@@ -57,6 +59,7 @@ export function cityWork(db: DatabaseSync): CityWork {
       title: r.title,
       provider: r.provider,
       model: r.model,
+      profileId: r.profile_id,
       createdAt,
       lastAt: Math.max(createdAt, ms(stats.get(r.id)?.lastAt)),
       words: stats.get(r.id)?.words ?? 0,

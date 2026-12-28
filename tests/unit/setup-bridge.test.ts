@@ -82,7 +82,9 @@ describe('propose_setup checks folders', () => {
   it("refuses system folders, a drive root and Nightport's data folder", () => {
     expect(refusedFolder('C:\\Windows\\System32', null, 'win32')).toBe('a system folder');
     expect(refusedFolder('C:\\Program Files\\Game', null, 'win32')).toBe('a system folder');
-    // This computer's own root: C:\ on Windows, / elsewhere.
+    // Whichever system this runs on.
+    expect(refusedFolder('D:\\', null, 'win32')).toBe('a drive or filesystem root');
+    expect(refusedFolder('/', null, 'linux')).toBe('a drive or filesystem root');
     expect(refusedFolder(path.parse(process.cwd()).root, null)).toBe('a drive or filesystem root');
     expect(refusedFolder('/etc/nginx', null, 'linux')).toBe('a system folder');
     expect(

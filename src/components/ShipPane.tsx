@@ -49,6 +49,11 @@ const GAME: Item[] = [
   { id: 'notes', title: 'Release notes', detail: 'What changed, ready to post on launch day.' },
 ];
 
+const helpWords = (it: Item, profile: ProjectProfileId) =>
+  `Help me with one step before this ${profile === 'game' ? 'game goes on Steam' : 'app goes to the stores'}: ` +
+  `${it.title}. ${it.detail}\n\nLook at what the project has already, say what is missing, and do what you can here. ` +
+  "Tell me what only I can do. Don't upload or publish anything.";
+
 const key = (projectId: number) => `nightport.ship.${projectId}`;
 
 function load(projectId: number): Set<string> {
@@ -74,7 +79,19 @@ export function shipProgress(
   };
 }
 
-export function ShipPane({ project, profile }: { project: Project; profile: ProjectProfileId }) {
+type Show = 'all' | 'left' | 'done';
+
+export function ShipPane({
+  project,
+  profile,
+  onHelp,
+}: {
+  project: Project;
+  profile: ProjectProfileId;
+  /** A new chat in this project with these words waiting in its box: I read them and send. */
+  onHelp(words: string): void;
+}) {
+  const [show, setShow] = useState<Show>('all');
   const r = useRedactor();
   const items = profile === 'game' ? GAME : MOBILE;
   const [done, setDone] = useState<Set<string>>(() => load(project.id));
@@ -88,6 +105,7 @@ export function ShipPane({ project, profile }: { project: Project; profile: Proj
       return next;
     });
   const count = items.filter((i) => done.has(i.id)).length;
+  const shown = items.filter((i) => show === 'all' || done.has(i.id) === (show === 'done'));
   const pct = Math.round((count / items.length) * 100);
   return (
     <section className="studio-page ship-page" data-testid="ship-pane">
@@ -103,14 +121,49 @@ export function ShipPane({ project, profile }: { project: Project; profile: Proj
       <div className="ship-progress" aria-label={`${pct}% of the checklist done`}>
         <span style={{ width: `${pct}%` }} />
       </div>
-      <p className="studio-note">You tick these yourself. Nightport doesn&apos;t check them for you.</p>
+      <div className="ship-bar">
+        <p className="studio-note">You tick these yourself. Nightport checks and uploads nothing for you.</p>
+        <div className="segmented" role="group" aria-label="Which steps">
+          {(
+            [
+              ['all', `All (${items.length})`],
+              ['left', `Left (${items.length - count})`],
+              ['done', `Done (${count})`],
+            ] as [Show, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={show === id}
+              onClick={() => setShow(id)}
+              data-testid={`ship-show-${id}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {shown.length === 0 && (
+        <p className="studio-note">{show === 'left' ? 'Every step is done.' : 'Nothing is done yet.'}</p>
+      )}
       <ul className="ship-list">
-        {items.map((it) => (
-          <li key={it.id} className="ship-item">
+        {shown.map((it) => (
+          <li key={it.id} className={`ship-item${done.has(it.id) ? ' done' : ''}`}>
             <div className="ship-text">
               <span className="ship-title">{it.title}</span>
               <span className="ship-detail">{it.detail}</span>
             </div>
+            {!done.has(it.id) && (
+              <button
+                type="button"
+                className="secondary small"
+                title="Opens a new chat in this project with the question ready to send"
+                onClick={() => onHelp(helpWords(it, profile))}
+                data-testid={`ship-help-${it.id}`}
+              >
+                Help with this
+              </button>
+            )}
             <input
               type="checkbox"
               className="switch"

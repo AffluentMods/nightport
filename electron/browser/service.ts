@@ -5,8 +5,9 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { BrowserApi, BrowserLayerDeps } from '../edition-layer';
+import type { BrowserActDecision, BrowserApi, BrowserLayerDeps, BrowserPopupHooks } from '../edition-layer';
 import type { ResolvedMcpServer } from '../mcp/servers';
+import { clickAsks } from '../shared/risk';
 import type { BrowserStatus } from '../shared/types';
 import { BrowserBridge } from './bridge';
 import { EXTENSION_FILES } from './extension-files';
@@ -25,6 +26,7 @@ import {
   type BrowserResult,
   type BrowserTool,
 } from './protocol';
+import { PopupRequests } from './popup-requests';
 import { mcpHandler, toContent } from './tools';
 
 export const BROWSER_ENABLED_KEY = 'browserEnabled';
@@ -96,10 +98,19 @@ export class BrowserService implements BrowserApi {
   /** Snapshot bound when `act()` produced a card, so a later read cannot silently retarget an approved act. */
   private readonly approvedActs = new Map<string, Approved[]>();
 
+  private readonly popup = new PopupRequests({
+    sites: () => this.sites(),
+    setSites: (sites) => void this.setAllowedSites(sites),
+  });
+
   constructor(
     private readonly d: BrowserLayerDeps,
     private readonly ports?: readonly number[],
   ) {}
+
+  setPopup(hooks: BrowserPopupHooks): void {
+    this.popup.hooks = hooks;
+  }
 
   private enabled(): boolean {
     return this.d.getSetting<boolean>(BROWSER_ENABLED_KEY, false) === true;
@@ -133,6 +144,7 @@ export class BrowserService implements BrowserApi {
       ports: this.ports,
       extension: BUNDLED_EXTENSION_VERSION,
       mcp: mcpHandler(this.d.version, (name, args) => this.call(name, args)),
+      popup: (name, body) => this.popup.handle(name, body),
       log: (event, data) => this.d.log.warn(event, data),
     });
     await bridge.start();
@@ -183,6 +195,12 @@ export class BrowserService implements BrowserApi {
     return this.status();
   }
 
+  allowSite(site: string): BrowserStatus {
+    const cleaned = cleanSite(site);
+    if (!cleaned) return this.status();
+    return this.setAllowedSites([...this.sites(), cleaned]);
+  }
+
   extensionFolder(): string {
     const dir = path.join(this.d.dataDir, 'browser-extension');
     mkdirSync(dir, { recursive: true });
@@ -212,7 +230,7 @@ export class BrowserService implements BrowserApi {
     return typeof t === 'number' ? t : null;
   }
 
-  act(tool: string, input: unknown): { allowed: boolean; description: string } | null {
+  act(tool: string, input: unknown): BrowserActDecision | null {
     if (!isBrowserGated(tool)) return null;
     const name = tool.slice('mcp__browser__'.length) as BrowserTool;
     const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -220,9 +238,13 @@ export class BrowserService implements BrowserApi {
     if (name === 'open') {
       const url = typeof i.url === 'string' ? openableUrl(i.url) : null;
       const site = url ? (siteOf(url) ?? url) : String(i.url);
+      const isGuarded = !url || guarded(url);
+      const clean = !isGuarded && url ? cleanSite(url) : null;
       return {
         allowed: Boolean(url && actAllowed(url, this.sites())),
         description: `Open ${url ?? String(i.url)} in your browser${url && guarded(url) ? `.${always}` : `. ${site} isn't on your list of sites, so it asks.`}`,
+        ...(clean ? { site: clean } : {}),
+        guarded: isGuarded,
       };
     }
     const tab = this.tabOf(input);
@@ -244,10 +266,13 @@ export class BrowserService implements BrowserApi {
         forward: 'Go forward',
         reload: 'Load the page again',
       }[name as (typeof LOOK_TOOLS)[number]];
+      // A tab it hasn't seen may show anything, so it counts as one of those.
+      const isGuarded = tab !== null && (!seen || guarded(seen.url));
       return {
         // With no tab named nothing will be looked at, so there is nothing to ask.
         allowed: tab === null || Boolean(seen && !guarded(seen.url)),
-        description: `${look}${where}, in your browser.${seen && guarded(seen.url) ? always : ''}`,
+        description: `${look}${where}, in your browser.${seen && isGuarded ? always : ''}`,
+        guarded: isGuarded,
       };
     }
     const frame = seen && typeof i.ref === 'number' ? seen.frames[String(i.ref)] : undefined;
@@ -270,13 +295,20 @@ export class BrowserService implements BrowserApi {
       upload: `Send ${files.length === 1 ? 'the file' : `${files.length} files`} ${files.map(shownPath).join(', ')} to ${named(i.ref)}`,
     }[name as (typeof ACT_TOOLS)[number]];
     const yes = i.dialog === 'accept' ? ', and answer Yes if the page asks something' : '';
-    const inFrame =
-      frame && siteOf(frame) !== siteOf(seen!.url) ? `, in a part of it from ${siteOf(frame) ?? 'another page'}` : '';
-    const strict = Boolean(seen && (guarded(seen.url) || (frame && guarded(frame))));
+    const crossFrame = Boolean(frame && seen && siteOf(frame) !== siteOf(seen.url));
+    const inFrame = crossFrame ? `, in a part of it from ${siteOf(frame!) ?? 'another page'}` : '';
+    const strict = !seen || guarded(seen.url) || Boolean(frame && guarded(frame));
+    const isUpload = name === 'upload';
+    // Only offer "Always allow <site>" on a known, non-guarded, same-origin page, and never for uploads.
+    const clean = !strict && !isUpload && !crossFrame && seen ? cleanSite(seen.url) : null;
     return {
       // A file leaves this PC: an allowed site doesn't cover that (a yes on Auto does: manager.ts).
-      allowed: name !== 'upload' && actAllowed(seen?.url, this.sites()) && (!frame || actAllowed(frame, this.sites())),
-      description: `${step}${yes}${where}${inFrame}, in your browser, as you.${strict ? always : ''}${name === 'upload' ? " Your list of sites doesn't cover sending a file." : ''}`,
+      allowed: !isUpload && actAllowed(seen?.url, this.sites()) && (!frame || actAllowed(frame, this.sites())),
+      description: `${step}${yes}${where}${inFrame}, in your browser, as you.${seen && strict ? always : ''}${isUpload ? " Your list of sites doesn't cover sending a file." : ''}`,
+      ...(clean ? { site: clean } : {}),
+      guarded: strict,
+      upload: isUpload,
+      risky: i.dialog === 'accept' || (name === 'click' && clickAsks(named(i.ref))),
     };
   }
 
@@ -432,6 +464,61 @@ export class BrowserService implements BrowserApi {
         text: `Nightport: the extension in this browser is an older one (${bridge.status().extensionVersion || 'before 1.4'}, not ${BUNDLED_EXTENSION_VERSION}), so some things on a page may be missing here and some steps won't work. If something can't be done, say that this is why, and ask for the extension to be reloaded once: Reload on Nightport in the browser's extensions page.`,
       });
     return out;
+  }
+
+  async pickElement(): Promise<{ url: string; title: string; text: string }> {
+    const bridge = this.bridge;
+    if (!bridge || !this.enabled()) {
+      throw new Error('Turn on the browser extension in Settings, Browser first.');
+    }
+    const st = bridge.status();
+    if (!st.connected) {
+      throw new Error('The Nightport browser extension is not connected yet.');
+    }
+    if (BUNDLED_EXTENSION_VERSION && st.extensionVersion !== BUNDLED_EXTENSION_VERSION) {
+      throw new Error(
+        `Reload the Nightport browser extension in Chrome (version ${BUNDLED_EXTENSION_VERSION} required; running ${st.extensionVersion || 'older'}).`,
+      );
+    }
+    const tabList = await bridge.run('tabs', {}, 8_000);
+    if (!tabList.ok) {
+      throw new Error(tabList.error || 'Could not list open browser tabs.');
+    }
+    const openTabs: { id: number; url: string }[] = [];
+    for (const line of (tabList.text ?? '').split('\n')) {
+      const m = /^tab (\d+): .* \| (https?:\/\/\S+)$/.exec(line.trim());
+      if (m && m[1] && m[2]) openTabs.push({ id: Number(m[1]), url: m[2] });
+    }
+    if (openTabs.length === 0) {
+      throw new Error('Open a web page in the Nightport tab group in Chrome first, then try picking an element.');
+    }
+    // Prefer the most recently seen Nightport tab that is still open, otherwise the newest open tab.
+    const seenIds = [...this.tabs.keys()].reverse();
+    const preferredId = seenIds.find((id) => openTabs.some((t) => t.id === id));
+    const chosen = (preferredId !== undefined ? openTabs.find((t) => t.id === preferredId) : null) ?? openTabs.at(-1)!;
+    if (guarded(chosen.url)) {
+      throw new Error('Element picking is disabled on sign-in, mail, banking, and account pages.');
+    }
+    const r = await bridge.run('pick_element', { tab: chosen.id }, 50_000);
+    if (!r.ok) {
+      throw new Error(r.error || 'Could not pick an element from the browser.');
+    }
+    if (r.url && guarded(r.url)) {
+      throw new Error('Element picking is disabled on sign-in, mail, banking, and account pages.');
+    }
+    const safeUrl = (() => {
+      try {
+        const u = new URL(r.url ?? chosen.url);
+        return `${u.origin}${u.pathname}`;
+      } catch {
+        return '';
+      }
+    })();
+    return {
+      url: safeUrl,
+      title: r.title ?? '',
+      text: (r.text ?? '').slice(0, 4000),
+    };
   }
 
   private async stop(): Promise<void> {

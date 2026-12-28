@@ -1,18 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { ChatUsage, PlanUsage, PlanWindow, ProviderId } from '../../electron/shared/types';
-import { Icon, MODEL_NAMES } from './Icon';
+import type { ChatUsage, PlanUsage, ProviderId } from '../../electron/shared/types';
+import { costWords, mainWindows, planWord, windowShort, windowTitle } from '../../electron/shared/usage-words';
+import { Icon } from './Icon';
 import { contextLevel } from '../words';
 import { windowName } from './AccountUsage';
-
-/** "Max", "Team", "Plus": the plan's name as its maker writes it. */
-const planWord = (p: string) => p[0]!.toUpperCase() + p.slice(1);
-
-/** As Claude's panel names them: "Session · 5 hours", "Weekly · all models", "Weekly · Fable". */
-function popName(w: PlanWindow, provider: ProviderId): string {
-  if (w.id === 'five_hour') return 'Session · 5 hours';
-  if (w.id === 'seven_day') return provider === 'claude' ? 'Weekly · all models' : 'Weekly';
-  return w.label.replace(/,\s*/, ' · ');
-}
 
 /** "Resets 8:27 PM" today, "Resets Thu 6:00 AM" this week, "Resets Dec 9" further off. */
 function resetShort(iso: string | null, now = Date.now()): string {
@@ -27,27 +18,7 @@ function resetShort(iso: string | null, now = Date.now()): string {
   return `Resets ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 }
 
-/** Beside the ring, where room is short: "Session", "Weekly", or the window's own label. */
-const shortName = (w: PlanWindow) => (w.id === 'five_hour' ? 'Session' : w.id === 'seven_day' ? 'Weekly' : w.label);
-
 const num = (n: number) => n.toLocaleString('en-US');
-
-/** What this chat's spend means, in words, by who answers and how they're paid. */
-function costWords(provider: ProviderId, usage: ChatUsage, credential: string | null): string {
-  const dollars = `$${usage.costUsd.toFixed(usage.costUsd < 1 ? 3 : 2)}`;
-  switch (provider) {
-    case 'claude':
-      return credential === 'none' || credential === 'oauth'
-        ? `About ${dollars} at API prices. Your Claude plan covers it.`
-        : `About ${dollars}, as Claude Code estimates it.`;
-    case 'claude-api':
-      return `${dollars}, as the Anthropic API reported it.`;
-    case 'ollama':
-      return 'Free: it runs on this PC.';
-    default:
-      return `Covered by your ${MODEL_NAMES[provider]} plan.`;
-  }
-}
 
 interface Props {
   provider: ProviderId;
@@ -87,7 +58,7 @@ export function ContextRing({ provider, usage, credential, limits, onOpenUsage }
   const c = 2 * Math.PI * r;
   // The session and weekly windows; per-model windows stay in the details.
   const windows = limits?.available ? limits.windows : [];
-  const main = windows.filter((w) => w.id === 'five_hour' || w.id === 'seven_day').slice(0, 2);
+  const main = mainWindows(windows);
   // Beside the ring only when the status bar doesn't already show them: it shows Claude's plan, so a
   // Claude chat shows only its context here; a Codex or Gemini chat shows its own plan's windows.
   const beside = provider === 'claude' ? [] : main;
@@ -143,7 +114,7 @@ export function ContextRing({ provider, usage, credential, limits, onOpenUsage }
             className={`limit-chip is-${contextLevel(w.usedPercent)}`}
             data-testid={`limit-chip-${w.id}`}
           >
-            {shortName(w)} <span className="limit-chip-pct">{Math.round(w.usedPercent)}%</span>
+            {windowShort(w)} <span className="limit-chip-pct">{Math.round(w.usedPercent)}%</span>
           </span>
         ))}
       </button>
@@ -181,7 +152,7 @@ export function ContextRing({ provider, usage, credential, limits, onOpenUsage }
                 {windows.map((w) => {
                   const pct = Math.round(w.usedPercent);
                   const reset = resetShort(w.resetsAt);
-                  const name = popName(w, provider);
+                  const name = windowTitle(w, provider);
                   return (
                     <li key={w.id} data-testid={`pop-limit-${w.id}`}>
                       <div className="pop-limit-head">

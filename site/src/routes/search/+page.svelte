@@ -33,7 +33,7 @@
 				{/each}
 			</ul>
 		{:else}
-			<p class="muted">Nothing found for "{data.q}". Try fewer words, or browse <a href="/docs">Getting started</a> and the <a href="/faq">questions and answers</a>.</p>
+			<p class="muted">Nothing found for "{data.q}". Try fewer words, or browse <a href="/docs">the guide</a> and the <a href="/faq">questions and answers</a>.</p>
 		{/if}
 	{/if}
 </div>

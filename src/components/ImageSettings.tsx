@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ImageSettings as Settings } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { SettingRow, SettingsGroup } from './SettingsKit';
+import { Select } from './Select';
 
 const KEY = /^[A-Za-z0-9_.-]{20,200}$/;
 
@@ -100,7 +101,7 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
             )}
           </SettingRow>
           <SettingRow label="Model" htmlFor="gemini-model" hint={s.geminiKey ? undefined : 'Save a key to pick one.'}>
-            <select
+            <Select
               id="gemini-model"
               value={s.geminiModel}
               disabled={!s.geminiKey}
@@ -112,7 +113,7 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
                   {m}
                 </option>
               ))}
-            </select>
+            </Select>
           </SettingRow>
           <SettingRow
             label="Images a day"

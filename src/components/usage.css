@@ -1,0 +1,144 @@
+/* Plans and usage: an account a row with its windows, the token table, what happens when a plan runs out, limits. */
+.usage-page {
+  max-width: 960px;
+}
+
+.usage-page .section-head {
+  margin-bottom: 12px;
+}
+
+/* When it was read stands by the button that reads it again. */
+.usage-page .section-head h2 {
+  margin-right: auto;
+}
+
+.usage-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 20px;
+}
+
+.usage-accounts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.usage-account {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 10px 24px;
+  padding: 16px 18px;
+}
+
+.usage-account + .usage-account {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.usage-who {
+  display: flex;
+  gap: 11px;
+  min-width: 0;
+}
+
+.usage-who > .icon,
+.usage-who > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.usage-who strong {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.usage-who span {
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.usage-windows {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.usage-windows > p {
+  margin: 0;
+  color: var(--color-text-2);
+}
+
+.usage-empty {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.usage-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  cursor: pointer;
+}
+
+.usage-choice:hover {
+  background: var(--color-hover);
+}
+
+.usage-choice:has(input:checked) {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+}
+
+.usage-choice input {
+  flex: none;
+  margin: 3px 0 0;
+}
+
+.usage-choice strong {
+  display: block;
+  font-weight: 600;
+}
+
+.usage-choice span span {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-2);
+}
+
+.usage-limit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+}
+
+.usage-limit-row + .usage-limit-row {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.usage-limit-row strong {
+  display: block;
+  font-weight: 600;
+}
+
+.usage-limit-row div > span {
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+@container settings (max-width: 700px) {
+  .usage-account {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

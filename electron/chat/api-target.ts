@@ -21,7 +21,7 @@ export function apiTargetFor(
   const conn = profiles.bareConnection(profile.connectionId);
   const key = keys.getConnection(conn.id);
   if (!key && conn.kind !== 'ollama' && conn.kind !== 'openai-compatible')
-    throw new UserError(`The connection "${conn.label}" has no API key. Add one in Settings, Connections.`);
+    throw new UserError(`The connection "${conn.label}" has no API key. Add one in Settings, AIs and accounts.`);
   return {
     kind: conn.kind,
     baseUrl: conn.baseUrl,

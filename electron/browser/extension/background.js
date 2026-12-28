@@ -1,6 +1,6 @@
 // Nightport's extension: asks Nightport (on this PC, 127.0.0.1 only) for the next step a chat wants,
-// does it in the "Nightport" tab group, and posts the result back. It never touches tabs outside
-// that group, never reads cookies, passwords, history or downloads, and stops when paused.
+// does it in the "Nightport" tab group, and posts the result back. Chats never touch tabs outside
+// that group: only my own Ask in the popup reads the page I have open, once. It never reads cookies, passwords, history or downloads, and stops when paused.
 'use strict';
 
 const PAIRING = /^nightport-browser:(\d{4,5}):([A-Za-z0-9_-]{32,64})$/;
@@ -32,6 +32,141 @@ async function signed(token, path) {
   const nonce = newNonce();
   const sig = await hmac(token, ['nightport-ext', String(ts), nonce, path].join('|'));
   return { nonce, headers: { 'x-nightport-auth': `${ts}.${nonce}.${sig}`, 'content-type': 'application/json' } };
+}
+
+/** Something I pressed in the popup, asked of Nightport. The signature covers the words too, and only
+ *  an answer signed for this request counts: a program that took the port gets nothing believed. */
+async function askNightport(name, body) {
+  const p = await pairing();
+  if (!p) throw new Error('This browser is paused or not paired.');
+  const path = `/ext/popup/${name}`;
+  const words = JSON.stringify(body);
+  const hash = hex(await crypto.subtle.digest('SHA-256', enc.encode(words)));
+  const { nonce, headers } = await signed(p.token, `${path}#${hash}`);
+  let res;
+  try {
+    res = await fetch(`${await base(p)}${path}`, { method: 'POST', headers, body: words, cache: 'no-store' });
+  } catch {
+    throw new Error("Can't reach Nightport. Is it open?");
+  }
+  if (!res.ok) throw new Error(`Nightport turned that down (${res.status}).`);
+  const said = await res.json().catch(() => ({}));
+  const want = await hmac(p.token, ['nightport-answer', nonce, String(said.answer)].join('|'));
+  if (said.sig !== want) throw new Error('Something other than Nightport answered. Nothing was done.');
+  const answer = JSON.parse(said.answer);
+  if (answer.error) throw new Error(answer.error);
+  return answer.ok;
+}
+
+/** What chats did here, for the popup's Watch: the last few steps, gone when the browser closes. */
+const DONE = {
+  open: 'Opened',
+  read: 'Read the page',
+  find: 'Looked for something',
+  screenshot: 'Took a picture',
+  scroll: 'Scrolled',
+  hover: 'Pointed at something',
+  back: 'Went back',
+  forward: 'Went forward',
+  reload: 'Loaded it again',
+  click: 'Clicked',
+  tick: 'Ticked a box',
+  select: 'Picked from a list',
+  type: 'Typed',
+  press_key: 'Pressed a key',
+  drag: 'Dragged',
+  upload: 'Sent a file',
+  close_tab: 'Closed a tab',
+};
+const noted = (action, result) =>
+  inLine('log', async () => {
+    if (!DONE[action]) return;
+    const { log = [] } = await chrome.storage.session.get('log');
+    const site = result.url ? hostOf(result.url) : '';
+    log.unshift({ at: Date.now(), what: DONE[action], site, ok: result.ok });
+    await chrome.storage.session.set({ log: log.slice(0, 30) });
+  }).catch(() => undefined);
+
+/** "Pick a part": runs in the page until I click something on it (its words) or press Escape (null). */
+function pickPart() {
+  return new Promise((done) => {
+    const box = document.createElement('div');
+    const hint = document.createElement('div');
+    for (const el of [box, hint]) {
+      el.style.cssText = 'all:initial;position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;';
+      document.documentElement.append(el);
+    }
+    box.style.cssText += 'border:2px solid #8b92ff;background:rgba(139,146,255,.18);border-radius:4px;';
+    hint.style.cssText +=
+      'left:50%;top:16px;transform:translateX(-50%);padding:10px 16px;border-radius:8px;background:#16171d;' +
+      "color:#f1f1f1;font:14px 'Segoe UI',system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.4);";
+    hint.textContent = 'Click the part to ask about. Escape to stop.';
+    let at = null;
+    const move = (e) => {
+      const el = e.target instanceof Element ? e.target : null;
+      if (!el || el === document.documentElement) return;
+      at = el;
+      const r = el.getBoundingClientRect();
+      Object.assign(box.style, {
+        left: `${r.left}px`,
+        top: `${r.top}px`,
+        width: `${r.width}px`,
+        height: `${r.height}px`,
+      });
+    };
+    const quiet = (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    const end = (words) => {
+      for (const [type, f] of on) window.removeEventListener(type, f, true);
+      box.remove();
+      hint.remove();
+      done(words);
+    };
+    const on = [
+      ['mousemove', move],
+      ['pointerdown', quiet],
+      ['mousedown', quiet],
+      ['pointerup', quiet],
+      ['mouseup', quiet],
+      [
+        'click',
+        (e) => {
+          // The page's own script can't pick for me.
+          if (!e.isTrusted) return;
+          quiet(e);
+          move(e);
+          end(at ? (at.innerText || at.textContent || '').trim().slice(0, 60000) : null);
+        },
+      ],
+      [
+        'keydown',
+        (e) => {
+          if (e.key !== 'Escape' || !e.isTrusted) return;
+          quiet(e);
+          end(null);
+        },
+      ],
+    ];
+    for (const [type, f] of on) window.addEventListener(type, f, true);
+  });
+}
+
+async function pick(tabId) {
+  const url = (await chrome.tabs.get(tabId)).url;
+  await chrome.tabs.update(tabId, { active: true });
+  const [got] = await chrome.scripting.executeScript({ target: { tabId }, func: pickPart });
+  const words = got && got.result;
+  if (!words) return;
+  await chrome.storage.session.set({ picked: { tabId, url, text: words } });
+  // The popup closed when the page was clicked: back open where the browser can, else a mark says it waits.
+  try {
+    await chrome.action.openPopup();
+  } catch {
+    await chrome.action.setBadgeText({ text: '1' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#8b92ff' });
+  }
 }
 
 let running = false;
@@ -573,6 +708,34 @@ async function step(action, a) {
   if (action === 'find') return findIn(tab, a, base);
   if (action === 'wait') return waitFor(tab, a, base);
   if (action === 'screenshot') return inLine('picture', () => screenshot(tab, a, base));
+  if (action === 'pick_element') {
+    if (!/^https?:\/\//i.test(tab.url || '')) {
+      throw new Error('Element picking only works on http and https pages.');
+    }
+    if (new RegExp(GUARDED_PATHS_SOURCE, 'i').test(tab.url || '')) {
+      throw new Error('Element picking is disabled on sign-in, mail, banking, and account pages.');
+    }
+    await chrome.tabs.update(tab.id, { active: true }).catch(() => undefined);
+    const r = await inFrame(tab.id, 0, 'pickElement');
+    if (new RegExp(GUARDED_PATHS_SOURCE, 'i').test(r.url || tab.url || '')) {
+      throw new Error('Element picking is disabled on sign-in, mail, banking, and account pages.');
+    }
+    const styleLines = Object.entries(r.styles || {})
+      .map(([k, v]) => `${k}: ${v}`)
+      .join('; ');
+    const details = [r.role ? `role=${r.role}` : '', r.ariaLabel ? `aria-label="${r.ariaLabel}"` : '']
+      .filter(Boolean)
+      .join(', ');
+    const summary = [
+      `Picked browser element on ${r.title || r.url} (${r.url})`,
+      `Selector: \`${r.selector}\` (${r.rect.w}x${r.rect.h} at ${r.rect.x},${r.rect.y})${details ? ` [${details}]` : ''}`,
+      r.text ? `Text: "${r.text}"` : '',
+      styleLines ? `Styles: ${styleLines}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return { ...base, url: r.url || tab.url, title: r.title || tab.title, text: summary };
+  }
   if (['back', 'forward', 'reload'].includes(action)) return go(action, tab, base);
   if (action === 'scroll') {
     const r = await inFrame(
@@ -621,6 +784,7 @@ async function work(p, url, cmd) {
   } catch (e) {
     result = { id: cmd.id, ok: false, error: String((e && e.message) || e) };
   }
+  void noted(cmd.action, result);
   const r = await signed(p.token, '/ext/result');
   await fetch(`${url}/ext/result`, { method: 'POST', headers: r.headers, body: JSON.stringify(result) }).catch(
     () => undefined,
@@ -732,7 +896,20 @@ async function loop() {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (sender.id !== chrome.runtime.id) return;
+  // Only the extension's own pages: what it puts in a web page can't pair, pause or ask.
+  if (sender.id !== chrome.runtime.id || !String(sender.url).startsWith(chrome.runtime.getURL(''))) return;
+  if (msg && msg.type === 'ask-nightport') {
+    askNightport(msg.name, msg.body).then(
+      (ok) => reply({ ok }),
+      (e) => reply({ error: String((e && e.message) || e) }),
+    );
+    return true;
+  }
+  if (msg && msg.type === 'pick') {
+    void pick(msg.tab).catch(() => undefined);
+    reply({ ok: true });
+    return;
+  }
   if (msg && msg.type === 'pair') {
     const m = PAIRING.exec(String(msg.code || '').trim());
     if (!m || !PORTS.includes(Number(m[1]))) {

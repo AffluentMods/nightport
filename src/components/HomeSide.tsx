@@ -1,117 +1,85 @@
-// Home's right column: workspace pulse (today's tokens and weekly plan windows; the 5-hour
-// session limit already lives in the bottom status bar and Recording mode lives in the title bar)
-// plus Android chat tools when ADB is present.
-import { useEffect, useState } from 'react';
-import type { AndroidStatus, UsageSummary } from '../../electron/shared/types';
-import { api, unwrap } from '../api';
+// Home's right column: what is being worked on now, and what runs on its own next. Neither: no column.
+import type { CityWorkChat, Schedule } from '../../electron/shared/types';
 import { useRedactor } from '../recording';
-import { hasDesktopBridge } from '../public-ui/profilesStore';
+import { ChatMark } from './ChatMark';
+import { Icon } from './Icon';
 
-const WINDOW_NAMES: Record<string, string> = { five_hour: 'Session (5 hours)', seven_day: 'Weekly' };
+/** "Today at 2:30 PM", "Tomorrow at 9:00 AM", "Mon, Jan 4 at 9:00 AM". */
+export function comingWords(at: number, now = Date.now()): string {
+  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((day(at) - day(now)) / 864e5);
+  const time = new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  if (days <= 0) return `Today at ${time}`;
+  if (days === 1) return `Tomorrow at ${time}`;
+  const date = new Date(at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return `${date} at ${time}`;
+}
 
 export function HomeSide({
-  usage,
-  todayTokens = null,
-  onOpenUsage,
-  onError,
+  working,
+  coming,
+  projectName,
+  onOpenChat,
+  onOpenSchedules,
 }: {
-  usage: UsageSummary | null;
-  todayTokens?: number | null;
-  onOpenUsage?(): void;
-  onError(message: string): void;
+  working: readonly CityWorkChat[];
+  coming: readonly Schedule[];
+  projectName(id: number): string;
+  onOpenChat(id: number): void;
+  onOpenSchedules(): void;
 }) {
-  const rec = useRedactor();
-  const [android, setAndroid] = useState<AndroidStatus | null>(null);
-  useEffect(() => {
-    if (!hasDesktopBridge()) return;
-    let live = true;
-    // Only whether the tools are there: asking for the phones would start adb's own server, which stays
-    // running after Nightport closes.
-    void unwrap(api.android.status())
-      .then((s) => live && setAndroid(s))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
-  const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
-  // The 5-hour session window is already shown in the bottom status bar: keep weekly and per-model
-  // windows here so Home does not repeat the same bar twice.
-  const allWindows = usage?.plan?.available ? usage.plan.windows : [];
-  const windows = allWindows.filter((w) => w.id !== 'five_hour');
-
+  const r = useRedactor();
+  if (!working.length && !coming.length) return null;
+  const next = [...coming].sort((a, b) => a.nextRunAt - b.nextRunAt).slice(0, 3);
   return (
-    <aside className="hm-side" aria-label="Workspace pulse and limits">
-      {android?.adbFound && (
-        <section className="hm-side-card" data-testid="home-toggles">
-          <h2>Device bridge</h2>
-          <label className="hm-toggle">
-            <span className="hm-toggle-text">
-              <strong>Android chat tools</strong>
-              <span>Chats can see and drive the device</span>
-            </span>
-            <input
-              type="checkbox"
-              role="switch"
-              className="switch"
-              checked={android.bridgeEnabled}
-              onChange={(e) =>
-                void unwrap(api.android.setBridgeEnabled({ enabled: e.target.checked }))
-                  .then(setAndroid)
-                  .catch(fail)
-              }
-              data-testid="home-toggle-android"
-            />
-          </label>
+    <aside className="hm-side" aria-label="Working now and coming up">
+      {working.length > 0 && (
+        <section className="hm-section" data-testid="home-working">
+          <div className="hm-section-head">
+            <h2>Working now</h2>
+          </div>
+          <ul className="hm-card hm-list">
+            {working.slice(0, 5).map((c) => (
+              <li key={c.id}>
+                <button type="button" className="hm-row" onClick={() => onOpenChat(c.id)}>
+                  <ChatMark chat={c} />
+                  <span className="hm-row-text">
+                    <span className="hm-row-title">
+                      <strong>{r.name(c.title)}</strong>
+                    </span>
+                    <span className="hm-row-sub">{r.name(projectName(c.projectId))}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
-
-      <section className="hm-side-card" data-testid="home-usage">
-        <h2>Workspace pulse</h2>
-        {todayTokens !== null && (
-          <div className="hm-pulse-row">
-            <span>Today&apos;s tokens</span>
-            <strong data-testid="home-tokens">
-              {todayTokens.toLocaleString()} {todayTokens === 1 ? 'token' : 'tokens'} today
-            </strong>
+      {next.length > 0 && (
+        <section className="hm-section" data-testid="home-coming">
+          <div className="hm-section-head">
+            <h2>Coming up</h2>
+            <button type="button" className="hm-link" onClick={onOpenSchedules}>
+              All schedules
+            </button>
           </div>
-        )}
-        {windows.length === 0
-          ? allWindows.length === 0 && (
-              <p className="hm-side-empty">No plan reading yet. It shows here after a Claude chat answers.</p>
-            )
-          : windows.map((w) => {
-              const pct = Math.max(0, Math.min(100, Math.round(w.usedPercent)));
-              return (
-                <div key={w.id} className="hm-meter">
-                  <div className="hm-meter-row">
-                    <span>
-                      {WINDOW_NAMES[w.id] ?? w.label}
-                      {WINDOW_NAMES[w.id] && (
-                        <span className="hm-meter-who">, {usage?.account ? rec.name(usage.account) : 'Claude'}</span>
-                      )}
+          <ul className="hm-card hm-list">
+            {next.map((s) => (
+              <li key={s.id}>
+                <button type="button" className="hm-row" onClick={() => onOpenChat(s.chatId)}>
+                  <Icon name="clock" size={15} />
+                  <span className="hm-row-text">
+                    <span className="hm-row-title">
+                      <strong>{r.name(s.name)}</strong>
                     </span>
-                    <strong>{pct}%</strong>
-                  </div>
-                  <div
-                    className={`hm-meter-bar${pct >= 95 ? ' is-danger' : pct >= 80 ? ' is-warn' : ''}`}
-                    role="meter"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={pct}
-                    aria-label={`${WINDOW_NAMES[w.id] ?? w.label}: ${pct}% used`}
-                  >
-                    <span style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-              );
-            })}
-        {onOpenUsage && (
-          <button type="button" className="hm-link" onClick={onOpenUsage} data-testid="home-usage-open">
-            Open Account and Usage
-          </button>
-        )}
-      </section>
+                    <span className="hm-row-sub">{comingWords(s.nextRunAt)}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </aside>
   );
 }

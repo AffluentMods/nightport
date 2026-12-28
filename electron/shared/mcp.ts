@@ -1,4 +1,4 @@
-// MCP servers I add in Settings, MCP servers page: the shapes the page and the main process share,
+// MCP servers I add in Settings, Tools and MCP: the shapes the page and the main process share,
 // and the pure helpers both use (a server's name, its command line, a config pasted from a README).
 // No Node or Electron imports.
 
@@ -79,11 +79,17 @@ export interface McpState {
 export interface McpProbeResult {
   ok: boolean;
   tools: { name: string; description: string; readOnly: boolean }[];
+  /** About how many tokens the list of its tools takes in a chat that is given all of it. */
+  tokens?: number;
   /** Why it failed, in words. */
   error: string | null;
   /** True when the remote server asked for a sign-in (HTTP 401 / OAuth challenge). */
   needsAuth?: boolean;
 }
+
+/** About what one tool costs a chat that is given it: its name, what it says it does, and what it takes. */
+export const toolTokens = (t: { name: string; description?: string; inputSchema?: unknown }): number =>
+  Math.ceil((t.name.length + (t.description ?? '').length + JSON.stringify(t.inputSchema ?? {}).length) / 4);
 
 /** Result of completing a browser OAuth sign-in for a remote MCP server. */
 export interface McpOAuthSignInResult {

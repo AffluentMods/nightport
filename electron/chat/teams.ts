@@ -23,6 +23,8 @@ export const IDEAS_A_DAY = 5;
 export const STILL_MS = 5000;
 /** Times in a row the lead is told so with nothing coming of it, before the team waits for me. */
 export const MAX_NUDGES = 3;
+/** How often a team with a limit on the weekly plan is held against it. */
+export const PLAN_EVERY_MS = 60_000;
 /** What is kept of a report on the list (the lead gets all of it). */
 const REPORT_KEPT = 2000;
 
@@ -33,6 +35,8 @@ interface TeamRow {
   lead_id: number | null;
   ideas: number;
   paused: TeamPause | null;
+  plan_first: number;
+  stop_at: number | null;
 }
 interface TaskRow {
   n: number;
@@ -64,7 +68,7 @@ export class TeamStore {
   all(everywhere = false): Team[] {
     const rows = this.db
       .prepare(
-        `SELECT t.id, t.project_id, t.folder_id, t.ideas, t.paused, c.id AS lead_id
+        `SELECT t.id, t.project_id, t.folder_id, t.ideas, t.paused, t.plan_first, t.stop_at, c.id AS lead_id
            FROM teams t
            JOIN projects p ON p.id = t.project_id
            LEFT JOIN chats c ON c.id = t.lead_chat_id AND c.archived_at IS NULL AND c.project_id = t.project_id
@@ -104,7 +108,8 @@ export class TeamStore {
         builders.flatMap((b) => (b.job ? [[b.chat_id, { name: b.job, about: b.about ?? '' }]] : [])),
       ),
       ideas: r.ideas === 1,
-      paused: r.paused,
+      paused: r.plan_first === 1 ? 'plan' : r.paused,
+      stopAt: r.stop_at,
       tasks: (tasks as unknown as TaskRow[]).map((t) => ({
         n: t.n,
         title: t.title,
@@ -126,10 +131,17 @@ export class TeamStore {
     leadChatId: number;
     builders: number[];
     ideas: boolean;
+    planFirst?: boolean;
+    stopAt?: number | null;
   }): Team {
     const { id } = this.db
-      .prepare('INSERT INTO teams (project_id, folder_id, lead_chat_id, ideas) VALUES (?, ?, ?, ?) RETURNING id')
-      .get(t.projectId, t.folderId, t.leadChatId, t.ideas ? 1 : 0) as { id: number };
+      .prepare(
+        `INSERT INTO teams (project_id, folder_id, lead_chat_id, ideas, plan_first, stop_at)
+         VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
+      )
+      .get(t.projectId, t.folderId, t.leadChatId, t.ideas ? 1 : 0, t.planFirst ? 1 : 0, t.stopAt ?? null) as {
+      id: number;
+    };
     for (const b of t.builders) this.addBuilder(id, b);
     return this.get(id);
   }
@@ -171,8 +183,13 @@ export class TeamStore {
     this.db.prepare('UPDATE teams SET ideas = ? WHERE id = ?').run(on ? 1 : 0, id);
   }
 
-  setPaused(id: number, why: TeamPause | null): void {
-    this.db.prepare('UPDATE teams SET paused = ? WHERE id = ?').run(why, id);
+  /** With null it goes on, and a plan that waited for my yes has it. */
+  setPaused(id: number, why: Exclude<TeamPause, 'plan'> | null): void {
+    this.db.prepare(`UPDATE teams SET paused = ?${why ? '' : ', plan_first = 0'} WHERE id = ?`).run(why, id);
+  }
+
+  setStopAt(id: number, percent: number | null): void {
+    this.db.prepare('UPDATE teams SET stop_at = ? WHERE id = ?').run(percent, id);
   }
 
   end(id: number): void {
@@ -210,6 +227,22 @@ export class TeamStore {
   }
 }
 
+/** What a game's tasks have to show before they are accepted (electron/games/proof.ts). */
+export interface TaskProofs {
+  handedOut(team: Pick<Team, 'id' | 'projectId'>, n: number, title: string, proof: TaskInput['proof']): void;
+  /** For the lead, when nothing it asked for shows the game running. */
+  hint(asked: readonly TaskInput['proof'][]): string;
+  forBuilder(teamId: number, n: number): string;
+  forLead(teamId: number, n: number): string;
+  /** Null when a task may go back to its builder; what the lead hears instead when it did too often. */
+  mayGoBack(teamId: number, n: number): string | null;
+  /** One that was accepted already has to show it all again. */
+  wentBack(teamId: number, n: number): void;
+  startsOver(teamId: number, n: number): void;
+  dropped(teamId: number, n: number): void;
+  teamOver(teamId: number): void;
+}
+
 export interface TeamDeps {
   /** The chat, or null when it's gone or archived. */
   chat(id: number): Chat | null;
@@ -231,14 +264,20 @@ export interface TeamDeps {
   tellLead(lead: Chat, from: Chat, about: string, text: string, quiet: boolean): void;
   /** A message of Nightport's own to the lead, which starts a turn. */
   nudge(lead: Chat, text: string): void;
+  /** The fullest weekly plan its chats run on, and whose it is; null when none says. */
+  weekUsed(team: Team): Promise<{ percent: number; whose: string } | null>;
   /** Something of the team's I should see: a line in the lead's chat and a Windows notification. */
   alert(lead: Chat, text: string): void;
   /** A builder has a new standing job from its lead: it hears of it, and its name follows. */
   jobGiven(team: Team, chatId: number, was: string | null): void;
   changed(team: Team): void;
+  /** Null for a team whose project is no game. */
+  proofs?(team: Pick<Team, 'projectId'>): TaskProofs | null;
   log(event: string, data: Record<string, unknown>): void;
 }
 
+const PLAN_YES =
+  'From Nightport (management): the user said yes to the plan. Put the work on the list now (team_work, hand_out).';
 const CLOSED_NOTE =
   'It was cut off halfway, when Nightport or the project was closed. Look at what is there already, then go on from it.';
 const LEFT_NOTE =
@@ -275,6 +314,8 @@ export class Teams {
   private readonly still = new Map<number, { shape: string; since: number; told: boolean }>();
   /** Times in a row the lead was told that nobody works, with no result since. */
   private readonly nudged = new Map<number, number>();
+  /** When a team's weekly plan was last looked at. */
+  private readonly planSeen = new Map<number, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -338,6 +379,8 @@ export class Teams {
     this.d.log('team_paused', { id, paused });
     if (!paused) {
       this.fresh(team);
+      const lead = team.leadChatId === null ? null : this.d.chat(team.leadChatId);
+      if (team.paused === 'plan' && lead && !team.tasks.some(isOpen)) this.d.nudge(lead, PLAN_YES);
       this.start();
       this.look();
       // Left with work only the lead can move on: it's told now, not after a while of standing still.
@@ -355,8 +398,8 @@ export class Teams {
     if (!team) return;
     this.results.delete(team.id);
     this.nudged.delete(team.id);
-    // One I paused myself stays paused until I press Go on.
-    if (team.leadChatId !== chatId || !team.paused || team.paused === 'me') {
+    // One I paused myself stays paused until I press Go on, and a plan waits for my yes to it.
+    if (team.leadChatId !== chatId || !team.paused || team.paused === 'me' || team.paused === 'plan') {
       if (rested) this.tell(team.id);
       return;
     }
@@ -419,6 +462,7 @@ export class Teams {
   end(id: number): void {
     const team = this.store.get(id);
     this.store.end(id);
+    this.d.proofs?.(team)?.teamOver(id);
     this.d.log('team_ended', { id });
     this.d.changed(team);
   }
@@ -463,6 +507,7 @@ export class Teams {
     }
     const t = this.task(team, args.task);
     const doing = t.state === 'doing';
+    const proofs = this.d.proofs?.(team) ?? null;
     switch (args.action) {
       case 'accept':
         if (doing || t.state === 'waiting')
@@ -472,6 +517,12 @@ export class Teams {
       case 'send_back':
         if (doing)
           throw new UserError(`${cap(named(t))} is being built right now: message_chat chat ${t.chatId} instead.`);
+        {
+          const no = proofs?.mayGoBack(team.id, t.n);
+          if (no) throw new UserError(no);
+        }
+        // An answer to one that is stuck is no round: nothing of it was shown to be wrong.
+        if (t.state === 'check' || t.state === 'done') proofs?.wentBack(team.id, t.n);
         if (t.chatId !== null) this.resting.delete(t.chatId);
         this.store.setTask(team.id, t.n, { state: 'waiting', note: args.note });
         return this.after(team, `${cap(named(t))} goes back with your note.`);
@@ -483,6 +534,7 @@ export class Teams {
         if (t.state === 'done') throw new UserError(`${cap(named(t))} is accepted already.`);
         const next = team.tasks.filter((o) => isOpen(o) && o.after.includes(t.n)).map((o) => o.n);
         this.store.setTask(team.id, t.n, { state: 'dropped' });
+        proofs?.dropped(team.id, t.n);
         return this.after(
           team,
           `Dropped ${named(t)}.${next.length ? ` What came after it (${next.join(', ')}) no longer waits for it.` : ''}`,
@@ -493,12 +545,14 @@ export class Teams {
           throw new UserError(
             `${cap(named(t))} has gone out already: message_chat its builder, or send it back once it reports.`,
           );
-        const { to, ...rest } = args.change;
+        const { to, proof, ...rest } = args.change;
         if (to) this.builder(team, to);
         if (rest.after) this.checkAfter(team.tasks, t.n, rest.after);
         const goesTo = to ?? t.chatId;
         if (goesTo !== null) this.resting.delete(goesTo);
         this.store.setTask(team.id, t.n, { ...rest, ...(to ? { chatId: to } : {}), state: 'waiting' });
+        proofs?.handedOut(team, t.n, rest.title ?? t.title, proof);
+        if ((to && to !== t.chatId) || rest.brief) proofs?.startsOver(team.id, t.n);
         return this.after(team, `Changed ${named({ n: t.n, title: rest.title ?? t.title })}.`);
       }
     }
@@ -522,7 +576,11 @@ export class Teams {
     });
     const made = tasks.map((t) => this.store.addTask(team.id, t));
     this.d.log('team_handed_out', { id: team.id, tasks: made.length });
-    return this.after(team, `On the list: ${made.map((n, i) => `${n} "${tasks[i]!.title}"`).join(', ')}.`);
+    const proofs = this.d.proofs?.(team) ?? null;
+    made.forEach((n, i) => proofs?.handedOut(team, n, tasks[i]!.title, tasks[i]!.proof));
+    const hint = proofs?.hint(tasks.map((t) => t.proof));
+    const said = `On the list: ${made.map((n, i) => `${n} "${tasks[i]!.title}"`).join(', ')}.`;
+    return this.after(team, hint ? `${said} ${hint}` : said);
   }
 
   private builder(team: Team, chatId: number): void {
@@ -646,10 +704,31 @@ export class Teams {
       going = true;
       const lead = team.leadChatId === null ? null : this.d.chat(team.leadChatId);
       if (!lead || lead.pausedAt) continue;
+      void this.checkPlan(team, lead);
       if (this.sendWhatCan(team, lead)) this.tell(team.id);
       this.checkStill(team.id, lead);
     }
     if (!going) this.close();
+  }
+
+  /** Past the share of the weekly plan I set, the team stops: once, so Go on means that it may use more. */
+  private async checkPlan(team: Team, lead: Chat): Promise<void> {
+    if (team.stopAt === null || this.now() - (this.planSeen.get(team.id) ?? -Infinity) < PLAN_EVERY_MS) return;
+    this.planSeen.set(team.id, this.now());
+    const used = await this.d.weekUsed(team).catch(() => null);
+    if (!used || used.percent < team.stopAt) return;
+    // It may have ended, stopped or been told to go past it while the reading came.
+    const now = this.store.all().find((t) => t.id === team.id);
+    if (!now || now.paused || now.stopAt !== team.stopAt) return;
+    this.store.setStopAt(team.id, null);
+    this.store.setPaused(team.id, 'limit');
+    this.d.log('team_plan_limit', { id: team.id, percent: used.percent, stopAt: team.stopAt });
+    this.d.alert(
+      lead,
+      `The team stopped: ${used.whose} has used ${used.percent}% of its weekly plan, and you set the team to stop at ` +
+        `${team.stopAt}%. What is being built now still finishes. Press Go on, or write to it here, to let it use more.`,
+    );
+    this.tell(team.id);
   }
 
   /** What came back to its builder goes first, then the list in its order. */
@@ -675,6 +754,7 @@ export class Teams {
             t,
             lead,
             team.tasks.filter((o) => o.state === 'doing'),
+            this.d.proofs?.(team)?.forBuilder(team.id, t.n),
           ),
         );
         this.broke.delete(to.id);
@@ -749,6 +829,25 @@ export class Teams {
 
   // ---------- Results ----------
 
+  /** What it has to show is wrong, and it waits for its lead: it goes back to its builder without a turn of the lead. */
+  giveBack(id: number, n: number, note: string): void {
+    const team = this.store.all().find((t) => t.id === id);
+    if (team?.tasks.find((t) => t.n === n)?.state !== 'check') return;
+    this.store.setTask(id, n, { state: 'waiting', note });
+    this.d.log('team_task_given_back', { id, task: n });
+    this.start();
+    this.look();
+    this.tell(id);
+  }
+
+  /** It went back too often: it stays where it is until its lead does something else about it. */
+  stuck(id: number, n: number, why: string): void {
+    const team = this.store.all().find((t) => t.id === id);
+    if (team?.tasks.find((t) => t.n === n)?.state !== 'check') return;
+    this.store.setTask(id, n, { state: 'stuck', report: why });
+    this.tell(id);
+  }
+
   /** A turn that carried a task is over: the list and the lead hear of it. */
   finished(item: number, a: Answer): void {
     const was = this.sent.get(item);
@@ -803,7 +902,13 @@ export class Teams {
     }
     const now = this.store.get(team.id);
     if (lead && !own)
-      this.d.tellLead(lead, by, `${t.n}. ${t.title}`, resultText(t, by, a, ok, now.tasks), now.paused !== null);
+      this.d.tellLead(
+        lead,
+        by,
+        `${t.n}. ${t.title}`,
+        resultText(t, by, a, ok, now.tasks, this.d.proofs?.(team)?.forLead(team.id, t.n)),
+        now.paused !== null,
+      );
     this.look();
     this.tell(team.id);
   }

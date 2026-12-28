@@ -51,16 +51,6 @@ export interface HuddleDeps {
   limitMs?: number;
 }
 
-/**
- * A turn's error that means the plan's limit is reached: Claude Code's usage limit, Codex's, Gemini's
- * plan limit, or an API's rate limit or empty balance. Waiting a minute won't fix these.
- */
-export function isUsageLimit(error: string): boolean {
-  return /usage limit|limit (is )?reached|hit your (usage )?limit|out of (usage|credits?)|quota|rate.?limit|too many requests|\b429\b|credit balance|insufficient.?(credit|funds|quota)/i.test(
-    error,
-  );
-}
-
 /** The AI's name as the others see it: "Claude (Skylark 2)". */
 export const memberName = (c: Chat) =>
   c.provider === 'api' ? `"${c.title}"` : `${PROVIDER_NAMES[c.provider] ?? c.provider} ("${c.title}")`;
@@ -113,6 +103,33 @@ const RULES =
 const MINE_RULE =
   'the user wrote that to all of you. Deal with each point in it before you AGREE: answer it, do it if this ' +
   'huddle may, or say which of you takes it.';
+
+/** What I set for one huddle besides its topic. */
+export interface HuddleRules {
+  /** It ends after this many rounds, agreed or not (absent: until they agree or the time is up). */
+  rounds?: 1 | 3;
+  /** The member that argues against the rest on purpose. */
+  critic?: number;
+}
+
+/** To the one that disagrees on purpose, each round. */
+const CRITIC_RULE =
+  'the user asked you to disagree on purpose in this huddle, so that what the others say gets tested. Make the ' +
+  'strongest honest case against where they are heading: what breaks, what it costs, what they took for granted. Never ' +
+  'make up a fact or a fault to have one. Once they have answered your strongest point, say which answer did it, and AGREE.';
+const criticRule = (to: Chat, rules: HuddleRules) => (rules.critic === to.id ? [CRITIC_RULE] : []);
+
+/** Only one round: nobody reads the others and answers again. */
+const ONLY_RULES =
+  "Reply with your view in a few short paragraphs. Be concrete. If the user's topic is wrong or rests on a false " +
+  'premise, say so plainly and give the right answer: that is your answer. This is the only round, so say all that ' +
+  'matters now, and end with no AGREE or DISAGREE line.';
+
+const roundsWords = (rules: HuddleRules, minutes: number) =>
+  rules.rounds === 1
+    ? 'It is one round: each of you answers once, and the user reads the answers side by side.'
+    : `You have about ${minutes} minutes together to agree${rules.rounds ? `, and ${rules.rounds} rounds at most` : ''}. ` +
+      "Each round Nightport passes everyone's answers on.";
 
 /** Plan only: what the members are told in every round. */
 const PLAN_RULE =
@@ -209,21 +226,53 @@ export function firstMessage(
   mode?: HuddleMode,
   game = false,
   ideas = false,
+  rules: HuddleRules = {},
 ): string {
   if (ideas && lead) return ideasMessage(to, others, topic, lead, mode);
   return [
     `From Nightport (management) → ${PROVIDER_NAMES[to.provider] ?? 'you'}:`,
-    `the user started a huddle with you and ${others.map(memberName).join(' and ')}. ` +
-      `You have about ${minutes} minutes together to agree. Each round Nightport passes everyone's answers on.`,
+    `the user started a huddle with you and ${others.map(memberName).join(' and ')}. ${roundsWords(rules, minutes)}`,
     ...leadNote(to, lead),
     ...roleNote(to),
     ...planRule(mode, lead, [to, ...others], game),
+    ...criticRule(to, rules),
     `the user's topic:\n"""\n${topic.trim()}\n"""`,
-    FIRST_RULES,
+    rules.rounds === 1 ? ONLY_RULES : FIRST_RULES,
   ].join('\n\n');
 }
 
 const fenced = (text: string) => defuse(text, 'huddle_reply');
+
+/** The first message of one that joins a huddle already going: the topic, and where the others are. */
+export function joinMessage(
+  to: Chat,
+  others: Chat[],
+  state: Pick<HuddleState, 'topic' | 'mode' | 'critic'>,
+  round: number,
+  said: { from: Chat; text: string }[],
+  left: number,
+  mine: string[] = [],
+  lead?: Chat,
+  game = false,
+): string {
+  return [
+    `From Nightport (management) → ${PROVIDER_NAMES[to.provider] ?? 'you'}:`,
+    `the user asked you to join a huddle that is going already, in round ${round}, with ${others.map(memberName).join(' and ')}. ` +
+      `About ${Math.max(1, Math.round(left / 60_000))} min are left.`,
+    ...leadNote(to, lead),
+    ...roleNote(to),
+    ...planRule(state.mode, lead, [to, ...others], game),
+    ...criticRule(to, state),
+    `the user's topic:\n"""\n${state.topic.trim()}\n"""`,
+    ...said.map(
+      ({ from, text }) => `${memberName(from)}'s last answer:\n<huddle_reply>\n${fenced(text)}\n</huddle_reply>`,
+    ),
+    ...(mine.length ? [`the user says:\n"""\n${mine.join('\n\n').trim()}\n"""`, MINE_RULE] : []),
+    'Reply with your own view in a few short paragraphs. Be concrete: say what they missed, and what you would do ' +
+      'differently. End with one last line: exactly AGREE if you come to the same conclusion as they do, or ' +
+      `DISAGREE: <the one point where you differ from them>. ${AI_INPUT}`,
+  ].join('\n\n');
+}
 
 export function roundMessage(
   to: Chat,
@@ -233,6 +282,7 @@ export function roundMessage(
   mine: string[] = [],
   mode?: HuddleMode,
   lead?: Chat,
+  rules: HuddleRules = {},
 ): string {
   return [
     `From Nightport (management) → ${PROVIDER_NAMES[to.provider] ?? 'you'}: round ${round}, about ${Math.max(1, Math.round(left / 60_000))} min left.`,
@@ -243,6 +293,7 @@ export function roundMessage(
         : `${memberName(from)} said:\n<huddle_reply>\n${fenced(text)}\n</huddle_reply>`,
     ),
     ...planRule(mode, lead),
+    ...criticRule(to, rules),
     RULES,
   ].join('\n\n');
 }
@@ -445,9 +496,9 @@ export class Huddle {
       game?: boolean;
       /** A team lead's own, for ideas: a few rounds, and the topic is the lead's. */
       ideas?: boolean;
-    },
+    } & HuddleRules,
   ) {
-    this.maxRounds = init.ideas ? IDEA_ROUNDS : HUDDLE_MAX_ROUNDS;
+    this.maxRounds = init.ideas ? IDEA_ROUNDS : (init.rounds ?? HUDDLE_MAX_ROUNDS);
     this.firstFiles = init.attachments ?? {};
     this.game = init.game ?? false;
     this.now = d.now ?? Date.now;
@@ -474,7 +525,27 @@ export class Huddle {
       runIn: {},
       mode: init.mode ?? 'talk',
       ...(init.ideas ? { ideas: true } : {}),
+      ...(init.rounds ? { rounds: init.rounds } : {}),
+      ...(init.critic !== undefined && init.memberIds.includes(init.critic) ? { critic: init.critic } : {}),
     };
+  }
+
+  /**
+   * One more member, with the files the topic came with: it hears the topic and where the others are with the next
+   * round, or when I keep talking after the end. False while the write-up is on its way.
+   */
+  add(id: number, files: number[] = []): boolean {
+    if (this.stopping || this.state.concluding || this.state.members.includes(id)) return false;
+    this.state.members = [...this.state.members, id];
+    if (files.length) this.firstFiles[id] = files;
+    this.state.entries.push({
+      from: 'nightport',
+      round: this.state.round,
+      text: `${this.nameOf(id)} joined${this.state.status === 'running' ? ', from the next round' : '. It takes part once you keep talking'}.`,
+      at: this.now(),
+    });
+    this.emit();
+    return true;
   }
 
   /**
@@ -583,6 +654,7 @@ export class Huddle {
     this.state.ready = false;
     this.state.stoppedByMe = false;
     this.state.concluding = false;
+    this.state.outOfRounds = false;
     this.state.status = 'running';
     // One that couldn't take its message may be put right since, and a limit may have reset: each gets
     // another try, and one that still can't leaves again with a line saying why.
@@ -804,7 +876,13 @@ export class Huddle {
    * carryOn, it runs again from the next round.
    */
   async run(): Promise<HuddleState> {
-    const members = this.state.members.map((id) => this.d.getChat(id));
+    let members = this.state.members.map((id) => this.d.getChat(id));
+    /** With whoever I added since. */
+    const joined = () => {
+      const fresh = this.state.members.filter((id) => !members.some((m) => m.id === id));
+      if (fresh.length) members = [...members, ...fresh.map((id) => this.d.getChat(id))];
+      return fresh.length > 0;
+    };
     const minutes = Math.round((this.state.endsAt - this.state.startedAt) / 60_000);
     const lead = members.find((m) => m.id === this.state.chatId);
     const last = this.last;
@@ -817,6 +895,7 @@ export class Huddle {
     const inNow = () => members.filter((m) => !this.state.out?.[m.id]);
     for (let round = from; round <= this.lastRound; round++) {
       if (!mine()) return this.state;
+      joined();
       if (inNow().length < 2) {
         const left = inNow();
         return (
@@ -854,6 +933,7 @@ export class Huddle {
         if (!mine()) return this.state;
       }
       this.state.holding = [];
+      joined();
       const said = this.said;
       /** The others' answers this member hasn't been shown yet. */
       const unseen = (m: Chat) =>
@@ -895,19 +975,29 @@ export class Huddle {
       for (const m of takers) {
         const others = inNow().filter((o) => o.id !== m.id);
         const fresh = unseen(m);
-        const text =
-          round === 1
-            ? firstMessage(m, others, this.state.topic, minutes, lead, this.state.mode, this.game, this.state.ideas)
-            : roundMessage(
+        // It joined after the start, or its first message never reached it.
+        const late = round > 1 && !this.turnIn.has(m.id);
+        const heard = fresh.map((o) => ({ from: o, text: last.get(o.id)! }));
+        const mineToo = [...(this.missedWords.get(m.id) ?? []), ...said.map((x) => x.text)];
+        const text = late
+          ? joinMessage(m, others, this.state, round, heard, this.state.endsAt - this.now(), mineToo, lead, this.game)
+          : round === 1
+            ? firstMessage(
                 m,
-                round,
-                fresh.map((o) => ({ from: o, text: last.get(o.id)! })),
-                this.state.endsAt - this.now(),
-                [...(this.missedWords.get(m.id) ?? []), ...said.map((x) => x.text)],
-                this.state.mode,
+                others,
+                this.state.topic,
+                minutes,
                 lead,
-              );
-        const files = round === 1 ? (this.firstFiles[m.id] ?? []) : said.flatMap((x) => x.attachments[m.id] ?? []);
+                this.state.mode,
+                this.game,
+                this.state.ideas,
+                this.state,
+              )
+            : roundMessage(m, round, heard, this.state.endsAt - this.now(), mineToo, this.state.mode, lead, this.state);
+        const files = [
+          ...(round === 1 || late ? (this.firstFiles[m.id] ?? []) : []),
+          ...(round === 1 ? [] : said.flatMap((x) => x.attachments[m.id] ?? [])),
+        ];
         let at: ReturnType<HuddleDeps['send']>;
         try {
           at = this.d.send(m.id, text, files);
@@ -1019,11 +1109,24 @@ export class Huddle {
         this.lastRound = Math.max(this.lastRound, round + 1);
         continue;
       }
+      // One I added meanwhile gets its say, even when the others agree by now.
+      if (joined()) {
+        this.lastRound = Math.max(this.lastRound, round + 1);
+        continue;
+      }
       // Round 1 has no vote: no one has read the others yet.
       if (round > 1 && inNow().length >= 2 && inNow().every((m) => this.state.verdicts[m.id] === 'agree'))
         return (this.finish('agreed', `Everyone agreed in round ${round}.`), this.state);
     }
-    return (this.finish('timeout', `No agreement after ${this.lastRound - from + 1} rounds.`), this.state);
+    this.state.outOfRounds = true;
+    const rounds = this.lastRound - from + 1;
+    return (
+      this.finish(
+        'timeout',
+        rounds === 1 ? 'That was the one round you asked for.' : `No agreement after ${rounds} rounds.`,
+      ),
+      this.state
+    );
   }
 }
 

@@ -16,6 +16,7 @@ import { openDatabase } from '../../electron/store/db';
 import { History } from '../../electron/store/history';
 import { Store } from '../../electron/store/repo';
 import { applyBroadcastRevision } from '../../src/components/BroadcastStrip';
+import { startOrder } from '../../src/start-order';
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -647,5 +648,40 @@ describe('BroadcastDispatcher', () => {
     expect(saved!.text).toContain('[REDACTED]');
     expect(saved!.rows[0]?.folderName).toBe('Core');
     dispatcher.dispose();
+  });
+});
+
+describe('when each picked chat starts', () => {
+  const chat = (
+    chatId: number,
+    projectId: number,
+    more: { branch?: string; busy?: boolean; paused?: boolean } = {},
+  ) => ({
+    chatId,
+    projectId,
+    branch: more.branch ?? null,
+    busy: more.busy ?? false,
+    paused: more.paused ?? false,
+  });
+
+  it('one after the other in the same folder, together everywhere else', () => {
+    const all = [
+      chat(1, 1),
+      chat(2, 1),
+      chat(3, 2),
+      chat(4, 1, { branch: 'try' }),
+      chat(5, 1),
+      chat(6, 2, { paused: true }),
+    ];
+    expect([...startOrder([1, 2, 3, 4, 5, 6], all)]).toEqual([
+      [1, { when: 'now' }],
+      [2, { when: 'after', chatId: 1 }],
+      [3, { when: 'now' }],
+      [4, { when: 'now' }],
+      [5, { when: 'after', chatId: 2 }],
+      [6, { when: 'paused' }],
+    ]);
+    expect(startOrder([2, 1], all).get(1)).toEqual({ when: 'after', chatId: 2 });
+    expect(startOrder([1], [chat(1, 1, { busy: true })]).get(1)).toEqual({ when: 'busy' });
   });
 });

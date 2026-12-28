@@ -112,6 +112,13 @@ export class Router {
     this.overrides.set(chatId, tier);
   }
 
+  /** The /route a chat still has, taken from it: the chat goes, and the next one gets it. */
+  takeOverride(chatId: number): Tier | null {
+    const tier = this.overrides.get(chatId) ?? null;
+    this.overrides.delete(chatId);
+    return tier;
+  }
+
   /** Rules 1 to 4, in order. Rule 5 (the classifier) runs after the message is sent: see suggest. */
   decide(from: Chat, text: string): Decision {
     const t = text.trimStart();

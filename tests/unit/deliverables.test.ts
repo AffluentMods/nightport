@@ -295,6 +295,7 @@ describe('the deliverables IPC channels', () => {
       'deliverables:requestChanges',
       'deliverables:attachPlaytest',
       'deliverables:pendingCards',
+      'deliverables:answeredCards',
     ])
       expect(Object.keys(contract)).toContain(ch);
     expect(parseInput('deliverables:list', { status: 'pending', projectId: 1 }).success).toBe(true);

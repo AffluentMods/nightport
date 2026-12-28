@@ -143,6 +143,8 @@ function programOnPath(name: string): Program {
 
 /** Git, wherever a call to it is started. */
 export const gitProgram = (): Promise<string | null> => programOnPath('git').find();
+/** GitHub's own program, for pull requests. */
+export const ghProgram = (): Promise<string | null> => programOnPath('gh').find();
 /** Node, for a program that is a script. */
 export const nodeProgram = (): string | null => programOnPath('node').now();
 /** Windows' own command prompt. */

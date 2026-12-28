@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import type { VoiceSettings as Settings } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
+import { Select } from './Select';
 
 /**
- * Settings, Connections, Voice: which connection turns what I say into text, its model, and my own
+ * Settings, Voice and Quick Ask: which connection turns what I say into text, its model, and my own
  * words to listen for. The mic is in the message box.
  */
 export function VoiceSettings({
@@ -51,13 +52,13 @@ export function VoiceSettings({
       >
         {s.connections.length === 0 ? (
           <SettingNote testId="voice-none">
-            Add an OpenAI connection with an API key under Connections (or a server that speaks OpenAI's API, like a
-            local Whisper server) to use it.
+            Add an OpenAI connection with an API key in Settings, AIs and accounts (or a server that speaks OpenAI's
+            API, like a local Whisper server) to use it.
           </SettingNote>
         ) : (
           <>
             <SettingRow label="Transcribe with" htmlFor="voice-connection">
-              <select
+              <Select
                 id="voice-connection"
                 value={chosen ? chosen.id : ''}
                 onChange={(e) => save({ connectionId: e.target.value || null })}
@@ -70,7 +71,7 @@ export function VoiceSettings({
                     {c.hasKey ? '' : ' (no key)'}
                   </option>
                 ))}
-              </select>
+              </Select>
             </SettingRow>
             <SettingRow
               label="Model"

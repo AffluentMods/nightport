@@ -4,18 +4,22 @@
 //   /mcp      the models' tools (Streamable HTTP MCP, stateless): only with this run's MCP key, and
 //             never from a web page (any Origin header is refused).
 // Both check the Host header, so a web page can't reach them through DNS rebinding.
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   BROWSER_PORTS,
   EXTENSION_ORIGIN,
+  POPUP_REQUESTS,
+  answerText,
   helloText,
+  popupPath,
   requestText,
   stepText,
   type BrowserCommand,
   type BrowserResult,
   type BrowserTool,
+  type PopupRequest,
 } from './protocol';
 
 const POLL_MS = 25_000;
@@ -41,6 +45,8 @@ export interface BridgeOptions {
   ports?: readonly number[];
   /** The MCP door's handler, given a Web Request with the body already read. */
   mcp(req: Request): Promise<Response>;
+  /** What I press in the extension's popup; what it throws is shown there. */
+  popup?(name: PopupRequest, body: Record<string, unknown>): Promise<unknown>;
   /** The extension version in the folder on disk: an older one that's running reloads itself. */
   extension?: string;
   log?(event: string, data?: Record<string, unknown>): void;
@@ -119,7 +125,11 @@ export class BrowserBridge {
   }
 
   /** One step in the browser; its result, or why it couldn't run. */
-  run(action: BrowserTool, args: Record<string, unknown>, timeoutMs = STEP_MS): Promise<BrowserResult> {
+  run(
+    action: BrowserTool | 'pick_element',
+    args: Record<string, unknown>,
+    timeoutMs = STEP_MS,
+  ): Promise<BrowserResult> {
     const id = randomUUID();
     if (!this.status().connected)
       return Promise.resolve({
@@ -215,7 +225,11 @@ export class BrowserBridge {
           'access-control-allow-methods': 'POST',
         })
         .end();
-    const nonce = this.signed(req, path);
+    const popup = POPUP_REQUESTS.find((n) => path === `/ext/popup/${n}`);
+    // The popup's words are part of what it signs, so they are read before the signature is checked.
+    const words = popup && req.method === 'POST' ? await this.body(req) : '';
+    if (words === null) return void res.writeHead(413, cors).end();
+    const nonce = this.signed(req, popup ? popupPath(path, createHash('sha256').update(words).digest('hex')) : path);
     if (!nonce) {
       this.o.log?.('browser_link_refused');
       return void res.writeHead(401, cors).end();
@@ -242,6 +256,12 @@ export class BrowserBridge {
       });
       this.hand();
       return;
+    }
+    if (popup && req.method === 'POST') {
+      const answer = JSON.stringify(await this.popup(popup, words));
+      return void res
+        .writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' })
+        .end(JSON.stringify({ answer, sig: sign(this.o.token(), answerText(nonce, answer)) }));
     }
     if (path === '/ext/hello' && req.method === 'POST') {
       const raw = await this.body(req);
@@ -275,6 +295,17 @@ export class BrowserBridge {
       return void res.writeHead(204, cors).end();
     }
     res.writeHead(404, cors).end();
+  }
+
+  private async popup(name: PopupRequest, words: string): Promise<{ ok: unknown } | { error: string }> {
+    try {
+      const body: unknown = JSON.parse(words || '{}');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('That request made no sense.');
+      if (!this.o.popup) throw new Error("Nightport can't do that yet. Try again in a moment.");
+      return { ok: (await this.o.popup(name, body as Record<string, unknown>)) ?? null };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   private async serveMcp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {

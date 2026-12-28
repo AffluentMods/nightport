@@ -29,8 +29,8 @@ export function workWords(w: WorkNow): string | null {
   return `${s[0]!.toUpperCase()}${s.slice(1)}.`;
 }
 
-/** What closing asks first, or null when nothing would be lost. */
-export function closeQuestion(w: WorkNow): { title: string; body: string } | null {
+/** What closing (or restarting into an update) asks first, or null when nothing would be lost. */
+export function closeQuestion(w: WorkNow, doing = 'Closing'): { title: string; body: string } | null {
   const words = workWords(w);
   const n = w.waiting ?? 0;
   const waits = n
@@ -40,7 +40,7 @@ export function closeQuestion(w: WorkNow): { title: string; body: string } | nul
   if (words)
     return {
       title: 'Close Nightport while chats are working?',
-      body: `${words} Closing stops them.${waits ? ` ${waits}` : ''}`,
+      body: `${words} ${doing} stops ${w.chats.length + w.huddles === 1 ? 'it' : 'them'}.${waits ? ` ${waits}` : ''}`,
     };
   return waits ? { title: 'Close Nightport with a huddle waiting?', body: waits } : null;
 }

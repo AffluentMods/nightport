@@ -18,6 +18,22 @@
 			"bucket_name": "nightport-downloads"
 		}
 	],
+	// Reported AI answers from the phone app (src/routes/app/report/+server.js): mailed to REPORT_TO, a
+	// verified Email Routing address set with `npx wrangler secret put REPORT_TO`, at most 5 a minute
+	// from one place.
+	"send_email": [
+		{
+			"name": "REPORTS",
+			"allowed_sender_addresses": ["reports@affluentlabs.dev"]
+		}
+	],
+	"ratelimits": [
+		{
+			"name": "REPORT_LIMIT",
+			"namespace_id": "4801",
+			"simple": { "limit": 5, "period": 60 }
+		}
+	],
 	// A custom domain: Cloudflare makes the subdomain's DNS record and certificate itself
 	// on the first deploy (the subdomain had no record of its own).
 	"routes": [

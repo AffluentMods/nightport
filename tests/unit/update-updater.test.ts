@@ -20,7 +20,18 @@ import {
   sha256Hex,
   signedBytes,
 } from '../../electron/update/manifest';
-import { CHECK_EVERY_MS, KEPT_KEY, LAST_CHECK_KEY, Updater, type UpdaterDeps } from '../../electron/update/updater';
+import {
+  AT_QUIT_KEY,
+  CHECK_EVERY_MS,
+  FAILED_AT_QUIT_KEY,
+  FOLDER_KEPT_MS,
+  KEPT_KEY,
+  LAST_CHECK_KEY,
+  STARTED_KEY,
+  UpdateError,
+  Updater,
+  type UpdaterDeps,
+} from '../../electron/update/updater';
 import type { UpdateStatus } from '../../electron/shared/types';
 import { updateNote } from '../../src/updateNote';
 
@@ -250,12 +261,12 @@ describe('the updater', () => {
     }
   });
 
-  it('checks by itself at most once a day, and quietly', async () => {
+  it('checks by itself at most every six hours, and quietly', async () => {
     const { updater, net, settings, advance } = makeUpdater({ [UPDATE_MANIFEST_URL]: { status: 500 } });
     let s = await updater.checkIfDue();
     expect(net.calls).toHaveLength(1);
     expect(s.error).toBeNull();
-    // A check that got no answer doesn't use up the day: it's tried again.
+    // A check that got no answer doesn't count: it's tried again.
     expect(settings.map.get(LAST_CHECK_KEY)).toBeUndefined();
     settings.setSetting(LAST_CHECK_KEY, 1);
     s = await updater.checkIfDue();
@@ -297,7 +308,7 @@ describe('the updater', () => {
     expect(readdirSync(elsewhere)).toEqual([path.basename(file!)]);
   });
 
-  it('tries again within the hour when the line drops half way, three times and then once a day', async () => {
+  it('tries again within the hour when the line drops half way, three times and then with the next check', async () => {
     let drop = true;
     const net = fakeFetch({ [UPDATE_MANIFEST_URL]: { body: manifest() }, [ARTIFACT_URL]: { body: ARTIFACT } });
     const { updater, advance } = makeUpdater(
@@ -418,7 +429,7 @@ describe('the updater', () => {
     const offer = { version: '1.3.0', notes: 'Faster huddles.', critical: false, size: 1, page: '' };
     const note = (state: UpdateStatus['state'], o: UpdateStatus['offer'] = offer) => updateNote({ state, offer: o });
     for (const state of ['idle', 'checking', 'error'] as const)
-      expect(note(state)).toBe('Version 1.3.0 is out. Faster huddles.');
+      expect(note(state)).toBe('Version 1.3.0 is out.\nFaster huddles.');
     for (const state of ['downloading', 'ready'] as const) expect(note(state)).toBe('Faster huddles.');
     expect(note('up-to-date')).toBeNull();
     expect(note('idle', null)).toBeNull();
@@ -563,7 +574,7 @@ describe('a download kept until it is installed', () => {
     await startUp(installed.updater);
     expect(await installed.updater.check()).toMatchObject({ state: 'up-to-date', offer: null });
     expect(existsSync(file)).toBe(true);
-    const later = again(ROUTES, { currentVersion: '1.3.0', now: () => NOW + CHECK_EVERY_MS + 1 });
+    const later = again(ROUTES, { currentVersion: '1.3.0', now: () => NOW + FOLDER_KEPT_MS + 1 });
     await startUp(later.updater);
     await soon(() => expect(folders()).toEqual([]));
   });
@@ -704,7 +715,7 @@ describe('a download kept until it is installed', () => {
       path.join(old, n),
     ) as [string, string, string];
     for (const d of [stale, fresh, other]) mkdirSync(d, { recursive: true });
-    utimesSync(stale, new Date(NOW - 2 * CHECK_EVERY_MS), new Date(NOW - 2 * CHECK_EVERY_MS));
+    utimesSync(stale, new Date(NOW - 2 * FOLDER_KEPT_MS), new Date(NOW - 2 * FOLDER_KEPT_MS));
     utimesSync(fresh, new Date(NOW), new Date(NOW));
     utimesSync(other, new Date(0), new Date(0));
     const { updater } = makeUpdater(ROUTES, { oldRoot: old });
@@ -744,5 +755,166 @@ describe('a download kept until it is installed', () => {
       await next.updater.check();
       expect(existsSync(path.join(temp, 'mine'))).toBe(true);
     }
+  });
+});
+
+describe('installing the update', () => {
+  const ROUTES = { [UPDATE_MANIFEST_URL]: { body: manifest() }, [ARTIFACT_URL]: { body: ARTIFACT } };
+
+  it('as Nightport closes: only a checked file, only while my switch is on', async () => {
+    const { updater, settings } = makeUpdater(ROUTES, { canInstallAtQuit: true });
+    expect(updater.status()).toMatchObject({ way: 'restart', atQuit: true, installsAtQuit: false });
+    expect(updater.forQuit()).toBeNull();
+    expect(await updater.check()).toMatchObject({ state: 'ready', installsAtQuit: true });
+
+    expect(updater.setAtQuit(false)).toMatchObject({ atQuit: false, installsAtQuit: false });
+    expect(settings.map.get(AT_QUIT_KEY)).toBe(false);
+    expect(updater.forQuit()).toBeNull();
+    expect(settings.map.get(STARTED_KEY)).toBeUndefined();
+
+    updater.setAtQuit(true);
+    const [file] = downloads();
+    expect(updater.forQuit()).toMatchObject({ file, version: '1.3.0' });
+    expect(settings.map.get(STARTED_KEY)).toEqual({ version: '1.3.0', atQuit: true, at: NOW });
+  });
+
+  it('never as Nightport closes when the file changed, or where that cannot be done', async () => {
+    const { updater, settings } = makeUpdater(ROUTES, { canInstallAtQuit: true });
+    await updater.check();
+    writeFileSync(downloads()[0]!, Buffer.from(ARTIFACT.toString().replace('installer', 'Installer')));
+    expect(updater.forQuit()).toBeNull();
+    expect(settings.map.get(STARTED_KEY)).toBeUndefined();
+
+    rmSync(temp, { recursive: true, force: true });
+    const other = makeUpdater(ROUTES);
+    expect(await other.updater.check()).toMatchObject({ state: 'ready', atQuit: null, installsAtQuit: false });
+    expect(other.updater.forQuit()).toBeNull();
+  });
+
+  /** Nightport started again after an install at a quit was begun. */
+  async function after(over: Partial<UpdaterDeps>) {
+    const first = makeUpdater(ROUTES, { canInstallAtQuit: true });
+    await first.updater.check();
+    expect(first.updater.forQuit()).not.toBeNull();
+    const next = makeUpdater(ROUTES, { canInstallAtQuit: true, settings: first.settings, ...over });
+    next.updater.start();
+    next.updater.stop();
+    expect(first.settings.map.get(STARTED_KEY)).toBeNull();
+    return { ...next, settings: first.settings };
+  }
+
+  it('says nothing after one that worked', async () => {
+    const { updater, settings } = await after({ currentVersion: '1.3.0' });
+    expect(updater.status().failed).toBeNull();
+    expect(settings.map.get(FAILED_AT_QUIT_KEY)).toBeNull();
+  });
+
+  it('says that one failed, and leaves that version to Restart to update', async () => {
+    const { updater, launched, settings } = await after({});
+    expect(updater.status().failed).toEqual({ version: '1.3.0', atQuit: true });
+    // Not at every quit from now on.
+    expect(await updater.check()).toMatchObject({ state: 'ready', atQuit: true, installsAtQuit: false });
+    expect(updater.forQuit()).toBeNull();
+    expect(await updater.install()).toMatchObject({ state: 'installing', failed: null });
+    expect(launched).toHaveLength(1);
+
+    // The version after it is a new one.
+    const NEXT = Buffer.from('the 1.4.0 installer');
+    const url = 'https://nightport.affluentlabs.dev/downloads/Nightport-1.4.0-Setup.exe';
+    const newer = manifest((m) => {
+      m.version = '1.4.0';
+      m.platforms.windows = { url, sha256: sha256Hex(NEXT), size: NEXT.length };
+    });
+    const next = makeUpdater(
+      { [UPDATE_MANIFEST_URL]: { body: newer }, [url]: { body: NEXT } },
+      { canInstallAtQuit: true, settings },
+    );
+    expect(await next.updater.check()).toMatchObject({ state: 'ready', installsAtQuit: true });
+  });
+
+  it('tries again at a later quit when Nightport was only open again too soon', async () => {
+    const { updater } = await after({ wasPutOff: () => true });
+    expect(updater.status().failed).toBeNull();
+    expect(await updater.check()).toMatchObject({ state: 'ready', installsAtQuit: true });
+  });
+
+  it('a restart: installing from the press on, and noted for the next start', async () => {
+    const seen: string[] = [];
+    let during: UpdateStatus | null = null;
+    const { updater, settings } = makeUpdater(ROUTES, {
+      onChange: (s) => seen.push(s.state),
+      launch: async () => {
+        during = updater.status();
+        // The six-hourly look leaves it alone.
+        await updater.check();
+      },
+    });
+    await updater.check();
+    expect(seen.at(-1)).toBe('ready');
+    await updater.install();
+    expect(during).toMatchObject({ state: 'installing' });
+    expect(seen.at(-1)).toBe('installing');
+    expect(settings.map.get(STARTED_KEY)).toEqual({ version: '1.3.0', atQuit: false, at: NOW });
+  });
+
+  it('a restart that did not begin: ready again, with the reason, and nothing noted', async () => {
+    const { updater, settings } = makeUpdater(ROUTES, {
+      launch: () => Promise.reject(new UpdateError("Windows wasn't allowed to install it, so nothing changed.")),
+    });
+    await updater.check();
+    await expect(updater.install()).rejects.toThrow(/wasn't allowed/);
+    expect(updater.status()).toMatchObject({ state: 'ready', error: expect.stringMatching(/wasn't allowed/) });
+    expect(settings.map.get(STARTED_KEY)).toBeNull();
+    expect(downloads()).toHaveLength(1);
+  });
+
+  it('where I use the file myself, says where it is and stays ready', async () => {
+    const url = 'https://nightport.affluentlabs.dev/downloads/nightport_1.3.0_amd64.deb';
+    const deb = manifest((m) => {
+      m.platforms['linux-deb'] = { ...m.platforms.windows, url };
+    });
+    const { updater, launched, settings } = makeUpdater(
+      { [UPDATE_MANIFEST_URL]: { body: deb }, [url]: { body: ARTIFACT } },
+      { platform: 'linux', deb: true },
+    );
+    const s = await updater.check();
+    expect(s).toMatchObject({ state: 'ready', platform: 'linux-deb', way: 'show', file: downloads()[0] });
+    expect(path.basename(s.file!)).toBe('nightport_1.3.0_amd64.deb');
+    expect(await updater.install()).toMatchObject({ state: 'ready', error: null });
+    expect(launched).toEqual([s.file]);
+    expect(settings.map.get(STARTED_KEY)).toBeUndefined();
+  });
+
+  it('tells how far a download is, twice a second at most', async () => {
+    const seen: UpdateStatus[] = [];
+    let at = NOW;
+    const parts = [0, 8, 16, 24].map((i) => ARTIFACT.subarray(i, i === 24 ? undefined : i + 8));
+    const net = fakeFetch(ROUTES);
+    const { updater } = makeUpdater(
+      {},
+      {
+        now: () => at,
+        onChange: (s) => seen.push(s),
+        fetch: async (url, init) => {
+          if (url !== ARTIFACT_URL) return net.fetch(url, init);
+          return new Response(
+            new ReadableStream({
+              pull(c) {
+                const next = parts.shift();
+                if (!next) return c.close();
+                at += 300;
+                c.enqueue(new Uint8Array(next));
+              },
+            }),
+          );
+        },
+      },
+    );
+    expect((await updater.check()).state).toBe('ready');
+    const steps = seen.filter((s) => s.state === 'downloading').map((s) => s.progress!.received);
+    expect(steps[0]).toBe(0);
+    expect(steps.length).toBeGreaterThan(1);
+    expect(steps.length).toBeLessThan(5);
+    expect(seen.at(-1)).toMatchObject({ state: 'ready', progress: null });
   });
 });

@@ -267,7 +267,6 @@ describe('the session', () => {
         status: 'running',
         description: 'Looking around',
         taskType: 'local_agent',
-        background: false,
       },
       { kind: 'tool-end', toolUseId: 'toolu_01', ok: true, output: 'hello file' },
       { kind: 'task', taskId: 't1', status: 'completed', summary: 'Done looking' },

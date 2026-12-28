@@ -32,6 +32,17 @@
   );
 }
 
+.core-no3d {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(420px, 80%);
+  height: fit-content;
+  text-align: center;
+  line-height: 1.55;
+  color: var(--color-text-2);
+}
+
 .core-canvas {
   display: block;
   width: 100%;
@@ -1030,6 +1041,11 @@
   cursor: pointer;
 }
 
+.core-copied {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
 .core-hops button.on {
   background: var(--accent-soft);
   color: var(--accent);
@@ -1512,6 +1528,46 @@
   border-bottom: 1px solid var(--hairline);
   background: var(--color-page);
   pointer-events: auto;
+}
+
+/* The row in a narrow window: the buttons at its end are icons first (their words stay for a screen reader, and
+   in the tip), then all of them, and at last the search has a line of its own. Nothing is cut off. */
+.core-pane {
+  container: brain / inline-size;
+}
+
+.core-bar .core-search {
+  flex: 0 1 300px;
+}
+
+@container brain (max-width: 1190px) {
+  .core-btn-word.last {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@container brain (max-width: 920px) {
+  .core-btn-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@container brain (max-width: 780px) {
+  .core-pane .core-bar {
+    flex-wrap: wrap;
+  }
+
+  .core-bar .core-search {
+    flex: 1 0 100%;
+  }
 }
 
 .core-body {

@@ -66,7 +66,7 @@ function fake(reply: { text?: string; stop?: string; model?: string } = {}) {
   return { sent, client };
 }
 
-const base = { history: [], monthStart: MONTH, budget: { spentElsewhere: 0, cap: null } };
+const base = { history: [], budget: { spent: 0, cap: null } };
 
 describe("The Brain's assistant", () => {
   it('the snapshot says who is working, who is waiting, the huddles, the latest replies and the map', () => {
@@ -116,9 +116,27 @@ describe("The Brain's assistant", () => {
         client: fake().client,
         question: 'q',
         model: 'haiku',
-        budget: { spentElsewhere: 5, cap: 5 },
+        budget: { spent: 5, cap: 5 },
       }),
     ).rejects.toThrow(/cap/);
+    // What the Brain spent is in the total already: it isn't counted a second time against the cap.
+    db.prepare(
+      "INSERT INTO assistant_usage (model, input_tokens, output_tokens, cost_usd) VALUES ('x', 1, 1, 3)",
+    ).run();
+    const half = fake();
+    const a = await ask({
+      ...base,
+      db,
+      live: live(),
+      key: 'k',
+      client: half.client,
+      question: 'q',
+      model: 'haiku',
+      budget: { spent: 3, cap: 5 },
+    });
+    expect(half.sent).toHaveLength(1);
+    // What it says was spent is what the cap counts, all of it.
+    expect(a.spentThisMonth).toBeCloseTo(3 + a.costUsd, 10);
     const r = await ask({
       ...base,
       db,

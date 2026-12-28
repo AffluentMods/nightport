@@ -7,7 +7,7 @@
 	import AppTour from '$lib/components/home/AppTour.svelte';
 	import DataFlow from '$lib/components/home/DataFlow.svelte';
 	import Art from '$lib/components/Art.svelte';
-	import { PRO_PRICE, REPO_URL, SITE_URL, SOURCE_VERSION, SPONSORS_URL } from '$lib/site.js';
+	import { REPO_URL, SITE_URL, SOURCE_VERSION, SPONSORS_URL } from '$lib/site.js';
 	import { LATEST_VERSION } from '$lib/latest.js';
 
 	let { data } = $props();
@@ -28,10 +28,10 @@
 	// The source on GitHub can be older than the app offered here: then the page says which version it is.
 	const olderSource = $derived(SOURCE_VERSION !== (data.release?.version ?? LATEST_VERSION));
 
-	// The test count is what anyone can count in the source on GitHub: 1,810 unit tests and 13
-	// end-to-end ones in 1.2.95. The rest follow the privacy page.
+	// The test count is what anyone can count in the source on GitHub: 2,705 unit tests and 15
+	// end-to-end ones in 1.5.0. The rest follow the privacy page.
 	const STATS = $derived([
-		{ value: '1,800+', label: 'Automated tests', note: 'Unit and end-to-end' },
+		{ value: '2,700+', label: 'Automated tests', note: 'Unit and end-to-end' },
 		{
 			value: 'GPL-3.0',
 			label: 'Open source',
@@ -49,11 +49,10 @@
 		'Huddles, crews, profiles, notes, the Brain and reminders',
 		'Your phone on your home network or Tailscale, once the phone apps are out'
 	];
-	const PRO = [
-		'Reach your computer from your phone away from home, through our relay',
-		"End-to-end encrypted: the relay can't read what it carries",
-		'Your phone is woken when a chat needs you',
-		'One Pro for Nightport and WeldBox, on every device you sign in on'
+	const YOURS = [
+		'The Claude, ChatGPT or Google plan you already have, at its own price',
+		'Or API use on your own keys, billed by each provider',
+		'Nothing for models that run on your own computer'
 	];
 </script>
 
@@ -197,10 +196,10 @@
 	<div class="container">
 		<header class="section-head">
 			<p class="t-meta">Pricing</p>
-			<h2 id="pricing-title" class="t-heading">Free on your computer. Pro only for the relay.</h2>
+			<h2 id="pricing-title" class="t-heading">Free, all of it.</h2>
 			<p class="t-lead">
-				Everything Nightport does on your computer is free and stays free. You pay your providers as you do
-				now, and nothing on top for the app.
+				No paid plan, no trial, no locked features. You pay your AI providers as you do now, and nothing on
+				top for the app.
 			</p>
 		</header>
 		<div class="plans">
@@ -212,14 +211,12 @@
 				</ul>
 				<a class="btn" href="/download">Download Nightport</a>
 			</article>
-			<article class="plan" aria-labelledby="plan-pro">
-				<h3 id="plan-pro" class="t-body strong">Pro <span class="t-meta">· optional</span></h3>
-				<p class="price"><span class="t-heading">{PRO_PRICE}</span> <span class="t-meta">once, no subscription</span></p>
+			<article class="plan" aria-labelledby="plan-pay">
+				<h3 id="plan-pay" class="t-body strong">What you do pay for</h3>
 				<ul>
-					{#each PRO as f (f)}<li class="t-body">{f}</li>{/each}
+					{#each YOURS as f (f)}<li class="t-body">{f}</li>{/each}
 				</ul>
-				<a class="btn" href="/pricing">See how Pro will work</a>
-				<p class="t-body">Pro isn't on sale yet.</p>
+				<a class="btn" href="/pricing">How it stays free</a>
 			</article>
 		</div>
 
@@ -242,7 +239,7 @@
 						</tr>
 						<tr>
 							<th scope="row">Your phone away from home</th>
-							<td data-label="Nightport">{PRO_PRICE} once with Pro, which isn't on sale yet</td>
+							<td data-label="Nightport">$0 on your own network; our relay will be free too, once it opens</td>
 							<td data-label="A closed AI wrapper">Part of its plan, or not offered</td>
 						</tr>
 						<tr>

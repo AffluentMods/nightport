@@ -32,6 +32,17 @@ describe("the files in the projects' assets folders", () => {
   };
   const names = async (...ids: number[]) => (await assets.list(ids.map(project))).map((a) => a.relPath);
 
+  it('finds clips alongside scan folders without loading videos into memory', async () => {
+    put(0, 'assets/Scans/stone.glb', 1);
+    put(0, 'assets/Clips/demo.MP4', 2);
+    put(1, 'assets/other.webm', 1);
+    expect((await assets.list([project(0)])).map((a) => [a.projectId, a.kind])).toEqual([
+      [0, '3d'],
+      [0, 'video'],
+    ]);
+    expect(await projectMedia(project(0).path, 'assets/Clips/demo.MP4')).toBeNull();
+  });
+
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), 'np-assets-'));
     Object.assign(looked, { folders: [], wide: 0 });

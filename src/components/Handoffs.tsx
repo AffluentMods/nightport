@@ -6,6 +6,7 @@ import { lineDiff } from '../diff';
 import { formatWhen } from '../format';
 import { confirmDiscard } from './ConfirmDialog';
 import { Icon, MODEL_NAMES, ModelTag, type ModelId } from './Icon';
+import { Select } from './Select';
 
 // Approved handoffs (Phase 10.4): a model proposes, and only I send, as my own message.
 
@@ -364,7 +365,7 @@ export function HandoffReview({
           <>
             <label className="field">
               <span>Send to</span>
-              <select value={target} onChange={(e) => setTarget(e.target.value)} data-testid="handoff-target">
+              <Select value={target} onChange={(e) => setTarget(e.target.value)} data-testid="handoff-target">
                 {data.targets.map((c) => (
                   <option key={c.id} value={`chat:${c.id}`}>
                     {MODEL_NAMES[c.provider]}: {rec.name(c.title)}
@@ -375,7 +376,7 @@ export function HandoffReview({
                     A new {MODEL_NAMES[p]} chat
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             {h.fromTier === 1 && data.question && (
               <div className="handoff-shortcut">

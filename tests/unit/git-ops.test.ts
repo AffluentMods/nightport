@@ -214,6 +214,31 @@ describe('diff, stage, discard', () => {
     expect(existsSync(path.join(repo, 'n.txt'))).toBe(false);
   });
 
+  it('takes a name as it is, never for a pattern that fits other files too', async () => {
+    for (const f of ['x[12].txt', 'x1.txt']) writeFileSync(path.join(repo, f), 'start\n');
+    sh(repo, 'add', '-A');
+    sh(repo, 'commit', '-q', '-m', 'two alike');
+    writeFileSync(path.join(repo, 'x[12].txt'), 'thrown away\n');
+    writeFileSync(path.join(repo, 'x1.txt'), 'still wanted\n');
+    expect((await git.diff(repo, 'x[12].txt')).diff).not.toContain('still wanted');
+    expect((await git.diffSince(repo, 'HEAD', 'x[12].txt')).diff).not.toContain('still wanted');
+    await git.stage(repo, ['x[12].txt'], true);
+    const marks = async () =>
+      Object.fromEntries((await git.status(repo, null, false)).files.map((f) => [f.path, `${f.index}${f.worktree}`]));
+    expect(await marks()).toMatchObject({ 'x[12].txt': 'M ', 'x1.txt': ' M' });
+    sh(repo, 'add', '-A');
+    await git.stage(repo, ['x[12].txt'], false);
+    expect(await marks()).toMatchObject({ 'x[12].txt': ' M', 'x1.txt': 'M ' });
+    await git.discard(repo, 'x[12].txt');
+    expect(read(path.join(repo, 'x[12].txt'))).toBe('start\n');
+    expect(read(path.join(repo, 'x1.txt'))).toBe('still wanted\n');
+    // A new file is asked for by its name as well: this one isn't in git, though the pattern fits x1.txt.
+    writeFileSync(path.join(repo, 'x[1].txt'), 'new\n');
+    expect(await git.diff(repo, 'x[1].txt')).toMatchObject({ untracked: true, diff: '@@ -0,0 +1,1 @@\n+new' });
+    await git.discard(repo, 'x[1].txt');
+    expect(read(path.join(repo, 'x1.txt'))).toBe('still wanted\n');
+  });
+
   it('refuses paths outside the folder or inside .git', async () => {
     for (const bad of ['../outside.txt', '..\\outside.txt', '.git/config', 'C:\\Windows\\win.ini']) {
       await expect(git.discard(repo, bad), bad).rejects.toThrow(UserError);
@@ -237,6 +262,209 @@ describe('commits and merge-back', () => {
     const c = await git.commit(repo, 'No hooks please', true);
     expect(c.subject).toBe('No hooks please');
     expect(readdirSync(dir).filter((f) => f.startsWith('hook-'))).toEqual([]);
+  });
+
+  it('keeps how a copy was before each message: only when it changed, the last 15, and apart from the others', async () => {
+    const copy = wt('turns');
+    await git.createWorktree(repo, copy, 'nightport/turns-9', 'main');
+    // Ahead of the clock, so none of them counts as slow.
+    const now = Date.now() + 60_000;
+    const point = (n: number) => git.turnPoint(copy, 9, `Before message ${n}`, now + n);
+    expect(await point(1)).toEqual({ id: now + 1, label: 'Before message 1' });
+    expect(await point(2)).toBeNull();
+    for (let n = 3; n <= 19; n++) {
+      writeFileSync(path.join(copy, 'a.txt'), `${n}\n`);
+      expect(await point(n)).not.toBeNull();
+    }
+    // The same files, but committed now: going back is another thing then.
+    await git.commit(copy, 'All of it', true);
+    expect(await point(20)).not.toBeNull();
+    const all = await git.savePoints(copy, 9, true);
+    expect(all.map((p) => p.id - now)).toEqual(Array.from({ length: 15 }, (_, i) => 20 - i));
+    // They hold nothing up: cleaning and archiving ask only for the ones made when something was replaced.
+    expect(await git.savePoints(copy, 9)).toEqual([]);
+    expect(await git.hasSavePoints(copy, 9)).toBe(false);
+    await git.restorePoint(copy, 9, now + 10);
+    expect(read(path.join(copy, 'a.txt'))).toBe('10\n');
+    // One that took too long could have the answer's own work in it.
+    writeFileSync(path.join(copy, 'a.txt'), 'late\n');
+    expect(await git.turnPoint(copy, 9, 'Before message 21', Date.now() - 6000)).toBe('late');
+    await git.dropSavePoints(repo, 9);
+    expect(await git.savePoints(copy, 9, true)).toEqual([]);
+  });
+
+  it('keeps a copy as it is, makes it what its base is, and puts it back: commits, changes and new files', async () => {
+    const copy = wt('keep');
+    await git.createWorktree(repo, copy, 'nightport/keep-7', 'main');
+    writeFileSync(path.join(copy, '.gitignore'), 'out/\n');
+    writeFileSync(path.join(copy, 'a.txt'), 'committed\n');
+    await git.commit(copy, 'Work so far', true);
+    writeFileSync(path.join(copy, 'a.txt'), 'not committed\n');
+    mkdirSync(path.join(copy, 'src', 'deep'), { recursive: true });
+    writeFileSync(path.join(copy, 'src', 'deep', 'new.txt'), 'new\n');
+    const before = await git.status(copy, 'main', true);
+
+    const kept = await git.savePoint(copy, 7, 'Before discarding 3 files', 1000);
+    // Keeping it changes nothing: not the files, not what is staged, no branch and no tag.
+    expect(await git.status(copy, 'main', true)).toEqual(before);
+    expect(sh(repo, 'branch', '--list')).not.toContain('saved');
+    expect(readdirSync(dir).filter((f) => f.startsWith('save-'))).toEqual([]);
+
+    // The base moved on meanwhile: the copy becomes what it is now.
+    writeFileSync(path.join(repo, 'b.txt'), 'later\n');
+    await git.commit(repo, 'Base moves on', true);
+    await git.resetCopy(copy, 'main');
+    expect((await git.status(copy, 'main', true)).files).toEqual([]);
+    expect((await git.status(copy, 'main', true)).ahead).toBe(0);
+    expect(read(path.join(copy, 'b.txt'))).toBe('later\n');
+    expect(existsSync(path.join(copy, 'src'))).toBe(false);
+
+    expect(await git.savePoints(copy, 7)).toEqual([{ id: 1000, label: 'Before discarding 3 files' }]);
+    expect(await git.savePoints(copy, 8)).toEqual([]);
+    await git.restorePoint(copy, 7, kept.id);
+    const after = await git.status(copy, 'main', true);
+    expect(after.commits.map((c) => c.subject)).toEqual(['Work so far']);
+    expect(after.files.map((f) => f.path)).toEqual(before.files.map((f) => f.path));
+    expect(read(path.join(copy, 'a.txt'))).toBe('not committed\n');
+    expect(read(path.join(copy, 'src', 'deep', 'new.txt'))).toBe('new\n');
+
+    await git.dropSavePoints(repo, 7);
+    expect(await git.savePoints(copy, 7)).toEqual([]);
+    await expect(git.restorePoint(copy, 7, kept.id)).rejects.toThrow(/isn't there any more/);
+    expect(read(path.join(copy, 'a.txt'))).toBe('not committed\n');
+  });
+
+  it('keeps what was staged apart from the file itself', async () => {
+    const copy = wt('staged');
+    await git.createWorktree(repo, copy, 'nightport/staged-11', 'main');
+    writeFileSync(path.join(copy, 'a.txt'), 'staged\n');
+    sh(copy, 'add', 'a.txt');
+    writeFileSync(path.join(copy, 'a.txt'), 'edited since\n');
+    await git.savePoint(copy, 11, 'Before', 1);
+    await git.resetCopy(copy, 'main');
+    expect(sh(copy, 'status', '--porcelain')).toBe('');
+    await git.restorePoint(copy, 11, 1);
+    expect(sh(copy, 'show', ':a.txt').trim()).toBe('staged');
+    expect(read(path.join(copy, 'a.txt'))).toBe('edited since\n');
+    expect((await git.status(copy, 'main', true)).ahead).toBe(0);
+
+    // Staged and nowhere else: the file itself is as it was in the base.
+    writeFileSync(path.join(copy, 'a.txt'), 'one\ntwo\nthree\n');
+    expect(await git.filesSince(copy, 'main')).toEqual([]);
+    expect(await git.anythingStaged(copy)).toBe(true);
+    const now = Date.now() + 60_000;
+    await git.turnPoint(copy, 11, 'Before message 1', now + 1);
+    expect((await git.lostWork(repo, 11, 'nightport/staged-11', 'main')).length).toBe(1);
+    sh(copy, 'reset', '-q');
+    expect(await git.anythingStaged(copy)).toBe(false);
+    // The same files, without what was staged: not the same state.
+    expect(await git.turnPoint(copy, 11, 'Before message 2', now + 2)).not.toBeNull();
+    expect(await git.turnPoint(copy, 11, 'Before message 3', now + 3)).toBeNull();
+    await expect(git.lostWork(path.join(dir, 'nowhere'), 11, 'x', 'main')).rejects.toThrow();
+  });
+
+  it('can still be kept and discarded in the middle of a merge with conflicts', async () => {
+    const copy = wt('merge');
+    await git.createWorktree(repo, copy, 'nightport/merge-14', 'main');
+    sh(copy, 'switch', '-q', '-c', 'other-side');
+    writeFileSync(path.join(copy, 'a.txt'), 'theirs\n');
+    writeFileSync(path.join(copy, 'b[1].txt'), 'theirs\n');
+    await git.commit(copy, 'Theirs', true);
+    sh(copy, 'switch', '-q', 'nightport/merge-14');
+    writeFileSync(path.join(copy, 'a.txt'), 'ours\n');
+    writeFileSync(path.join(copy, 'b[1].txt'), 'ours\n');
+    await git.commit(copy, 'Ours', true);
+    expect(() => sh(copy, 'merge', '-q', 'other-side')).toThrow();
+    writeFileSync(path.join(copy, 'a.txt'), 'half way\n');
+    // One is resolved and staged, and edited again since.
+    writeFileSync(path.join(copy, 'b[1].txt'), 'resolved\n');
+    sh(copy, 'add', '--', ':(literal)b[1].txt');
+    writeFileSync(path.join(copy, 'b[1].txt'), 'and more\n');
+    await git.savePoint(copy, 14, 'Before', 1);
+    // Keeping it leaves the merge as it is.
+    expect(sh(copy, 'diff', '--name-only', '--diff-filter=U').trim()).toBe('a.txt');
+    await git.resetCopy(copy, 'main');
+    await git.restorePoint(copy, 14, 1);
+    expect(read(path.join(copy, 'a.txt'))).toBe('half way\n');
+    expect(sh(copy, 'show', ':b[1].txt').trim()).toBe('resolved');
+    expect(read(path.join(copy, 'b[1].txt'))).toBe('and more\n');
+  });
+
+  it('never replaces a file git ignores: no checkpoint has it', async () => {
+    const copy = wt('ignored');
+    await git.createWorktree(repo, copy, 'nightport/ignored-12', 'main');
+    writeFileSync(path.join(copy, 'settings.json'), 'shared\n');
+    mkdirSync(path.join(copy, 'cfg'));
+    writeFileSync(path.join(copy, 'cfg', 'one.txt'), 'shared\n');
+    await git.commit(copy, 'Settings', true);
+    await git.savePoint(copy, 12, 'Before', 1);
+    // Taken out of git, and mine alone from now on.
+    sh(copy, 'rm', '-q', '-r', 'settings.json', 'cfg');
+    writeFileSync(path.join(copy, '.gitignore'), 'settings.json\ncfg\n');
+    await git.commit(copy, 'Out of git', true);
+    writeFileSync(path.join(copy, 'settings.json'), 'mine\n');
+    writeFileSync(path.join(copy, 'cfg'), 'a file now\n');
+    writeFileSync(path.join(copy, 'new.txt'), 'new\n');
+    await expect(git.restorePoint(copy, 12, 1)).rejects.toThrow(/Git ignores (cfg, settings|settings.json, cfg)/);
+    expect(read(path.join(copy, 'settings.json'))).toBe('mine\n');
+    expect(read(path.join(copy, 'new.txt'))).toBe('new\n');
+    rmSync(path.join(copy, 'settings.json'));
+    rmSync(path.join(copy, 'cfg'));
+    await git.restorePoint(copy, 12, 1);
+    expect(read(path.join(copy, 'settings.json'))).toBe('shared\n');
+
+    // A file git knows became a folder, with something of mine in it that git ignores.
+    rmSync(path.join(copy, 'settings.json'));
+    mkdirSync(path.join(copy, 'settings.json'));
+    writeFileSync(path.join(copy, '.gitignore'), 'mine.txt\n');
+    writeFileSync(path.join(copy, 'settings.json', 'mine.txt'), 'mine\n');
+    await expect(git.restorePoint(copy, 12, 1)).rejects.toThrow(/Git ignores settings.json\/mine.txt/);
+    expect(read(path.join(copy, 'settings.json', 'mine.txt'))).toBe('mine\n');
+  });
+
+  it('knows which checkpoints hold work that is nowhere else', async () => {
+    const copy = wt('lost');
+    const branch = 'nightport/lost-13';
+    await git.createWorktree(repo, copy, branch, 'main');
+    const now = Date.now() + 60_000;
+    const lost = async (open: string[] = []) =>
+      (await git.lostWork(repo, 13, branch, 'main', open)).map((p) => p.id - now);
+    await git.turnPoint(copy, 13, 'Before message 1', now + 1);
+    expect(await lost()).toEqual([]);
+    writeFileSync(path.join(copy, 'a.txt'), 'half done\n');
+    await git.turnPoint(copy, 13, 'Before message 2', now + 2);
+    // Still there, only not committed: that is said by itself.
+    expect(await lost(['a.txt'])).toEqual([]);
+    // The answer went on with it and committed: how it was halfway is no loss.
+    writeFileSync(path.join(copy, 'a.txt'), 'done\n');
+    await git.commit(copy, 'Done', true);
+    expect(await lost()).toEqual([]);
+    writeFileSync(path.join(copy, 'plan.md'), 'mine\n');
+    await git.turnPoint(copy, 13, 'Before message 3', now + 3);
+    // It threw this away.
+    rmSync(path.join(copy, 'plan.md'));
+    expect(await lost()).toEqual([3]);
+  });
+
+  it('discarding a copy leaves ignored files, and a linked folder with what is behind it', async () => {
+    const copy = wt('links');
+    const real = path.join(dir, 'real-modules');
+    mkdirSync(real);
+    writeFileSync(path.join(real, 'keep.js'), 'mine\n');
+    await git.createWorktree(repo, copy, 'nightport/links-8', 'main');
+    writeFileSync(path.join(repo, '.git', 'info', 'exclude'), 'out/\n');
+    mkdirSync(path.join(copy, 'out'));
+    writeFileSync(path.join(copy, 'out', 'build.js'), 'built\n');
+    symlinkSync(real, path.join(copy, 'node_modules'), 'junction');
+    writeFileSync(path.join(copy, 'a.txt'), 'changed\n');
+    await git.savePoint(copy, 8, 'Before', 1);
+    await git.resetCopy(copy, 'main');
+    expect(read(path.join(copy, 'a.txt'))).toBe('one\ntwo\nthree\n');
+    expect(read(path.join(copy, 'out', 'build.js'))).toBe('built\n');
+    expect(read(path.join(real, 'keep.js'))).toBe('mine\n');
+    await git.restorePoint(copy, 8, 1);
+    expect(read(path.join(copy, 'a.txt'))).toBe('changed\n');
+    expect(read(path.join(real, 'keep.js'))).toBe('mine\n');
   });
 
   it('refuses an empty commit', async () => {
@@ -282,7 +510,7 @@ describe('files and safety', () => {
     expect((await git.listFiles(repo)).sort()).toEqual(['.gitignore', 'a.txt', 'fresh.ts']);
   });
 
-  it('never pushes: no git push anywhere in the app', () => {
+  it('pushes in one place only, never forced, and only from my two buttons', () => {
     const roots = [path.join(__dirname, '..', '..', 'electron'), path.join(__dirname, '..', '..', 'src')];
     const files: string[] = [];
     const walk = (d: string) => {
@@ -293,7 +521,17 @@ describe('files and safety', () => {
       }
     };
     roots.forEach(walk);
-    for (const f of files) expect(readFileSync(f, 'utf8'), f).not.toMatch(/['"]push['"]/);
+    const text = new Map(files.map((f) => [path.basename(f), readFileSync(f, 'utf8')]));
+    const pushing = [...text].filter(([, s]) => /['"]push['"], ?['"]--|\b(git|prs)\.push\(/.test(s)).map(([f]) => f);
+    expect(pushing.sort()).toEqual(['git-ops.ts', 'handlers.ts', 'pull-requests.ts']);
+    const ops = text.get('git-ops.ts')!;
+    expect(ops.match(/['"]push['"]/g)).toHaveLength(1);
+    // risk.ts names a forced push to warn about it. It imports nothing, so it can't run one.
+    expect(text.get('risk.ts')).not.toMatch(/^import\b|\bimport\(|\brequire\(/m);
+    text.delete('risk.ts');
+    for (const [f, s] of text) expect(s, f).not.toMatch(/--force(-with-lease)?['"]|--mirror|['"]-f['"], ?['"]push/);
+    // A chat's own tools have no way to it: only the window's calls, which wait for my yes.
+    expect(text.get('handlers.ts')!.match(/prs\.(push|open)\(/g)).toEqual(['prs.open(', 'prs.push(']);
   });
 
   it('makes branch-safe slugs', () => {

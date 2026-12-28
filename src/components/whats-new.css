@@ -122,3 +122,75 @@ dialog.wn-dialog::backdrop {
   color: var(--color-text-3);
   font-variant-numeric: tabular-nums;
 }
+
+/* The update that is ready (UpdateDialog.tsx): the same window, with its button at the foot. */
+.up-dialog .wn-dialog-head {
+  align-items: flex-start;
+}
+
+.up-dialog .wn-dialog-body:empty {
+  display: none;
+}
+
+.up-sub {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+/* In Settings: the same notes, a line for each. */
+.up-notes {
+  white-space: pre-line;
+}
+
+.up-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 16px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.up-line {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-2);
+}
+
+.up-line.strong {
+  color: var(--color-text);
+}
+
+.up-line.bad {
+  color: var(--color-danger);
+}
+
+.up-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-chrome);
+}
+
+.up-command code {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.up-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.up-later {
+  margin-right: auto;
+  font-size: var(--text-sm);
+  color: var(--color-text-3);
+}

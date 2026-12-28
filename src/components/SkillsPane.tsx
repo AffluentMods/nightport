@@ -1,10 +1,17 @@
-// Skills: every skill a chat can use, and a place to write them. My vault's skills on the left with
-// what Claude Code loaded below them; the one I pick on the right, with its description and its
+// Skills: every skill a chat can use, all at a glance (SkillsOverview.tsx), and a place to write them.
+// The one I pick opens on its own: to read, or, when it is mine, with its description and its
 // instructions to edit, and a model to draft a change or a whole new skill. A model's draft is
 // shown against the skill as it is, line by line, and nothing is saved until I keep it.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRedactor } from '../recording';
-import type { ClaudeSkill, Project, SkillsReport, VaultSkill } from '../../electron/shared/types';
+import type {
+  ClaudeSkill,
+  Project,
+  SkillCardUse,
+  SkillMode,
+  SkillsReport,
+  VaultSkill,
+} from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { formatWhen } from '../format';
 import { checkedWords } from '../words';
@@ -13,46 +20,12 @@ import { confirmDiscard } from './ConfirmDialog';
 import { Icon } from './Icon';
 import { LoadFailed } from './LoadFailed';
 import { Markdown } from './Markdown';
+import { ModeSelect, SkillsOverview } from './SkillsOverview';
 import { LinkFromContext } from './snippetContext';
 import './skills.css';
 
-/** A group with more skills than this starts closed, so 50 plugin skills aren't a wall of text. */
-const OPEN_UP_TO = 8;
 /** How often a running draft is asked how it's going. */
 const DRAFT_POLL_MS = 700;
-
-interface SkillGroup {
-  key: string;
-  title: string;
-  note: string;
-  skills: ClaudeSkill[];
-}
-
-/** Claude Code's skills in groups: mine first, then each plugin by name ("design:ux-copy" is design's). */
-function groupsOf(skills: readonly ClaudeSkill[]): SkillGroup[] {
-  const out = new Map<string, SkillGroup>();
-  for (const s of skills) {
-    const plugin = s.source === 'plugin' ? (s.name.includes(':') ? s.name.split(':')[0]! : 'plugins') : '';
-    const key = plugin ? `plugin:${plugin}` : 'own';
-    const g = out.get(key) ?? {
-      key,
-      title: plugin ? plugin : 'Your skills and commands',
-      note: plugin ? 'From a plugin' : 'Your skill or command',
-      skills: [],
-    };
-    g.skills.push(s);
-    out.set(key, g);
-  }
-  return [...out.values()].sort((a, b) =>
-    a.key === 'own' ? -1 : b.key === 'own' ? 1 : a.title.localeCompare(b.title),
-  );
-}
-
-const matches = (q: string, ...fields: string[]) => {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = fields.join(' ').toLowerCase();
-  return words.every((w) => hay.includes(w));
-};
 
 const slugOf = (name: string) =>
   name
@@ -61,8 +34,6 @@ const slugOf = (name: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
-const keyOf = (s: VaultSkill) => s.folder.split('/').pop()!;
-
 /** What I've written and not saved, kept while I look at another page: edits by skill, and a new skill. */
 const kept: { edits: Record<string, SkillDoc>; fresh: { name: string; description: string } } = {
   edits: {},
@@ -70,7 +41,7 @@ const kept: { edits: Record<string, SkillDoc>; fresh: { name: string; descriptio
 };
 const freshStarted = () => Boolean(kept.fresh.name.trim() || kept.fresh.description.trim());
 
-type Pick = { kind: 'vault'; folder: string } | { kind: 'claude'; name: string } | { kind: 'new' };
+type Pick = { kind: 'skill'; name: string } | { kind: 'claude'; name: string } | { kind: 'new' };
 
 interface Props {
   projects: Project[];
@@ -385,16 +356,12 @@ export function SkillsPane({ projects, onOpenChat, onError }: Props) {
   const [pick, setPick] = useState<Pick | null>(() => (freshStarted() ? { kind: 'new' } : null));
   const [failed, setFailed] = useState(false);
   const [made, setMade] = useState<string | null>(null);
-  /** Bumped by New skill: the form opens again, with its name field focused. */
-  const [newForm, setNewForm] = useState(0);
   /** Edits not saved yet, per skill folder: switching skills or pages keeps them. */
   const [unsaved, setUnsavedState] = useState<Record<string, SkillDoc>>(kept.edits);
   const setUnsaved = (next: Record<string, SkillDoc>) => {
     kept.edits = next;
     setUnsavedState(next);
   };
-  /** Groups I've opened or closed myself; the rest follow their size (and open while I search). */
-  const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
   const fail = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
 
   const load = useCallback(
@@ -412,14 +379,11 @@ export function SkillsPane({ projects, onOpenChat, onError }: Props) {
   );
   useEffect(() => {
     void load();
+    // Back from the file manager, where I may have put a skill in the folder.
+    const back = () => void load();
+    window.addEventListener('focus', back);
+    return () => window.removeEventListener('focus', back);
   }, [load]);
-
-  // The first skill is open from the start, so the page is never an empty half.
-  useEffect(() => {
-    if (pick || !report) return;
-    const first = report.vault[0];
-    setPick(first ? { kind: 'vault', folder: first.folder } : { kind: 'new' });
-  }, [report, pick]);
 
   const check = () => {
     setChecking(true);
@@ -428,19 +392,23 @@ export function SkillsPane({ projects, onOpenChat, onError }: Props) {
       .catch(fail)
       .finally(() => setChecking(false));
   };
+  const setMode = (card: SkillCardUse, mode: SkillMode) => {
+    // Shown at once; the list is read again either way, so a refusal puts it back.
+    setReport((r) => r && { ...r, cards: r.cards.map((c) => (c.name === card.name ? { ...c, mode } : c)) });
+    unwrap(api.skills.setMode({ name: card.name, mode }))
+      .catch(fail)
+      .finally(() => void load());
+  };
+  const makeMine = (card: SkillCardUse) =>
+    unwrap(api.skills.makeMine({ name: card.name }))
+      .then(load)
+      .catch(fail);
 
-  const vault = useMemo(
-    () => (report?.vault ?? []).filter((s) => matches(query, s.name, s.description)),
-    [report, query],
-  );
-  // The vault's own skills show above; Claude Code's copy of them isn't listed twice.
-  const claude = useMemo(
-    () =>
-      (report?.claude?.skills ?? [])
-        .filter((s) => s.source !== 'vault')
-        .filter((s) => matches(query, s.name, s.description)),
-    [report, query],
-  );
+  // What only Claude chats have: not the vault's copies, and not what every AI here can use already.
+  const claudeOnly = useMemo(() => {
+    const shared = new Set((report?.cards ?? []).filter((c) => c.source !== 'nightport').map((c) => c.name));
+    return (report?.claude?.skills ?? []).filter((s) => s.source !== 'vault' && !shared.has(s.name));
+  }, [report]);
   const loadedNames = useMemo(
     () =>
       new Set((report?.claude?.skills ?? []).filter((s) => s.source === 'vault').map((s) => s.name.split(':').pop())),
@@ -455,245 +423,187 @@ export function SkillsPane({ projects, onOpenChat, onError }: Props) {
     );
   const catalog = report.claude;
   const projectName = catalog?.projectId ? projects.find((p) => p.id === catalog.projectId)?.name : undefined;
-  const isLoaded = (s: VaultSkill) => loadedNames.has(keyOf(s)) || loadedNames.has(s.name);
-  const picked =
-    pick?.kind === 'vault'
-      ? report.vault.find((s) => s.folder === pick.folder)
-      : pick?.kind === 'claude'
-        ? report.claude?.skills.find((s) => s.name === pick.name)
-        : undefined;
+  const card = pick?.kind === 'skill' ? report.cards.find((c) => c.name === pick.name) : undefined;
+  const mine = card?.source === 'yours' ? report.vault.find((s) => s.folder === card.folder) : undefined;
+  const claudeSkill = pick?.kind === 'claude' ? catalog?.skills.find((s) => s.name === pick.name) : undefined;
+  const back = () => {
+    setMade(null);
+    setPick(null);
+  };
 
   return (
     <section className="settings skills-frame" data-testid="skills-pane">
       <div className="page skills-page">
-        <div className="skills-split">
-          <nav className="skills-list" aria-label="Skills" data-testid="skills-list">
-            {/* The page's title sits at the top of the list, so the detail starts at the top of the page. */}
-            <header className="skills-top">
-              <div className="skills-top-row">
-                <h1>Skills</h1>
-                <button
-                  type="button"
-                  className="small"
-                  onClick={() => {
-                    setMade(null);
-                    setNewForm((n) => n + 1);
-                    setPick({ kind: 'new' });
-                  }}
-                  data-testid="new-skill"
-                >
-                  <Icon name="plus" size={14} />
-                  New skill
-                </button>
-              </div>
-              <p className="page-intro">
-                A skill teaches your models how you want one kind of task done. Claude loads them on its own; the other
-                models are told which skills exist and read one when a task matches.
-              </p>
-            </header>
-
-            <label className="search-field">
-              <Icon name="search" size={14} />
-              <span className="visually-hidden">Search skills</span>
-              <input
-                type="search"
-                className="text-input"
-                placeholder="Search skills"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                data-testid="skills-search"
-              />
-            </label>
-
-            <div className="skills-list-head">
-              <h2>
-                Your skills <span className="count">{report.vault.length}</span>
-              </h2>
-              <button
-                type="button"
-                className="ghost small"
-                onClick={() => void unwrap(api.vault.openSkillsFolder()).catch(fail)}
-                title="Open the skills folder"
-                data-testid="open-skills-folder"
-              >
-                <Icon name="folder" size={13} />
-                Open folder
-              </button>
-            </div>
-            <ul className="skill-list" data-testid="vault-skills">
-              {vault.map((s) => {
-                const on = pick?.kind === 'vault' && pick.folder === s.folder;
-                const loaded = isLoaded(s);
-                return (
-                  <li key={s.folder} className={`skill-row ${on ? 'on' : ''}`} data-testid={`vault-skill-${keyOf(s)}`}>
-                    <button
-                      type="button"
-                      className="skill-pick"
-                      aria-current={on ? 'true' : undefined}
-                      onClick={() => {
-                        setMade(null);
-                        setPick({ kind: 'vault', folder: s.folder });
-                      }}
-                    >
-                      <span className="skill-pick-top">
-                        <span className="skill-name">{s.name}</span>
-                        {unsaved[s.folder] && (
-                          <span className="skill-unsaved" title="Changed, not saved yet">
-                            Unsaved
-                          </span>
-                        )}
-                        <span className="spacer" />
-                        <span
-                          className={`skill-dot ${loaded ? 'on' : ''}`}
-                          title={loaded ? 'Claude has it loaded' : 'Claude loads it in new chats'}
-                          aria-hidden="true"
-                        />
-                        <span className="visually-hidden">
-                          {loaded ? 'Claude has it loaded' : 'Claude loads it in new chats'}
-                        </span>
-                      </span>
-                      <span className="skill-desc clamp-2">{s.description || 'No description yet.'}</span>
-                      <span className="skill-meta">
-                        {s.lastUsedAt ? `Last used ${formatWhen(s.lastUsedAt).toLowerCase()}` : 'Not used yet'}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-              {vault.length === 0 && (
-                <li className="skills-empty muted">
-                  {report.vault.length
-                    ? 'No skill of yours matches that search.'
-                    : 'None yet. Make one with New skill, or put a folder with a SKILL.md in the skills folder.'}
-                </li>
-              )}
-            </ul>
-
-            <div className="skills-list-head">
-              <h2>
-                From Claude Code <span className="count">{claude.length}</span>
-              </h2>
-              <button
-                type="button"
-                className="ghost small"
-                onClick={check}
-                disabled={checking}
-                data-testid="skills-check"
-              >
-                <Icon name="refresh" size={13} />
-                {checking ? 'Asking' : 'Check now'}
-              </button>
-            </div>
-            <p className="skills-source" data-testid="claude-skills-source">
-              {catalog
-                ? `As Claude Code reported them${projectName ? ` in ${rec.name(projectName)}` : ''}, ${checkedWords(catalog.checkedAt)}. Nightport asks Claude Code and never reads its files.`
-                : 'Claude Code reports these when a Claude chat starts. Check now asks it directly.'}
-            </p>
-            {catalog && (
-              <div className="skill-groups" data-testid="claude-skills">
-                {groupsOf(claude).map((g) => {
-                  const open = query.trim() ? true : (groupOpen[g.key] ?? g.skills.length <= OPEN_UP_TO);
-                  return (
-                    <section key={g.key} className="skill-group" data-testid={`skill-group-${g.key}`}>
-                      <button
-                        type="button"
-                        className="skill-group-head"
-                        aria-expanded={open}
-                        onClick={() => setGroupOpen((cur) => ({ ...cur, [g.key]: !open }))}
-                        title={`${g.note}. Claude only.`}
-                      >
-                        <Icon name="chevronRight" size={13} className={open ? 'skill-group-open' : ''} />
-                        <span className="skill-group-name">{g.title}</span>
-                        <span className="count">{g.skills.length}</span>
-                        <span className="visually-hidden">{g.note}</span>
-                      </button>
-                      {open && (
-                        <ul className="skill-list compact">
-                          {g.skills.map((s) => {
-                            const on = pick?.kind === 'claude' && pick.name === s.name;
-                            return (
-                              <li
-                                key={s.name}
-                                className={`skill-row ${on ? 'on' : ''}`}
-                                data-testid={`claude-skill-${s.name}`}
-                              >
-                                <button
-                                  type="button"
-                                  className="skill-pick"
-                                  aria-current={on ? 'true' : undefined}
-                                  onClick={() => setPick({ kind: 'claude', name: s.name })}
-                                >
-                                  <span className="skill-name">
-                                    /{s.name}
-                                    {s.argumentHint && <span className="skill-hint"> {s.argumentHint}</span>}
-                                  </span>
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </section>
-                  );
-                })}
-                {claude.length === 0 && (
-                  <p className="skills-empty muted">
-                    {catalog.skills.some((s) => s.source !== 'vault')
-                      ? 'Nothing from Claude Code matches that search.'
-                      : 'Claude Code loaded no skills of its own beyond yours.'}
-                  </p>
-                )}
-              </div>
-            )}
-          </nav>
-
+        {pick?.kind === 'new' ? (
+          <NewSkill
+            onMade={(path, folder) => {
+              setMade(path);
+              void load().then(() => setPick({ kind: 'skill', name: folder.split('/').pop()! }));
+            }}
+            onCancel={back}
+            onError={onError}
+          />
+        ) : card || claudeSkill ? (
           <div className="skills-detail">
+            <button type="button" className="ghost skills-back" onClick={back} data-testid="skills-back">
+              <Icon name="chevronLeft" size={14} />
+              All skills
+            </button>
             {made && (
               <p className="note-banner" role="status" data-testid="skill-made">
                 <Icon name="check" size={14} />
                 <span>
-                  Made <span className="mono">{made}</span>. The next Claude chat loads it.
+                  Made <span className="mono">{made}</span>. New chats can use it.
                 </span>
               </p>
             )}
-            {pick?.kind === 'new' ? (
-              <NewSkill
-                key={newForm}
-                onMade={(path, folder) => {
-                  setMade(path);
-                  void load().then(() => setPick({ kind: 'vault', folder }));
-                }}
-                onCancel={() => {
-                  const first = report.vault[0];
-                  setPick(first ? { kind: 'vault', folder: first.folder } : null);
-                }}
-                onError={onError}
-              />
-            ) : pick?.kind === 'vault' && picked ? (
+            {card && mine ? (
               <SkillWorkspace
-                key={pick.folder}
-                skill={picked as VaultSkill}
-                loaded={isLoaded(picked as VaultSkill)}
-                unsaved={unsaved[pick.folder] ?? null}
+                key={mine.folder}
+                skill={mine}
+                mode={<ModeSelect skill={card} onMode={(m) => setMode(card, m)} />}
+                loaded={loadedNames.has(card.name) || loadedNames.has(mine.name)}
+                unsaved={unsaved[mine.folder] ?? null}
                 onUnsaved={(doc) => {
                   const next = { ...kept.edits };
-                  if (doc) next[pick.folder] = doc;
-                  else delete next[pick.folder];
+                  if (doc) next[mine.folder] = doc;
+                  else delete next[mine.folder];
                   setUnsaved(next);
                 }}
                 onSaved={() => void load()}
                 onOpenChat={onOpenChat}
                 onError={onError}
               />
-            ) : pick?.kind === 'claude' && picked ? (
-              <ClaudeSkillDetail skill={picked as ClaudeSkill} />
+            ) : card ? (
+              <SkillReader
+                key={card.name}
+                card={card}
+                onMode={(m) => setMode(card, m)}
+                onMakeMine={() => makeMine(card)}
+                onOpenChat={onOpenChat}
+                onError={onError}
+              />
             ) : (
-              <p className="skills-empty muted">Pick a skill on the left.</p>
+              <ClaudeSkillDetail skill={claudeSkill!} />
             )}
           </div>
-        </div>
+        ) : (
+          <SkillsOverview
+            cards={report.cards}
+            claudeOnly={claudeOnly}
+            claudeSource={
+              catalog
+                ? `Plugins and commands as Claude Code reported them${projectName ? ` in ${rec.name(projectName)}` : ''}, ${checkedWords(catalog.checkedAt)}.`
+                : 'Claude Code reports these when a Claude chat starts. Check now asks it directly.'
+            }
+            checking={checking}
+            listTokens={report.listTokens}
+            query={query}
+            unsaved={(c) => Boolean(c.folder && unsaved[c.folder])}
+            onQuery={setQuery}
+            onPick={(c) => setPick({ kind: 'skill', name: c.name })}
+            onPickClaude={(s) => setPick({ kind: 'claude', name: s.name })}
+            onMode={setMode}
+            onNew={() => {
+              setMade(null);
+              setPick({ kind: 'new' });
+            }}
+            onOpenFolder={() => void unwrap(api.vault.openSkillsFolder()).catch(fail)}
+            onCheck={check}
+          />
+        )}
       </div>
     </section>
+  );
+}
+
+// ---------- One that came with Nightport, or is Claude Code's: to read ----------
+
+function SkillReader({
+  card,
+  onMode,
+  onMakeMine,
+  onOpenChat,
+  onError,
+}: {
+  card: SkillCardUse;
+  onMode(mode: SkillMode): void;
+  onMakeMine(): Promise<void>;
+  onOpenChat(chatId: number): void;
+  onError(message: string): void;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
+  useEffect(() => {
+    let live = true;
+    unwrap(api.skills.read({ name: card.name }))
+      .then((r) => live && setText(r.text))
+      .catch((e: unknown) => live && onError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      live = false;
+    };
+  }, [card.name, onError]);
+  return (
+    <article className="skill-work" data-testid="skill-reader">
+      <header className="skill-work-head">
+        <div className="skill-work-title">
+          <h2 data-testid="skill-title">{card.title}</h2>
+          <p className="skill-work-meta">
+            <span>{card.source === 'nightport' ? 'Came with Nightport' : "Claude Code's own, for every AI here"}</span>
+            <span aria-hidden="true">·</span>
+            {card.lastUsedAt && card.lastChatId ? (
+              <button type="button" className="link-button inline" onClick={() => onOpenChat(card.lastChatId!)}>
+                Last used {formatWhen(card.lastUsedAt).toLowerCase()}
+              </button>
+            ) : (
+              <span>Not used yet</span>
+            )}
+          </p>
+        </div>
+        <div className="skill-work-actions">
+          {card.source === 'nightport' && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={copying}
+              title="Makes a copy in your skills folder that you can change"
+              onClick={() => {
+                setCopying(true);
+                void onMakeMine().finally(() => setCopying(false));
+              }}
+              data-testid="skill-make-mine"
+            >
+              <Icon name="pencil" size={13} />
+              Change it
+            </button>
+          )}
+          <ModeSelect skill={card} onMode={onMode} />
+        </div>
+      </header>
+      <dl className="skill-facts">
+        <div>
+          <dt>What it does</dt>
+          <dd>{card.does || 'No description.'}</dd>
+        </div>
+        {card.when && (
+          <div>
+            <dt>When it runs</dt>
+            <dd>{card.when}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Ask for it</dt>
+          <dd>
+            {card.asks.length > 0 && <>Say {card.asks.map((a) => `"${a}"`).join(', ')}, or type </>}
+            {card.asks.length === 0 && 'Type '}
+            <span className="mono">/{card.name}</span> in any chat.
+          </dd>
+        </div>
+      </dl>
+      <div className="skill-reading" data-testid="skill-reading" aria-busy={text === null}>
+        <Markdown text={text ?? ''} />
+      </div>
+    </article>
   );
 }
 
@@ -701,6 +611,7 @@ export function SkillsPane({ projects, onOpenChat, onError }: Props) {
 
 function SkillWorkspace({
   skill,
+  mode,
   loaded,
   unsaved,
   onUnsaved,
@@ -709,6 +620,8 @@ function SkillWorkspace({
   onError,
 }: {
   skill: VaultSkill;
+  /** When it is used: the control. */
+  mode: ReactNode;
   loaded: boolean;
   /** Edits from an earlier visit, not saved yet. */
   unsaved: SkillDoc | null;
@@ -804,14 +717,13 @@ function SkillWorkspace({
             )}
           </p>
         </div>
-        <button
-          type="button"
-          className="secondary small"
-          onClick={() => void unwrap(api.vault.reveal({ path })).catch(fail)}
-        >
-          <Icon name="folder" size={13} />
-          Show in folder
-        </button>
+        <div className="skill-work-actions">
+          <button type="button" className="ghost" onClick={() => void unwrap(api.vault.reveal({ path })).catch(fail)}>
+            <Icon name="folder" size={13} />
+            Show in folder
+          </button>
+          {mode}
+        </div>
       </header>
 
       {editable && (

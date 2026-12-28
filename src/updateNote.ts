@@ -8,5 +8,5 @@ export function updateNote(status: Pick<UpdateStatus, 'state' | 'offer'>): strin
   const { state, offer } = status;
   if (!offer || state === 'up-to-date') return null;
   if (state === 'downloading' || state === 'ready') return offer.notes || null;
-  return `Version ${offer.version} is out. ${offer.notes}`.trim();
+  return `Version ${offer.version} is out.\n${offer.notes}`.trim();
 }

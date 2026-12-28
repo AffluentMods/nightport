@@ -5,6 +5,8 @@ import type { NoteKind } from '../shared/types';
 export const VAULT = {
   chats: 'chats',
   library: 'library',
+  /** Media for every project: Shared inside Assets (chat/shared-media.ts). */
+  assets: 'assets',
   research: 'research',
   memory: 'memory',
   projects: 'projects',

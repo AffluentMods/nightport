@@ -1,4 +1,4 @@
-// New Hivemind dialog: always available from the sidebar, Home, a folder's menu and the Crew page.
+// New team dialog (a "Hivemind" in the code): always available from the sidebar, Home, a folder's menu and the Crew page.
 // Lets you choose a folder location on disk (existing project or browse for a new one) and either set
 // up a team there (a lead that hands out the work, and the chats that build it) or make one chat for
 // each chosen AI (defaults to 1 of each connected model, always editable).
@@ -8,11 +8,12 @@ import type { TrioAccount } from '../../electron/chat/trio';
 import { api, unwrap } from '../api';
 import { useModelChoices } from '../modelChoices';
 import { useRecording } from '../recording';
-import { canJoin, defaultTeam, teamOf, toSeat, useTeams } from '../teams';
+import { canJoin, defaultTeam, gameTeam, jobsOf, saveTeam, savedTeam, teamOf, toSeat, useTeams } from '../teams';
 import { Icon, ModelIcon } from './Icon';
 import { useSafeClose } from './useSafeClose';
 import { ProfileGlyph } from './ProfileGlyph';
-import { TeamSetup, type TeamDraft } from './TeamSetup';
+import { TeamRules, TeamSetup, type TeamDraft, type TeamRulesDraft } from './TeamSetup';
+import { Select } from './Select';
 
 /** A team (one leads, the others build), or one separate chat per AI. */
 export type HivemindKind = 'team' | 'each';
@@ -20,10 +21,10 @@ export type HivemindKind = 'team' | 'each';
 const KINDS: { id: HivemindKind; title: string; sub: string }[] = [
   {
     id: 'team',
-    title: 'A team with a lead',
-    sub: 'One chat plans and hands out the work, the others build it together.',
+    title: 'Team with a lead',
+    sub: 'The lead plans, hands out parts and checks results. You talk to the lead.',
   },
-  { id: 'each', title: 'One chat per AI', sub: 'Separate chats on the same folder, ready to huddle.' },
+  { id: 'each', title: 'One chat per AI', sub: 'Separate chats on the same folder, ready to huddle any time.' },
 ];
 
 export function HivemindDialog({
@@ -32,6 +33,7 @@ export function HivemindDialog({
   targetFolder,
   initialKind,
   isGame,
+  onSetGameProfile,
   claudeAccounts,
   onCreated,
   onProjectAdded,
@@ -43,6 +45,7 @@ export function HivemindDialog({
   /** Opened for one of the two; else a game starts with a team, the rest with one chat per AI. */
   initialKind?: HivemindKind;
   isGame?(projectId: number): boolean;
+  onSetGameProfile(projectId: number, on: boolean): Promise<void>;
   claudeAccounts: TrioAccount[];
   onCreated(result: { folder: ProjectFolder; chats: Chat[] }): void;
   onProjectAdded(project: Project): void;
@@ -60,10 +63,25 @@ export function HivemindDialog({
   /** What went wrong, said in here: a message behind this dialog can't be read. */
   const [error, setError] = useState<string | null>(null);
   const said = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  /** A game by its profile, the engine's files in its folder, or the switch in here: kept with Create, not before. */
+  const [engineIn, setEngineIn] = useState<number | null>(null);
+  const [gamePicked, setGamePicked] = useState<Record<number, boolean>>({});
+  useEffect(() => {
+    if (projectId === null) return;
+    let live = true;
+    void unwrap(api.games.status({ projectId }))
+      .then((s) => live && s.info && setEngineIn(projectId))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
+  const hasEngine = projectId !== null && engineIn === projectId;
+  const gameNow = projectId !== null && isGame?.(projectId) === true;
+  const game = hasEngine || (projectId !== null && (gamePicked[projectId] ?? gameNow));
   const [kindPicked, setKind] = useState<HivemindKind | null>(initialKind ?? null);
-  const kind: HivemindKind = kindPicked ?? (projectId !== null && isGame?.(projectId) ? 'team' : 'each');
+  const kind: HivemindKind = kindPicked ?? (game ? 'team' : 'each');
   const [goal, setGoal] = useState('');
-  const [ideas, setIdeas] = useState(true);
   const { tryClose, dialogProps } = useSafeClose(dialogRef, {
     losing: goal.trim() ? 'what you wrote for the team' : null,
     busy,
@@ -120,18 +138,41 @@ export function HivemindDialog({
         .sort((a, b) => (a.listOrd ?? -1) - (b.listOrd ?? -1)),
     [projectChats, projectId, teams],
   );
-  const defaultDraft = useMemo<TeamDraft>(
-    () =>
-      defaultTeam(
-        choices.map((c) => ({ key: c.key, provider: c.provider, off: connected[c.key] === false })),
-        targetFolder ? seatChats.filter((c) => c.listFolderId === targetFolder.id) : [],
-      ),
-    [choices, connected, seatChats, targetFolder],
+  /** The team I saved for the next one. A folder that has chats of its own starts with those. */
+  const [forgot, setForgot] = useState(0);
+  const saved = useMemo(
+    () => savedTeam(new Set(choices.map((c) => c.key)), game),
+    [choices, forgot, game], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  /** Until I change a place myself, it follows what turns out to be connected. */
-  const [draftPicked, setDraft] = useState<{ projectId: number | null; draft: TeamDraft } | null>(null);
-  const draft = draftPicked?.projectId === projectId ? draftPicked.draft : defaultDraft;
-  const teamReady = Boolean(draft.lead) && draft.builders.length > 0 && draft.builders.every(Boolean);
+  const [savedNow, setSavedNow] = useState(false);
+  const defaultDraft = useMemo<TeamDraft>(() => {
+    const here = targetFolder ? seatChats.filter((c) => c.listFolderId === targetFolder.id) : [];
+    if (saved && here.length < 2) return { lead: saved.lead, builders: saved.builders };
+    const models = choices.map((c) => ({ key: c.key, provider: c.provider, off: connected[c.key] === false }));
+    const usual = defaultTeam(models, here);
+    if (game) return { lead: usual.lead, builders: gameTeam(usual, models) };
+    // The last of the new ones tests what the others build.
+    const n = usual.builders.length;
+    return {
+      lead: usual.lead,
+      builders: usual.builders.map((seat, i) => ({
+        seat,
+        role: n > 2 && i === n - 1 && seat.startsWith('new:') ? 'tester' : 'builder',
+      })),
+    };
+  }, [choices, connected, seatChats, targetFolder, saved, game]);
+  const [rulesPicked, setRules] = useState<TeamRulesDraft | null>(null);
+  const rules: TeamRulesDraft = rulesPicked ?? {
+    planFirst: saved?.planFirst ?? true,
+    ideas: saved?.ideas ?? true,
+    stopAt: saved?.stopAt ?? null,
+  };
+  /** Until I change a place myself, it follows what turns out to be connected. A game has a team of its own. */
+  const [draftPicked, setDraft] = useState<{ projectId: number | null; game: boolean; draft: TeamDraft } | null>(null);
+  const draft = draftPicked?.projectId === projectId && draftPicked.game === game ? draftPicked.draft : defaultDraft;
+  const teamReady = Boolean(draft.lead) && draft.builders.length > 0 && draft.builders.every((b) => b.seat);
+  /** Only places for new chats can be kept for another project. */
+  const canSave = teamReady && [draft.lead, ...draft.builders.map((b) => b.seat)].every((s) => s.startsWith('new:'));
 
   const pickDiskFolder = async () => {
     setPickingFolder(true);
@@ -160,12 +201,14 @@ export function HivemindDialog({
       return;
     }
     if (kind === 'each' && chosenSpecs.length === 0) {
-      setError('Pick at least one AI model for the Hivemind.');
+      setError('Pick at least one AI.');
       return;
     }
     setBusy(true);
     setError(null);
     try {
+      // What the switch says goes with the team, so it starts with a game's rules and checks (or without).
+      if (!hasEngine && game !== gameNow) await onSetGameProfile(projectId, game);
       const folder = {
         projectId,
         folderId: targetFolder ? targetFolder.id : null,
@@ -173,7 +216,7 @@ export function HivemindDialog({
       };
       if (kind === 'team') {
         const specs = new Map(choices.map((c) => [c.key, c.spec]));
-        const [lead, ...builders] = [draft.lead, ...draft.builders].map((k) => toSeat(k, specs));
+        const [lead, ...builders] = [draft.lead, ...draft.builders.map((b) => b.seat)].map((k) => toSeat(k, specs));
         if (!lead || builders.some((b) => !b)) throw new Error('Choose who leads and who builds.');
         onCreated(
           await unwrap(
@@ -181,7 +224,8 @@ export function HivemindDialog({
               ...folder,
               lead,
               builders: builders.filter((b) => b !== null),
-              ideas,
+              jobs: jobsOf(draft.builders.map((b) => b.role)),
+              ...rules,
               goal: goal.trim() || undefined,
             }),
           ),
@@ -208,8 +252,8 @@ export function HivemindDialog({
       <form className="modal-card hivemind-card" onSubmit={(e) => void submit(e)}>
         <header className="modal-head">
           <div>
-            <h2 id="hivemind-title">New Hivemind</h2>
-            <p className="muted">Several AIs on one project folder, grouped in the sidebar.</p>
+            <h2 id="hivemind-title">New team</h2>
+            <p className="muted">Several AIs on one project folder, together in the sidebar.</p>
           </div>
           <button type="button" className="ghost icon-only" aria-label="Close" onClick={tryClose}>
             <Icon name="x" size={16} />
@@ -235,12 +279,29 @@ export function HivemindDialog({
             ))}
           </div>
 
+          {kind === 'team' && (
+            <div className="hivemind-section">
+              <label htmlFor="team-goal" className="hivemind-label">
+                What should the team finish? (optional)
+              </label>
+              <textarea
+                id="team-goal"
+                rows={3}
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+                placeholder="Goes to the lead as your first message. You can also write to it later."
+                maxLength={20000}
+                data-testid="team-goal"
+              />
+            </div>
+          )}
+
           <div className="hivemind-section">
             <label htmlFor="hivemind-project" className="hivemind-label">
-              Folder location on disk
+              Project folder
             </label>
             <div className="hivemind-folder-row">
-              <select
+              <Select
                 id="hivemind-project"
                 value={projectId ?? ''}
                 onChange={(e) => {
@@ -256,10 +317,10 @@ export function HivemindDialog({
                 {projects.length === 0 && <option value="">No project folders yet</option>}
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {rec.name(p.name)} ({rec.path(p.path)})
+                    {rec.name(p.name)}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button
                 type="button"
                 className="secondary"
@@ -272,12 +333,37 @@ export function HivemindDialog({
               </button>
             </div>
             {currentProject && <div className="hivemind-path muted">{rec.path(currentProject.path)}</div>}
+            {projectId !== null && (
+              <label className="team-ideas">
+                <span>
+                  <strong>Game project</strong>
+                  <small className="muted">
+                    {hasEngine
+                      ? "There is a game engine's project in this folder, so it gets game roles and checks."
+                      : 'This folder is a game: the team gets game roles and checks, also while the folder is still empty.'}
+                  </small>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="switch"
+                  checked={game}
+                  disabled={busy || hasEngine}
+                  onChange={(e) => {
+                    setGamePicked({ ...gamePicked, [projectId]: e.target.checked });
+                    if (e.target.checked) setKind('team');
+                    setSavedNow(false);
+                  }}
+                  data-testid="hivemind-game-toggle"
+                />
+              </label>
+            )}
           </div>
 
           {!targetFolder && (
             <div className="hivemind-section">
               <label htmlFor="hivemind-folder-name" className="hivemind-label">
-                Sidebar folder name
+                Name in the sidebar
               </label>
               <input
                 id="hivemind-folder-name"
@@ -297,22 +383,30 @@ export function HivemindDialog({
           )}
 
           {kind === 'team' ? (
-            <TeamSetup
-              draft={draft}
-              onDraft={(next) => setDraft({ projectId, draft: next })}
-              goal={goal}
-              onGoal={setGoal}
-              ideas={ideas}
-              onIdeas={setIdeas}
-              choices={choices}
-              connected={connected}
-              chats={seatChats}
-            />
+            <>
+              <TeamSetup
+                draft={draft}
+                onDraft={(next) => {
+                  setDraft({ projectId, game, draft: next });
+                  setSavedNow(false);
+                }}
+                choices={choices}
+                connected={connected}
+                chats={seatChats}
+              />
+              <TeamRules
+                rules={rules}
+                onRules={(next) => {
+                  setRules(next);
+                  setSavedNow(false);
+                }}
+              />
+            </>
           ) : (
             <div className="hivemind-section">
               <div className="hivemind-models-head">
                 <span className="hivemind-label">
-                  Models to include ({chosenSpecs.length} of {choices.length} selected)
+                  AIs to include ({chosenSpecs.length} of {choices.length})
                 </span>
                 <div className="hivemind-quick">
                   <button
@@ -329,9 +423,9 @@ export function HivemindDialog({
               </div>
 
               {choices.length === 0 ? (
-                <p className="muted">No AI connections or profiles yet. Add one in Settings -&gt; Connect AIs first.</p>
+                <p className="muted">No AI connections or profiles yet. Add one in Settings, AIs and accounts first.</p>
               ) : (
-                <ul className="hivemind-model-list" role="group" aria-label="Models in this Hivemind">
+                <ul className="hivemind-model-list" role="group" aria-label="AIs to include">
                   {choices.map((c) => {
                     const on = selected.has(c.key);
                     return (
@@ -375,6 +469,40 @@ export function HivemindDialog({
           </p>
         )}
         <footer className="modal-foot">
+          {kind === 'team' && (
+            <span className="hivemind-keep">
+              <button
+                type="button"
+                className="ghost small"
+                disabled={!canSave || savedNow}
+                title={canSave ? 'The next team starts like this one' : 'Only new chats can be saved for another team'}
+                onClick={() => {
+                  saveTeam({ lead: draft.lead, builders: draft.builders, ...rules }, game);
+                  setSavedNow(true);
+                }}
+                data-testid="team-save"
+              >
+                {savedNow ? 'Saved for next time' : 'Save for next time'}
+              </button>
+              {saved && (
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => {
+                    saveTeam(null, game);
+                    setForgot((n) => n + 1);
+                    setDraft(null);
+                    setRules(null);
+                    setSavedNow(false);
+                  }}
+                  title="Forgets the team you saved"
+                  data-testid="team-usual"
+                >
+                  Back to the usual team
+                </button>
+              )}
+            </span>
+          )}
           <button type="button" className="secondary" onClick={tryClose}>
             Cancel
           </button>
@@ -388,7 +516,7 @@ export function HivemindDialog({
               ? 'Creating...'
               : kind === 'team'
                 ? `Create team of ${draft.builders.length + 1}`
-                : `Create Hivemind (${chosenSpecs.length})`}
+                : `Create ${chosenSpecs.length} ${chosenSpecs.length === 1 ? 'chat' : 'chats'}`}
           </button>
         </footer>
       </form>

@@ -1,7 +1,7 @@
 <script>
 	// Where your data goes, as three places and the lines between them: your computer talks
 	// straight to each provider, and to your phone either over your own network (pinned to the
-	// computer's certificate) or, with Pro, through a relay that only ever holds ciphertext.
+	// computer's certificate) or through a relay that only ever holds ciphertext.
 	const PROVIDERS = ['Anthropic', 'OpenAI', 'Google', 'OpenRouter'];
 </script>
 
@@ -38,14 +38,14 @@
 
 	<div class="relay" aria-hidden="true">
 		<span class="line dashed"></span>
-		<span class="relay-box">Pro relay: end-to-end encrypted, holds ciphertext only</span>
+		<span class="relay-box">Relay: end-to-end encrypted, holds ciphertext only</span>
 	</div>
 
 	<figcaption id="flow-caption" class="visually-hidden">
 		Nightport on your computer keeps your keys encrypted and sends each
 		message directly to the provider you picked: Anthropic, OpenAI, Google or OpenRouter. Your phone
 		reaches the computer over your home network or Tailscale, on a connection pinned to the
-		computer's certificate, or away from home through the optional Pro relay, which is end-to-end
+		computer's certificate, or away from home through the optional relay, which is end-to-end
 		encrypted and only ever holds ciphertext.
 	</figcaption>
 </figure>

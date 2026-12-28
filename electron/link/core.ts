@@ -9,8 +9,10 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Devices, DeviceInfo } from '../remote/devices';
 
 export const LINK_VERSION = 1;
-/** The phone API's version, as `hello` reports it (3: workspace files, slash commands, folders, models, queue, real file uploads). */
-export const LINK_API_VERSION = 3;
+/** The phone API's version, as `hello` reports it (3: workspace files, slash commands, folders,
+ * models, queue, real file uploads; 4: a chat's usage, its running tasks, Ultra, what each model
+ * takes). */
+export const LINK_API_VERSION = 4;
 /** Chats one broadcast from a phone may go to. */
 export const BROADCAST_CHATS = 12;
 const TOKEN_MS = 10 * 60 * 1000;
@@ -178,6 +180,8 @@ const tooMany = (m = 'Too many tries. Wait a minute.') => new LinkError(429, 'ra
 /** What the link asks of the desktop. Each throws LinkError (or anything else, which is a 500). */
 export interface LinkApi {
   hello(): unknown;
+  /** A chat that is only the PC's own (Ask Nightport's, a skill draft's): for a phone it isn't there. */
+  hidden?(chatId: string): boolean;
   projects(): Promise<unknown>;
   chats(projectId: string | null): Promise<unknown>;
   messages(chatId: string, before: string | null, limit: number): Promise<unknown>;
@@ -213,7 +217,14 @@ export interface LinkApi {
   models?(): Promise<unknown>;
   /** Slash commands available in a chat (contract 3). */
   commands?(chatId: string): Promise<unknown>;
-  /** Updates a chat's model, effort, or profile (contract 3; permission modes stay desktop-only). */
+  /** A chat's usage: how full its context is, and its AI's plan limits (contract 4). */
+  usage?(chatId: string): Promise<unknown>;
+  /** What a chat is doing now: its turn, its subagents and commands (contract 4). */
+  tasks?(chatId: string): Promise<unknown>;
+  /** One of those tasks in full, and stopping it (contract 4). */
+  taskDetail?(chatId: string, taskId: string): Promise<unknown>;
+  taskStop?(chatId: string, body: unknown): Promise<unknown>;
+  /** Updates a chat's model, effort, Ultra (contract 4) or profile. Permission modes stay desktop-only. */
   setOptions?(chatId: string, body: unknown): Promise<unknown>;
   /** Updates a chat's sidebar folder or starred state (contract 3). */
   organize?(chatId: string, body: unknown): Promise<unknown>;
@@ -225,6 +236,18 @@ export interface LinkApi {
   queueHold?(chatId: string, qid: string, body: unknown): Promise<unknown>;
   queueMove?(chatId: string, qid: string, body: unknown): Promise<unknown>;
   queueSendNext?(chatId: string): Promise<unknown>;
+  /** Changes the order of queued messages in a chat. */
+  queueReorder?(chatId: string, body: unknown): Promise<unknown>;
+  /** Pins or unpins a project. */
+  pinProject?(projectId: string, body: unknown): Promise<unknown>;
+  /** Read-only list of git changes in a chat's working folder (secret files excluded). */
+  changes?(chatId: string): Promise<unknown>;
+  /** Read-only unified diff for one changed file (size-capped, secret files refused). */
+  changeDiff?(chatId: string, path: string): Promise<unknown>;
+  /** Active skills available when starting a new chat (phone-safe metadata only). */
+  skills?(): Promise<unknown>;
+  /** Plan usage across connected accounts on this PC (phone-safe labels only). */
+  accountUsage?(refresh: boolean): Promise<unknown>;
 }
 
 /** A file on its way to a phone. */
@@ -567,6 +590,14 @@ export class LinkCore {
     this.write({ chatId, event }, true);
   }
 
+  /**
+   * An event only for the phones listening now, with no `seq`: it says how things stand, and a phone
+   * that comes back asks for that anew instead of reading what it was.
+   */
+  tell(chatId: string, event: Record<string, unknown>): void {
+    if (this.streams.size) this.write({ chatId, event }, false);
+  }
+
   private write(body: Record<string, unknown>, keep: boolean): void {
     let line: string;
     if (keep) {
@@ -692,6 +723,10 @@ export class LinkCore {
         if (!api.models) throw notFound();
         return api.models();
       }
+      if (get && a === 'skills') {
+        if (!api.skills) throw notFound();
+        return api.skills();
+      }
       if (get && a === 'chats') {
         const pid = q('projectId');
         return api.chats(pid === null ? null : id(pid));
@@ -703,11 +738,21 @@ export class LinkCore {
       if (post && a === 'attachments') return this.upload(deviceId, call, stillPaired);
       if (post && a === 'broadcast') return api.broadcast(await readJson());
     }
+    if (parts.length === 2 && a === 'usage' && get && b === 'accounts') {
+      if (!api.accountUsage) throw notFound();
+      const r = q('refresh');
+      return api.accountUsage(r === '1' || r === 'true');
+    }
+    if (parts.length === 3 && a === 'projects' && post && c === 'pin') {
+      if (!api.pinProject) throw notFound();
+      return api.pinProject(id(b), await readJson());
+    }
     // A file a chat owns or a file strictly inside its workspace, or its preview (version 2/3).
     if (get && a === 'attachments' && (parts.length === 2 || (parts.length === 3 && c === 'preview'))) {
       if (!b || !FILE_ID.test(b)) throw notFound();
       return new Download(await api.file(b, { preview: parts.length === 3, remote: call.remote === true }));
     }
+    if (parts.length >= 3 && a === 'chats' && api.hidden?.(id(b))) throw notFound();
     if (parts.length === 3 && a === 'chats') {
       const chatId = id(b);
       if (get && c === 'messages') {
@@ -725,6 +770,18 @@ export class LinkCore {
       if (get && c === 'queue') {
         if (!api.queue) throw notFound();
         return api.queue(chatId);
+      }
+      if (get && c === 'usage') {
+        if (!api.usage) throw notFound();
+        return api.usage(chatId);
+      }
+      if (get && c === 'tasks') {
+        if (!api.tasks) throw notFound();
+        return api.tasks(chatId);
+      }
+      if (get && c === 'changes') {
+        if (!api.changes) throw notFound();
+        return api.changes(chatId);
       }
       if (post && c === 'send') return api.send(chatId, await readJson());
       if (post && c === 'stop') return api.stop(chatId);
@@ -748,15 +805,30 @@ export class LinkCore {
           throw new LinkError(
             403,
             'forbidden',
-            "This phone may not approve from outside your network. Approve on the PC, or turn that on for this phone in the PC's Settings, Phone.",
+            "This phone may not approve from outside your network. Approve on the PC, or turn that on for this phone in the PC's Settings, Devices and phone.",
           );
         return api.permission(chatId, answer);
       }
       if (post && c === 'huddle') return api.startHuddle(chatId, await readJson());
     }
-    if (parts.length === 4 && a === 'chats' && c === 'queue' && post && d === 'send-next') {
-      if (!api.queueSendNext) throw notFound();
-      return api.queueSendNext(id(b));
+    if (parts.length === 4 && a === 'chats' && c === 'tasks') {
+      const chatId = id(b);
+      if (get && d === 'detail' && api.taskDetail) return api.taskDetail(chatId, q('id') ?? '');
+      if (post && d === 'stop' && api.taskStop) return api.taskStop(chatId, await readJson());
+    }
+    if (parts.length === 4 && a === 'chats' && c === 'changes' && get && d === 'diff') {
+      if (!api.changeDiff) throw notFound();
+      return api.changeDiff(id(b), q('path') ?? '');
+    }
+    if (parts.length === 4 && a === 'chats' && c === 'queue' && post) {
+      if (d === 'send-next') {
+        if (!api.queueSendNext) throw notFound();
+        return api.queueSendNext(id(b));
+      }
+      if (d === 'reorder') {
+        if (!api.queueReorder) throw notFound();
+        return api.queueReorder(id(b), await readJson());
+      }
     }
     if (parts.length === 5 && a === 'chats' && c === 'queue' && post) {
       const chatId = id(b);

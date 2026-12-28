@@ -1,5 +1,5 @@
 // Speech to text in the message box: the mic button records (click again, or Ctrl+Shift+Space, to
-// stop; the x drops it), then the recording goes to Settings, Voice's connection and the words land
+// stop; the x drops it), then the recording goes to Settings, Voice and Quick Ask's connection and the words land
 // in the box where the caret was. Nothing leaves the PC until I stop.
 import { useEffect, useRef, useState } from 'react';
 import type { VoiceProblem } from '../../electron/shared/types';

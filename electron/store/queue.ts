@@ -90,6 +90,13 @@ export class MessageQueue {
     ).map(toItem);
   }
 
+  /** Everything that waits, in every chat. */
+  all(): QueuedMessage[] {
+    return (
+      this.db.prepare(`SELECT ${COLS} FROM queued_messages ORDER BY chat_id, ${ORDER}`).all() as unknown as Row[]
+    ).map(toItem);
+  }
+
   /** What a chat sent that still waits, in any chat. */
   sentBy(fromChat: number): QueuedMessage[] {
     return (
@@ -209,6 +216,38 @@ export class MessageQueue {
     const item = this.get(id);
     this.db.prepare('DELETE FROM queued_messages WHERE id = ?').run(id);
     return item;
+  }
+
+  /**
+   * Sets the order of queued messages in `chatId` by updating their `ord` values.
+   * Items in `ids` come first in the given order; any remaining items in `chatId` stay after them
+   * in their previous order. Unknown ids are ignored so concurrent sends never corrupt the queue.
+   */
+  reorder(chatId: number, ids: readonly number[]): QueuedMessage[] {
+    const current = this.list(chatId);
+    if (current.length <= 1) return current;
+    const valid = new Set(current.map((q) => q.id));
+    const ordered: number[] = [];
+    const seen = new Set<number>();
+    for (const id of ids) {
+      if (valid.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ordered.push(id);
+      }
+    }
+    for (const q of current) {
+      if (!seen.has(q.id)) ordered.push(q.id);
+    }
+    const update = this.db.prepare('UPDATE queued_messages SET ord = ? WHERE id = ? AND chat_id = ?');
+    this.db.exec('BEGIN');
+    try {
+      for (let i = 0; i < ordered.length; i++) update.run(i + 1, ordered[i]!, chatId);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return this.list(chatId);
   }
 
   /** The next one, taken out of the queue; null when it's empty. */

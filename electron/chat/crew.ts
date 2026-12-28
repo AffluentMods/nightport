@@ -7,7 +7,11 @@
 // because one ran out of usage. No Electron imports.
 import { PROVIDER_NAMES, type Chat, type ProviderId, type QueuePriority, type ScheduleCadence } from '../shared/types';
 import { parseCadence } from './schedules';
+import type { GameEngine } from '../shared/game';
+import { GAME_PROOF_TOOL, type ProofArgs } from '../games/proof-tool';
+import { GAME_RUN_TOOL, GAME_STATE_TOOL, type GameRunArgs, type GameStateArgs } from '../games/tools';
 import { TEAM_TOOL, type TeamArgs } from './team-tool';
+import type { SessionStart } from './project-lead';
 
 export const CREW_TOOLS = {
   list: 'mcp__switchboard__list_chats',
@@ -22,6 +26,9 @@ export const CREW_TOOLS = {
   review: 'mcp__switchboard__submit_for_review',
   askAssistant: 'mcp__switchboard__ask_assistant',
   team: `mcp__switchboard__${TEAM_TOOL}`,
+  gameState: `mcp__switchboard__${GAME_STATE_TOOL}`,
+  gameRun: `mcp__switchboard__${GAME_RUN_TOOL}`,
+  gameProof: `mcp__switchboard__${GAME_PROOF_TOOL}`,
 } as const;
 
 /** The crew tools a Codex, Gemini or huddle chat reaches over Nightport's pipe. */
@@ -44,9 +51,9 @@ export const REMIND_ME_DESCRIPTION =
   'Up to 5 waiting per chat. Nightport has to be open; one due while it was closed is sent when it opens.';
 
 export const SCHEDULE_ME_DESCRIPTION =
-  'Ask for a schedule in this chat: every day, week or month at a time of day, Nightport would send `text` into this ' +
+  'Ask for a schedule in this chat: every day, workday, week or month at a time of day, Nightport would send `text` into this ' +
   'chat as a message (a recurring check or report). It does not start on its own: the user sees the request on the ' +
-  'Reminders page and accepts it or not, so tell them it is waiting there. every: day, week or month. time: like 9:00 ' +
+  'Schedules page and accepts it or not, so tell them it is waiting there. every: day, workday (Monday to Friday), week or month. time: like 9:00 ' +
   'or 14:30. weekday (for week): a day name. day (for month): 1 to 28. For something once or sooner, use remind_me.';
 
 export const RENAME_CHAT_DESCRIPTION =
@@ -123,9 +130,23 @@ export function renameArgs(a: Record<string, unknown>): { title: string } {
 }
 
 export const LIST_CHATS_DESCRIPTION =
-  "List the chats this chat can reach: the ones in its folder in the user's sidebar (or in its project, when it isn't " +
+  "List the chats that work on the same thing as this one: the ones in its folder in the user's sidebar (or in its project, when it isn't " +
   "filed in a folder), and the helpers it started. Each with its id, title, model, Claude account, whether it's working (and on what) and how much of its " +
-  "model's plan is used. Usage numbers are for pacing only: message_chat still tries a chat whose plan reads 100%.";
+  "model's plan is used. Usage numbers are for pacing only: message_chat still tries a chat whose plan reads 100%. " +
+  "Nearly always the chat you need is one of these, so call it with nothing. Only when the help you need is another folder's " +
+  "(how another app of the user's does something, say), set others to true: every chat outside this folder, by folder, with " +
+  'what each was last asked. find narrows that to a word in the title, folder or project.';
+
+/** list_chats' arguments, checked. */
+export function listArgs(a: Record<string, unknown>): { others: boolean; find: string } {
+  const { others, find } = a;
+  if (others !== undefined && typeof others !== 'boolean') throw new Error('others must be true or false.');
+  if (find !== undefined && (typeof find !== 'string' || find.length > 100))
+    throw new Error('find must be up to 100 characters.');
+  const words = typeof find === 'string' ? find.trim() : '';
+  // Looking for something means looking outside: the folder's own list is short.
+  return { others: others ?? words !== '', find: words };
+}
 
 export const USAGE_DESCRIPTION =
   "Usage, numbers only: this chat's tokens, cost and how full its context is; how much of each model's plan " +
@@ -136,6 +157,8 @@ export const MESSAGE_CHAT_DESCRIPTION =
   'Send a message to another chat in this folder and, by default, wait for its answer (up to 10 minutes). ' +
   "to: a chat id from list_chats, or a model: codex (ChatGPT: good for plans and reviews), gemini, ollama (the user's " +
   'local model), claude, or claude@<account>; a model means its most recent chat here, or a new one. ' +
+  'A chat in another folder works too, for help only it can give: find it with list_chats (others true), then give its id ' +
+  "and, in title, its exact title. Without the right title nothing is sent, so it can't reach the wrong chat. " +
   'Set wait to false for long jobs: its answer comes to you here as a message when it is done, so go on or end ' +
   "your turn, and don't poll for it. " +
   "If that chat is busy, nothing is sent and you're told what it's doing and its usage, unless you set queue to " +
@@ -262,7 +285,14 @@ export const CREW_TOOL_DEFS = [
   {
     name: 'list_chats',
     description: LIST_CHATS_DESCRIPTION,
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        others: { type: 'boolean', description: 'Show the chats outside this folder instead (default false)' },
+        find: { type: 'string', maxLength: 100, description: 'With others: a word in the title, folder or project' },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: 'message_chat',
@@ -271,6 +301,11 @@ export const CREW_TOOL_DEFS = [
       type: 'object',
       properties: {
         to: { type: 'string', minLength: 1, maxLength: 60, description: 'A chat id from list_chats, or a model' },
+        title: {
+          type: 'string',
+          maxLength: 200,
+          description: 'Only for a chat outside this folder: its exact title, as list_chats shows it',
+        },
         text: { type: 'string', minLength: 1, maxLength: 20_000, description: 'The message' },
         wait: { type: 'boolean', description: 'Wait for the answer (default true)' },
         queue: { type: 'boolean', description: 'If the chat is busy, wait in its queue (default false)' },
@@ -327,7 +362,7 @@ export const CREW_TOOL_DEFS = [
       properties: {
         name: { type: 'string', minLength: 1, maxLength: 60, description: 'What the schedule is for' },
         text: { type: 'string', minLength: 1, maxLength: 2000, description: 'What to do on each run' },
-        every: { type: 'string', enum: ['day', 'week', 'month'] },
+        every: { type: 'string', enum: ['day', 'workday', 'week', 'month'] },
         time: { type: 'string', description: 'Time of day, like 9:00 or 14:30' },
         weekday: { type: 'string', description: 'For every week: a day name' },
         day: { type: 'integer', minimum: 1, maximum: 28, description: 'For every month: the day' },
@@ -452,6 +487,8 @@ export const CREW_TOOL_DEFS = [
 
 export interface MessageArgs {
   to: string;
+  /** The chat's title: needed for one outside the folder, and checked whenever it's given. */
+  title?: string;
   text: string;
   wait?: boolean;
   queue?: boolean;
@@ -500,8 +537,10 @@ export function queueArgs(a: Record<string, unknown>): QueueArgs {
 
 /** message_chat's arguments, checked: the same limits Claude's tool has. */
 export function messageArgs(a: Record<string, unknown>): MessageArgs {
-  const { to, text, wait, queue } = a;
+  const { to, title, text, wait, queue } = a;
   if (typeof to !== 'string' || !to.trim() || to.length > 60) throw new Error('to must be a chat id or a model name.');
+  if (title !== undefined && (typeof title !== 'string' || title.length > 200))
+    throw new Error("title must be the chat's title, up to 200 characters.");
   if (typeof text !== 'string' || !text.trim() || text.length > 20_000)
     throw new Error('text must be 1 to 20,000 characters.');
   if (wait !== undefined && typeof wait !== 'boolean') throw new Error('wait must be true or false.');
@@ -509,6 +548,7 @@ export function messageArgs(a: Record<string, unknown>): MessageArgs {
   return {
     to,
     text,
+    ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
     ...(wait === undefined ? {} : { wait }),
     ...(queue === undefined ? {} : { queue }),
     ...queueLabels(a),
@@ -523,7 +563,8 @@ export const RELAY_WINDOW_MS = 10 * 60_000;
 export const REPLY_WAIT_MS = 10 * 60_000;
 
 export interface CrewTools {
-  list(fromChatId: number): Promise<string>;
+  /** The folder's chats, or with `others` the ones outside it. */
+  list(fromChatId: number, args?: { others?: boolean; find?: string }): Promise<string>;
   /** The usage tool: this chat's numbers, the plans, and every model's totals. */
   usage(fromChatId: number): Promise<string>;
   message(fromChatId: number, args: MessageArgs): Promise<string>;
@@ -543,7 +584,12 @@ export interface CrewTools {
   /** start_huddle: checked now, started when the chat's turn ends; answers at once. */
   startHuddle(fromChatId: number, args: { topic: string; with?: string[]; mode?: 'talk' | 'plan' }): string;
   /** team_work: the work list of the team this chat is on (teams.ts). */
-  team?(fromChatId: number, args: TeamArgs): string;
+  team?(fromChatId: number, args: TeamArgs): string | Promise<string>;
+  /** game_state and run_game_checks: the checks of the game this chat works on (electron/games). */
+  gameState?(fromChatId: number, args: GameStateArgs): Promise<string>;
+  gameRun?(fromChatId: number, args: GameRunArgs): Promise<string>;
+  /** game_proof: what a piece of the game has to show before it counts as done. */
+  gameProof?(fromChatId: number, args: ProofArgs): Promise<string>;
   /** ask_assistant: stages an MCP setup card in Ask Nightport and opens it after the user clicks Allow. */
   askAssistant?(fromChatId: number, args: AskAssistantInput): string;
   /** nightport_do: the assistant's one tool. Refused for every chat but the assistant's own. */
@@ -557,16 +603,36 @@ export interface CrewLink {
   assistantChatId?: number | null;
   /** Whether a chat is on a team: only those are offered team_work. */
   onTeam?(chatId: number): boolean;
+  /** Whether a chat's project is a game: only those are offered the game tools. */
+  onGame?(chatId: number): boolean;
+  /** The engine of that game, so a skill for another one isn't suggested. */
+  gameEngine?(chatId: number): GameEngine | null;
   /** What a chat on a team is told when its session starts; '' for the rest. */
   teamNote?(chatId: number): string;
+  /** What a chat with a job in a game's studio is told when its session starts; '' for the rest. */
+  studioNote?(chatId: number): string;
+  /** What a project's lead chat, or a chat it leads, is told when its session starts; '' for the rest. */
+  leadNote?(chatId: number, start: SessionStart): string;
+  /**
+   * For its next message: who leads the project, when that isn't what it was told last, and for the lead what
+   * the others finished since. '' when there is neither.
+   */
+  leadNews?(chatId: number, itemId: number): string;
+  /** A chat was cut back to before a message of it, or is about to go to another model: what a lead was told follows. */
+  leadCut?(chatId: number, messageId: number): void;
+  leadModelChanges?(chatId: number): void;
   /** A team's lead I allow to open a huddle for ideas without a card of mine. */
   mayHuddle?(chatId: number): boolean;
   /** A guest of a huddle a team's lead opened by itself: it reads and answers, and nothing else. */
   onlyReads?(chatId: number): boolean;
   /** Told when the assistant's own turn ends, so its outcome can be worked out. */
   assistantTurnEnded?(chatId: number, stopped: boolean): void;
+  /** Told when any chat's turn ends: one whose plan ran out may go on when it is back. */
+  turnEnded?(chatId: number, stopped: boolean): void;
   /** Whether a chat is in the middle of a huddle: each of its answers there isn't news. */
   inHuddle?(chatId: number): boolean;
+  /** Where a chat sits when it's outside the other's folder (crew-reach.ts); null when they're together. */
+  outside?(fromChatId: number, toChatId: number): string | null;
   /** Told when a turn starts on messages other chats left in a queue: they are owed its answer. */
   asked?(chatId: number, itemId: number, askers: { chat: number; about: string }[]): void;
 }
@@ -626,14 +692,22 @@ export const answersGoBack = (to: readonly number[]) =>
   `your answer goes back to chat${to.length === 1 ? '' : 's'} ${to.join(', ')} by itself when your turn ends, so don't ` +
   "message_chat it too. If there's nothing they need from you, end with the one line NOTED and nothing is sent";
 
+/** Why another chat may write here; for one outside the folder, where it sits. */
+export const relayWhy = (outside: string | null = null) =>
+  outside
+    ? `(it is in ${outside}, outside this chat's folder; the user lets any chat ask another for help)`
+    : '(the user lets the chats in a folder message each other)';
+
 /** The text the other chat gets: who it's from, where its answer goes, then the message. */
 export const relayText = (
   from: Pick<Chat, 'id' | 'title' | 'provider'>,
   text: string,
   goes: AnswerGoes = 'none',
   note = '',
+  /** Where the sender sits when it's outside this chat's folder. */
+  outside: string | null = null,
 ) =>
-  `From the ${PROVIDER_NAMES[from.provider] ?? 'other'} chat "${from.title}" (chat ${from.id}), sent on its own (the user lets the chats in a folder message each other)${note}` +
+  `From the ${PROVIDER_NAMES[from.provider] ?? 'other'} chat "${from.title}" (chat ${from.id}), sent on its own ${relayWhy(outside)}${note}` +
   `${
     goes === 'waiting'
       ? `; chat ${from.id} is waiting for your reply here, so just answer normally and end your turn instead of calling message_chat back to it`

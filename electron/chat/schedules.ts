@@ -5,6 +5,7 @@
 // change or delete it. No Electron imports.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Schedule, ScheduleCadence } from '../shared/types';
+import { cadenceWords } from '../shared/schedule-words';
 import { fromSqlUtc } from '../vault/markdown';
 
 const sqlTime = (d: Date) => d.toISOString().slice(0, 19).replace('T', ' ');
@@ -21,6 +22,12 @@ export function nextRun(c: ScheduleCadence, after: Date): Date {
   if (c.every === 'day') {
     const today = atTime(at);
     return today > after ? today : atTime(new Date(at.getFullYear(), at.getMonth(), at.getDate() + 1));
+  }
+  if (c.every === 'workday') {
+    for (let i = 0; i <= 3; i++) {
+      const d = atTime(new Date(at.getFullYear(), at.getMonth(), at.getDate() + i));
+      if (d.getDay() % 6 !== 0 && d > after) return d;
+    }
   }
   if (c.every === 'week') {
     const want = c.weekday ?? 1;
@@ -41,14 +48,14 @@ export function nextRun(c: ScheduleCadence, after: Date): Date {
 const DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 /**
- * A cadence from what a model wrote: every (day, week or month), time ("9:00", "14:30" or hour and
+ * A cadence from what a model wrote: every (day, workday, week or month), time ("9:00", "14:30" or hour and
  * minute), weekday (a name or 0 to 6) for a week, day (1 to 28) for a month. Throws a sentence
  * the model can act on.
  */
 export function parseCadence(a: Record<string, unknown>): ScheduleCadence {
   const every = typeof a.every === 'string' ? a.every.trim().toLowerCase() : '';
-  if (every !== 'day' && every !== 'week' && every !== 'month')
-    throw new Error('every must be day, week or month. For something sooner or once, use a reminder.');
+  if (every !== 'day' && every !== 'workday' && every !== 'week' && every !== 'month')
+    throw new Error('every must be day, workday, week or month. For something sooner or once, use a reminder.');
   let hour = Number(a.hour);
   let minute = a.minute === undefined ? 0 : Number(a.minute);
   if (typeof a.time === 'string') {
@@ -71,21 +78,6 @@ export function parseCadence(a: Record<string, unknown>): ScheduleCadence {
     cadence.day = d;
   }
   return cadence;
-}
-
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const ordinal = (n: number) =>
-  `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`;
-
-/** "Every month on the 1st at 9:00 AM". */
-export function cadenceWords(c: ScheduleCadence): string {
-  const time = new Date(2000, 0, 1, c.hour, c.minute).toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  if (c.every === 'day') return `Every day at ${time}`;
-  if (c.every === 'week') return `Every ${WEEKDAYS[c.weekday ?? 1]} at ${time}`;
-  return `Every month on the ${ordinal(Math.min(28, Math.max(1, c.day ?? 1)))} at ${time}`;
 }
 
 interface Row {
@@ -153,8 +145,8 @@ export class Schedules {
     if (have)
       throw new Error(
         have.waiting
-          ? 'This chat already has a schedule waiting for an answer on the Reminders page.'
-          : 'This chat already has a schedule. It can be changed on the Reminders page.',
+          ? 'This chat already has a schedule waiting for an answer on the Schedules page.'
+          : 'This chat already has a schedule. It can be changed on the Schedules page.',
       );
     const r = this.db
       .prepare(

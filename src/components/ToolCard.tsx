@@ -1,5 +1,8 @@
 import { createContext, useContext, useState } from 'react';
+import { readToolDetail, redactToolInput } from '../../electron/shared/find-text';
 import type { HistoryItem, ToolDecision } from '../../electron/shared/types';
+import { useRevealed } from '../chat/find';
+import { useRedactor } from '../recording';
 import { stepsWords, toolWords } from '../words';
 import { Icon } from './Icon';
 
@@ -50,7 +53,7 @@ function CopyButton({ text, label, iconOnly }: { text: string; label: string; ic
 }
 
 /** Open, show in its folder, and copy what's worth copying: the command, the file, the output. */
-function StepActions({ item }: { item: ToolItem }) {
+function StepActions({ item, shownFile }: { item: ToolItem; shownFile: string }) {
   const files = useContext(StepFilesContext);
   const i = asInput(item.input);
   const file = fileOf(item.tool, item.input);
@@ -66,7 +69,7 @@ function StepActions({ item }: { item: ToolItem }) {
     <div className="step-actions">
       {file && files && (
         <>
-          <button type="button" className="ghost small" onClick={() => files.open(file)} title={`Open ${file}`}>
+          <button type="button" className="ghost small" onClick={() => files.open(file)} title={`Open ${shownFile}`}>
             <Icon name="external" size={14} />
             Open
           </button>
@@ -74,7 +77,7 @@ function StepActions({ item }: { item: ToolItem }) {
             type="button"
             className="ghost small"
             onClick={() => files.open(file, true)}
-            title={`Show ${baseName(file)} in its folder`}
+            title={`Show ${baseName(shownFile)} in its folder`}
           >
             <Icon name="folder" size={14} />
             Show in folder
@@ -126,6 +129,7 @@ export function toolSummary(tool: string, raw: unknown): string {
   const i = asInput(raw);
   switch (tool) {
     case 'Bash':
+    case 'PowerShell':
       return s(i.command);
     case 'Read':
     case 'Write':
@@ -151,11 +155,19 @@ export function toolSummary(tool: string, raw: unknown): string {
     case 'TodoWrite':
       return Array.isArray(i.todos) ? `${i.todos.length} items` : '';
     case 'mcp__switchboard__message_chat':
-      return /^\d+$/.test(s(i.to)) ? `chat ${s(i.to)}` : s(i.to);
+      return /^\d+$/.test(s(i.to)) ? `chat ${s(i.to)}${s(i.title) ? ` ("${s(i.title)}")` : ''}` : s(i.to);
     case 'mcp__switchboard__start_helper':
       return s(i.task).split('\n')[0] ?? '';
     case 'mcp__switchboard__team_work':
       return teamWorkSummary(i);
+    case 'mcp__switchboard__run_game_checks':
+      return Array.isArray(i.checks) && i.checks.length ? i.checks.map(s).join(', ') : 'all but package';
+    case 'mcp__switchboard__game_proof':
+      if (i.action === 'ask') return `to show: ${s(i.title)}`;
+      if (i.action === 'show') return `${Number(i.ask)}: ${s(i.file) || "can't be shown here"}`;
+      return i.action === 'judge'
+        ? `${Number(i.ask)} ${i.holds === true ? 'holds' : "doesn't hold"}`
+        : 'all that is open';
     default: {
       const first = Object.values(i).find((v) => typeof v === 'string');
       return typeof first === 'string' ? first : '';
@@ -191,7 +203,8 @@ function DiffLines({ before, after }: { before: string; after: string }) {
 /** The part of a tool call worth showing before it runs: the full command, or the edit as a diff. */
 export function ToolDetails({ tool, input }: { tool: string; input: unknown }) {
   const i = asInput(input);
-  if (tool === 'Bash') return <pre className="tool-io">{s(i.command)}</pre>;
+  if (tool === 'Bash' || tool === 'PowerShell') return <pre className="tool-io">{s(i.command)}</pre>;
+  if (tool === 'Read') return <pre className="tool-io">{readToolDetail(i)}</pre>;
   if (tool === 'Edit') return <DiffLines before={s(i.old_string)} after={s(i.new_string)} />;
   if (tool === 'MultiEdit' && Array.isArray(i.edits)) {
     return (
@@ -213,21 +226,39 @@ export function ToolDetails({ tool, input }: { tool: string; input: unknown }) {
 const COLLAPSED_LINES = 20;
 
 export function ToolCard({ item }: { item: ToolItem }) {
+  const rec = useRedactor();
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
-  const summary = toolSummary(item.tool, item.input);
+  useRevealed(
+    (key) => key === `t:${item.id}`,
+    () => {
+      setOpen(true);
+      setAll(true);
+    },
+  );
+  const displayInput = redactToolInput(rec, item.input);
+  const displayResult = item.result === null ? null : rec.on ? rec.text(item.result) : item.result;
+  const summary = toolSummary(item.tool, displayInput);
   const decision = DECISIONS[item.decision];
   const status =
     item.ok === null ? (item.decision.endsWith('denied') ? 'Stopped' : 'Running') : item.ok ? 'Done' : 'Failed';
-  const lines = (item.result ?? '').split('\n');
+  const lines = (displayResult ?? '').split('\n');
   const shown = all ? lines : lines.slice(0, COLLAPSED_LINES);
   // A file the step wrote or edited: Diff and Open right on the card, without unfolding it first.
   const files = useContext(StepFilesContext);
   const wrote = item.tool === 'Write' || item.tool === 'Edit' || item.tool === 'MultiEdit';
-  const file = wrote ? fileOf(item.tool, item.input) : null;
+  const rawFile = fileOf(item.tool, item.input);
+  const shownFile = rawFile ? rec.path(rawFile) : '';
+  const file = wrote ? rawFile : null;
+  const partial = !open || (displayResult !== null && lines.length > COLLAPSED_LINES && !all);
 
   return (
-    <div className={`tool-card ${item.ok === false ? 'failed' : ''}`} data-testid={`tool-${item.toolUseId ?? item.id}`}>
+    <div
+      className={`tool-card ${item.ok === false ? 'failed' : ''}`}
+      data-testid={`tool-${item.toolUseId ?? item.id}`}
+      data-tid={item.id}
+      data-find-partial={partial ? '1' : undefined}
+    >
       <div className="tool-head-row">
         <button type="button" className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
           <span className="chevron" aria-hidden="true">
@@ -260,7 +291,7 @@ export function ToolCard({ item }: { item: ToolItem }) {
                 type="button"
                 className="ghost small"
                 onClick={() => files.open(file)}
-                title={`Open ${file}`}
+                title={`Open ${shownFile}`}
                 data-testid="tool-quick-open"
               >
                 Open
@@ -271,9 +302,10 @@ export function ToolCard({ item }: { item: ToolItem }) {
       </div>
       {open && (
         <div className="tool-body">
-          <StepActions item={item} />
-          <ToolDetails tool={item.tool} input={item.input} />
-          {item.result !== null && (
+          <StepActions item={item} shownFile={shownFile} />
+          {wrote && shownFile && <div className="tool-file-path">{shownFile}</div>}
+          <ToolDetails tool={item.tool} input={displayInput} />
+          {displayResult !== null && (
             <>
               <div className="small-label">Output</div>
               <pre className="tool-io">{shown.join('\n')}</pre>
@@ -297,13 +329,21 @@ export function ToolCard({ item }: { item: ToolItem }) {
  */
 export function ToolGroup({ items }: { items: ToolItem[] }) {
   const [open, setOpen] = useState(false);
+  useRevealed(
+    (key) => items.some((i) => `t:${i.id}` === key),
+    () => setOpen(true),
+  );
   const running = items.find((i) => i.ok === null && !i.decision.endsWith('denied'));
   const failed = items.filter((i) => i.ok === false && !i.decision.endsWith('denied')).length;
   const blocked = items.filter((i) => i.decision === 'rule_denied').length;
   const refused = items.filter((i) => i.decision === 'denied').length;
   const text = running ? toolWords(running.tool) : stepsWords(items.map((i) => i.tool));
   return (
-    <div className={`tool-group ${open ? 'open' : ''}`} data-testid="tool-group">
+    <div
+      className={`tool-group ${open ? 'open' : ''}`}
+      data-testid="tool-group"
+      data-tids={items.map((i) => i.id).join(' ')}
+    >
       <button
         type="button"
         className="tool-group-head"
@@ -338,6 +378,7 @@ export function ToolGroup({ items }: { items: ToolItem[] }) {
  */
 function FileCards({ items }: { items: ToolItem[] }) {
   const files = useContext(StepFilesContext);
+  const rec = useRedactor();
   const written = new Map<string, ToolItem>();
   for (const item of items) {
     const file = WRITES.has(item.tool) && item.ok === true ? fileOf(item.tool, item.input) : '';
@@ -348,14 +389,21 @@ function FileCards({ items }: { items: ToolItem[] }) {
     <ul className="file-cards" aria-label="Files written">
       {[...written].slice(-6).map(([file, item]) => {
         const content = item.tool === 'Write' ? s(asInput(item.input).content) : '';
+        const shownFile = rec.path(file);
+        const shownName = baseName(shownFile);
         return (
           <li key={file} className="file-card" data-testid="file-card" onContextMenu={(e) => files.menu?.(e, file)}>
-            <button type="button" className="file-card-open" onClick={() => files.open(file)} title={`Open ${file}`}>
+            <button
+              type="button"
+              className="file-card-open"
+              onClick={() => files.open(file)}
+              title={`Open ${shownFile}`}
+            >
               <Icon name="file" size={16} />
               <span className="file-card-text">
-                <span className="file-card-name">{baseName(file)}</span>
+                <span className="file-card-name">{shownName}</span>
                 <span className="file-card-path">
-                  {item.tool === 'Write' ? 'Written' : 'Edited'}: {shortPath(file, 48)}
+                  {item.tool === 'Write' ? 'Written' : 'Edited'}: {shortPath(shownFile, 48)}
                 </span>
               </span>
             </button>
@@ -363,14 +411,14 @@ function FileCards({ items }: { items: ToolItem[] }) {
               type="button"
               className="ghost small icon-only"
               onClick={() => files.open(file, true)}
-              aria-label={`Show ${baseName(file)} in its folder`}
+              aria-label={`Show ${shownName} in its folder`}
               title="Show in folder"
             >
               <Icon name="folder" size={15} />
             </button>
             <CopyButton
               text={content || file}
-              label={content ? `Copy what's in ${baseName(file)}` : `Copy the path of ${baseName(file)}`}
+              label={content ? `Copy what's in ${shownName}` : `Copy the path of ${shownName}`}
               iconOnly
             />
           </li>

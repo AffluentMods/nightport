@@ -1,0 +1,116 @@
+/* Search and Archived chats, and the window an archived chat is read in. */
+.settings > .page.search-page {
+  max-width: 920px;
+}
+
+.settings > .page.search-page,
+.settings > .page.archived-page {
+  gap: 16px;
+}
+
+.search-page .page-intro,
+.archived-page .page-intro {
+  margin: -8px 0 0;
+}
+
+.search-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.search-page .hits-title {
+  align-items: center;
+  margin: 12px 0 -6px;
+}
+
+.search-page .hits-title .ghost {
+  margin-left: auto;
+}
+
+.hit.file-hit {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.hit.file-hit:hover {
+  background: var(--color-raised);
+}
+
+.file-hit > .icon {
+  flex-shrink: 0;
+  color: var(--color-text-2);
+}
+
+.file-hit > button {
+  flex-shrink: 0;
+}
+
+.file-hit-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.file-hit-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-hit-text > strong {
+  font-weight: 550;
+}
+
+.file-hit-text > span {
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+
+.archived-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.archived-find .search-input-wrap {
+  max-width: 420px;
+}
+
+.modal-dialog.read-archived {
+  max-width: min(820px, 94vw);
+}
+
+.read-archived-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-height: min(62vh, 640px);
+  padding: 4px 8px 4px 2px;
+  overflow-y: auto;
+}
+
+.read-archived-message > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+
+.read-archived-message.is-found {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-brand-soft);
+}
+
+.auto-archived-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

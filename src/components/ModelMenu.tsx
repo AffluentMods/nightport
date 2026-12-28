@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { currentModel } from '../../electron/shared/models';
 import type { EffortLevel, ModelOption } from '../../electron/shared/types';
 import type { Answerer } from '../answerers';
 import { Icon } from './Icon';
@@ -31,23 +32,6 @@ const ULTRA_ABOUT = 'Splits bigger jobs across several agents. Uses your plan fa
 
 /** How many models are in the menu itself; the rest are under More models. */
 const MAIN = 5;
-
-/** The model a chat is on: the one it names, or the one its session reports, or the provider's default. */
-export function currentModel(models: ModelOption[], chosen: string | null, sessionModel: string | null) {
-  const bySlug = (slug: string | null) =>
-    slug
-      ? (models.find(
-          (m) => m.value === slug || m.resolvedModel === slug || m.efforts.some((e) => `${m.value}-${e}` === slug),
-        ) ?? null)
-      : null;
-  if (chosen)
-    return (
-      bySlug(chosen) ??
-      // A row the list no longer has (Claude's "Default (recommended)"): the chat is on the default.
-      (chosen === 'default' ? (models.find((m) => m.isDefault) ?? null) : null)
-    );
-  return bySlug(sessionModel) ?? models.find((m) => m.isDefault) ?? null;
-}
 
 /** "Per use" for a model billed per use (Gemini's API key models). */
 const badgeOf = (m: ModelOption) => (m.group ? 'Per use' : null);

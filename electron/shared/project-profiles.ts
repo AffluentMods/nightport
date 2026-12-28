@@ -54,7 +54,7 @@ export const PROJECT_PROFILES: readonly ProjectProfileDef[] = [
   {
     id: 'game',
     title: 'Game / Steam',
-    tagline: 'Unity, Godot, Unreal Engine 5.8, Blender, and BYOK 3D or audio tools.',
+    tagline: 'Unity, Godot, Unreal Engine, Blender, and BYOK 3D or audio tools.',
     summary:
       'Keeps verified engine bridges and 3D/audio servers ready behind approval cards, without deprecated relays.',
     recommendedServers: ['unity', 'godot', 'unreal', 'blender', 'tripo', 'meshy', 'elevenlabs_key'],

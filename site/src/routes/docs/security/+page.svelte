@@ -14,7 +14,7 @@
 <p class="lead">
 	What Nightport keeps, what it sends and to whom, in plain words. Nightport runs on your computer and
 	sends your messages to the providers you add. Besides this website, our only server is the optional
-	account and relay for Pro, which can't read your chats. Nightport has no analytics, telemetry or
+	account and relay, which can't read your chats. Nightport has no analytics, telemetry or
 	crash reporting.
 </p>
 
@@ -80,23 +80,26 @@
 
 <h2 id="account">The account and the relay</h2>
 <ul>
-	<li>Optional, and not open yet: in today's version the sign-in button says coming soon. Nightport works fully without an account. Only the relay will need one, with Pro.</li>
+	<li>Optional, and not open yet: in today's version the sign-in button says coming soon. Nightport works fully without an account. Only the relay will need one, and it is free.</li>
 	<li>Sign-in happens in your browser, with Google or Apple. Nightport sends a one-time challenge and listens on your own computer, for that one answer and for 5 minutes at most, so a sign-in can't be handed to another computer.</li>
 	<li>The account's sign-in is encrypted with your operating system's own protection before it is saved in Nightport's data folder, and never shown to the app's window.</li>
 	<li>Between your phone and your computer, the relay carries only end-to-end encrypted data. Each side proves it holds its own key, and a message dropped, replayed or reordered on the way ends the connection.</li>
-	<li>An outage of our server never takes Pro away, and nothing on your computer waits on it.</li>
+	<li>Nothing on your computer waits on our server: when it is down, only the relay stops.</li>
 </ul>
 <p>What our server keeps is on the <a href="/privacy#account">privacy page</a>.</p>
 
 <h2 id="updates">Updates</h2>
 <p>
-	Nightport checks for updates about once a day by downloading a public, signed file from this website.
+	Nightport checks for updates every six hours by downloading a public, signed file from this website.
 	When there is a new version, it downloads it in the background (about 110 MB) and checks it against
-	that file. Nothing is installed until you choose Install. On Linux, Install shows you the new AppImage,
-	to run in place of the old one. If you use the <code>.deb</code>, get the new one from the
-	<a href="/download">download page</a>. These requests carry nothing about you or your chats; like any
-	request, they reach our host, Cloudflare, with your IP address. See the
-	<a href="/privacy">website privacy page</a>.
+	that file. It goes in when you choose Restart to update, or when you quit Nightport. The second is a
+	switch in Settings, About. Nightport never restarts by itself, and says first which chats a restart
+	would stop. A new AppImage takes the place of the old one. With the <code>.deb</code>, Nightport shows
+	the command that installs the new one.
+</p>
+<p>
+	These requests carry nothing about you or your chats; like any request, they reach our host,
+	Cloudflare, with your IP address. See the <a href="/privacy">website privacy page</a>.
 </p>
 
 <h2 id="problems">Found a problem?</h2>

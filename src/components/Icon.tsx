@@ -10,6 +10,7 @@ const PATHS = {
   chevronRight: 'M9 6l6 6-6 6',
   chevronLeft: 'M15 6l-6 6 6 6',
   chevronDown: 'M6 9l6 6 6-6',
+  chevronUp: 'M6 15l6-6 6 6',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
   notes: 'M6 3h9l4 4v14H6zM15 3v4h4M9 12h6M9 16h6',
   settings:
@@ -34,6 +35,7 @@ const PATHS = {
   check: 'M5 12l5 5 9-10',
   command: 'M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  undo: 'M9 7L4 12l5 5M4 12h10a5 5 0 0 1 5 5v2',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   reply: 'M10 7L5 12l5 5M5 12h9a5 5 0 0 1 5 5v2',
@@ -57,6 +59,8 @@ const PATHS = {
   activity: 'M3 12h4l3-7 4 14 3-7h4',
   gauge: 'M3.5 17a9 9 0 1 1 17 0M12 17l3.5-5.5',
   shield: 'M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z',
+  globe:
+    'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z',
   user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20.5c1-3.6 4-5.5 7.5-5.5s6.5 1.9 7.5 5.5',
   phone:
     'M8 2.8h8a1.6 1.6 0 0 1 1.6 1.6v15.2a1.6 1.6 0 0 1-1.6 1.6H8a1.6 1.6 0 0 1-1.6-1.6V4.4A1.6 1.6 0 0 1 8 2.8zM11 18h2',

@@ -13,6 +13,7 @@ import type {
   ProviderId,
   RewindPreview,
   NoticeAction,
+  WorkflowAgent,
 } from '../shared/types';
 
 /** What a provider session reports. The chat manager turns these into stored items and UI events. */
@@ -73,10 +74,22 @@ export type ChatEvent =
       taskType?: string;
       background?: boolean;
       lastTool?: string;
+      /** What it is on right now, in words ("Reading notes.txt"). */
+      doing?: string;
       /** A subagent's progress so far. */
       tokens?: number;
       toolUses?: number;
       summary?: string;
+      /** What a subagent was asked. */
+      asked?: string;
+      /** A shell task's command. */
+      command?: string;
+      /** The subagent that started it. */
+      parentId?: string;
+      /** A subagent's or a workflow agent's own; only a subagent's says whose (`parentId`). */
+      owned?: boolean;
+      /** A workflow's agents by their number in it; what is left out stays as it was. */
+      agents?: ({ index: number } & Partial<WorkflowAgent>)[];
     }
   /** Every live background task now. Replaces the set, so a missed end can't leave one showing. */
   | { kind: 'tasks-live'; tasks: { taskId: string; description: string; taskType?: string }[] };
@@ -85,10 +98,12 @@ export interface PermissionAnswer {
   allow: boolean;
   message?: string;
   remember?: boolean;
-  /** Always allow the file this request is about, in every chat (Settings, Deny rules removes it). */
+  /** Always allow the file this request is about, in every chat (Settings, Recording and privacy removes it). */
   always?: boolean;
   /** A tool server's card on Auto: open the server for this chat until the job is done, or for good. */
   server?: 'once' | 'always';
+  /** A browser card on a non-guarded site: add request.browserSite to browserAllowedSites for future steps. */
+  browserSite?: boolean;
 }
 
 export interface StartOptions {
@@ -145,6 +160,8 @@ export interface StartOptions {
   goAheadCode?: string;
   /** This chat's remembered team role instruction, delivered on its first turn (never grants permissions). */
   teamRoleNote?: string;
+  /** Shared inside Assets: media for every project (chat/shared-media.ts). */
+  sharedMedia?: string;
   /** My other projects' folders: readable without asking, so "check skylark" works from any chat. */
   projectFolders?: string[];
   /** API chats (provider 'api'): the profile's connection, key and model, resolved for this session. */
@@ -233,7 +250,10 @@ export interface Provider {
   /** Sessions the provider's own tools started for this folder (Claude Code CLI and app). */
   listSessions?(dir: string): Promise<ExternalSession[]>;
   readSession?(sessionId: string, dir: string): Promise<ImportedTurn[]>;
-  /** The plan's usage windows (Claude Code, Codex, Antigravity). maxAgeMs: a reading this recent is reused. */
+  /**
+   * The plan's usage windows (Claude Code, Codex, Antigravity), for the account in that folder
+   * (Claude's config folder, Codex's CODEX_HOME; null: its own). maxAgeMs: a reading this recent is reused.
+   */
   planUsage?(maxAgeMs: number, configDir?: string | null): Promise<PlanUsage>;
   /** Account & Usage for one Claude account (null: the default): who, its windows, what's using them. */
   accountUsage?(configDir?: string | null): Promise<AccountUsage>;

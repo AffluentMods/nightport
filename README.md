@@ -29,8 +29,8 @@ whenever you like. When a question matters, don't settle for one answer: start a
 **huddle** and let the models check each other's work until they agree.
 
 It runs on your machine, talks only to the providers you pick, and has no analytics or tracking. You
-don't need an account. One will be needed only for Pro (not open yet), which lets your phone reach your
-PC away from home.
+don't need an account. One will be needed only for the relay (not open yet), which lets your phone reach
+your PC away from home. It will be free.
 
 ## Features
 
@@ -45,6 +45,20 @@ ends when you say so, with a summary of what was decided.
 <p align="center">
   <img src="docs/screenshots/huddle.png" alt="A huddle where three models agree on a plan" width="900">
 </p>
+
+### One chat leads each project
+
+The sidebar has one row for each project. Press it and you are in the chat that leads it; the arrow
+shows the rest. With each message you send, the lead hears in a few lines what the project's other chats
+finished, and it can ask them for more. When a chat waits for you, its project's row says so.
+
+### Set up for the kind of work it is
+
+Nightport sees whether a project is an app, a site, a server, a game, VR, AI or data work, and suggests
+chats with the right jobs and what they need to know. You read every change before it is made, and a
+setup can be taken back. **Project checks** run the project's own type check, lint, tests and build, and
+name what failed by file and line. For Unreal, Unity and Godot, the game's own engine compiles, validates
+and tests it.
 
 ### Teams: several chats build one project
 
@@ -73,8 +87,11 @@ Group profiles into **crews** you can call into a huddle with one click.
   their own.
 - **Claude Code, Codex and Antigravity chats build.** They edit files and run commands as they do in
   your terminal. New chats start in Auto, which goes ahead without asking for most steps; Ask first
-  sets tighter limits, different for each of the three. Rules say which files Claude and Antigravity
-  may not open. [SECURITY.md](SECURITY.md) has the details.
+  sets tighter limits, different for each of the three, and Full auto looser ones. Rules say which files
+  Claude and Antigravity may not open. [SECURITY.md](SECURITY.md) has the details.
+- **See and steer the work.** Chats have tabs, and two can share the window. Read what a chat changed line
+  by line, comment on the lines, commit it, open a pull request on GitHub or put it back. A chat can work
+  in its own copy of a Git project. There is a terminal under every chat, which only you can type in.
 - **Project access for API chats, only when you say so.** Turn it on for a chat on an API key or Ollama
   and it can list, read and search one project folder, read only. Private keys and files such as `.env`
   stay blocked, and what it reads goes only to that chat's provider.
@@ -86,8 +103,8 @@ Group profiles into **crews** you can call into a huddle with one click.
   (DPAPI on Windows, the macOS Keychain, libsecret on Linux). They never reach the app's window,
   its logs or its database, and only ever go to the provider you entered them for.
 - **Built for real work.** Markdown and code with syntax highlighting, files and images in chats,
-  search across every conversation, skills, tool servers (MCP), a browser extension, reminders, and a
-  queue for messages you send while a model is still answering.
+  search across every conversation, 35 skills to start with, tool servers (MCP), a browser extension,
+  schedules and reminders, and a queue for messages you send while a model is still answering.
 - **Your phone, too** *(coming soon)*. A free companion app for Android and iOS that pairs with
   the desktop over your own network, encrypted with a certificate pinned when you scan its QR code.
 
@@ -124,9 +141,9 @@ and Nightport keeps no key without one.
 Nightport has no servers that see your chats. Messages go straight from your computer to the
 provider you chose for that chat. Apart from checking for app updates, Nightport contacts only
 what you add or ask for: your providers, your tool servers, and the public list of tool servers when you
-search it. The optional account for Pro isn't open yet: once it is and you sign in, it checks your
-Pro status, and with the relay on, your phone and PC talk through an end-to-end encrypted relay that
-can't read them. No telemetry, no analytics.
+search it. The optional account isn't open yet. It is only for the relay: once you sign in and turn that
+on, your phone and PC can talk through it, end-to-end encrypted, so it can't read them. No telemetry, no
+analytics.
 
 ## Security
 

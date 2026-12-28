@@ -28,6 +28,7 @@ export function SideResizer({
   label,
   container,
   onShare,
+  axis = 'side',
 }: {
   share: number;
   fallback: number;
@@ -36,12 +37,16 @@ export function SideResizer({
   /** The row the chat and the panel share. */
   container: RefObject<HTMLElement | null>;
   onShare(f: number): void;
+  /** 'bottom' for a panel under the chat, dragged up and down. */
+  axis?: 'side' | 'bottom';
 }) {
+  const bottom = axis === 'bottom';
   const [dragging, setDragging] = useState(false);
   const self = useRef<HTMLDivElement>(null);
   // The panel's width is a share of the row's; it ends where the panel does (the rail can sit past it).
-  const shareAt = (x: number) => {
+  const shareAt = (x: number, y: number) => {
     const box = container.current?.getBoundingClientRect();
+    if (bottom) return box && box.height > 0 ? (box.bottom - y) / box.height : share;
     const panel = self.current?.nextElementSibling?.getBoundingClientRect();
     const right = panel && panel.width > 0 ? panel.right : box?.right;
     return box && box.width > 0 && right !== undefined ? (right - x) / box.width : share;
@@ -50,15 +55,17 @@ export function SideResizer({
     <div
       ref={self}
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={bottom ? 'horizontal' : 'vertical'}
       aria-label={`Resize ${label}`}
       aria-valuemin={MIN * 100}
       aria-valuemax={MAX * 100}
       aria-valuenow={Math.round(share * 100)}
       tabIndex={0}
-      title="Drag to resize; double-click for half and half"
-      className={`side-resizer${dragging ? ' dragging' : ''}`}
-      data-testid="side-resizer"
+      title={
+        bottom ? 'Drag to resize; double-click for its usual height' : 'Drag to resize; double-click for half and half'
+      }
+      className={`${bottom ? 'terminal-resizer' : 'side-resizer'}${dragging ? ' dragging' : ''}`}
+      data-testid={bottom ? 'terminal-resizer' : 'side-resizer'}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
@@ -66,7 +73,7 @@ export function SideResizer({
         setDragging(true);
       }}
       onPointerMove={(e) => {
-        if (dragging) onShare(shareAt(e.clientX));
+        if (dragging) onShare(shareAt(e.clientX, e.clientY));
       }}
       onPointerUp={(e) => {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -75,9 +82,9 @@ export function SideResizer({
       onPointerCancel={() => setDragging(false)}
       onDoubleClick={() => onShare(fallback)}
       onKeyDown={(e) => {
-        // Left widens the panel (the edge moves left), right narrows it.
-        if (e.key === 'ArrowLeft') onShare(share + 0.02);
-        else if (e.key === 'ArrowRight') onShare(share - 0.02);
+        // Left widens the panel (the edge moves left), right narrows it; up and down for one below.
+        if (e.key === (bottom ? 'ArrowUp' : 'ArrowLeft')) onShare(share + 0.02);
+        else if (e.key === (bottom ? 'ArrowDown' : 'ArrowRight')) onShare(share - 0.02);
         else if (e.key === 'Home') onShare(MAX);
         else if (e.key === 'End') onShare(MIN);
         else return;

@@ -1,6 +1,7 @@
 // team_work: the one tool a team's chats get (teams.ts). The lead writes the work list with it; a builder
 // only reads it. Its definition for each kind of chat, and its arguments checked. No Electron imports.
 import { z } from 'zod';
+import { PROOF_JSON, proofAsks, type ProofInput, proofZod, TEAM_PROOF_WORDS } from '../games/proof-tool';
 
 export const TEAM_TOOL = 'team_work';
 
@@ -57,8 +58,27 @@ export const TEAM_TOOL_DEF = {
   },
 } as const;
 
+/** In a game each task can say what it has to show (electron/games/proof.ts). No other team is offered that. */
+export const TEAM_GAME_DESCRIPTION = TEAM_TOOL_DESCRIPTION + TEAM_PROOF_WORDS;
+const GAME_FIELDS = { ...TASK_FIELDS, proof: PROOF_JSON };
+export const TEAM_GAME_DEF = {
+  name: TEAM_TOOL,
+  description: TEAM_GAME_DESCRIPTION,
+  inputSchema: {
+    ...TEAM_TOOL_DEF.inputSchema,
+    properties: {
+      ...TEAM_TOOL_DEF.inputSchema.properties,
+      tasks: {
+        ...TEAM_TOOL_DEF.inputSchema.properties.tasks,
+        items: { ...TEAM_TOOL_DEF.inputSchema.properties.tasks.items, properties: GAME_FIELDS },
+      },
+      proof: PROOF_JSON,
+    },
+  },
+} as const;
+
 /** The same for Claude chats. */
-export function teamZodShape() {
+export function teamZodShape(game = false) {
   const n = z.number().int().min(1);
   const task = {
     title: z.string().min(1).max(120),
@@ -66,6 +86,7 @@ export function teamZodShape() {
     to: n.optional(),
     files: z.array(z.string().min(1).max(300)).max(40).optional(),
     after: z.array(n).max(20).optional(),
+    ...(game ? { proof: proofZod().optional() } : {}),
   };
   return {
     action: z.enum(ACTIONS),
@@ -77,6 +98,7 @@ export function teamZodShape() {
     to: task.to,
     files: task.files,
     after: task.after,
+    ...(game ? { proof: proofZod().optional() } : {}),
     name: z.string().min(1).max(40).optional(),
     about: z.string().max(600).optional(),
   };
@@ -89,6 +111,8 @@ export interface TaskInput {
   to: number | null;
   files: string[];
   after: number[];
+  /** In a game: what it has to show. Left out when nothing was said about it. */
+  proof?: ProofInput[];
 }
 
 export type TeamArgs =
@@ -125,6 +149,7 @@ function taskFields(a: Record<string, unknown>): Partial<TaskInput> {
       ? {}
       : { files: listOf(a.files, 'files', 40, (f) => cleanFile(words(f, 'Each file', 300))) }),
     ...(a.after === undefined ? {} : { after: listOf(a.after, 'after', 20, (n) => number(n, 'Each task in after')) }),
+    ...(a.proof === undefined ? {} : { proof: proofAsks(a.proof) }),
   };
 }
 
@@ -142,7 +167,14 @@ export function teamArgs(a: Record<string, unknown>): TeamArgs {
       const tasks = given.map((t) => {
         const f = taskFields((t ?? {}) as Record<string, unknown>);
         if (!f.title || !f.brief) throw new Error('Each task needs a title and a brief.');
-        return { title: f.title, brief: f.brief, to: f.to ?? null, files: f.files ?? [], after: f.after ?? [] };
+        return {
+          title: f.title,
+          brief: f.brief,
+          to: f.to ?? null,
+          files: f.files ?? [],
+          after: f.after ?? [],
+          ...(f.proof?.length ? { proof: f.proof } : {}),
+        };
       });
       return { action, tasks };
     }
@@ -153,7 +185,7 @@ export function teamArgs(a: Record<string, unknown>): TeamArgs {
       return { action, task: number(a.task, 'task'), note: words(a.note, 'note (what to fix)', 4000) };
     case 'change': {
       const change = taskFields(a);
-      if (!Object.keys(change).length) throw new Error('change needs a new title, brief, to, files or after.');
+      if (!Object.keys(change).length) throw new Error('change needs a new title, brief, to, files, after or proof.');
       return { action, task: number(a.task, 'task'), change };
     }
     case 'job':

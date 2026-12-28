@@ -5,22 +5,34 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { defaultSanitizePackageJson } from '@electron/packager';
-import { cpSync, existsSync, readFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { EDITION, isCliProgram, resolveRuntimePackages, RUNTIME_PACKAGES } from './edition.config';
+import {
+  EDITION,
+  isBuildOnly,
+  isCliProgram,
+  resolveRuntimePackages,
+  RUNTIME_PACKAGES,
+  shipsFile,
+} from './edition.config';
+import { licenceTexts } from './scripts/release/licence-texts.mjs';
 
 const ROOT = process.cwd();
 
 // Packages the main process loads from node_modules at runtime instead of bundling (the list and
 // which edition ships what are in edition.config.ts). Only the private edition ships the Claude Code
 // and Codex programs too; the public one runs the copies the person installed and signed in to.
-const runtime = resolveRuntimePackages(ROOT, RUNTIME_PACKAGES, EDITION === 'public' ? isCliProgram : undefined);
+const runtime = resolveRuntimePackages(
+  ROOT,
+  RUNTIME_PACKAGES,
+  (name) => isBuildOnly(name) || (EDITION === 'public' && isCliProgram(name)),
+);
 // Anything another program runs or reads must be outside the asar archive: native binaries and the
 // memory server (system Node).
-const unpack = ['**/.vite/build/stdio-server.cjs', '**/*.exe', '**/*.node'];
+const unpack = ['**/.vite/build/stdio-server.cjs', '**/*.exe', '**/*.node', '**/conpty.dll', '**/spawn-helper'];
 // The public build's package.json names no private-only package (it ships none of them).
 // A checkout of the public repo has no electron/private folder, and so nothing to drop.
-const privateList = path.join(ROOT, 'electron', 'private', 'runtime-packages.json');
+const privateList = path.join(ROOT, 'electron', 'private', 'private-packages.json');
 const privateOnly: string[] =
   EDITION === 'public' && existsSync(privateList) ? JSON.parse(readFileSync(privateList, 'utf8')) : [];
 const dropPrivateOnly = (pkg: Record<string, unknown>) => {
@@ -37,6 +49,7 @@ const config: ForgeConfig = {
     executableName: 'Nightport',
     sanitizePackageJson: [defaultSanitizePackageJson, dropPrivateOnly],
     icon: path.join(ROOT, 'assets', 'icon'),
+    extraResource: [path.join(ROOT, 'LICENSE'), path.join(ROOT, 'THIRD_PARTY_NOTICES.md')],
     appCopyright: '© 2026 Affluent Labs LLC. All rights reserved.',
     // macOS 15 asks before an app talks to the local network (Desktop link, Ollama on another PC).
     extendInfo: {
@@ -46,19 +59,41 @@ const config: ForgeConfig = {
         'Nightport talks to devices on your network only when you use Desktop link or a model server on another computer.',
     },
   },
-  rebuildConfig: {},
+  // node-pty's native part works with any Electron as it comes (or as npm compiled it, on Linux).
+  rebuildConfig: { onlyModules: [] },
   hooks: {
     // The Vite plugin packages only its bundles; copy the runtime packages in beside them.
-    packageAfterCopy: async (_config, buildPath) => {
+    packageAfterCopy: async (_config, buildPath, _electronVersion, platform, arch) => {
       for (const [name, sourceDir] of runtime) {
-        cpSync(sourceDir, path.join(buildPath, 'node_modules', name), { recursive: true });
+        cpSync(sourceDir, path.join(buildPath, 'node_modules', name), {
+          recursive: true,
+          filter: (file) => shipsFile(name, path.relative(sourceDir, file), platform, arch),
+        });
       }
+      const pty = path.join(buildPath, 'node_modules', 'node-pty');
+      const native =
+        platform === 'win32'
+          ? path.join(pty, 'prebuilds', `${platform}-${arch}`, 'conpty.node')
+          : path.join(
+              pty,
+              ...(platform === 'linux' ? ['build', 'Release'] : ['prebuilds', `${platform}-${arch}`]),
+              'pty.node',
+            );
+      if (!existsSync(native))
+        throw new Error(`The terminal's native part is missing: ${native}. Run npm ci on this system.`);
+      // npm's copy of it isn't marked as a program, and macOS then can't start a shell.
+      const helper = path.join(path.dirname(native), 'spawn-helper');
+      if (existsSync(helper)) chmodSync(helper, 0o755);
       for (const name of RUNTIME_PACKAGES) {
         const copied = path.join(buildPath, 'node_modules', name, 'package.json');
         if (!existsSync(copied)) {
           throw new Error(`Runtime package "${name}" was not copied into ${buildPath}`);
         }
       }
+      // Beside LICENSE and THIRD_PARTY_NOTICES.md: the npm packages' own licences.
+      const unshipped = (name: string, own: boolean) =>
+        EDITION === 'public' && ((own && privateOnly.includes(name)) || isCliProgram(name));
+      writeFileSync(path.join(buildPath, '..', 'THIRD_PARTY_LICENSES.txt'), licenceTexts(ROOT, unshipped));
     },
   },
   makers: [

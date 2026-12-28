@@ -43,8 +43,44 @@
 					text: 'Put a team on a project, a game for example. One chat leads: it splits the work, hands each part to a chat that is free, and checks what comes back. The others build in the same folder, never two at once in the same files. Its chats are Claude Code, Codex or Antigravity ones, since they have to change files.'
 				},
 				{
+					name: 'One chat leads each project',
+					text: 'The sidebar has one row for each project. Press it and you are in the chat that leads it, and the arrow shows the rest. With each message you send, the lead hears in a few lines what the other chats finished, and it can ask them for more. What needs your OK in any of them shows on the row.'
+				},
+				{
+					name: 'Set up a workspace',
+					text: 'Nightport sees whether a project is an app, a site, a server, a game, VR, AI or data work, and suggests chats with the right jobs and what they need to know. You read every change first and leave out what you don\'t want, and a setup can be taken back.'
+				},
+				{
+					name: 'Project checks',
+					text: 'Run a project\'s own type check, lint, tests and build from Nightport, and see what failed by file and line. It shows the exact commands and asks you each time.'
+				},
+				{
+					name: 'Tabs, and two chats side by side',
+					text: 'The chats you have open are tabs at the top, and two of them can share the window, each with its own message box. The sidebar can show only the ones that are working or need you, and a chat can be snoozed until later.'
+				},
+				{
+					name: 'Tasks',
+					text: 'One page with what every AI is doing now, what waits to start and what finished today. Stop one of them, or all of them.'
+				},
+				{
+					name: 'Compare models',
+					text: 'Give one task to two to four AIs, each in its own copy of your project. See what each one changed, keep the best and drop the rest.'
+				},
+				{
+					name: 'A terminal under the chat',
+					text: 'A real shell in the chat\'s own folder, with several tabs. Run your own commands beside the work, and put what they print into the message box with one button. Chats have no way into it.'
+				},
+				{
+					name: 'A copy of the project per chat',
+					text: 'Let a chat work in its own copy of a Git project, then review, merge or discard what it changed. Checkpoints put files back to how they were before a message.'
+				},
+				{
+					name: 'Changes and pull requests',
+					text: 'See every file a chat changed, line by line, in one column or side by side. Write comments on the lines and send them to the chat in one message, then commit the work or put it back. Open a pull request on GitHub from the same place, watch its checks and reviews, and send them back to the chat to fix.'
+				},
+				{
 					name: 'Needs you',
-					text: 'Anything a chat is waiting on you for, a step to allow or a note to approve, shows up in one place, one card each. Nothing moves until you answer.'
+					text: 'Anything a chat is waiting on you for, a step to allow or a note to approve, shows up in one place, with the whole command and the files. Risky ones carry a label that comes from fixed rules, never from the AI. That step waits until you answer.'
 				},
 				{
 					name: 'Ask Nightport',
@@ -74,7 +110,29 @@
 				},
 				{
 					name: 'Skills and tool servers',
-					text: 'Give your Claude Code, Codex and Antigravity chats skills you write once, and connect tool servers (MCP), with sign-in for the services that need one.'
+					text: 'Nightport comes with 35 skills, such as planning first, fixing a bug and reviewing changes, and your Claude Code, Codex and Antigravity chats find the one that fits. Write your own beside them, and connect tool servers (MCP), with sign-in for the services that need one.'
+				}
+			]
+		},
+		{
+			id: 'games',
+			title: 'Making games',
+			items: [
+				{
+					name: 'Checks by the game\'s own engine',
+					text: 'For Unreal, Unity and Godot. Nightport compiles, validates and tests the game with the engine on your computer, and names each error by file and line. It can do that after every change and send the errors back to the chat that made it.'
+				},
+				{
+					name: 'A team for a game',
+					text: 'A lead that plans, and others for gameplay, the world, review and playtesting. You read the plan before anything is built. Any folder can be a game, an empty one too. Whether it is fun is still yours to say.'
+				},
+				{
+					name: 'Proof before it counts as done',
+					text: 'What the work has to show is written down first: a check by the engine, a picture of it running, the speed it holds or your own word. The page says who each yes comes from, and names what could not be shown here.'
+				},
+				{
+					name: 'Shared assets',
+					text: 'One folder on your computer for pictures, models, sounds and videos that all your local chats can use. They copy from it into the project, and are told never to change what is there.'
 				}
 			]
 		},
@@ -87,12 +145,12 @@
 					text: 'Free Android and iOS apps that chat on your own keys, and pair with your computer by QR code to follow and drive its chats, on your home network or your own Tailscale.'
 				},
 				{
-					name: 'Away from home, with Pro',
-					text: 'The relay lets your phone reach your computer from anywhere, end-to-end encrypted so the relay can\'t read it, and wakes your phone when a chat needs you. Pro isn\'t on sale yet.'
+					name: 'Away from home, coming later',
+					text: 'The relay lets your phone reach your computer from anywhere, end-to-end encrypted so the relay can\'t read it, and wakes your phone when a chat needs you. It will be free.'
 				},
 				{
 					name: 'The browser extension',
-					text: 'Off by default. Pair it once and your Claude Code, Codex and Antigravity chats can use your browser, in a tab group of their own. They ask before they open or act on a site you haven\'t listed. A chat on Auto asks once, and after your yes it can use any page until the chat closes.'
+					text: 'Off by default. Pair it once and your Claude Code, Codex and Antigravity chats can use your browser, in a tab group of their own. They ask before they open or act on a site you haven\'t listed. A chat on Auto asks once, and after your yes it can use any page until the chat closes. You can also ask about the page you have open yourself, or point at one part of it for a chat to look at.'
 				}
 			]
 		},
@@ -100,6 +158,10 @@
 			id: 'comfort',
 			title: 'Everyday comfort',
 			items: [
+				{
+					name: 'Help that takes you there',
+					text: 'Write what you want to do and get the steps, with a button that opens the right page and keeps the steps beside it. A one minute tour shows where everything is.'
+				},
 				{
 					name: 'Speech to text and Quick Ask',
 					text: 'Talk instead of typing in the message box, with your own OpenAI key or a speech server you run, and ask a quick question from anywhere with a keyboard shortcut.'
@@ -109,12 +171,16 @@
 					text: 'For a screenshot, a stream or a demo: Nightport shows stand-ins for project, folder and chat names, paths and accounts.'
 				},
 				{
+					name: 'Your own keys, and a computer that stays awake',
+					text: 'Ctrl+/ shows every keyboard shortcut, and you can choose other keys for them. While a chat works, your computer doesn\'t go to sleep, so a long job can finish. One press turns that off.'
+				},
+				{
 					name: 'Dark themes',
 					text: 'Seven dark themes and two densities, all checked for readable contrast.'
 				},
 				{
 					name: 'Signed updates',
-					text: 'Nightport checks this site for a new version about once a day, downloads it in the background (about 110 MB) and tells you. The update is signed and checked first, and nothing is installed until you choose Install.'
+					text: 'Nightport looks for a new version every six hours, downloads it in the background (about 110 MB) and checks its signature. Restart to update when it suits you, or let it go in when you quit.'
 				}
 			]
 		}
@@ -125,7 +191,7 @@
 	<title>Features: Nightport</title>
 	<meta
 		name="description"
-		content="What Nightport does: Claude Code, Codex, Antigravity and API keys in one app, profiles and crews, huddles, notes and memory, the Brain, reminders, the phone apps and the browser extension."
+		content="What Nightport does: Claude Code, Codex, Antigravity and API keys in one app, profiles and crews, huddles, one chat that leads each project, notes and memory, the Brain, reminders, the phone apps and the browser extension."
 	/>
 	<link rel="canonical" href={`${SITE_URL}/features`} />
 </svelte:head>
@@ -135,7 +201,6 @@
 		<h1>Features</h1>
 		<p class="lead">
 			Everything below is free in Nightport. What your models charge is between you and their providers.
-			Only the relay for your phone away from home needs <a href="/pricing">Pro</a>.
 		</p>
 	</header>
 
@@ -163,7 +228,7 @@
 
 	<div class="next">
 		<a class="btn btn-primary" href="/download">Download Nightport</a>
-		<a class="btn" href="/docs">Getting started</a>
+		<a class="btn" href="/docs">Your first ten minutes</a>
 	</div>
 </div>
 

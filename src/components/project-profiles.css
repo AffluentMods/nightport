@@ -2,7 +2,9 @@
 
 .pp-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
+  padding: 16px 20px;
 }
 
 .pp-toolbar {
@@ -16,13 +18,17 @@
 .pp-project-label {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
   font-size: var(--text-sm);
   color: var(--color-text-2);
 }
 
-.pp-project-label .select-input {
-  min-width: 200px;
+.pp-project-label select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 420px;
 }
 
 .pp-catalog-pill {

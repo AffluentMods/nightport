@@ -1,14 +1,14 @@
 /* A team: setting one up, the strip in its chats, and its board on the Crew page. */
 
-/* ---- New Hivemind: a team, or one chat per AI ---- */
+/* ---- New team: one with a lead, or one chat per AI ---- */
 .hivemind-card {
-  max-height: min(92vh, 860px);
+  max-height: min(94vh, 980px);
 }
 
 .hivemind-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 22px;
   min-height: 0;
   /* Room for the focus rings at its edges. */
   margin: 0 -8px;
@@ -48,20 +48,79 @@
   white-space: normal;
 }
 
-.team-seats {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 8px;
+.hivemind-section h3 {
   margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+/* One row each: what they do, who does it, and a line that says what that means. */
+.team-seats,
+.team-rules {
+  display: flex;
+  flex-direction: column;
+  margin: 4px 0 0;
   padding: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
   list-style: none;
 }
 
+.team-seats li,
+.team-rules > label {
+  padding: 12px 14px;
+}
+
+.team-seats li + li,
+.team-rules > label + label {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
 .team-seats li {
-  display: flex;
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr) 32px;
   align-items: center;
-  gap: 4px;
+  gap: 6px 12px;
+}
+
+.team-seats li > .team-seat-role {
   min-width: 0;
+}
+
+.team-seats li > button {
+  justify-self: end;
+}
+
+.team-seat-about {
+  grid-column: 1 / -1;
+  font-size: 13px;
+}
+
+.team-rules small {
+  font-size: 13px;
+}
+
+.hivemind-keep {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-right: auto;
+}
+
+.team-stop-at {
+  margin: 0;
+  font-size: 13px;
+}
+
+@media (width <= 620px) {
+  .team-seats li {
+    grid-template-columns: minmax(0, 1fr) 32px;
+  }
+
+  .team-seats li > .team-seat-role {
+    grid-column: 1 / -1;
+  }
 }
 
 .team-seat {
@@ -82,29 +141,6 @@
 .team-seat-select {
   flex: 1;
   min-width: 0;
-}
-
-/* A long chat name or path is cut inside the box, short of the arrow, instead of running out of it. */
-@supports (appearance: base-select) {
-  .team-seat-select,
-  .hivemind-folder-row select {
-    position: relative;
-    display: block;
-    align-content: center;
-    padding-right: 30px;
-    overflow: hidden;
-    text-align: left;
-  }
-
-  .team-seat-select::picker-icon,
-  .hivemind-folder-row select::picker-icon {
-    position: absolute;
-    inset: 0 0 0 auto;
-    align-content: center;
-    width: 28px;
-    background: inherit;
-    text-align: center;
-  }
 }
 
 .team-ideas {

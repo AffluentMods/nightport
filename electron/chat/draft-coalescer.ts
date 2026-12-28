@@ -5,18 +5,33 @@ import type { UiEvent } from '../shared/types';
 
 export const MAIN_DRAFT_BATCH_MS = 48;
 
-export type CoalescedDispatch = (chatId: number, event: UiEvent, forMainWindow: boolean) => void;
+/** `seq`: the event's number, one higher than the last one's, whatever chat it is of. */
+export type CoalescedDispatch = (chatId: number, event: UiEvent, forMainWindow: boolean, seq: number) => void;
 
 export class DraftCoalescer {
   /** null = forward coalesced drafts for all chats; Set = only forward to mainWindow for listed chats. */
   private watched: Set<number> | null = null;
   private readonly buffered = new Map<number, string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private seq = 0;
 
   constructor(
-    private readonly dispatch: CoalescedDispatch,
+    private readonly send: CoalescedDispatch,
     private readonly intervalMs = MAIN_DRAFT_BATCH_MS,
   ) {}
+
+  private dispatch(chatId: number, event: UiEvent, forMainWindow: boolean): void {
+    this.send(chatId, event, forMainWindow, ++this.seq);
+  }
+
+  /**
+   * Called when a chat's state is read: sends the live text that is still kept back (the state has it),
+   * and returns the number of the last event the state holds.
+   */
+  mark(chatId: number): number {
+    this.flushOne(chatId);
+    return this.seq;
+  }
 
   /** Updates which chats the main renderer window is currently displaying live drafts for. */
   setWatched(chatIds: readonly number[] | null): void {

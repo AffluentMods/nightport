@@ -16,7 +16,7 @@ import { UserError } from '../store/repo';
 import { PROVIDER_NAMES, type Chat, type Handoff, type SkillInfo, type VaultNote } from '../shared/types';
 import { homeMarkdown, projectIndexMarkdown, projectIndexRel } from './indexes';
 import { MEMORY_FILES, VAULT, absOf, classify, cleanRel, isHiddenRel, isMarkdownRel, transcriptRelOf } from './layout';
-import { ensureMemoryFiles, memoryPreamble, readMemory, skillsNote, writeMemoryNotes } from './memory';
+import { ensureMemoryFiles, memoryPreamble, readMemory, writeMemoryNotes } from './memory';
 import {
   MY_AUTHOR,
   embedLink,
@@ -35,7 +35,7 @@ import {
   encodeLinkPath,
 } from './markdown';
 import type { ChatRef } from './research';
-import { claudeOwnSkills, listSkills } from './skills';
+import { listSkills } from './skills';
 import { inertFile, inertLine, inertMarkdown } from './inert';
 
 const READ_MAX = 2 * 1024 * 1024;
@@ -114,7 +114,7 @@ export class Vault {
   /** Folders, my memory files (only if missing), and the generated notes. Never throws. */
   init(): void {
     try {
-      for (const dir of [VAULT.chats, VAULT.library, VAULT.research, VAULT.projects, VAULT.skills])
+      for (const dir of [VAULT.chats, VAULT.library, VAULT.assets, VAULT.research, VAULT.projects, VAULT.skills])
         mkdirSync(absOf(this.root, dir), { recursive: true });
       ensureMemoryFiles(this.root);
       writeMemoryNotes(this.root, this.deps.db);
@@ -172,12 +172,6 @@ export class Vault {
   /** What every chat is told about the vault's knowledge base ('' when there is none). */
   knowledgeNote(): string {
     return knowledgeNote(this.root);
-  }
-
-  /** The skills list for Codex and Gemini, which read a SKILL.md when a task matches. */
-  /** The skills list for Codex and Gemini: mine, and Claude Code's own (from these config folders). */
-  skillsNote(claudeConfigDirs: readonly string[] = []): string {
-    return skillsNote(this.root, this.skills(), claudeOwnSkills(claudeConfigDirs, this.root));
   }
 
   memoryFile(file: 'about-me' | 'rules'): string {

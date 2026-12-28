@@ -14,9 +14,6 @@ const RELAY_STATE: Record<RelayView['state'], string> = {
   stopped: 'Stopped',
 };
 
-const day = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
-
 export function AccountSettings({ onError }: { onError(message: string): void }) {
   const [account, setAccount] = useState<AccountStatus | null>(null);
   const [relay, setRelay] = useState<RelayView | null>(null);
@@ -71,7 +68,7 @@ export function AccountSettings({ onError }: { onError(message: string): void })
     <>
       <SettingsGroup
         title="Nightport account"
-        description="Sign in to use the phone app away from home. Everything else in Nightport works without an account."
+        description="A free account, only for using the phone app away from home. Everything else in Nightport works without an account."
         testId="account-settings"
       >
         {!account.signedIn ? (
@@ -100,29 +97,6 @@ export function AccountSettings({ onError }: { onError(message: string): void })
           </SettingRow>
         ) : (
           <>
-            <SettingRow
-              label="Plan"
-              hint={
-                account.pro
-                  ? account.proUntil
-                    ? `Pro, until ${day(account.proUntil)}.`
-                    : 'Pro, yours for good.'
-                  : 'Free. Pro, paid once, adds the phone app away from home.'
-              }
-              testId="account-plan"
-            >
-              {account.canUpgrade && (
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => void act(() => unwrap(api.account.upgrade()))}
-                  data-testid="account-upgrade"
-                >
-                  Get Pro
-                </button>
-              )}
-            </SettingRow>
             <SettingRow label="Signed in" hint="Signing out stops the phone app away from home on this PC.">
               <button
                 type="button"
@@ -149,18 +123,14 @@ export function AccountSettings({ onError }: { onError(message: string): void })
           description="Your phone reaches this PC through Nightport's relay when it isn't on your network. What goes through it is end-to-end encrypted: the relay can't read it."
           testId="relay-settings"
         >
-          <SettingRow
-            label="Use the relay"
-            hint={account.pro ? `Status: ${RELAY_STATE[relay.state]}.` : 'Needs Nightport Pro.'}
-            htmlFor="relay-on"
-          >
+          <SettingRow label="Use the relay" hint={`Status: ${RELAY_STATE[relay.state]}.`} htmlFor="relay-on">
             <input
               id="relay-on"
               type="checkbox"
               role="switch"
               className="switch"
               checked={relay.on}
-              disabled={busy || (!account.pro && !relay.on)}
+              disabled={busy}
               onChange={(e) => {
                 const on = e.target.checked;
                 void act(async () => setRelay(await unwrap(api.link.setRelay({ on }))));

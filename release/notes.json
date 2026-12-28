@@ -1,5 +1,121 @@
 [
   {
+    "version": "1.5.0",
+    "date": "2026-12-28",
+    "items": [
+      "The sidebar is much shorter: one row for each project. Press it to open the chat that leads the project, or the arrow to see all its chats. The list button above your projects brings back your folders with every chat.",
+      "One chat can lead a project. With each message you send it, it hears in a few lines what the other chats finished, and it can ask them for more. Right-click a project and choose Pick its lead chat. Crew, at the top of that chat, goes to the project with all its chats.",
+      "Set up workspace, on a project's Overview: Nightport sees whether it is an app, a site, a server, a game, VR, AI or data work, and suggests chats with the right jobs and knowledge. You read every change first, and you can take a setup back.",
+      "Project checks run your project's own type check, lint, tests and build, and name what failed by file and line. You see the exact commands and agree each time.",
+      "Open chats have tabs at the top, up to 12. Ctrl+1 to Ctrl+9 go to one, Ctrl+W closes it and Ctrl+Shift+T brings it back. Closing a tab never closes the chat.",
+      "Two chats side by side: press Split, or right-click a chat. Each has its own message box, and keys such as Ctrl+F go to the one you are in.",
+      "The sidebar can show only the chats that are working, need you or are snoozed. Snooze one for an hour or until tomorrow at 9 AM. It comes back earlier when something new happens in it.",
+      "Comment on the lines a chat changed, and send all your comments to it in one message. The old and the new lines can be next to each other.",
+      "Your computer stays awake while a chat works, so a long job can finish. The screen can still turn off. Awake in the top bar switches this off.",
+      "Ctrl+/ shows every keyboard shortcut, and you can choose your own keys.",
+      "Compact: when a Claude chat fills up, one button sums it up so it has room again. For the other AIs, Sum up asks for a summary to take to a new chat.",
+      "Put to sleep, in a chat's right-click menu, frees the memory its AI and terminals use. Your next message wakes it.",
+      "New team has a Game project switch, so any folder can be a game, an empty one too. Game roles are in every role list.",
+      "Point at something on a web page: Pick element from browser, in a chat's menu, puts what you click in the message box. First reload Nightport on your browser's extensions page: it needs the new extension.",
+      "A chat in its own copy can use the packages you already installed: Link from main repo, in Changes. A folder that may hold a key is never linked.",
+      "Games: Checks now lists what the work has to show before it counts as done, such as a picture of it running or the speed it holds. How it feels to play is yours to say.",
+      "Shared, in Assets: keep pictures, models, sounds and videos in one folder that all your chats on this computer can use."
+    ]
+  },
+  {
+    "version": "1.4.0",
+    "date": "2026-12-26",
+    "items": [
+      "Nightport has a new design on every page: bigger text, more room, and buttons that say what they do. Home shows one project at a time, with what waits for you and what is working.",
+      "Tasks is new, at the top right: what every AI is doing now, what waits to start and what finished today. Stop one, or stop everything.",
+      "Needs you shows the whole command, the files and the pictures before you answer. Risky ones carry a label by fixed rules, and what can't be undone is asked every time.",
+      "Full auto is a new mode above Auto: it doesn't stop for your browser or tool servers. It still asks before what it can tell deletes, publishes, pays or sends a file. A browser card can now always allow a site.",
+      "A terminal inside Nightport: press Terminal at the right edge of a chat, or Ctrl+`. It opens in the chat's own folder, in as many tabs as you like. Add to message puts its output in the message box. Chats, your phone and linked computers have no way into it.",
+      "Nightport comes with 35 skills, and your AIs find the one that fits by themselves. The Skills page says what each one does, and Try a request shows which one would run.",
+      "For Unreal, Unity and Godot games: Checks compiles, validates and tests the game with its own engine and names each error by file and line. It can check after every change and send the errors back to the chat.",
+      "Teams have jobs: builder, tester, designer, security reviewer or writer, and one for games. Read the plan before anything is built, and have the team stop at a share of your weekly plan.",
+      "A chat in its own copy of a project has a bar to review, merge or discard what it changed. Checkpoints put files back to how they were before a message.",
+      "When a plan runs out, a chat can go on once it is back.",
+      "Search also finds files that chats changed, and archived chats, which you can read as they are. Ctrl+F in a chat now looks inside its steps too. Quiet chats can archive themselves: off until you turn it on.",
+      "Schedules: write when and what in one sentence.",
+      "The browser extension answers questions about the page you have open, shows what chats do in their tabs, and lists the sites where they may click without asking.",
+      "Storage shows the room each finished copy takes and clears the merged ones.",
+      "Fixed: throwing away the changes in a file with [ ], * or ? in its name could also throw away changes in files with a similar name.",
+      "Fixed: after a few quiet seconds, the phone app could say that the connection dropped when you pressed something.",
+      "Fixed: when the connection dropped while the phone sent a broadcast or started a chat or a huddle, pressing the button again could do it twice.",
+      "The phone app is easier to use with large text: names, file names and buttons are no longer cut off."
+    ]
+  },
+  {
+    "version": "1.2.99",
+    "date": "2026-12-24",
+    "items": [
+      "Help is new, at the bottom of the sidebar: write what you want to do, and it shows the steps. Take me there opens the right page and keeps the steps beside it.",
+      "A one minute tour shows where everything is. Home offers it once, and it stays in Help.",
+      "Ask Nightport answers how-to questions from the same guide, and can open the right place for you.",
+      "Pull requests: open one from a chat's Changes, see its checks and reviews there, and send them back to the chat to fix. This uses the GitHub command line tool, signed in on your computer.",
+      "Compare models is new, under Broadcast: give one task to two to four AIs, each in its own copy of the project. Look at what each one changed, keep the best and drop the rest.",
+      "Nightport is free, all of it. The phone app's connection away from home will be free too when it comes.",
+      "The Windows setup has a new look, is one page long and has no licence to accept.",
+      "Clearer names on many buttons and settings, and fewer dead ends: Home can add a project folder right where you pick one.",
+      "On a phone's browser, Nightport shows how to pair again after its pairing was removed. The page could break there.",
+      "A folder's huddle starts with at most six chats ticked, so a big folder no longer starts with too many."
+    ]
+  },
+  {
+    "version": "1.2.98",
+    "date": "2026-12-24",
+    "items": [
+      "Updating is new: once a new version is downloaded and checked, the top of the window says Update ready. Click it for what's new and Restart to update.",
+      "Updates can go in by themselves when you quit Nightport. Turn it off in Settings, About. Nightport never restarts on its own.",
+      "Restart to update says which chats are still working, and stops them only if you say so.",
+      "If an update doesn't install, Nightport stays open or opens again, says why and lets you try again.",
+      "On Linux, an AppImage is replaced where it is. With the .deb, Nightport downloads the new one and shows the command that installs it.",
+      "Chats can now ask any chat for help. The ones in their own folder are one step away. For the others they look through a list first and have to name the chat exactly, so a message doesn't go to the wrong one.",
+      "Nightport opens on computers without 3D graphics (a virtual machine, a remote desktop, no graphics driver). The window stayed empty there. The Brain says it has no picture, and everything else works.",
+      "A page that runs into a problem says so and lets you try again. It could leave the whole window empty.",
+      "Escape closes the window over Settings and leaves Settings open.",
+      "Nightport looks for a new version every six hours."
+    ]
+  },
+  {
+    "version": "1.2.97",
+    "date": "2026-12-24",
+    "items": [
+      "Ctrl+F is new: a bar over the chat that counts every match, marks them in the messages and goes from one to the next, however old the chat is. It works in a huddle too.",
+      "Send to another chat is new: every chat is in the list, the ones beside this one first, with a box to find one by its name, folder, model or number. It says what happens to your message there, and the message waits while you choose. The next phone app has it too.",
+      "The Skills page shows a skill you just put in the folder. It could show the old list until you opened the page again.",
+      "Scrolling up in a long chat no longer brings up New messages when there are none.",
+      "Ready for the next phone app: above the message box it shows what a chat is working on. Tap it for every running agent, workflow and command and every queued message, and tap one for its steps and a Stop button.",
+      "Ready for the next phone app: a circle in each chat shows its usage, and its model menu has a switch for Ultracode (Claude) or Ultra (Codex).",
+      "A chat you move to another folder or hand to another AI on the PC changes on your phone too.",
+      "In Tasks, a subagent keeps its name and says what it is doing right now.",
+      "A workflow stays in Tasks until it is done. It used to disappear when the answer that started it ended.",
+      "With more than one Codex account, every chat shows the limits of the account it runs on, and a signed-out account shows none.",
+      "When Codex can't be reached for a moment, its last known limits stay on screen.",
+      "After you hand a chat to another AI, the ring no longer shows how full it was for the one before."
+    ]
+  },
+  {
+    "version": "1.2.96",
+    "date": "2026-12-24",
+    "items": [
+      "Quick Ask shows the answer to the question you just asked, or says why there is none. It could show an older answer, or stay on Thinking.",
+      "Quick Ask leaves no empty chats behind, and your screenshot stays until its question has been sent.",
+      "Quick Ask keeps its size when you use it on a second screen.",
+      "Opening a chat in the middle of an answer no longer shows some words twice.",
+      "Long names no longer run over the buttons beside them, in lists and at the top of a chat.",
+      "Escape closes an open list, not the window around it.",
+      "What the Brain spends counts once against your monthly API cap. It counted twice, so its questions could stop at half of it.",
+      "You can change that cap again, on the Usage page. Account & Usage has a link to it.",
+      "The Usage page shows its whole table in a small window, and says what its total leaves out.",
+      "The Brain's questions, and Save what it learned as a note, work with the key of a Claude API connection too.",
+      "A window that starts maximised remembers it when you make it smaller right away.",
+      "Messages that send you to a page in Settings call it by the name you see there.",
+      "The app comes with the licences of everything it is built from."
+    ]
+  },
+  {
     "version": "1.2.95",
     "date": "2026-12-23",
     "items": [
@@ -315,7 +431,9 @@
   {
     "version": "1.2.66",
     "date": "2026-12-12",
-    "items": ["The message box grows again as you type more lines, instead of scrolling inside one line."]
+    "items": [
+      "The message box grows again as you type more lines, instead of scrolling inside one line."
+    ]
   },
   {
     "version": "1.2.65",

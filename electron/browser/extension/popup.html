@@ -9,13 +9,13 @@
     <header>
       <img src="mark.svg" alt="" />
       <h1>Nightport</h1>
-    </header>
-
-    <section id="card">
       <div id="line">
         <span class="dot" aria-hidden="true"></span>
         <span id="state" role="status">...</span>
       </div>
+    </header>
+
+    <section id="card">
       <p id="detail"></p>
       <p id="done" role="status" hidden>Paired. Your chats can use this browser now, only in their own tab group.</p>
     </section>
@@ -37,20 +37,92 @@
       </div>
     </form>
 
-    <div id="actions" class="rows" hidden>
-      <div class="row" id="update" hidden>
+    <div id="update" class="rows" hidden>
+      <div class="row">
         <div>Update ready<small>Reload to use the new version.</small></div>
         <button id="reload" type="button">Reload</button>
       </div>
-      <div class="row">
-        <label for="pause">Let chats use this browser</label>
-        <input id="pause" class="switch" type="checkbox" role="switch" />
-      </div>
-      <div class="row" id="tabs" hidden>
-        <div id="tabCount"></div>
-        <button id="showTabs" type="button">Show</button>
-      </div>
     </div>
+
+    <div id="paused" hidden>
+      <button id="resume" class="primary" type="button">Let chats use this browser</button>
+    </div>
+
+    <main id="main" hidden>
+      <div id="tablist" role="tablist" aria-label="Nightport">
+        <button id="tab-page" role="tab" aria-controls="panel-page" type="button">This page</button>
+        <button id="tab-watch" role="tab" aria-controls="panel-watch" type="button">Watch</button>
+        <button id="tab-sites" role="tab" aria-controls="panel-sites" type="button">Sites</button>
+      </div>
+
+      <section id="panel-page" role="tabpanel" aria-labelledby="tab-page" hidden>
+        <div class="box">
+          <strong id="pageTitle"></strong>
+          <p id="pageNote"></p>
+          <div id="picked" hidden>
+            <p id="pickedText"></p>
+            <button id="wholePage" class="quiet" type="button">Use the whole page</button>
+          </div>
+        </div>
+        <form id="askForm">
+          <div class="chips" role="group" aria-label="Questions to start with">
+            <button type="button" data-words="Explain this page in plain words.">Explain</button>
+            <button type="button" data-words="Pull out the steps on this page as a short list.">Pull out steps</button>
+          </div>
+          <label for="question">Ask about this page</label>
+          <textarea id="question" rows="2" maxlength="4000"></textarea>
+          <div class="chips" role="group" aria-label="What goes along">
+            <button id="pick" type="button">Pick a part</button>
+            <button id="shot" type="button" aria-pressed="false">Add a picture</button>
+          </div>
+          <label for="to">Send it to</label>
+          <select id="to"></select>
+          <p id="askError" role="alert"></p>
+          <div id="askSure" hidden>
+            <p>
+              This looks like a mail, money or account page. What it says will go to the model that answers this chat.
+            </p>
+            <button id="askAnyway" class="primary" type="button">Ask anyway</button>
+            <button id="askNot" type="button">Don't ask</button>
+          </div>
+          <button id="ask" class="primary wide" type="submit">Ask</button>
+        </form>
+        <section id="reply" aria-live="polite" hidden>
+          <h2 id="replyTitle"></h2>
+          <p id="replyState"></p>
+          <div id="replyText"></div>
+          <button id="openChat" type="button">Open in Nightport</button>
+        </section>
+      </section>
+
+      <section id="panel-watch" role="tabpanel" aria-labelledby="tab-watch" hidden>
+        <div class="rows">
+          <div class="row">
+            <label for="pause">Let chats use this browser<small>Turn it off to stop them at once.</small></label>
+            <input id="pause" class="switch" type="checkbox" role="switch" aria-label="Let chats use this browser" />
+          </div>
+        </div>
+        <div class="head">
+          <h2 id="tabCount"></h2>
+          <button id="closeAll" class="quiet" type="button" hidden>Close all</button>
+        </div>
+        <ul id="tabs" class="rows"></ul>
+        <div class="head"><h2>What they did</h2></div>
+        <p id="noLog" class="note">Nothing since this browser opened.</p>
+        <ul id="log" class="rows"></ul>
+      </section>
+
+      <section id="panel-sites" role="tabpanel" aria-labelledby="tab-sites" hidden>
+        <p class="note">
+          Chats may click and type on these sites without asking. Everywhere else they ask first. Mail, money, sign-in
+          and account pages always ask.
+        </p>
+        <p id="noSites" class="note">No sites yet.</p>
+        <ul id="sites" class="rows"></ul>
+        <button id="allowSite" class="wide" type="button" hidden></button>
+        <p id="siteNote" class="note" role="status"></p>
+      </section>
+    </main>
 
     <footer id="foot" hidden>
       <button id="repair" class="quiet" type="button">Pair with a new code</button>

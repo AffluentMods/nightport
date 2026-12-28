@@ -12,8 +12,9 @@
 #   --check   afterwards, start each build under xvfb with a throwaway HOME and wait until it
 #             writes its start line with the version (needs xvfb-run)
 #
-# Needs: Node 24 or later with its npm, dpkg and fakeroot (the deb), curl and sha256sum, and xvfb
-# for --check. On Ubuntu: sudo apt install dpkg fakeroot curl xvfb, and Node 24 from nodejs.org.
+# Needs: Node 24 or later with its npm, gcc, make and python3 (the terminal's native part), dpkg and
+# fakeroot (the deb), curl and sha256sum, and xvfb
+# for --check. On Ubuntu: sudo apt install build-essential python3 dpkg fakeroot curl xvfb, and Node 24 from nodejs.org.
 # The AppImage tools are downloaded once into ~/.cache/nightport-release, pinned to a release
 # and its SHA-256 (from GitHub's own release digests); a changed file stops the build.
 set -euo pipefail
@@ -39,7 +40,7 @@ RUNTIME_VERSION=20251108
 RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 TOOLS="${NIGHTPORT_RELEASE_CACHE:-$HOME/.cache/nightport-release}"
 
-for tool in node npm dpkg-deb fakeroot curl sha256sum; do
+for tool in node npm g++ make python3 dpkg-deb fakeroot curl sha256sum; do
   command -v "$tool" >/dev/null || fail "$tool is not installed"
 done
 [ "$CHECK" = 0 ] || command -v xvfb-run >/dev/null || fail "xvfb-run is not installed (needed for --check)"
@@ -79,6 +80,15 @@ chmod +x "$APPIMAGETOOL"
 
 say "npm ci"
 npm ci --no-audit --no-fund
+
+# The terminal's native part, compiled again so that it runs on older systems than this one.
+say "Compiling node-pty for older systems"
+CXXFLAGS="-include $REPO/scripts/release/node-pty-old-glibc.h" npm rebuild node-pty --foreground-scripts >/dev/null
+PTY="node_modules/node-pty/build/Release/pty.node"
+[ -f "$PTY" ] || fail "node-pty was not compiled"
+NEEDS="$(grep -aoE 'GLIBC_2\.[0-9]+' "$PTY" | sort -uV | tail -1)"
+[ "$(printf '%s\n' "$NEEDS" GLIBC_2.35 | sort -V | tail -1)" = GLIBC_2.35 ] || fail "node-pty needs $NEEDS; Ubuntu 22.04 has 2.35 (scripts/release/node-pty-old-glibc.h)"
+say "node-pty needs $NEEDS"
 
 say "Packaging and making the .deb"
 rm -rf out/Nightport-linux-x64 out/make/deb

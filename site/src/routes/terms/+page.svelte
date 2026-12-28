@@ -1,11 +1,11 @@
 <script>
 	import ContactEmail from '$lib/components/ContactEmail.svelte';
-	import { COMPANY, LEGAL_UPDATED, PRO_PRICE, SITE_URL } from '$lib/site.js';
+	import { COMPANY, LEGAL_UPDATED, SITE_URL } from '$lib/site.js';
 </script>
 
 <svelte:head>
 	<title>Terms: Nightport</title>
-	<meta name="description" content="The terms for Nightport Pro: what it includes, what it costs, and refunds." />
+	<meta name="description" content="The terms for Nightport, its account and its relay." />
 	<link rel="canonical" href={`${SITE_URL}/terms`} />
 </svelte:head>
 
@@ -13,41 +13,26 @@
 	<article class="prose">
 		<h1>Terms</h1>
 		<p class="lead">
-			Nightport is free and open source. These terms cover Nightport Pro, the optional one-time
-			purchase, and the Nightport account it needs.
-		</p>
-
-		<h2>What Pro includes</h2>
-		<ul>
-			<li>Reaching your PC from your phone away from home, through our encrypted relay.</li>
-			<li>Your phone being woken when a chat on your PC needs you.</li>
-			<li>Pro in Nightport and in WeldBox, on every device you sign in on. One purchase covers both apps.</li>
-		</ul>
-		<p>
-			Everything else in Nightport stays free and works without an account, including the phone on
-			your home network.
+			Nightport is free and open source. These terms cover the parts that run on our server: the
+			Nightport account and the relay. Neither is open yet.
 		</p>
 
 		<h2>Price</h2>
 		<p>
-			Pro isn't on sale yet. It costs {PRO_PRICE}, paid once. It is not a subscription: it never renews and you are never
-			charged again. The store or checkout shows the exact price in your currency, with any tax,
-			before you buy, and that is the price you pay. Pro is kept for good: once bought, it stays on
-			your account. See <a href="/pricing">pricing</a>.
+			Nightport costs nothing: the app, the account and the relay. The AI providers you connect charge
+			you themselves, under their own terms.
 		</p>
 
-		<h2>Refunds</h2>
+		<h2>The relay</h2>
 		<p>
-			Nothing is refunded automatically. Purchases
-			in the App Store and Google Play are refunded under Apple's and Google's own policies. For
-			purchases made on the desktop, write to us at <ContactEmail subject="Nightport Pro refund" /> and
-			we'll look at each request.
+			The relay lets your phone reach your computer away from home. It has limits on how many computers and how
+			much data one account may use, so it works for everyone, and those limits may change.
 		</p>
 
 		<h2>If our service is down</h2>
 		<p>
 			Nightport, its chats and the phone on your home network keep working without our servers. Only
-			the relay waits for them, and Pro stays as it was last confirmed.
+			the relay waits for them.
 		</p>
 
 		<h2>Your account</h2>

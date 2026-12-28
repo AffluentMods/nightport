@@ -31,6 +31,7 @@ export type SettingsSectionId =
   | 'phone'
   | 'updates'
   | 'appearance'
+  | 'storage'
   | 'about';
 
 /** The groups the pages stand in, each under its name in the list. */
@@ -341,11 +342,19 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     summary: 'How Nightport shows you, and using it from your phone over your own network.',
   },
   {
+    id: 'storage',
+    label: 'Storage and backup',
+    icon: 'archive',
+    group: 'nightport',
+    summary: 'Where your data is, a copy of it, and the room finished chats take.',
+    desktopOnly: true,
+  },
+  {
     id: 'about',
     label: 'About and updates',
     icon: 'info',
     group: 'nightport',
-    summary: 'This copy of Nightport: its version and updates, the license, your data folder and backups.',
+    summary: 'This copy of Nightport: its version and updates, the license, and help when something is wrong.',
   },
 ] as const;
 
@@ -362,6 +371,7 @@ export const SETTINGS_ANCHOR_TO_SECTION: Record<string, SettingsSectionId> = {
   'voice-settings': 'voice',
   'settings-subscriptions': 'connections',
   'settings-models': 'connections',
+  'settings-keys': 'connections',
   'settings-claude-accounts': 'connections',
   'settings-profiles': 'profiles',
   'settings-crews': 'profiles',
@@ -372,12 +382,16 @@ export const SETTINGS_ANCHOR_TO_SECTION: Record<string, SettingsSectionId> = {
   'settings-safety': 'safety',
   'quick-ask-settings': 'voice',
   'mcp-servers': 'tools',
+  'project-profiles': 'tools',
   'lab-for-claude': 'tools',
   'browser-settings': 'browser',
   'settings-images': 'images',
   'settings-profile': 'phone',
   'settings-phone': 'phone',
   'desktop-link': 'phone',
+  'settings-storage': 'storage',
+  'settings-copies': 'storage',
+  'settings-auto-archive': 'storage',
   'settings-updates': 'about',
   'settings-about': 'about',
 };

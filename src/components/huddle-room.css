@@ -1,0 +1,108 @@
+/* Where a huddle stands (over the conversation), its earlier rounds folded, its rules before the start,
+   and who can still join. The rest of the room is in styles.css. */
+.room-stand {
+  display: grid;
+  flex: none;
+  gap: 10px;
+  max-height: 40%;
+  overflow-y: auto;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-chrome);
+}
+
+/* A very low window (or a big zoom): the conversation needs the height more. */
+@media (max-height: 540px) {
+  .room-stand {
+    padding-block: 6px;
+  }
+}
+
+.room-stand-head,
+.room-stand-open {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: var(--text-sm);
+}
+
+.room-stand h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.room-stand-open p {
+  display: -webkit-box;
+  flex: 1 1 280px;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--color-text-2);
+}
+
+.room-fold {
+  color: var(--color-text-2);
+}
+
+.room-rules {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  width: 100%;
+  font-size: var(--text-sm);
+}
+
+.room-rules label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.room-rules select {
+  width: auto;
+}
+
+.room-add {
+  margin: 8px 0 0;
+}
+
+.room-add ul {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.room-add p {
+  margin: 0 8px;
+  font-size: var(--text-sm);
+}
+
+button.room-add-one {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  text-align: left;
+}
+
+button.room-add-one:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+
+button.room-add-one span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

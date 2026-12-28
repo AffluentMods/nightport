@@ -13,13 +13,15 @@ export interface Waiting {
   from: Pick<Chat, 'id' | 'title' | 'provider'> | null;
   /** My go-ahead, as Nightport wrote it (go-ahead.ts); null for none. */
   goAhead: string | null;
+  /** Where the sender sits when it's outside this chat's folder (crew-reach.ts). */
+  outside?: string | null;
 }
 
 /** Most text one turn takes from the queue: what's over it goes in the next one. */
 export const BATCH_CHARS = 60_000;
 
 /** The database's times are UTC without saying so. */
-const stamp = (t: string) => Date.parse(/[TZ]/.test(t) ? t : `${t.replace(' ', 'T')}Z`);
+export const stamp = (t: string) => Date.parse(/[TZ]/.test(t) ? t : `${t.replace(' ', 'T')}Z`);
 const clock = (ms: number) =>
   new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const ago = (ms: number) => (ms < 60_000 ? 'just now' : agoWords(ms));
@@ -60,7 +62,7 @@ function marked(list: Waiting[], now: number, tag: string): string {
   return list
     .map(
       (w, i) =>
-        `[${tag}] Message ${i + 1} of ${list.length}. ${sender(w)}, sent ${sentWords(w.item, now)}${labels(w.item)}${readBefore(w.item)}:\n\n${body(w)}`,
+        `[${tag}] Message ${i + 1} of ${list.length}. ${sender(w)}, sent ${sentWords(w.item, now)}${w.outside ? `, from ${w.outside}, outside this chat's folder` : ''}${labels(w.item)}${readBefore(w.item)}:\n\n${body(w)}`,
     )
     .join('\n\n');
 }
@@ -73,12 +75,12 @@ export function waitingRelay(list: Waiting[], now = Date.now(), tag = newTag()):
     const w = list[0]!;
     const note = `, ${sentWords(w.item, now)}${labels(w.item)}${readBefore(w.item)}`;
     return w.from
-      ? relayText(w.from, body(w), owed(list).length ? 'back' : 'none', note)
+      ? relayText(w.from, body(w), owed(list).length ? 'back' : 'none', note, w.outside)
       : `${sender(w)}, sent on its own${note}:\n\n${body(w)}`;
   }
   const back = owed(list);
   return (
-    `${list.length} messages from other chats waited here (the user lets the chats in a folder message each other). ` +
+    `${list.length} messages from other chats waited here (the user lets ${list.some((w) => w.outside) ? 'chats' : 'the chats in a folder'} message each other). ` +
     `Each starts with a line marked [${tag}], the urgent ones first, then the oldest. Read them all before you act: ` +
     'a newer one can correct an older one, so go by the times. Then deal with them together, in one answer. ' +
     `${back.length ? `At the end, ${answersGoBack(back)}. ` : ''}` +
@@ -93,11 +95,11 @@ const line = (text: string) => {
   return t.length > 140 ? `${t.slice(0, 137)}...` : t;
 };
 
-/** Where the answer to a message nobody waits for turns up. */
-export const laterWords = (chatId: number, comesBack: boolean) =>
+/** Where the answer to a message nobody waits for turns up. `title`: needed to read a chat outside the folder. */
+export const laterWords = (chatId: number, comesBack: boolean, title?: string) =>
   comesBack
     ? "Its answer comes to you here as a message when it's done: go on with something else or end your turn, and don't poll for it."
-    : `Read the answer later with get_chat (chat_id ${chatId}).`;
+    : `Read the answer later with get_chat (chat_id ${chatId}${title ? `, title "${title}"` : ''}).`;
 
 /** message_chat's answer when the message waits in the other chat's queue. */
 export function queuedAnswer(o: {
@@ -116,9 +118,14 @@ export function queuedAnswer(o: {
   comesBack: boolean;
   /** I paused that chat: it goes on when I say so. */
   paused?: boolean;
+  /** It's outside the sender's folder: reading it takes its title too. */
+  outside?: boolean;
 }): string {
   const chat = `Chat ${o.target.id} ("${o.target.title}")`;
-  const answer = o.priority === 'later' ? 'Nothing comes back for it.' : laterWords(o.target.id, o.comesBack);
+  const answer =
+    o.priority === 'later'
+      ? 'Nothing comes back for it.'
+      : laterWords(o.target.id, o.comesBack, o.outside ? o.target.title : undefined);
   if (!o.waiting) return `Sent to "${o.target.title}" (chat ${o.target.id}). ${answer}`;
   const place = o.mine.find((s) => s.item.id === o.id)?.place ?? 1;
   const goes = o.paused

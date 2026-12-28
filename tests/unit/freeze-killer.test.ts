@@ -138,7 +138,10 @@ describe('038_usage_created_index migration', () => {
           `EXPLAIN QUERY PLAN
            SELECT provider, COUNT(*) AS n, SUM(input_tokens) AS i, SUM(output_tokens) AS o, SUM(cost_usd) AS c,
                   SUM(CASE WHEN exact = 1 THEN cost_usd ELSE 0 END) AS s, MIN(exact) AS allExact
-           FROM usage_events WHERE created_at >= ? GROUP BY +provider`,
+           FROM (SELECT provider, input_tokens, output_tokens, cost_usd, exact FROM usage_events WHERE created_at >= ?1
+                 UNION ALL
+                 SELECT 'claude-api', input_tokens, output_tokens, cost_usd, 1 FROM assistant_usage WHERE created_at >= ?1)
+           GROUP BY +provider`,
         )
         .all('2026-12-01 00:00:00') as { detail: string }[];
       const text = plan.map((r) => r.detail).join(' | ');

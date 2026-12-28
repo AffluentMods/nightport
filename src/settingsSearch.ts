@@ -69,7 +69,7 @@ function highlight(parts: readonly HTMLElement[], words: readonly string[]): voi
     const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const parent = n.parentElement;
-      if (!parent || parent.closest(`[${HIDDEN_ATTR}], option, script, style, textarea, input`)) continue;
+      if (!parent || parent.closest(`[${HIDDEN_ATTR}], select, option, script, style, textarea, input`)) continue;
       const text = (n.textContent ?? '').toLowerCase();
       for (const w of words) {
         for (let i = text.indexOf(w); i >= 0; i = text.indexOf(w, i + w.length)) {

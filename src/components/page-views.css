@@ -12,8 +12,21 @@
   margin: 0 auto;
   padding-inline: clamp(20px, 3vw, 40px);
 }
-.settings.needs-you > .page {
-  max-width: 1480px;
+/* The page is as high as the frame, so a box on it would give way before the frame starts to scroll:
+   the Usage table lost its rows in a low window. (Skills fills the frame and scrolls inside.) */
+.settings:not(.settings-dialog):not(.skills-frame) > .page > * {
+  flex-shrink: 0;
+}
+.settings > .page.usage-page {
+  gap: 12px;
+}
+/* Too narrow for the table: it scrolls sideways. */
+.usage-page > .panel {
+  overflow-x: auto;
+}
+/* A box never touches its heading, nor the words under it the box. */
+.usage-page > section > .panel {
+  margin: 8px 0;
 }
 
 /* Skills lay themselves out in skills.css: the list beside the skill being edited. */
@@ -50,14 +63,6 @@ textarea:focus-visible,
 select:focus-visible {
   outline: 2px solid var(--color-brand);
   outline-offset: 1px;
-}
-
-/* Needs you: the two columns share the width evenly once there is room. */
-@container needs (min-width: 1080px) {
-  .needs-cols {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: 24px;
-  }
 }
 
 /* A handoff card: who passes it to whom, the project and when, then the summary and its actions. */
@@ -181,9 +186,8 @@ select:focus-visible {
   color: var(--color-brand-text);
 }
 
-/* The panels beside a chat (Tasks, the device lab) sit on the sidebar's surface, apart from the chat. */
+/* The panels beside a chat (the device lab and the rail's) sit on the sidebar's surface, apart from the chat. */
 .chat-rail-panel,
-.tasks-panel,
 .device-pane {
   background: var(--color-chrome);
 }

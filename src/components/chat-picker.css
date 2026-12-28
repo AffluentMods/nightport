@@ -1,0 +1,129 @@
+/* "Send to another chat" (ChatPicker.tsx): the command palette's look, with two lines a chat. */
+.pick {
+  display: flex;
+  flex-direction: column;
+  max-height: min(640px, 76vh);
+}
+
+.pick-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 10px 10px 16px;
+}
+
+.pick-what {
+  flex: 1;
+  min-width: 0;
+}
+
+.pick-what h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.pick-what p {
+  margin: 3px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.pick .palette-search {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.pick-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.pick-group {
+  padding: 8px 10px 4px;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.pick-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 48px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.pick-row.selected {
+  background: var(--color-selected);
+}
+
+.pick-row > svg,
+.pick-row > .icon {
+  flex: none;
+}
+
+.pick-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.pick-title,
+.pick-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-title {
+  font-size: var(--text-base);
+}
+
+.pick-about {
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.pick-state {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.pick-state.busy {
+  color: var(--color-brand-text);
+}
+
+.pick-state.paused {
+  color: var(--color-warn);
+}
+
+.pick-none {
+  margin: 0;
+  padding: 18px 10px;
+  color: var(--color-text-2);
+}
+
+.pick-error {
+  margin: 0;
+  padding: 9px 16px;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-danger);
+}
+
+.pick-foot {
+  color: var(--color-text-2);
+}
+
+.pick-outcome {
+  flex: 1;
+  min-width: 0;
+}

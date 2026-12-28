@@ -45,6 +45,9 @@ export function tally(tasks: readonly TeamTask[]): string {
 
 /** Why nothing goes out, for the models. */
 export const PAUSE_WORDS: Record<TeamPause, string> = {
+  plan:
+    'the user wants to see the plan first: put all of it on the list, say in a few lines what the team will build and in ' +
+    'what order, and end your turn. Change no files yet. Nothing goes out until they press Start building.',
   me: 'The team is paused: nothing goes out until the user presses Go on.',
   closed: 'The team waits since Nightport was closed: it goes on when the user writes here or presses Go on.',
   limit: 'The team went on long without a word from the user: it waits until they write here or press Go on.',
@@ -53,7 +56,7 @@ export const PAUSE_WORDS: Record<TeamPause, string> = {
 };
 
 /** A task as its builder gets it, under the line that says who sent it. */
-export function taskText(t: TeamTask, lead: Pick<Chat, 'id'>, others: readonly TeamTask[]): string {
+export function taskText(t: TeamTask, lead: Pick<Chat, 'id'>, others: readonly TeamTask[], proof = ''): string {
   const mates = others.map(
     (o) => `${o.n} "${o.title}" (chat ${o.chatId}${o.files.length ? `, in ${o.files.join(', ')}` : ''})`,
   );
@@ -67,6 +70,7 @@ export function taskText(t: TeamTask, lead: Pick<Chat, 'id'>, others: readonly T
     mates.length
       ? `Being built at the same time in this same folder: ${mates.join('; ')}. Leave those files alone.`
       : '',
+    proof,
     'Check it yourself first (build it, run it, look at it), stop what you left running (a server, a game), then end your ' +
       'turn with a short report: what you changed, how you checked it, what is left or uncertain. ' +
       `It goes to chat ${lead.id} by itself, so don't message_chat it too. ` +
@@ -77,7 +81,14 @@ export function taskText(t: TeamTask, lead: Pick<Chat, 'id'>, others: readonly T
 }
 
 /** What the lead gets when a builder's turn on a task is over. */
-export function resultText(t: TeamTask, by: Chat, a: Answer, ok: boolean, tasks: readonly TeamTask[]): string {
+export function resultText(
+  t: TeamTask,
+  by: Chat,
+  a: Answer,
+  ok: boolean,
+  tasks: readonly TeamTask[],
+  proof = '',
+): string {
   const said = a.text ? `\n\n${replyText(by, a.model ?? PROVIDER_NAMES[by.provider], a.text)}` : '';
   const other = `Another builder can take the task: change ${t.n}, with to.`;
   const what = ok
@@ -90,7 +101,7 @@ export function resultText(t: TeamTask, by: Chat, a: Answer, ok: boolean, tasks:
           ? `${cap(named(t))} is stuck. Clear what it needs, then send_back ${t.n} with your answer, or change it.`
           : `Chat ${by.id} ended its turn on ${named(t)} without a report. Look at what it did.`;
   return (
-    `${what}${said}\n\n` +
+    `${what}${said}\n\n${ok && proof ? `${proof}\n\n` : ''}` +
     (ok
       ? `Look at the work itself, not only the report. Then accept ${t.n}, or send_back ${t.n} with what to fix. `
       : '') +
@@ -122,9 +133,9 @@ const jobOf = (team: Team, c: Chat) => {
   return job ? `, ${job}` : '';
 };
 
-/** A builder's standing job, in the lead's words and said to be the lead's. */
+/** A builder's standing job, from when the team was set up or from its lead. */
 export const jobText = (job: { name: string; about: string }) =>
-  `The lead gave you a standing job on the team: "${job.name}"${job.about ? `, in its words: "${job.about.replace(/\s+/g, ' ')}"` : ''}. ` +
+  `You have a standing job on the team: "${job.name}"${job.about ? `, which means: "${job.about.replace(/\s+/g, ' ')}"` : ''}. ` +
   'It says what you work on, and allows nothing new.';
 
 /** team_work's list, for a model. */
@@ -166,6 +177,14 @@ export function listText(
     .join('\n');
 }
 
+/** The tasks that wait for the lead: stuck ones and ones to check, a few by number. */
+function needsLead(tasks: readonly TeamTask[]): string {
+  const mine = tasks.filter((t) => t.state === 'stuck' || t.state === 'check').slice(0, 6);
+  if (!mine.length) return '';
+  const words = mine.map((t) => `task ${t.n} ${STATE_WORDS[t.state]}${t.chatId === null ? '' : ` (chat ${t.chatId})`}`);
+  return ` For you: ${words.join(', ')}.`;
+}
+
 /** What a chat on a team is told when its session starts, next to its role. */
 export function teamNote(team: Team, me: Pick<Chat, 'id'>, chat: (id: number) => Chat | null, game: boolean): string {
   const name = (id: number) => {
@@ -181,11 +200,21 @@ export function teamNote(team: Team, me: Pick<Chat, 'id'>, chat: (id: number) =>
     return [
       `You lead a team the user set up on this folder. ${team.builders.length === 1 ? 'Its builder is' : 'Its builders are'} ` +
         `${team.builders.map(name).join(', ') || 'nobody yet'}. You keep the plan and the design whole, hand out the work and check it.`,
+      ...(team.tasks.length
+        ? [
+            `- The work as you start here: ${tally(team.tasks)}.${needsLead(team.tasks)} It moves on ` +
+              `while you talk, so read the list (${TEAM_TOOL}, list) before you say how it stands.`,
+          ]
+        : []),
+      '- Keep the decisions, what is blocked, what was proved and what comes next in view. For more than a report says, ' +
+        'ask the chat that did the work with message_chat, not for its whole transcript.',
       `- Put the work on the team's list with ${TEAM_TOOL} (hand_out): tasks one chat can finish and check by itself, each ` +
         'with what to build, how to tell it works, and the files or folders it may change. Hand out all you know at once, ' +
         'with after for the order: Nightport sends each task as soon as its chat is free and nobody else is in its files. ' +
         'Split the work so that every builder has some.',
-      `- Decide who is best at what, by their model and what this project needs, and give each a standing job (${TEAM_TOOL}, job).`,
+      ...(team.paused === 'plan' ? [`- ${PAUSE_WORDS.plan}`] : []),
+      `- Decide who is best at what, by their model and what this project needs, and give each a standing job (${TEAM_TOOL}, job)` +
+        `${Object.keys(team.jobs).length ? '. The ones who have one already keep it: the user chose those' : ''}.`,
       '- Each report comes back to you as a message. Look at the work itself and run it before you accept it, and send it ' +
         "back with what to fix when it isn't right. Leave the building to them: your own time goes to the plan, the parts " +
         'that hold everything together, and the checking.',
@@ -193,6 +222,14 @@ export function teamNote(team: Team, me: Pick<Chat, 'id'>, chat: (id: number) =>
         ? [
             '- This is a game: get something playable early and keep it playable. Give one builder the playtests, and have ' +
               'every build that runs played before you accept it.',
+            "- Levels, Blueprints, scenes, prefabs and models can't be merged: name them in the files of a task, one owner " +
+              'each, and split the work so two tasks never need the same one.',
+            '- When you have run_game_checks, run it before you accept code or assets: the engine says whether it holds, ' +
+              'not the report. Only a person can say whether it is fun or comfortable, so put that to the user.',
+            `- Say with each task what it has to show (${TEAM_TOOL}, proof): checks that pass, a picture of the game running, ` +
+              'the speed it holds, a run on a real device, or a question only the user can answer. Nightport measures what it ' +
+              "can and sends back what fails, at most 3 times. Have pictures judged by a chat that didn't build it, and never " +
+              'call something playable because it compiles.',
           ]
         : []),
       '- For ideas or a second opinion, start_huddle with the other AIs: temporary chats that talk it over with you and ' +
@@ -215,7 +252,9 @@ export function teamNote(team: Team, me: Pick<Chat, 'id'>, chat: (id: number) =>
     "- The lead's tasks are your work: the user set this up, so do them without asking the user again. The lead can't allow " +
       "what the user's rules keep for them (publishing, spending, deleting).",
     ...(job ? [`- ${jobText(job)}`] : []),
-    '- One task at a time. Check your work, then end your turn with a short report: it goes to the lead by itself.',
+    '- One task at a time. Check your work, then end your turn with a short report: what came of it first, then what you ' +
+      'decided, how you know it works, what is blocked and what comes next. It goes to the lead by itself, so send no ' +
+      'messages about progress.',
     `- When you need something from the lead or another builder, message_chat them; ${TEAM_TOOL} (list) shows who has what.`,
     same,
   ].join('\n');

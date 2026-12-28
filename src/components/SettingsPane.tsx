@@ -21,6 +21,7 @@ import { ProfileEditor } from './ProfileEditor';
 import { RecordingSettings } from './RecordingSettings';
 import { AppearanceSection } from './AppearanceSection';
 import { SettingsTabs } from './SettingsTabs';
+import { StorageSection } from './StorageSection';
 import './settings-layout.css';
 import {
   AboutSection,
@@ -193,7 +194,8 @@ export function SettingsPane({
       const t = e.target as HTMLElement | null;
       const inner = t?.closest('[role="dialog"], [role="menu"], [role="listbox"]');
       if (inner && inner !== dialogRef.current) return;
-      if (document.querySelector('[data-testid="confirm-dialog"]')) return;
+      // A window over Settings (a question, the release notes, an update) takes it, wherever the focus is.
+      if ([...document.querySelectorAll('dialog:modal')].some((d) => !d.contains(dialogRef.current))) return;
       // An error over Settings takes Escape first (it dismisses the error, not Settings).
       if (document.querySelector('[data-testid="error-banner"]')) return;
       e.preventDefault();
@@ -316,19 +318,23 @@ export function SettingsPane({
           </div>
         );
 
+      case 'storage':
+        return (
+          <StorageSection
+            info={info}
+            backup={backup}
+            onOpenDataFolder={openDataFolder}
+            onBackup={runBackup}
+            onError={onError}
+          />
+        );
       case 'about':
         return (
           <div className="pub-stack">
             <div id="settings-updates">
               <UpdatesSection info={info} />
             </div>
-            <AboutSection
-              store={store}
-              info={info}
-              backup={backup}
-              onOpenDataFolder={openDataFolder}
-              onBackup={runBackup}
-            />
+            <AboutSection store={store} info={info} />
           </div>
         );
     }

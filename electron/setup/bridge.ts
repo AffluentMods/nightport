@@ -21,7 +21,7 @@ import {
 export const PROPOSAL_TTL_MS = 24 * 60 * 60 * 1000;
 /** The answer to anything that tries to hand Nightport a key. */
 export const KEYS_ARE_TYPED =
-  'Keys are typed into Nightport by you, in Settings, Connections. This tool never takes a key, token or password.';
+  'Keys are typed into Nightport by you, in Settings, AIs and accounts. This tool never takes a key, token or password.';
 
 // ---------- get_setup_state ----------
 
@@ -140,7 +140,7 @@ export function refusedFolder(
   const sep = platform === 'win32' ? '\\' : '/';
   const under = (root: string) => d === norm(root) || d.startsWith(`${norm(root)}${sep}`);
   if (
-    path
+    (platform === 'win32' ? path.win32 : path.posix)
       .parse(dir)
       .root.replace(/[\\/]+$/, '')
       .toLowerCase() === d
@@ -340,7 +340,8 @@ export function applyProposal(p: StoredProposal, d: ApplyDeps): string[] {
   const existing = d.profiles();
   const plan = (p.proposal.profiles ?? []).map((pr, i) => {
     const c = conns.find((x) => x.id === pr.connection || x.label.toLowerCase() === pr.connection.toLowerCase());
-    if (!c) throw new Error(`There is no connection called "${pr.connection}". Add it in Settings, Connections first.`);
+    if (!c)
+      throw new Error(`There is no connection called "${pr.connection}". Add it in Settings, AIs and accounts first.`);
     if (existing.some((x) => x.name.toLowerCase() === pr.name.toLowerCase()))
       throw new Error(`There is already a profile called "${pr.name}".`);
     const color =

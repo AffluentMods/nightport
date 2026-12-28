@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { extractFile, listPackage } from '@electron/asar';
 import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ROOT } from './helpers';
+import { PUBLIC, ROOT } from './helpers';
 
 // The package made on this system.
 const OUT = path.join(ROOT, 'out', `Nightport-${process.platform}-${process.arch}`);
@@ -24,11 +24,26 @@ test('the packaged exe has the security fuses set', async () => {
   expect(wire[FuseV1Options.EnableCookieEncryption]).toBe(FuseState.ENABLE);
 });
 
+test('the package carries the licence, what others made, and the licences of the npm packages', () => {
+  const read = (name: string) => readFileSync(path.join(RESOURCES, name), 'utf8');
+  expect(read('LICENSE')).toContain('GNU GENERAL PUBLIC LICENSE');
+  expect(read('THIRD_PARTY_NOTICES.md')).toContain('ICBM152');
+  const npm = read('THIRD_PARTY_LICENSES.txt');
+  for (const name of ['react', '@openai/codex-sdk', 'three', 'mermaid'])
+    expect(npm, name).toMatch(new RegExp(`^${name.replace('/', '\\/')} \\d`, 'm'));
+  expect(npm).toContain('Permission is hereby granted, free of charge');
+  if (PUBLIC) {
+    // What only the private edition uses isn't in the public list, nor in the package.
+    expect(npm).not.toContain('claude-agent-sdk');
+    expect(npm).not.toMatch(/^undici \d/m);
+    const files = listPackage(ASAR, { isPack: false }).map((f) => f.replaceAll('\\', '/'));
+    expect(files.filter((f) => f.includes('/node_modules/undici/'))).toEqual([]);
+  }
+});
+
 test('the public edition ships the Codex SDK alone; the private one adds the Claude Agent SDK and both programs', () => {
   expect(existsSync(ASAR), `${ASAR} missing: run npm run package first`).toBe(true);
   const files = listPackage(ASAR, { isPack: false }).map((f) => f.replaceAll('\\', '/'));
-  const isPublic =
-    process.env.NIGHTPORT_EDITION === 'public' || !existsSync(path.join(ROOT, 'electron', 'private', 'layer.ts'));
   const has = (pkg: RegExp) => files.some((f) => pkg.test(f));
   // The Claude Agent SDK and its platform packages (with Claude Code inside).
   const agentSdk = /\/node_modules\/@anthropic-ai\/claude-agent-sdk(-[^/]+)?\//;
@@ -37,7 +52,7 @@ test('the public edition ships the Codex SDK alone; the private one adds the Cla
   );
 
   expect(has(/\/node_modules\/@openai\/codex-sdk\/package\.json$/), 'app.asar is missing @openai/codex-sdk').toBe(true);
-  if (isPublic) {
+  if (PUBLIC) {
     // Claude Code runs through Nightport's own client (electron/subscriptions/claude-cli.ts), and the
     // programs are the ones the person installed (electron/subscriptions/exe.ts).
     expect(has(agentSdk), 'public app.asar must not ship the Claude Agent SDK').toBe(false);

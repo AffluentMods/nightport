@@ -1,5 +1,4 @@
 // The questions and answers on /faq, also searched by the docs search (/search).
-import { PRO_PRICE } from './site.js';
 
 /** @type {{ id: string, title: string, items: { q: string, a: string }[] }[]} */
 export const FAQ_GROUPS = [
@@ -13,7 +12,7 @@ export const FAQ_GROUPS = [
 			},
 			{
 				q: 'Do I need an account?',
-				a: 'No. Everything on your computer works without one. The account is only for Pro, which adds the relay to reach your computer from your phone away from home. Neither is open yet.'
+				a: 'No. Everything on your computer works without one. The account is only for the relay, to reach your computer from your phone away from home. Neither is open yet.'
 			},
 			{
 				q: 'Which models can I use?',
@@ -35,7 +34,7 @@ export const FAQ_GROUPS = [
 			},
 			{
 				q: 'Do my chats go through your servers?',
-				a: 'No. Messages go straight from your computer to the provider behind that chat. With Pro, the relay carries what passes between your phone and your computer, end-to-end encrypted, so it can\'t read it.'
+				a: 'No. Messages go straight from your computer to the provider behind that chat. The relay, once it opens, carries what passes between your phone and your computer, end-to-end encrypted, so it can\'t read it.'
 			},
 			{
 				q: 'Does Nightport collect analytics?',
@@ -60,8 +59,8 @@ export const FAQ_GROUPS = [
 				a: 'Free Android and iOS apps are coming soon. They chat on your own keys by themselves, and pair with your computer to follow and drive its chats.'
 			},
 			{
-				q: 'Do I need Pro to use my phone with my computer?',
-				a: 'Not at home. Desktop link pairs a phone with your computer by QR code and works on your home network or your own Tailscale, free. Pro adds the relay, for when your phone is somewhere else.'
+				q: 'Can my phone reach my computer away from home?',
+				a: 'On your home network or your own Tailscale, yes: Desktop link pairs them by QR code. Our own relay, for when your phone is somewhere else, is not open yet. It will be free, and needs a free account so it knows which computer is yours.'
 			},
 			{
 				q: 'Can the relay read my chats?',
@@ -70,32 +69,20 @@ export const FAQ_GROUPS = [
 		]
 	},
 	{
-		id: 'pro',
-		title: 'Pro and billing',
+		id: 'cost',
+		title: 'What it costs',
 		items: [
 			{
-				q: 'What does Pro cost?',
-				a: `${PRO_PRICE}, once. It isn't a subscription: you pay one time and keep Pro. The store or checkout shows the exact price in your currency before you buy. It isn't on sale yet.`
+				q: 'What does Nightport cost?',
+				a: 'Nothing. The whole app is free and open source: there is no paid plan, no trial and no limit that a payment lifts. You pay your AI providers as you do now.'
 			},
 			{
-				q: 'What does Pro unlock?',
-				a: 'The relay, so your phone reaches your computer away from home, and your phone being woken when a chat on your computer needs you. Nothing that runs on your computer is locked.'
-			},
-			{
-				q: 'Does Pro cover WeldBox too?',
-				a: 'Yes. One purchase unlocks Pro in Nightport and in WeldBox, on every device you sign in on with the same account.'
-			},
-			{
-				q: 'Is there anything to cancel?',
-				a: "No. Pro is paid once and never renews, so nothing is charged again. On a new phone or computer, sign in with the same account, or use Restore purchases in the phone app.",
-			},
-			{
-				q: 'Can I get a refund?',
-				a: "Nothing is refunded automatically. Google Play and the App Store refund under their own policies. For a desktop purchase, write to us and we look at each request."
+				q: 'Will the relay cost anything?',
+				a: 'No. When it opens it is free too. It has a fair limit on how much data one account can carry, so it stays usable for everyone.'
 			},
 			{
 				q: 'What happens if your server is down?',
-				a: 'Everything on your computer keeps working, and so does the phone on your home network. Only the relay waits for the server, and Pro stays as it was last confirmed.'
+				a: 'Everything on your computer keeps working, and so does the phone on your home network. Only the relay waits for the server.'
 			}
 		]
 	}

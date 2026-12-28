@@ -147,6 +147,17 @@ describe('sentences the app wrote', () => {
     expect(r.text('the art chat')).toBe(`the ${r.name('art')} chat`);
   });
 
+  it('a name registered later, and another level, count from then on', () => {
+    const r = new Redactor(state());
+    r.register(['Lantern Keep']);
+    expect(r.text('Orchard Run and Lantern Keep')).not.toContain('Lantern Keep');
+    r.register(['Orchard Run']);
+    const strict = r.text('Orchard Run and Lantern Keep');
+    expect(strict).not.toMatch(/Orchard|Lantern/);
+    r.update(state({ level: 'layout' }));
+    expect(r.text('Orchard Run and Lantern Keep')).toBe('Or000un and La000ep');
+  });
+
   it('a stand-in put in for one name is not then read as another name', () => {
     const r = new Redactor(state({ level: 'layout' }));
     // "ha000me" is what harbor-game becomes; it is also registered as a real name here.
