@@ -23,8 +23,10 @@ import {
 import type { TrioAccount } from '../../electron/chat/trio';
 import { confirmDialog } from './ConfirmDialog';
 import { ChatMark, useModelName } from './ChatMark';
+import { ProofEvidence, useGameProofs } from './GameProofs';
 import { Icon } from './Icon';
 import { Menu, type MenuItem } from './Menu';
+import { evidenceWords, proofOfTask } from './proofMatch';
 import { SeatSelect } from './TeamSetup';
 import './team.css';
 
@@ -40,17 +42,23 @@ const useNames = (team: Team | null, chats: ChatsById) => {
   };
 };
 
-function PausedLine({ team, onGoOn }: { team: Team; onGoOn(): void }) {
+function PausedLine({ team, leadBusy = false, onGoOn }: { team: Team; leadBusy?: boolean; onGoOn(): void }) {
   if (!team.paused) return null;
   const plan = team.paused === 'plan';
   return (
     <div className="team-paused" role="status" data-testid="team-paused">
-      <span>{team.paused === 'plan' ? planWords(team.tasks) : PAUSED[team.paused]}</span>
+      <span>
+        {team.paused === 'plan'
+          ? leadBusy
+            ? 'The lead is still preparing the plan.'
+            : planWords(team.tasks)
+          : PAUSED[team.paused]}
+      </span>
       <button
         type="button"
         className="small"
         onClick={onGoOn}
-        disabled={plan && !team.tasks.some(isOpenTask)}
+        disabled={plan && (leadBusy || !team.tasks.some(isOpenTask))}
         data-testid="team-go-on"
       >
         <Icon name="play" size={13} />
@@ -60,28 +68,52 @@ function PausedLine({ team, onGoOn }: { team: Team; onGoOn(): void }) {
   );
 }
 
-function TaskList({ team, chats, onOpenChat }: { team: Team; chats: ChatsById; onOpenChat(id: number): void }) {
+function TaskList({
+  team,
+  chats,
+  onOpenChat,
+  onError,
+}: {
+  team: Team;
+  chats: ChatsById;
+  onOpenChat(id: number): void;
+  onError(message: string): void;
+}) {
   const nameOf = useNames(team, chats);
   const r = useRedactor();
+  const { proofs } = useGameProofs(team.projectId);
   /** The one I opened, to read what it asks for and what came back. */
   const [open, setOpen] = useState<number | null>(null);
   return (
     <ul className="team-tasks" data-testid="team-tasks">
       {inOrder(team.tasks).map((t) => {
         const who = nameOf(t.chatId);
+        const proof = proofOfTask(proofs, team, t.n);
+        const toggle = () => setOpen(open === t.n ? null : t.n);
         return (
           <li key={t.n} className={`team-task is-${t.state}`} data-testid={`team-task-${t.n}`}>
-            <div className="team-task-row">
+            <div className={`team-task-row ${proof ? 'has-evidence' : ''}`}>
               <button
                 type="button"
                 className="team-task-main"
                 aria-expanded={open === t.n}
-                onClick={() => setOpen(open === t.n ? null : t.n)}
-                title={open === t.n ? 'Close' : 'Read the task'}
+                onClick={toggle}
+                title={`${r.text(t.title)}. ${open === t.n ? 'Close it' : 'Read the task'}`}
               >
                 <span className="team-task-n">{t.n}</span>
                 <span className="team-task-title">{r.text(t.title)}</span>
               </button>
+              {proof && (
+                <button
+                  type="button"
+                  className={`ghost small team-task-evidence is-${proof.verdict}`}
+                  aria-expanded={open === t.n}
+                  onClick={toggle}
+                  data-testid={`team-task-evidence-${t.n}`}
+                >
+                  {evidenceWords(proof)}
+                </button>
+              )}
               <span className="team-task-state">{taskWords(t)}</span>
               {who && t.chatId !== null ? (
                 <button
@@ -114,6 +146,7 @@ function TaskList({ team, chats, onOpenChat }: { team: Team; chats: ChatsById; o
                     <strong>Report:</strong> {r.text(t.report)}
                   </p>
                 )}
+                {proof && <ProofEvidence v={proof} onError={onError} />}
               </div>
             )}
           </li>
@@ -125,12 +158,14 @@ function TaskList({ team, chats, onOpenChat }: { team: Team; chats: ChatsById; o
 
 /** Over the message box: how the lead's team is getting on, or what this builder is on. */
 export function TeamStrip({
+  busy,
   chatId,
   chats,
   onOpenChat,
   onError,
 }: {
   chatId: number;
+  busy: boolean;
   chats: ChatsById;
   onOpenChat(chatId: number): void;
   onError(message: string): void;
@@ -143,7 +178,13 @@ export function TeamStrip({
   // A plan that waits for my yes is there to be read.
   const open = openPicked ?? (team.paused === 'plan' && team.tasks.length > 0);
   const setPaused = (paused: boolean) =>
-    void unwrap(api.teams.setPaused({ id: team.id, paused }))
+    void unwrap(
+      api.teams.setPaused({
+        id: team.id,
+        paused,
+        ...(!paused && team.paused === 'plan' ? { startPlan: true as const } : {}),
+      }),
+    )
       .then(loadTeams)
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
 
@@ -214,7 +255,7 @@ export function TeamStrip({
           <Icon name={open ? 'chevronDown' : 'chevronRight'} size={13} />
         </button>
       </div>
-      <PausedLine team={team} onGoOn={() => setPaused(false)} />
+      <PausedLine team={team} leadBusy={busy} onGoOn={() => setPaused(false)} />
       {open && (
         <div className="team-strip-body">
           <ul className="team-crew-line">
@@ -232,7 +273,7 @@ export function TeamStrip({
               );
             })}
           </ul>
-          {team.tasks.length > 0 && <TaskList team={team} chats={chats} onOpenChat={onOpenChat} />}
+          {team.tasks.length > 0 && <TaskList team={team} chats={chats} onOpenChat={onOpenChat} onError={onError} />}
         </div>
       )}
     </div>
@@ -342,7 +383,18 @@ export function TeamBoard({
         )}
         <Menu label="More for this team" testId="team-board-menu" items={items} />
       </header>
-      <PausedLine team={team} onGoOn={() => void act(api.teams.setPaused({ id: team.id, paused: false }))} />
+      <PausedLine
+        team={team}
+        onGoOn={() =>
+          void act(
+            api.teams.setPaused({
+              id: team.id,
+              paused: false,
+              ...(team.paused === 'plan' ? { startPlan: true as const } : {}),
+            }),
+          )
+        }
+      />
       {error && (
         <p className="crew-role-error" role="alert" data-testid="team-error">
           {error}
@@ -429,7 +481,7 @@ export function TeamBoard({
           );
         })}
       </ul>
-      {team.tasks.length > 0 && <TaskList team={team} chats={byId} onOpenChat={onOpenChat} />}
+      {team.tasks.length > 0 && <TaskList team={team} chats={byId} onOpenChat={onOpenChat} onError={setError} />}
       {team.stopAt !== null && (
         <p className="muted team-stop-at">Stops and asks you when a weekly plan it uses reaches {team.stopAt}%.</p>
       )}

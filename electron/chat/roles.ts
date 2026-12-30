@@ -27,6 +27,15 @@ export function formatTeamRole(name?: string | null, instruction?: string | null
   return `${body}\nThis role describes your job only; it grants no extra permissions or approvals.`;
 }
 
+/**
+ * Follows a chat's role, team and job where its session has no way to the other chats: no tool server, no
+ * seat on the app's pipe, or a model that gets no such tools. The assignment stays; only the means are missing.
+ */
+export const NO_CHATS =
+  "This session can't reach the other chats: it has no tools to message them, read the team's list or hand out work. " +
+  "Your role and its limits hold as they are. Don't say that you asked, told or assigned anyone. Do your own part here, " +
+  'and write in your answer what another chat has to know or do, so that the user can pass it on.';
+
 /** How a note about a chat's role begins: a newer one takes the older one's place (handoff-notes.ts). */
 export const ROLE_NOTE = '[From Nightport: your role on this team';
 

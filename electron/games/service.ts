@@ -2,9 +2,10 @@
 // its chats, and what the project's Checks page asks for. No Electron imports: what needs a window is handed in.
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Chat } from '../shared/types';
-import { ENGINE_NAMES, type GameEngine, type GameInfo, type GameStatus } from '../shared/game';
+import type { Chat, Team } from '../shared/types';
+import { ENGINE_NAMES, type GameEngine, type GameInfo, type GameRun, type GameStatus } from '../shared/game';
 import { runGit } from '../git';
+import { robloxCan, robloxOn } from '../roblox/capabilities';
 import { findOnPath } from '../providers/find';
 import { UserError } from '../store/repo';
 import { GameLoop } from './loop';
@@ -46,6 +47,18 @@ export interface GamesDeps {
   note(chatId: number, text: string): void;
   tell(chatId: number, text: string): void;
   changed(projectId: number): void;
+  /** A team's builder that waits for a run (Teams in electron/chat/teams.ts): its task stays its own until it has the result. */
+  team?: {
+    /** False when the chat has no task: it hears of the run as any chat does. `tool`: its tool call still waits. */
+    began(chatId: number, runId: string, tool: boolean): boolean;
+    left(chatId: number, runId: string): boolean;
+    ended(runId: string, text: string): { told: number[]; plain: number[] };
+    /** The team a chat is on, if any, and all that are going. */
+    of?(chatId: number): Team | null;
+    all?(): Team[];
+  };
+  /** A chat nothing may start a turn in: I paused it or stopped it. */
+  rests?(chatId: number): boolean;
   /** What a task or a chat's work has to show (proof.ts): the parts only the app knows. */
   proof: Pick<ProofDeps, 'chat' | 'file' | 'picture' | 'teamOf' | 'task' | 'building' | 'giveBack' | 'stuck'>;
   fake: { node: string; script: string } | null;
@@ -61,6 +74,16 @@ export class GameService {
   private back: { runId: string; lines: string[] } | null = null;
 
   constructor(private readonly d: GamesDeps) {
+    // A result can come long after it was asked for. In a chat I stopped or paused meanwhile it starts nothing.
+    let late = false;
+    const send = (chatId: number, text: string) => {
+      if (!d.rests?.(chatId)) return d.send(chatId, text);
+      d.log('game_result_held', { to: chatId });
+      d.note(
+        chatId,
+        "The result of its game checks came while this chat was stopped or paused, so it wasn't sent. It is on the project's Checks page.",
+      );
+    };
     this.checks = new GameChecks({
       db: d.db,
       logs: path.join(d.userData, 'game-checks'),
@@ -68,11 +91,22 @@ export class GameService {
       git: (cwd, args) => runGit(args, { cwd, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }),
       picked: (engine) => d.store.getSetting<Partial<Record<GameEngine, string>>>(ENGINE_KEY, {})[engine] ?? null,
       testsOf: (id) => this.choice(id).tests ?? '',
+      roblox: (projectId) => {
+        const record = this.checkable('roblox', projectId) ? robloxOn(d.store, projectId) : null;
+        return record && { record, dir: d.store.getProject(projectId).path };
+      },
       changed: d.changed,
       ended: (run) => {
+        late = true;
         const { told, lines } = this.proofs.ended(run, runText(run));
+        late = false;
         this.back = { runId: run.id, lines };
-        this.loop.ended(run, told, lines);
+        const words = ['From Nightport: the game checks you waited for have ended.', this.said(run, lines)].join(
+          '\n\n',
+        );
+        const builders = d.team?.ended(run.id, words);
+        for (const chatId of builders?.plain ?? []) send(chatId, words);
+        this.loop.ended(run, new Set([...told, ...(builders?.told ?? []), ...(builders?.plain ?? [])]), lines);
       },
       fake: d.fake,
       log: d.log,
@@ -83,11 +117,17 @@ export class GameService {
       keep: path.join(d.userData, 'game-proofs'),
       where: (chatId) => this.where(d.store.getChat(chatId)),
       projectDir: (projectId) => d.store.getProject(projectId).path,
-      info: (dir, projectId) => this.checks.info(dir, this.choice(projectId).tests),
+      info: (dir, projectId) => this.checks.info(dir, this.choice(projectId).tests, projectId),
       folderIn: (dir) => this.checks.folderIn(dir),
-      latest: (projectId, copyOf) => this.checks.latest(projectId, copyOf),
-      eyes: (dir) => this.checks.eyes(dir),
-      send: d.send,
+      latest: (projectId, copyOf) =>
+        this.checks.latest(
+          projectId,
+          copyOf,
+          copyOf === null ? d.store.getProject(projectId).path : this.where(d.store.getChat(copyOf)).dir,
+        ),
+      eyes: (dir, projectId) => this.checks.eyes(dir, projectId),
+      // What I or another chat says of a proof goes on as before.
+      send: (chatId, text) => (late ? send(chatId, text) : d.send(chatId, text)),
       tell: d.tell,
       changed: d.changed,
       log: d.log,
@@ -109,9 +149,19 @@ export class GameService {
         const dir = d.cwd(d.store.getChat(chatId));
         return d.working().some((id) => id !== chatId && d.cwd(d.store.getChat(id)) === dir);
       },
-      send: d.send,
+      send,
       note: d.note,
       tell: d.tell,
+      team: (chatId) => d.team?.of?.(chatId) ?? null,
+      teams: () => d.team?.all?.() ?? [],
+      rests: (chatId) => d.rests?.(chatId) ?? false,
+      name: (chatId) => {
+        try {
+          return `chat ${chatId} "${d.store.getChat(chatId).title}"`;
+        } catch {
+          return `chat ${chatId}`;
+        }
+      },
       log: d.log,
     });
   }
@@ -139,10 +189,19 @@ export class GameService {
     }
   }
 
-  /** Only a chat in a game's project gets the two tools. Roblox games are WeldBox's. */
+  /**
+   * Nightport can check this game. A Roblox one only once its owner turned that on for the project. Whether it still is
+   * the game that was turned on is the runner's to ask: were the tools and the proofs gone too, a chat wouldn't hear
+   * why nothing runs, and its lead could take a task without the proof it asked for.
+   */
+  private checkable(engine: GameEngine | null | undefined, projectId: number): boolean {
+    return engine === 'roblox' ? robloxCan(this.d.store, projectId, 'checks') : Boolean(engine);
+  }
+
+  /** Only a chat in a game's project gets the two tools. */
   isGame(chatId: number): boolean {
     const engine = this.engineOf(chatId);
-    return engine !== null && engine !== 'roblox';
+    return engine !== null && this.checkable(engine, this.d.store.getChat(chatId).projectId);
   }
 
   /** Whether a project's own folder has a game in it. */
@@ -158,7 +217,7 @@ export class GameService {
   proofsOf(projectId: number): GameProofs | null {
     try {
       const engine = this.checks.game(this.d.store.getProject(projectId).path)?.engine;
-      return engine && engine !== 'roblox' ? this.proofs : null;
+      return this.checkable(engine, projectId) ? this.proofs : null;
     } catch {
       return null;
     }
@@ -169,7 +228,7 @@ export class GameService {
   }
 
   private async infoOf(dir: string, projectId: number): Promise<GameInfo> {
-    const info = await this.checks.info(dir, this.choice(projectId).tests);
+    const info = await this.checks.info(dir, this.choice(projectId).tests, projectId);
     if (!info) throw new UserError("There's no Unreal, Unity or Godot game in this folder.");
     return info;
   }
@@ -177,8 +236,8 @@ export class GameService {
   async status(projectId: number): Promise<GameStatus> {
     const dir = this.d.store.getProject(projectId).path;
     const choice = this.choice(projectId);
-    const info = await this.checks.info(dir, choice.tests);
-    const latest = info ? this.checks.latest(projectId, null) : [];
+    const info = await this.checks.info(dir, choice.tests, projectId);
+    const latest = info ? this.checks.latest(projectId, null, dir) : [];
     const changed: GameStatus['changed'] = {};
     // Each run's folder is compared once, however many checks it had.
     const by = new Map<string, Promise<string[] | null>>();
@@ -260,10 +319,10 @@ export class GameService {
     const chat = this.d.store.getChat(chatId);
     const { projectId, dir, copy } = this.where(chat);
     const info = await this.infoOf(dir, projectId);
-    const latest = this.checks.latest(projectId, copy ? chatId : null);
+    const latest = this.checks.latest(projectId, copy ? chatId : null, dir);
     if (args.log) {
       const of = this.checks
-        .runs(projectId, 40)
+        .runsNow(projectId, 40, dir)
         .find(
           (r) =>
             r.checks.some((c) => c.id === args.log && (c.state === 'passed' || c.state === 'failed')) &&
@@ -297,33 +356,54 @@ export class GameService {
       : '';
   }
 
+  private said(run: GameRun, lines: readonly string[]): string {
+    return [runText(run), ...lines].join('\n\n');
+  }
+
+  /** This chat waits for a run that goes on without its tool call. */
+  private owes(runId: string, chatId: number, isTasks: boolean): string {
+    if (!isTasks) this.loop.owes(runId, chatId);
+    // Its team can have ended while the call waited: then there is no task to keep.
+    const of = this.d.team?.of;
+    const keeps = isTasks && (!of || of(chatId)?.tasks.some((t) => t.state === 'doing' && t.chatId === chatId));
+    return `comes to you as a message: end your turn, don't poll.${keeps ? ' Your task stays yours until then, so that end is no report.' : ''}`;
+  }
+
   /** run_game_checks. */
   async runFor(chatId: number, args: GameRunArgs): Promise<string> {
     const chat = this.d.store.getChat(chatId);
     if (chat.permissionMode === 'plan') throw new Error('This chat only plans, and a build changes files.');
     const { projectId, dir, copy } = this.where(chat);
+    const joins = (going: GameRun) =>
+      `This game's checks are running already. Their result ${this.owes(going.id, chatId, this.d.team?.began(chatId, going.id, false) ?? false)}`;
     const going = this.checks.runningIn(dir);
-    if (going) {
-      this.loop.owes(going.id, chatId);
-      return "This game's checks are running already. Their result comes to you as a message: end your turn.";
+    if (going) return joins(going);
+    let run: GameRun;
+    try {
+      run = await this.checks.start({
+        projectId,
+        chatId,
+        dir,
+        copy,
+        asked: 'chat',
+        ...(args.checks ? { ids: args.checks } : {}),
+        ...(args.tests ? { tests: args.tests } : {}),
+      });
+    } catch (e) {
+      // Another chat's began while this one was made ready.
+      const first = this.checks.runningIn(dir);
+      if (first) return joins(first);
+      throw e;
     }
-    const run = await this.checks.start({
-      projectId,
-      chatId,
-      dir,
-      copy,
-      asked: 'chat',
-      ...(args.checks ? { ids: args.checks } : {}),
-      ...(args.tests ? { tests: args.tests } : {}),
-    });
-    const done = await this.checks.wait(run.id, this.d.waitMs ?? WAIT_MS);
-    if (done) {
-      const lines = this.back?.runId === run.id ? this.back.lines : [];
-      return [runText(done), ...lines].join('\n\n');
-    }
-    this.loop.owes(run.id, chatId);
-    const ahead = this.checks.ahead(dir);
-    return `${ahead ? "Another project's checks run first" : 'Still running'}. The result comes to you as a message: end your turn, don't poll.`;
+    const runs = () => this.checks.runningIn(dir)?.id === run.id;
+    // Before anything can end this chat's turn: a program that gives up on the call, say.
+    if (runs()) this.d.team?.began(chatId, run.id, true);
+    const waited = await this.checks.wait(run.id, this.d.waitMs ?? WAIT_MS);
+    // It may have ended in the very moment the wait did.
+    const done = waited ?? (runs() ? null : this.checks.run(run.id));
+    if (done) return this.said(done, this.back?.runId === run.id ? this.back.lines : []);
+    const comes = this.owes(run.id, chatId, this.d.team?.left(chatId, run.id) ?? false);
+    return `${this.checks.ahead(dir) ? "Another project's checks run first" : 'Still running'}. The result ${comes}`;
   }
 
   /** game_proof. */

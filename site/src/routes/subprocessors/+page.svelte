@@ -22,7 +22,8 @@
 		<p class="lead">
 			The companies whose services this website, the Nightport account and the relay rely on, what
 			each one does, and what it sees. Apart from checking this site for updates and downloading them,
-			Nightport on your computer uses none of them unless you sign in.
+			and the voice model below if you ask for it, Nightport on your computer uses none of them unless you
+			sign in.
 		</p>
 
 		<h2 id="ours">Working for us</h2>
@@ -59,6 +60,21 @@
 			</tbody>
 		</table>
 
+		<h2 id="voice-model">The voice model for dictation</h2>
+		<p>
+			From version 1.6.0, Nightport on Windows and Linux can turn your voice into text on your own computer.
+			That needs one download, about 200 MB, made only when you press Download voice model in Settings:
+		</p>
+		<ul>
+			<li><strong>GitHub</strong> (GitHub, Inc.) has the speech program, whisper.cpp.</li>
+			<li><strong>Hugging Face</strong> (Hugging Face, Inc.) has the voice model, Whisper.</li>
+		</ul>
+		<p>
+			Each sees the request for its file, with your IP address, under its own privacy policy. Neither gets
+			your voice, your text or anything from your chats. After the download, dictation on your computer works
+			offline and contacts neither of them.
+		</p>
+
 		<h2 id="providers">AI providers</h2>
 		<p>
 			The AI providers you add in Nightport (Anthropic, OpenAI, Google, OpenRouter and others) and the
@@ -70,7 +86,8 @@
 		<h2 id="changes">Changes</h2>
 		<p>A new service is added to this page before it is used.</p>
 		<ul>
-			<li><strong>24 December 2026:</strong> Cloudflare Email Routing added, for AI answers reported in the phone app.</li>
+			<li><strong>With version 1.6.0:</strong> GitHub and Hugging Face added, for the voice model you can download for dictation.</li>
+			<li><strong>30 December 2026:</strong> Cloudflare Email Routing added, for AI answers reported in the phone app.</li>
 			<li><strong>13 December 2026:</strong> this list published.</li>
 		</ul>
 	</article>

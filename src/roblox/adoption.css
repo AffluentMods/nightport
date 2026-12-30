@@ -1,0 +1,220 @@
+/* Roblox support on a project's Checks page: the look, the questions, the yes. The page's own cards and theme tokens. */
+
+.rbx-panel h2,
+.rbx-panel h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.rbx-panel h3 {
+  font-size: var(--text-base);
+}
+
+.rbx-panel.is-refused {
+  border-color: var(--color-warn);
+  background: var(--color-warn-soft);
+}
+
+.rbx-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.rbx-main {
+  flex: 1 1 320px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rbx-error {
+  margin: 12px 0 0;
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+}
+
+.rbx-found {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.rbx-facts {
+  margin: 0;
+}
+
+.rbx-facts > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  padding: 5px 0;
+}
+
+.rbx-facts dt {
+  color: var(--color-text-2);
+}
+
+.rbx-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.rbx-block {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+
+.rbx-block ul,
+.rbx-cannot ul {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding-left: 20px;
+  color: var(--color-text-2);
+}
+
+.rbx-block.is-stop h3 {
+  color: var(--color-danger);
+}
+
+.rbx-block.is-stop ul {
+  color: var(--color-text);
+}
+
+.rbx-block legend {
+  padding: 0;
+  font-weight: 600;
+  text-wrap: pretty;
+}
+
+.rbx-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  margin-top: 4px;
+  cursor: pointer;
+}
+
+.rbx-choice > span {
+  min-width: 0;
+}
+
+.rbx-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.rbx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rbx-actions .check-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.rbx-cannot {
+  margin-top: 12px;
+  color: var(--color-text-2);
+}
+
+.rbx-cannot summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+/* The checks in three parts: what was read, what needs something first, and what no reading of files can show. */
+.rbx-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rbx-group > h2 {
+  margin: 8px 0 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.rbx-group > .check-line {
+  margin: -6px 0 0;
+}
+
+.rbx-run-why {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* The knowledge: what it would add, and its notes. */
+.rbx-count {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.rbx-found .rbx-cannot {
+  margin-top: 0;
+}
+
+.rbx-cannot .rbx-files {
+  max-height: 260px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.rbx-notes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rbx-notes li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.rbx-notes button {
+  height: auto;
+  min-height: 32px;
+  margin-left: -10px;
+  color: var(--color-text);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rbx-notes .check-line {
+  margin: 0;
+}
+
+.rbx-found:focus {
+  outline: none;
+}
+
+.rbx-found .markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -43,7 +43,7 @@ import { CardIndex, type CardRoot } from '../cards/index';
 import { type FolderId, folderId } from '../watch-folder';
 import type { Watch } from '../watches';
 import { PLAYBOOKS, slugOf } from '../cards/model';
-import { brainGetIndexTool, cardById, listCards, resolveScope } from '../cards/queries';
+import { brainGetIndexTool, cardById, cardsAt, listCards, resolveScope } from '../cards/queries';
 import { distillDraft, distillKey } from '../brain/distill';
 import { cardFile, cardFolders, createCardFile, saveCardFile } from '../cards/write';
 import { readGuard } from '../providers/read-guard';
@@ -105,7 +105,7 @@ import { AnswerWatch, AnswersBack, aboutLine, answerWords, type Answer } from '.
 import { MAX_BUILDERS, Teams } from '../chat/teams';
 import { isEditorProvider } from '../editors';
 import { jobText, teamNote } from '../chat/team-words';
-import { roleNotice, rolesInPlan } from '../chat/roles';
+import { NO_CHATS, roleNotice, rolesInPlan } from '../chat/roles';
 import { Reminders, clock, reminderMessage } from '../chat/reminders';
 import { BudgetPacerService, type BudgetLink } from '../budgets/pacer';
 import { OrchestratorService, routingNote } from '../orchestrator/service';
@@ -150,6 +150,7 @@ import {
   handoffNote,
   huddleGuests,
   huddleMembers,
+  defaultHuddleMembers,
   memberName,
   planHandout,
 } from '../chat/huddle';
@@ -159,6 +160,8 @@ import { absPathOf, graphMapTool, graphNodeTool, nodeDetail, projectBriefTool, r
 import { AssistantError, ask as askAssistant } from '../brain/assistant';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { phoneChangeDiff, phoneChanges, type PhoneChangesDeps } from '../link/phone-changes';
+import { graphForPhone } from '../link/phone-graph';
+import { isPhoneSecretPath } from '../link/phone-safe';
 import type { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { assetFile, assetUses, copyAssetTo } from '../assets/asset-actions';
@@ -193,7 +196,7 @@ import {
   matchingNotes,
   withSnippets,
 } from '../vault/search';
-import { researchBrief, researchUrl } from '../vault/research';
+import { researchBrief, researchUrl, saveResearch, chatTag } from '../vault/research';
 import { ExportError, importConversations, readExport } from '../vault/claude-export';
 import { ZipError } from '../vault/zip';
 import {
@@ -228,6 +231,7 @@ import type {
   ChatFiles,
   ClaudeCatalog,
   DiffStat,
+  GitFile,
   GitStatus,
   Handoff,
   HuddleFile,
@@ -240,7 +244,18 @@ import type {
 import { openTerminal } from '../open-in';
 import { usageReport, usageToday } from '../usage';
 import { createSkill, listSkills, skillsHeard, skillUses } from '../vault/skills';
-import { SKILL_MODES_KEY, type SkillEntry, asModes, listTokens, skillFor, skillText } from '../skills/guide';
+import {
+  SKILL_MODES_KEY,
+  type SkillEntry,
+  asModes,
+  listTokens,
+  robloxOnly,
+  skillFor,
+  skillText,
+} from '../skills/guide';
+import { robloxSkillProjects } from '../skills/project';
+import { knowledgeAccess } from '../knowledge/chat';
+import { knowledgeFor } from '../knowledge/retrieve';
 import { BroadcastDispatcher } from '../chat/broadcast';
 import { AutoArchiver } from '../chat/auto-archive';
 import type { BroadcastSnapshot } from '../shared/broadcast';
@@ -253,6 +268,8 @@ import type { AndroidService } from '../android/service';
 import { oneColor } from '../games/picture';
 import { GameService } from '../games/service';
 import { GameStudio, JOB_NOTE } from '../games/studio';
+import { type KnowledgeGate, RobloxDesktop } from '../roblox/ipc';
+import { isPackPath, KNOWLEDGE_EXAMPLES } from '../roblox/vault-template';
 import type { Terminals } from '../terminal/terminals';
 import { pointInWords, type Worktrees } from '../chat/worktrees';
 import { type ChatFolders, mimeOf } from '../chat/folders';
@@ -283,7 +300,16 @@ import { grantedWorkspace, setWorkspaceGrant } from '../chat/workspace-grant';
 import { listModels } from '../providers/api-catalog';
 import { alwaysAllowedFiles, setAlwaysAllowedFiles } from '../chat/always-allow';
 import { BASE_WORDS, keywordsFor, transcribe, transcriptionUrl, wordsFromText } from '../voice/transcribe';
-import { canTranscribe, getVoice, setVoice, voiceConnection, voiceProblem } from '../voice/settings';
+import { LocalVoice } from '../voice/local';
+import {
+  canTranscribe,
+  getVoice,
+  localProblem,
+  setVoice,
+  voiceConnection,
+  voiceEngine,
+  voiceProblem,
+} from '../voice/settings';
 import type { HuddleState, ProviderStatus } from '../shared/types';
 import { type Asker, createAsker } from './ask';
 import { type Channel, type Input, describeIssues, parseInput } from './contract';
@@ -372,7 +398,8 @@ export interface IpcDeps {
   /** Test builds only: write exports and backups here instead of asking with a dialog. */
   saveDirForTests: string | null;
   /** Every skill a chat here can use, with how each is set. */
-  skills(): SkillEntry[];
+  /** One chat's skills, or the Skills page's; without either, the ones every chat has. */
+  skills(where?: { chatId: number } | 'page'): SkillEntry[];
   /** The vault's skills as a Claude Code plugin folder (brought up to date), or null with none. */
   skillsPlugin(): string | null;
   /** Test builds only: what an "open" button would have opened is written here instead. */
@@ -432,6 +459,22 @@ export interface IpcDeps {
 
 /** The project chats go to when they aren't about one of mine ("Chats"). */
 export const GENERAL_PROJECT_KEY = 'generalProjectId';
+
+const PHONE_KEPT = 'That file may hold a key or a sign-in, so Nightport keeps it closed.';
+/** In place of such a file's name, where a phone has to know that there is one before it goes on. */
+const PHONE_UNNAMED = 'A file that may hold a key or a sign-in (named on the PC)';
+/** Whether git names a changed file that a phone never gets, by its name now or before. */
+const phoneSecretChange = (f: GitFile) =>
+  isPhoneSecretPath(f.path) || (f.origPath !== null && isPhoneSecretPath(f.origPath));
+
+/** Whether a phone never gets a file (isPhoneSecretPath), by its name under the first of `roots` it is in. */
+function phoneSecret(abs: string, roots: readonly string[]): boolean {
+  // By the names alone: a list has hundreds of files, and what is opened from it is looked at on the disk.
+  const inside = roots
+    .map((r) => path.relative(r, abs))
+    .find((rel) => rel !== '' && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel));
+  return isPhoneSecretPath(inside ?? abs);
+}
 
 /** How the viewer names a file: relative inside the chat's folder (files/, artifacts/), else absolute. */
 function viewerPath(own: string, abs: string): string {
@@ -1092,9 +1135,13 @@ export function registerIpc(deps: IpcDeps): {
     if (chatOrNull(chatId) && chats.recent(chatId, 1).length)
       deps.handoffNotes?.leaveInstead(chatId, begins, `${begins}${rest}`);
   };
+  /** Whether its session can reach the other chats: what it is told then names their tools, or not. */
+  const reaches = (chatId: number): boolean => chatOrNull(chatId) === null || (deps.crew?.reaches?.(chatId) ?? true);
   const joined = (chatId: number) => {
     chats.renew(chatId);
-    leaveTeamNote(chatId, PLACE_NOTE, `]\n${teamNoteFor(chatId)}`);
+    const canReach = reaches(chatId);
+    const said = teamNoteFor(chatId, canReach);
+    leaveTeamNote(chatId, PLACE_NOTE, `]\n${said}${said && !canReach ? `\n${NO_CHATS}` : ''}`);
   };
   const left = (chatId: number, why: string, job?: string | null) => {
     const c = chatOrNull(chatId);
@@ -1188,7 +1235,7 @@ export function registerIpc(deps: IpcDeps): {
     deps.emitChat(leadId, { kind: 'team' });
     return { folder, chats: placed.map((c) => store.getChat(c.id)), team: teams.get(team.id) };
   });
-  handle('teams:setPaused', ({ id, paused }) => teams.setPaused(id, paused));
+  handle('teams:setPaused', ({ id, paused, startPlan }) => teams.setPaused(id, paused, startPlan));
   handle('teams:setIdeas', ({ id, ideas }) => teams.setIdeas(id, ideas));
   handle('teams:setLead', ({ id, chatId }) => {
     const team = teams.get(id);
@@ -1552,7 +1599,12 @@ export function registerIpc(deps: IpcDeps): {
     const m = history.getMessage(chatId, itemId);
     return m?.type === 'message' ? m.text : null;
   };
-  handle('chats:archiveCheck', ({ id }) => worktrees.archiveCheck(store.getChat(id), wordsOf(id)));
+  handle('chats:archiveCheck', async ({ id }, { remote }) => {
+    const check = await worktrees.archiveCheck(store.getChat(id), wordsOf(id));
+    if (!remote) return check;
+    // What would be lost is still counted.
+    return { ...check, uncommitted: check.uncommitted.map((f) => (isPhoneSecretPath(f) ? PHONE_UNNAMED : f)) };
+  });
 
   handle('chats:rename', ({ id, title }) => {
     // The same as a chat named from its first message, so an open chat's header follows too.
@@ -1755,7 +1807,8 @@ export function registerIpc(deps: IpcDeps): {
       const c = claudeCatalog();
       return Boolean(c && [...(c.builtins ?? []), ...c.skills].some((x) => x.name.toLowerCase() === name));
     },
-    isSkill: (name: string) => deps.skills().some((s) => s.name.toLowerCase() === name && s.source !== 'claude'),
+    isSkill: (name: string, chatId: number) =>
+      deps.skills({ chatId }).some((s) => s.name.toLowerCase() === name && s.source !== 'claude'),
     log,
   };
   // A helper: a worktree chat on the helper account, briefed with the task, which works beside this
@@ -1900,6 +1953,7 @@ export function registerIpc(deps: IpcDeps): {
     watch: (id, item) => answersBack.expectTask(id, item),
     turn: (id) => ({ item: chats.turnItem(id), busy: chats.isBusy(id) }),
     ended: (item) => chats.turnEnd(item)?.end ?? null,
+    resume: (builder, text) => chats.send(builder.id, text, []).id,
     helpers: (id) => chats.hasHelpers(id),
     stopped: isStopped,
     tellLead: (lead, from, about, text, quiet) => {
@@ -1970,6 +2024,14 @@ export function registerIpc(deps: IpcDeps): {
     note: (chatId, text) => chats.note(chatId, text),
     tell: (chatId, text) => chats.tell(chatId, text),
     changed: (projectId) => deps.gamesChanged?.(projectId),
+    team: {
+      began: (chatId, runId, tool) => teams.checkBegan(chatId, runId, tool),
+      left: (chatId, runId) => teams.checkLeft(chatId, runId),
+      ended: (runId, text) => teams.checkEnded(runId, text),
+      of: (chatId) => teams.of(chatId),
+      all: () => teams.store.all(),
+    },
+    rests: (chatId) => Boolean(chatOrNull(chatId)?.pausedAt) || isStopped(chatId),
     proof: {
       chat: (id) => {
         const c = chatOrNull(id);
@@ -2001,23 +2063,17 @@ export function registerIpc(deps: IpcDeps): {
           ? { state: t.state, chatId: t.chatId, files: t.files, leadChatId: team!.leadChatId }
           : null;
       },
-      building: (teamId) =>
-        Boolean(
-          teams.store
-            .all()
-            .find((t) => t.id === teamId)
-            ?.tasks.some((t) => t.state === 'doing'),
-        ),
+      building: (id) => teams.store.all().some((t) => t.projectId === id && t.tasks.some((x) => x.state === 'doing')),
       giveBack: (teamId, n, note) => teams.giveBack(teamId, n, note),
       stuck: (teamId, n, why) => teams.stuck(teamId, n, why),
     },
     fake: deps.fakeEngine ?? null,
     log: (event, data) => log.info(event, data),
   });
-  const teamNoteFor = (chatId: number): string => {
+  const teamNoteFor = (chatId: number, chats: boolean): string => {
     const team = teams.of(chatId);
     if (!team) return '';
-    return teamNote(team, { id: chatId }, chatOrNull, isGameProject(team.projectId));
+    return teamNote(team, { id: chatId }, chatOrNull, isGameProject(team.projectId), chats);
   };
   if (deps.crew) {
     deps.crew.onTeam = (chatId) => teams.of(chatId) !== null;
@@ -2640,8 +2696,12 @@ export function registerIpc(deps: IpcDeps): {
       case 'start_huddle': {
         const folder = findFolder(call.folder);
         if (!folder) throw new UserError(`There is no sidebar folder named "${call.folder}".`);
-        const members = huddleMembers(store.listChatsInListFolder(folder.id));
-        if (members.length < 2) throw new UserError(`"${folder.name}" needs at least two chats to huddle.`);
+        const profiles = new Map(deps.profiles.listProfiles().map((p) => [p.id, p.model]));
+        const members = defaultHuddleMembers(store.listChatsInListFolder(folder.id), (id) => profiles.get(id));
+        if (members.length < 2)
+          throw new UserError(
+            `"${folder.name}" needs two different models to start automatically. Open Huddle to choose two chats manually.`,
+          );
         typed(fromId, call.topic);
         startFolderHuddle({
           folderId: folder.id,
@@ -4035,28 +4095,39 @@ export function registerIpc(deps: IpcDeps): {
 
   // The knowledge graph, as the models see it. The page gets names, sizes and links; a node's text
   // comes one node at a time, for its card.
-  handle('graph:snapshot', async () => {
-    const g = await pageGraph(deps.db, deps.perfOp);
+  handle('graph:snapshot', async (_none, { remote }) => {
+    const all = await pageGraph(deps.db, deps.perfOp);
+    const g = remote ? graphForPhone(all) : all;
     return { nodes: g.nodes, edges: g.edges, generatedAt: g.generatedAt };
   });
   /** What a click on a node of the page needs, from the graph the page shows. */
-  const fromGraph = async <T>(channel: string, nodeId: string, work: (g: BuiltGraph) => T): Promise<T> => {
-    const g = await shownGraph(deps.db, (last) => resolveNode(last, nodeId) !== null, deps.perfOp);
+  const fromGraph = async <T>(
+    channel: string,
+    nodeId: string,
+    work: (g: BuiltGraph) => T,
+    remote = false,
+  ): Promise<T> => {
+    const all = await shownGraph(deps.db, (last) => resolveNode(last, nodeId) !== null, deps.perfOp);
+    const g = remote ? graphForPhone(all) : all;
     return named(deps.perfOp, channel, () => work(g));
   };
   handle('graph:node', ({ id: nodeId }, ctx) =>
-    fromGraph('graph:node', nodeId, (g) =>
-      nodeDetail(
-        deps.db,
-        nodeId,
-        {
-          includePreview: !ctx.remote,
-          denyRules: [...deps.fixedDenyRules, ...denyRules(store)],
-          vaultRoot: vault.root,
-          extraRoots: [deps.folders.root],
-        },
-        g,
-      ),
+    fromGraph(
+      'graph:node',
+      nodeId,
+      (g) =>
+        nodeDetail(
+          deps.db,
+          nodeId,
+          {
+            includePreview: !ctx.remote,
+            denyRules: [...deps.fixedDenyRules, ...denyRules(store)],
+            vaultRoot: vault.root,
+            extraRoots: [deps.folders.root],
+          },
+          g,
+        ),
+      ctx.remote,
     ),
   );
   // The Brain's cards (electron/cards): an index derived from Markdown files, which stay the only
@@ -4095,8 +4166,16 @@ export function registerIpc(deps: IpcDeps): {
       let scope = slugOf(p.name);
       if (used.has(scope)) scope = `${scope}-${p.id}`;
       used.add(scope);
-      if (wanted(scope.toLowerCase()))
-        roots.push({ scope, name: p.name, projectId: p.id, dir: p.path, missing: !there(p.path) });
+      if (!wanted(scope.toLowerCase())) continue;
+      const include = roblox.notesOf(p.id);
+      roots.push({
+        scope,
+        name: p.name,
+        projectId: p.id,
+        dir: p.path,
+        missing: !there(p.path),
+        ...(include ? { include } : {}),
+      });
     }
     return roots;
   };
@@ -4115,6 +4194,31 @@ export function registerIpc(deps: IpcDeps): {
   const cardRootKey = (r: CardRoot) => `${r.scope}|${r.dir}`;
   const cardsFailed = (e: unknown) =>
     log.warn('card_index_failed', { error: e instanceof Error ? e.message : String(e) });
+  /** Whether the Brain had each project's Roblox notes when that was last asked, by project. */
+  const robloxGates = new Map<number, KnowledgeGate>();
+  /** Notes that are being read again since. The page waits for them, so it never counts half of them. */
+  const robloxReading = new Map<number, Promise<unknown>>();
+  /** Turned off, on again or another game there: the notes leave the index at once, or are read again. */
+  const robloxNotesFollow = (roots: readonly CardRoot[]) => {
+    const readAgain = (projectId: number, scope: string) =>
+      robloxReading.set(projectId, cardIndex.scanSlowly([scope]).catch(cardsFailed));
+    for (const { projectId, scope } of roots) {
+      if (projectId === null) continue;
+      const gate = roblox.gate(projectId);
+      const before = robloxGates.get(projectId);
+      if (gate === (before ?? 'none')) continue;
+      robloxGates.set(projectId, gate);
+      try {
+        if (gate === 'shut') cardIndex.leaveOut(scope);
+        else if (before !== undefined) readAgain(projectId, scope);
+      } catch (e) {
+        cardsFailed(e);
+        readAgain(projectId, scope);
+      }
+    }
+  };
+  /** One project's place in the index. The disk isn't asked: another project's drive may be away. */
+  const cardRootOf = (projectId: number) => allCardRoots(undefined, () => true).find((r) => r.projectId === projectId);
   /**
    * What was seen to change goes into the index, and new projects are read. Whoever asks waits for one
    * scope's first reading, or for those the index knows nothing of yet (see CardIndex.current).
@@ -4128,6 +4232,7 @@ export function registerIpc(deps: IpcDeps): {
     const before = cardRootsSeen;
     // Every time: a project's folder may have been deleted and made again meanwhile.
     cardIndex.watch(folders);
+    robloxNotesFollow(roots);
     if (roots.length !== before.size || roots.some((r) => !before.has(cardRootKey(r)))) {
       cardRootsSeen = new Set(roots.map(cardRootKey));
       void cardIndex.scanSlowly(cardIndex.unread(there)).catch(cardsFailed);
@@ -4229,14 +4334,19 @@ export function registerIpc(deps: IpcDeps): {
     }
     return out;
   });
-  handle('graph:brief', ({ id: nodeId }) =>
-    fromGraph('graph:brief', nodeId, (g) => {
-      const n = resolveNode(g, nodeId);
-      if (!n) throw new UserError("That isn't in the graph anymore.");
-      return n.type === 'project'
-        ? projectBriefTool(deps.db, { project: n.id }, g)
-        : graphNodeTool(deps.db, { id: n.id }, g);
-    }),
+  handle('graph:brief', ({ id: nodeId }, { remote }) =>
+    fromGraph(
+      'graph:brief',
+      nodeId,
+      (g) => {
+        const n = resolveNode(g, nodeId);
+        if (!n) throw new UserError("That isn't in the graph anymore.");
+        return n.type === 'project'
+          ? projectBriefTool(deps.db, { project: n.id }, g)
+          : graphNodeTool(deps.db, { id: n.id }, g);
+      },
+      remote,
+    ),
   );
   const fileOfNode = (nodeId: string) =>
     fromGraph('graph:file', nodeId, (g) => {
@@ -4284,6 +4394,7 @@ export function registerIpc(deps: IpcDeps): {
 
   // 11.5: Skills. Claude Code's catalog is kept between runs, so the page has it before a chat starts.
   const CATALOG_KEY = 'claude_catalog';
+  const ROBLOX_ONLY = 'Only in your Roblox projects.';
   const savedCatalog = () => store.getSetting<ClaudeCatalog | null>(CATALOG_KEY, null);
   handle('skills:list', () => {
     const uses = skillUses(deps.db);
@@ -4296,18 +4407,25 @@ export function registerIpc(deps: IpcDeps): {
     });
     const live = claudeProvider()?.lastCatalog?.() ?? null;
     if (live && live.checkedAt !== savedCatalog()?.checkedAt) store.setSetting(CATALOG_KEY, live);
-    const all = deps.skills();
+    const all = deps.skills('page');
+    const projects = robloxSkillProjects(deps.db);
     const cards = all.map(({ asks, file: _file, builtin: _builtin, ...card }) => {
       const u = uses.get(card.name);
       return {
         ...card,
+        ...(robloxOnly(card) ? { when: `${ROBLOX_ONLY} ${card.when}`.trim(), projects } : {}),
         asks: asks.slice(0, 4),
         uses: u?.count ?? 0,
         lastUsedAt: u?.at ?? null,
         lastChatId: u?.chatId ?? null,
       };
     });
-    return { vault: vaultSkills, claude: live ?? savedCatalog(), cards, listTokens: listTokens(all) };
+    return {
+      vault: vaultSkills,
+      claude: live ?? savedCatalog(),
+      cards,
+      listTokens: listTokens(all.filter((s) => !robloxOnly(s))),
+    };
   });
   handle('skills:refreshClaude', async () => {
     const p = claudeProvider();
@@ -4324,12 +4442,14 @@ export function registerIpc(deps: IpcDeps): {
     return c;
   });
   const skillNamed = (name: string) => {
-    const s = deps.skills().find((x) => x.name === name);
+    const s = deps.skills('page').find((x) => x.name === name);
     if (!s) throw new UserError(`There is no skill called ${name}.`);
     return s;
   };
   handle('skills:setMode', ({ name, mode }) => {
-    skillNamed(name);
+    const s = skillNamed(name);
+    if (mode === 'always' && s.source === 'nightport' && robloxOnly(s))
+      throw new UserError(`${s.title} is only for your Roblox projects, so it can't be in every chat.`);
     store.setSetting(SKILL_MODES_KEY, { ...asModes(store.getSetting<unknown>(SKILL_MODES_KEY, {})), [name]: mode });
     // The copy Claude loads is made again for the next chat.
     skillsHeard(vault.root, '');
@@ -4343,11 +4463,11 @@ export function registerIpc(deps: IpcDeps): {
       throw new UserError("That skill can't be read just now.");
     }
   });
-  handle('skills:which', ({ text }) => skillFor(deps.skills(), text));
+  handle('skills:which', ({ text }) => skillFor(deps.skills('page'), text));
   handle('skills:makeMine', ({ name }) => {
     const s = skillNamed(name);
     if (!s.builtin) throw new UserError('Only a skill that came with Nightport can be copied.');
-    const path = saveSkill(vault.root, s.name, s.description, s.builtin.steps);
+    const path = saveSkill(vault.root, s.name, s.description, skillText(s));
     // How it is used stays as it was.
     store.setSetting(SKILL_MODES_KEY, { ...asModes(store.getSetting<unknown>(SKILL_MODES_KEY, {})), [name]: s.mode });
     skillsHeard(vault.root, '');
@@ -5276,10 +5396,33 @@ export function registerIpc(deps: IpcDeps): {
     return abs;
   };
   const huddleLists = new SharedRun<HuddleFile[]>();
-  handle('huddle:files', ({ id: hid }) => huddleLists.get(String(hid), () => filesOf(hid)));
-  handle('huddle:filePreview', async ({ id: hid, path: given }) =>
-    deps.folders.previewFile(await huddleFile(hid, given)),
-  );
+  /** The folders a huddle's files are in, as far as their names say something: its chats' own, and the vault. */
+  const huddleRoots = (hid: number): string[] => [
+    ...(huddleById(hid)?.state.members ?? []).flatMap((m) => {
+      try {
+        return [worktrees.cwd(store.getChat(m))];
+      } catch {
+        return [];
+      }
+    }),
+    vault.root,
+  ];
+  handle('huddle:files', async ({ id: hid }, { remote }) => {
+    const made = await huddleLists.get(String(hid), () => filesOf(hid));
+    if (!remote) return made;
+    const roots = huddleRoots(hid);
+    return made.filter((f) => !phoneSecret(f.path, roots));
+  });
+  handle('huddle:filePreview', async ({ id: hid, path: given }, { remote }) => {
+    const abs = await huddleFile(hid, given);
+    if (remote) {
+      const roots = huddleRoots(hid);
+      const real = await realpath(abs).catch(() => abs);
+      const realRoots = await Promise.all(roots.map((r) => realpath(r).catch(() => r)));
+      if (phoneSecret(abs, roots) || phoneSecret(real, realRoots)) throw new UserError(PHONE_KEPT);
+    }
+    return deps.folders.previewFile(abs, !remote);
+  });
   handle('huddle:fileOpen', async ({ id: hid, path: given }) => {
     const abs = await huddleFile(hid, given);
     if (!opensInApp(abs)) throw new UserError(NOT_OPENED);
@@ -5405,10 +5548,13 @@ export function registerIpc(deps: IpcDeps): {
 
   /** Readings of a folder under way, by folder and base: a panel that asks faster than git answers waits for one. */
   const statuses = new SharedRun<GitStatus>();
-  handle('git:status', ({ chatId }) => {
+  handle('git:status', async ({ chatId }, { remote }) => {
     const chat = store.getChat(chatId);
     const base = chat.worktreePath ? chat.baseBranch : null;
-    return statuses.get(`${worktrees.cwd(chat)}\n${base ?? ''}`, () => worktrees.status(chat));
+    const now = await statuses.get(`${worktrees.cwd(chat)}\n${base ?? ''}`, () => worktrees.status(chat));
+    if (!remote) return now;
+    const files = now.files.filter((f) => !phoneSecretChange(f));
+    return { ...now, files, hiddenChanges: files.length < now.files.length };
   });
 
   /** Counts under way, by folder and base: several panes asking at once share one. */
@@ -5421,11 +5567,31 @@ export function registerIpc(deps: IpcDeps): {
         .then((s) => ({ files: s.files, added: s.insertions, removed: s.deletions }))
         .catch(() => null),
     );
-  handle('git:diffStat', ({ chatId }) => {
+  /** The same for a phone: of the files its lists name. */
+  const phoneDiffStat = (read: Promise<{ added?: number | null; removed?: number | null }[]>) =>
+    read
+      .then((files) => ({
+        files: files.length,
+        added: files.reduce((n, f) => n + (f.added ?? 0), 0),
+        removed: files.reduce((n, f) => n + (f.removed ?? 0), 0),
+      }))
+      .catch(() => null);
+  handle('git:diffStat', ({ chatId }, { remote }) => {
     const chat = store.getChat(chatId);
+    if (remote)
+      return phoneDiffStat(
+        chat.worktreePath && chat.baseBranch
+          ? worktrees.copyFiles(chat).then((files) => files.filter((f) => !isPhoneSecretPath(f.path)))
+          : worktrees.status(chat).then((now) => now.files.filter((f) => !phoneSecretChange(f))),
+      );
     return diffStat(worktrees.cwd(chat), chat.worktreePath && chat.baseBranch ? chat.baseBranch : 'HEAD');
   });
-  handle('git:projectDiffStat', ({ projectId }) => diffStat(store.getProject(projectId).path, 'HEAD'));
+  handle('git:projectDiffStat', ({ projectId }, { remote }) => {
+    const cwd = store.getProject(projectId).path;
+    return remote
+      ? phoneDiffStat(git.status(cwd, null, false).then((now) => now.files.filter((f) => !phoneSecretChange(f))))
+      : diffStat(cwd, 'HEAD');
+  });
 
   handle('chats:openIn', async ({ chatId, where }) => {
     const cwd = worktrees.cwd(store.getChat(chatId));
@@ -5463,14 +5629,14 @@ export function registerIpc(deps: IpcDeps): {
       return { name: head!.slice(1), args: rest.join(' '), description, source: 'nightport' as const };
     });
     // Skills, for any model: Claude Code's own ones stay with what Claude Code reports.
-    const skills = deps
-      .skills()
+    const has = deps.skills({ chatId });
+    const skills = has
       .filter((s) => s.mode !== 'off' && s.source !== 'claude' && !ours.some((o) => o.name === s.name))
       .map((s) => ({ name: s.name, args: '', description: s.does, source: 'skill' as const }));
     if (store.getChat(chatId).provider !== 'claude') return [...ours, ...skills];
     const c = claudeCatalog();
     // One I switched off stays away too, though Claude Code still remembers it from an earlier chat.
-    const off = deps.skills().filter((s) => s.mode === 'off');
+    const off = has.filter((s) => s.mode === 'off');
     const taken = new Set([...ours, ...skills, ...off].flatMap((o) => [o.name, `vault:${o.name}`]));
     const theirs = [...(c?.builtins ?? []), ...(c?.skills ?? [])]
       .filter((x) => !taken.has(x.name.toLowerCase()))
@@ -5535,7 +5701,7 @@ export function registerIpc(deps: IpcDeps): {
       const err = await opener.openPath(abs);
       if (err) throw new UserError(`Couldn't open it: ${err}`);
     }
-    return { kind: 'file' as const, path: abs, preview: how === 'view' ? await folders.previewFile(abs) : null };
+    return { kind: 'file' as const, path: abs, preview: how === 'view' ? await folders.previewFile(abs, true) : null };
   });
 
   handle('chats:openPath', async ({ chatId, path: given, reveal }, { remote }) => {
@@ -5557,8 +5723,6 @@ export function registerIpc(deps: IpcDeps): {
     return { chatFile: viewerPath(own, abs) };
   });
 
-  handle('git:diff', ({ chatId, path: rel }) => git.diff(worktrees.cwd(store.getChat(chatId)), rel));
-
   const phoneChangesOf = (chatId: number): PhoneChangesDeps => {
     const chat = store.getChat(chatId);
     const cwd = worktrees.cwd(chat);
@@ -5571,6 +5735,18 @@ export function registerIpc(deps: IpcDeps): {
   };
   handle('git:phoneChanges', ({ chatId }) => phoneChanges(phoneChangesOf(chatId)));
   handle('git:phoneDiff', ({ chatId, path: rel }) => phoneChangeDiff(phoneChangesOf(chatId), rel));
+  handle('git:diff', async ({ chatId, path: rel }, { remote }) => {
+    if (!remote) return git.diff(worktrees.cwd(store.getChat(chatId)), rel);
+    // For a phone, only a file git lists as changed, and never one that may hold a key or a sign-in.
+    const asked = rel.replace(/\\/g, '/');
+    if (isPhoneSecretPath(asked)) throw new UserError(PHONE_KEPT);
+    const of = phoneChangesOf(chatId);
+    const now = await of.status();
+    // Committed or put back since the phone's list was read: there is nothing to show, as on the PC.
+    if (!now.files.some((f) => f.path.replace(/\\/g, '/') === asked))
+      return { path: rel, diff: '', binary: false, tooLarge: false, untracked: false };
+    return phoneChangeDiff({ ...of, status: () => Promise.resolve(now) }, asked);
+  });
 
   handle('git:stage', async ({ chatId, paths, stage }) => {
     await git.stage(worktrees.cwd(store.getChat(chatId)), paths, stage);
@@ -5584,8 +5760,20 @@ export function registerIpc(deps: IpcDeps): {
     return null;
   });
 
-  handle('git:commit', async ({ chatId, message, all }) => {
+  handle('git:commit', async ({ chatId, message, all }, { remote }) => {
     if (chats.isBusy(chatId)) throw new UserError('Wait for the chat to finish before committing.');
+    if (remote) {
+      // A phone's list leaves these out, so a commit from there must not take one along unseen.
+      const kept = (await worktrees.status(store.getChat(chatId))).files.filter(phoneSecretChange);
+      if (kept.some((f) => f.index !== ' ' && f.index !== '?'))
+        throw new UserError(
+          'A file that may hold a key or a sign-in is staged, and this list leaves it out. Commit on the PC.',
+        );
+      if (all && kept.length)
+        throw new UserError(
+          'That would also commit a file that may hold a key or a sign-in, which this list leaves out. Turn off "Stage everything first" and stage the files you want, or commit on the PC.',
+        );
+    }
     const commit = await git.commit(worktrees.cwd(store.getChat(chatId)), message, all);
     log.info('git_commit', { chatId, sha: commit.sha });
     return commit;
@@ -5606,15 +5794,30 @@ export function registerIpc(deps: IpcDeps): {
     return provider.oneShot(prompt, { cwd, model: chat.provider === 'claude' ? chat.model : null });
   });
 
-  handle('git:mergeBack', async ({ chatId }) => {
+  handle('git:mergeBack', async ({ chatId }, { remote }) => {
     if (chats.isBusy(chatId)) throw new UserError('Wait for the chat to finish before merging.');
     const chat = store.getChat(chatId);
+    if (remote && chat.worktreePath) {
+      // Read again, whatever the phone's page last saw: only commits merge, and the rest would stay behind unsaid.
+      const { files } = await worktrees.status(chat);
+      if (files.some(phoneSecretChange))
+        throw new UserError(
+          "Some changes that may hold a key or a sign-in aren't committed, and only commits are merged. Review them on the PC, then merge.",
+        );
+      if (files.length)
+        throw new UserError("Some changes aren't committed yet, and only commits are merged. Commit them first.");
+    }
     const commits = await worktrees.mergeBack(chat);
     chats.note(chatId, `Merged ${commits.length} commit${commits.length === 1 ? '' : 's'} into ${chat.baseBranch}.`);
     return commits;
   });
 
-  handle('git:copyFiles', ({ chatId }) => worktrees.copyFiles(store.getChat(chatId)));
+  handle('git:copyFiles', async ({ chatId }, { remote }) => {
+    const files = await worktrees.copyFiles(store.getChat(chatId));
+    if (!remote) return files;
+    // Discarding takes these too, so the question still counts them.
+    return files.map((f) => (isPhoneSecretPath(f.path) ? { path: PHONE_UNNAMED, added: null, removed: null } : f));
+  });
   handle('git:checkpoints', async ({ chatId }) => {
     const words = wordsOf(chatId);
     return (await worktrees.savePoints(store.getChat(chatId))).map((p) => pointInWords(p, words));
@@ -5690,7 +5893,10 @@ export function registerIpc(deps: IpcDeps): {
     };
   });
 
-  handle('files:list', ({ chatId }) => git.listFiles(worktrees.cwd(store.getChat(chatId))));
+  handle('files:list', async ({ chatId }, { remote }) => {
+    const all = await git.listFiles(worktrees.cwd(store.getChat(chatId)));
+    return remote ? all.filter((f) => !isPhoneSecretPath(f)) : all;
+  });
 
   const folders = deps.folders;
   handle('attachments:addPaths', ({ chatId, paths }) => {
@@ -5715,13 +5921,35 @@ export function registerIpc(deps: IpcDeps): {
   });
   handle('preview:page', ({ html }) => addPreviewPage(html));
   const fileLists = new SharedRun<ChatFiles>();
-  handle('chatFiles:list', async ({ chatId }) => {
-    const listing = await fileLists.get(String(chatId), () => folders.list(chatId));
+  /** A chat's files without those a phone never gets: by the same names as when it asks to see one. */
+  const forPhone = (chatId: number, all: ChatFiles): ChatFiles => {
+    const roots = [worktrees.cwd(store.getChat(chatId)), all.folder, vault.root];
+    const keep = (list: ChatFiles['files']) =>
+      list.filter((f) => !phoneSecret(path.isAbsolute(f.path) ? f.path : path.join(all.folder, f.path), roots));
+    return {
+      ...all,
+      artifacts: keep(all.artifacts),
+      files: keep(all.files),
+      made: keep(all.made),
+      ...(all.inFolder && {
+        inFolder: {
+          ...all.inFolder,
+          shared: keep(all.inFolder.shared),
+          chats: all.inFolder.chats
+            .map((c) => ({ ...c, entries: keep(c.entries) }))
+            .filter((c) => c.entries.length > 0),
+        },
+      }),
+    };
+  };
+  handle('chatFiles:list', async ({ chatId }, { remote }) => {
+    const all = await fileLists.get(String(chatId), () => folders.list(chatId));
+    const listing = remote ? forPhone(chatId, all) : all;
     const rel = path.relative(vault.root, listing.folder).split(path.sep).join('/');
     return rel.startsWith('..') ? listing : { ...listing, notesRel: `${rel}/notes.md` };
   });
   handle('chatFiles:preview', ({ chatId, path: given }, { remote }) =>
-    folders.previewFile(folders.viewable(chatId, given, !remote)),
+    folders.previewFile(folders.viewable(chatId, given, !remote), !remote),
   );
   /** A file's size, or that it's gone. */
   const sizeOf = async (abs: string): Promise<number> => {
@@ -5742,7 +5970,14 @@ export function registerIpc(deps: IpcDeps): {
   handle('chatFiles:workspaceList', ({ chatId, dir, query }) => folders.workspaceList(chatId, { dir, query }));
   handle('chatFiles:workspacePreview', ({ chatId, path: rel }) => folders.workspacePreview(chatId, rel));
   handle('chatFiles:workspaceBytes', ({ chatId, path: rel, max }) => folders.workspaceBytes(chatId, rel, max));
-  handle('chatFiles:open', async ({ chatId, path: given }, { remote }) => {
+  handle('chatFiles:open', async ({ chatId, path: given, browser }, { remote }) => {
+    if (browser) {
+      if (remote) throw new UserError('Only available on this PC.');
+      const preview = await folders.previewFile(folders.viewable(chatId, given, true), true);
+      const { openBrowserPreview } = await import('../browser-preview');
+      await openBrowserPreview(preview, (url) => opener.openExternal(url));
+      return null;
+    }
     const abs = folders.openable(chatId, given, !remote);
     if (deps.recordOpenForTests) deps.recordOpenForTests('folder', abs);
     else {
@@ -5972,6 +6207,21 @@ export function registerIpc(deps: IpcDeps): {
     return { text, target: deps.protocolInstalled('claude') ? ('desktop' as const) : ('browser' as const) };
   };
 
+  handle('research:importGemini', ({ chatId, title, report }, { remote }) => {
+    if (remote) throw new UserError('Only available on this PC.');
+    const chat = store.getChat(chatId);
+    const projectName = store.getProject(chat.projectId).name;
+    const saved = saveResearch(
+      vault.root,
+      { title, report, tag: chatTag(chatId) },
+      () => ({ id: chatId, title: chat.title, folder: chat.folder, projectName }),
+      new Date(),
+      'gemini',
+    );
+    deps.indexer.scan(VAULT.research);
+    return saved.path;
+  });
+
   handle('research:brief', ({ chatId, question }) => brief(chatId, question));
 
   handle('research:open', async ({ chatId, question }) => {
@@ -5982,9 +6232,10 @@ export function registerIpc(deps: IpcDeps): {
   });
 
   handle('search:query', (f) => searchMessages(deps.db, { ...f, limit: 100 }));
-  handle('search:files', async ({ query, projectId }) =>
-    findFiles(await pageGraph(deps.db, deps.perfOp), query, projectId),
-  );
+  handle('search:files', async ({ query, projectId }, { remote }) => {
+    const g = await pageGraph(deps.db, deps.perfOp);
+    return findFiles(remote ? graphForPhone(g) : g, query, projectId);
+  });
 
   handle('notes:list', ({ status }) => listNotes(deps.db, status));
 
@@ -6579,26 +6830,78 @@ export function registerIpc(deps: IpcDeps): {
   const profiles = () => deps.profiles;
   handle('app:edition', () => deps.edition);
 
-  // Speech to text (electron/voice). The recording goes to the voice connection with its key and
-  // nowhere else; the text isn't logged. Desktop only (wire.ts).
-  const voiceSettings = (): VoiceSettings => ({
-    ...getVoice(store),
-    problem: voiceProblem(getVoice(store).connectionId, profiles().listConnections()),
-    connections: profiles()
-      .listConnections()
-      .filter(canTranscribe)
-      .map((c) => ({ id: c.id, label: c.label, kind: c.kind, hasKey: c.hasKey })),
+  // Speech to text (electron/voice): on this computer, or by the voice connection with its key. The
+  // recording goes to the one in use and never to the other when that fails; the text isn't logged.
+  // Desktop only (wire.ts).
+  const localVoice = new LocalVoice({
+    root: path.join(deps.info.userData, 'voice'),
+    platform: process.platform,
+    arch: process.arch,
+    fetch: (url, init) => fetch(url, init),
+    log,
   });
+  const voiceSettings = (): VoiceSettings => {
+    const saved = getVoice(store);
+    const connections = profiles().listConnections();
+    const engine = voiceEngine(saved, connections, localVoice.supported);
+    const local = localVoice.status();
+    return {
+      ...saved,
+      engine,
+      local,
+      problem: engine === 'local' ? localProblem(local) : voiceProblem(saved.connectionId, connections),
+      connections: connections
+        .filter(canTranscribe)
+        .map((c) => ({ id: c.id, label: c.label, kind: c.kind, hasKey: c.hasKey })),
+    };
+  };
   handle('voice:get', () => voiceSettings());
   handle('voice:set', (input) => {
     setVoice(store, input);
     log.info('voice_settings_changed', { model: input.model, words: wordsFromText(input.words).length });
     return voiceSettings();
   });
-  handle('voice:transcribe', async ({ data, mime }) => {
+  handle('voice:download', () => {
+    setVoice(store, { ...getVoice(store), engine: 'local' });
+    localVoice.download();
+    return voiceSettings();
+  });
+  handle('voice:cancelDownload', async () => {
+    await localVoice.cancelDownload();
+    return voiceSettings();
+  });
+  handle('voice:removeModel', async () => {
+    await localVoice.remove();
+    return voiceSettings();
+  });
+  handle('voice:stop', ({ runId }) => {
+    localVoice.stop(runId);
+    return null;
+  });
+  handle('voice:transcribe', async ({ data, mime, engine: expected, runId }) => {
     const v = getVoice(store);
-    // The mic checks this before it records (voice:get); here for a connection removed meanwhile.
-    const problem = voiceProblem(v.connectionId, profiles().listConnections());
+    // The mic checks this before it records (voice:get); here for what changed meanwhile.
+    const { problem, engine } = voiceSettings();
+    if (engine !== expected)
+      throw new UserError('Your dictation setting changed. Restore the original setting to retry this recording.');
+    if (engine === 'local') {
+      if (problem) throw new UserError(problem.message);
+      if (mime !== 'audio/wav') throw new UserError('Dictation was just switched to this computer.');
+      const mine = [...store.listProjects().map((p) => p.name), ...store.listFolders().map((f) => f.name)];
+      const began = Date.now();
+      const words = await localVoice.transcribe(
+        data,
+        keywordsFor([...wordsFromText(v.words), ...mine, ...BASE_WORDS]),
+        runId,
+      );
+      log.info('voice_transcribed', {
+        local: true,
+        bytes: data.byteLength,
+        ms: Date.now() - began,
+        chars: words.length,
+      });
+      return words;
+    }
     const conn = voiceConnection(v.connectionId, profiles().listConnections());
     if (problem || !conn) throw new UserError(problem?.message ?? 'Speech to text has no connection to use.');
     const key = deps.secrets.getConnection(conn.id);
@@ -7138,6 +7441,55 @@ export function registerIpc(deps: IpcDeps): {
     const file = r.canceled ? undefined : r.filePaths[0];
     return file ? games.setEngine(projectId, file) : null;
   });
+  const roblox = new RobloxDesktop({
+    getSetting: (key, fallback) => store.getSetting(key, fallback),
+    setSetting: (key, value) => store.setSetting(key, value),
+    folder: (projectId) => store.getProject(projectId).path,
+    game: (dir) => games.checks.game(dir)?.dir ?? dir,
+    changed: (projectId) => {
+      games.checks.lookAgain();
+      deps.gamesChanged?.(projectId);
+    },
+    log: (event, data) => log.info(event, data),
+    cards: (projectId) => {
+      const root = cardRootOf(projectId);
+      if (!root) return { count: 0, scope: null, examples: [] };
+      return { ...cardsAt(deps.db, root.scope, isPackPath, KNOWLEDGE_EXAMPLES), scope: root.scope };
+    },
+    indexed: async (projectId) => {
+      const root = cardRootOf(projectId);
+      if (!root) return;
+      robloxGates.set(projectId, roblox.gate(projectId));
+      await cardIndex.scanSlowly([root.scope]);
+    },
+  });
+  /** The window asked how it stands, or changed that: the Brain's notes go by the same answer. */
+  const robloxSays = <T>(projectId: number, answer: T): T => {
+    const root = cardRootOf(projectId);
+    if (root) robloxNotesFollow([root]);
+    return answer;
+  };
+  handle('roblox:state', ({ projectId }) => robloxSays(projectId, roblox.state(projectId)));
+  handle('roblox:look', ({ projectId, useId }) => roblox.look(projectId, useId));
+  handle('roblox:enable', async (input) => robloxSays(input.projectId, await roblox.enable(input)));
+  handle('roblox:disable', ({ projectId }) => robloxSays(projectId, roblox.disable(projectId)));
+  handle('roblox:knowledge', async ({ projectId }) => {
+    robloxSays(projectId, roblox.state(projectId));
+    await robloxReading.get(projectId);
+    return roblox.knowledge(projectId);
+  });
+  handle('roblox:addKnowledge', ({ projectId, fingerprint }) => roblox.addKnowledge(projectId, fingerprint));
+  // The built-in development knowledge, for the project in front (or none). Asked anew each time, so turning Roblox
+  // support off, or another game in its folder, holds from the next look on.
+  const knowledgeOf = (projectId: number | null) => {
+    if (projectId === null) return knowledgeFor(knowledgeAccess(deps.db, null));
+    store.getProject(projectId); // says so when there is no such project
+    return knowledgeFor(knowledgeAccess(deps.db, { projectId }));
+  };
+  handle('knowledge:map', ({ projectId }) => knowledgeOf(projectId).map());
+  handle('knowledge:topics', ({ projectId, ...args }) => knowledgeOf(projectId).topics(args));
+  handle('knowledge:search', ({ projectId, ...args }) => knowledgeOf(projectId).search(args));
+  handle('knowledge:read', ({ projectId, ids }) => knowledgeOf(projectId).read({ ids }));
   // A game's studio (electron/games/studio.ts): its specialists are chats, and its team is one like any other.
   const verification = new Verification({
     base: path.join(deps.info.userData, 'workspace-checks'),
@@ -7176,6 +7528,7 @@ export function registerIpc(deps: IpcDeps): {
     setAuto: (projectId, on) => games.switchAuto(projectId, on),
     working: () => chats.workingChats(),
     leaveOut: (chatId) => deps.crew?.assistantChatId === chatId,
+    reaches,
     pickedLead: (projectId) => pickedLeads()[projectId] ?? null,
     notAProject: (p) => insideVault(p.path),
     setRole: (chatId, role) => void setRole(chatId, role),
@@ -7259,7 +7612,7 @@ export function registerIpc(deps: IpcDeps): {
     changed: (projectId) => deps.studioChanged?.(projectId),
     log: (event, data) => log.info(event, data),
   });
-  if (deps.crew) deps.crew.studioNote = (chatId) => studio.note(chatId);
+  if (deps.crew) deps.crew.studioNote = (chatId, chats) => studio.note(chatId, chats);
 
   // A project's lead chat: the one its row in the sidebar opens, which hears what the others finish.
   const leadOf = (projectId: number): Chat | null => {
@@ -7285,12 +7638,19 @@ export function registerIpc(deps: IpcDeps): {
     if (lead.id === chatId) return { leads: true };
     return ledBy(lead).some((c) => c.id === chatId) ? { leads: false, lead } : null;
   };
-  const leadWord = new LeadWord(store, standing, (chatId) => {
-    const at = standing(chatId);
-    if (!at) return '';
-    const me = store.getChat(chatId);
-    return at.leads ? leadNote(store.getProject(me.projectId).name, me, ledBy(me)) : ledNote(at.lead, me);
-  });
+  const leadWord = new LeadWord(
+    store,
+    standing,
+    (chatId, chats) => {
+      const at = standing(chatId);
+      if (!at) return '';
+      const me = store.getChat(chatId);
+      return at.leads
+        ? leadNote(store.getProject(me.projectId).name, me, ledBy(me), chats)
+        : ledNote(at.lead, me, chats);
+    },
+    reaches,
+  );
   const onLocalModel = (c: Chat): boolean => {
     if (c.provider === 'ollama') return true;
     if (c.provider !== 'api' || !c.profileId) return false;
@@ -7934,6 +8294,7 @@ export function registerIpc(deps: IpcDeps): {
     pageGone: () => chats.dropHolds(),
     dispose: () => {
       assistantClosing = true;
+      localVoice.dispose();
       games.dispose();
       clearTimeout(firstTick);
       clearInterval(everyTick);

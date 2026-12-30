@@ -135,7 +135,14 @@ describe('before and while it builds', () => {
     teams.look();
     expect(w.sent).toEqual([]);
     expect(teams.get(id).paused).toBe('plan');
-    teams.setPaused(id, false);
+    expect(() => teams.setPaused(id, false)).toThrow('Start building');
+    w.busy.add(lead);
+    expect(() => teams.setPaused(id, false, true)).toThrow('finish writing');
+    run({ action: 'change', task: 1, brief: 'Build the map with a test.' });
+    expect(w.sent).toEqual([]);
+    w.busy.delete(lead);
+    teams.setPaused(id, false, true);
+    expect(() => teams.setPaused(id, false, true)).toThrow('no longer');
     expect(teams.get(id).paused).toBeNull();
     expect(w.sent.map((s) => s.to)).toEqual([b1, b2]);
     expect(w.nudges).toEqual([]);
@@ -144,11 +151,12 @@ describe('before and while it builds', () => {
     expect(teams.get(id).paused).toBe('me');
   });
 
-  it('tells the lead to put a plan on the list that it only wrote down', () => {
+  it('keeps an empty plan gated', () => {
     start({ planFirst: true });
     expect(teamNote(teams.get(id), { id: lead }, (c) => store.getChat(c), false)).toContain('see the plan first');
-    teams.setPaused(id, false);
-    expect(w.nudges).toEqual([expect.stringContaining('said yes to the plan')]);
+    expect(() => teams.setPaused(id, false, true)).toThrow('add tasks');
+    expect(teams.get(id).paused).toBe('plan');
+    expect(w.nudges).toEqual([]);
   });
 
   it('stops once when a weekly plan is as full as I said, and Go on lets it use more', async () => {
@@ -700,6 +708,16 @@ describe('who is on it', () => {
     expect(w.sent).toEqual([]);
     teams.setLead(id, b2);
     expect(w.sent.map((s) => s.to)).toEqual([b1]);
+  });
+
+  it('seats all eleven studio specialists and fills a free slot after a report', () => {
+    for (let i = 2; i < 11; i++) teams.addBuilder(id, store.createChat(projectId, `B${i}`, 'claude').id);
+    const ids = teams.get(id).builders;
+    run({ action: 'hand_out', tasks: ids.map((to) => task(`Task ${to}`, { to })) });
+    expect(w.sent).toHaveLength(8);
+    report(w.sent[0]!.to, said('Built'));
+    teams.look();
+    expect(w.sent.map((s) => s.to)).toEqual(ids.slice(0, 9));
   });
 
   it(`takes up to ${MAX_BUILDERS} builders`, () => {

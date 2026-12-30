@@ -110,7 +110,7 @@ describe('when a chat hears who leads', () => {
 
   it('one that is told as its session starts does not hear it again', () => {
     const word = make();
-    expect(word.begin(1, 'new')).toBe('note for 1');
+    expect(word.begin(1, 'new')(true)).toBe('note for 1');
     expect(word.take(1)).toBe('');
     // A resumed Codex or Gemini conversation never reads that start, so it comes with the message.
     word.begin(4, 'unheard');
@@ -122,7 +122,7 @@ describe('when a chat hears who leads', () => {
     word.take(4);
     alone.add(4);
     expect(word.take(4)).toBe('');
-    expect(word.begin(4, 'on')).toBe('');
+    expect(word.begin(4, 'on')(true)).toBe('');
     expect(word.take(4)).toBe('');
     // The others are back: it knows already.
     alone.clear();
@@ -130,7 +130,7 @@ describe('when a chat hears who leads', () => {
     // And one that has led alone from the start hears of it once there is somebody.
     at[7] = { leads: true };
     alone.add(7);
-    expect(word.begin(7, 'new')).toBe('');
+    expect(word.begin(7, 'new')(true)).toBe('');
     expect(word.take(7)).toBe('');
     alone.clear();
     expect(word.take(7)).toContain('is you from now on.]\nnote for 7');
@@ -140,13 +140,13 @@ describe('when a chat hears who leads', () => {
     const word = make();
     word.take(4);
     at = {};
-    expect(word.begin(4, 'on')).toBe('');
+    expect(word.begin(4, 'on')(true)).toBe('');
     expect(word.take(4)).toBe("[From Nightport: this project's lead chat is not this one any more.]");
     // A conversation that begins never heard that it did.
     at = { 1: { leads: false, lead } };
     word.take(1);
     at = {};
-    expect(word.begin(1, 'new')).toBe('');
+    expect(word.begin(1, 'new')(true)).toBe('');
     expect(word.take(1)).toBe('');
   });
 
@@ -178,7 +178,7 @@ describe('when a chat hears who leads', () => {
 
   it('says nothing where nobody leads', () => {
     expect(make().take(9)).toBe('');
-    expect(make().begin(9, 'new')).toBe('');
+    expect(make().begin(9, 'new')(true)).toBe('');
   });
 });
 

@@ -396,6 +396,14 @@ The shapes are in `electron/link/service.ts`.
   efforts it takes, whether it has Ultra, whether a chat that names no model is on it, and the id an alias
   stands for (or null). It also lists `claude-api`.
 
+### Fields added later (a phone does without where they are missing)
+
+- `GET /api/v1/projects` carries `leadChatId`: the chat that leads the project, by the desktop's own rule
+  (`electron/shared/project-lead.ts`), or `null` when nobody does. It is always one of the project's chats in
+  `GET /api/v1/chats`.
+- A `HuddleSummary` carries `members`: `{ chatId, name, provider, profileId }` for each of `chatIds` that can be read,
+  in the same order. One that is missing was thrown away on the PC.
+
 ### Announced in hello (added calls; everything before stands)
 
 Each of these is there when `hello` says so with `true`. A phone hides what isn't announced.

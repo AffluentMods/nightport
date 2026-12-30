@@ -1,0 +1,72 @@
+[
+  {
+    "id": "desktop/window-lifecycle/restore-bounds",
+    "title": "Recover a window after a monitor disappears",
+    "summary": "Restore the normal window inside the current work area, then reapply maximized state.",
+    "when": "A taskbar icon is present but no window appears after undocking, changing DPI or unplugging a display.",
+    "keywords": ["screen", "workArea", "DIP", "missing", "monitor", "offscreen", "restore"],
+    "body": "## Decision\nKeep bounds in device-independent coordinates. In Electron, wait for readiness and pass valid saved normal bounds to screen.getDisplayMatching. Fall back to the primary display if the stored rectangle is unusable. Keep negative coordinates on a left-hand display. Centring is simpler for a first launch but loses deliberate placement.\n\n## Worked example\nPass the selected display's workArea as area. For a saved 1200 by 900 window on a removed right-hand monitor, a 1024 by 720 laptop recovers the entire title bar. Persist the restored rectangle on a settled resize, never a minimized frame.\n\n```js\nfunction fit(saved, area) {\n  const axis = (origin, span, pos, size) => {\n    const n = Math.min(span, Number.isFinite(size) && size >= 100 ? size : 800);\n    const start = Number.isFinite(pos) ? pos : origin;\n    return [Math.min(origin + span - n, Math.max(origin, start)), n];\n  };\n  const [x, width] = axis(area.x, area.width, saved?.x, saved?.width);\n  const [y, height] = axis(area.y, area.height, saved?.y, saved?.height);\n  return { x, y, width, height };\n}\n```\n\n## Failure checks\nUnplug the display between launches. Repeat at 125% and 200%, with a dock along each edge. Require the whole title bar visible. Start twice and verify one primary process, one focused window and byte-identical unsaved text. Use app.requestSingleInstanceLock and draft persistence separately.\n\n## Evidence\nThe JavaScript example runs in tests/unit/client-services-knowledge.test.ts. The platform and deployment checks above are a test plan.",
+    "sources": [
+      "https://www.electronjs.org/docs/latest/api/screen",
+      "https://learn.microsoft.com/en-us/windows/win32/gdi/positioning-objects-on-multiple-display-monitors"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "desktop/crash-diagnostics/local-triage",
+    "title": "Triage a desktop crash without uploading user files",
+    "summary": "Match build, process and symbols before asking for a dump. Give the assistant a small diagnostic summary.",
+    "when": "A desktop process vanishes at startup or the renderer exits after an update.",
+    "keywords": ["crash", "dump", "symbols", "minidump", "WER", "Crashpad", "startup", "diagnostics"],
+    "body": "## Decision\nRecord a build identifier, process kind, exit category and UTC timestamp. Match symbols to that exact binary before grouping crashes. In Electron explicitly disable crash uploads with uploadToServer set to false for a local-only policy. A dump can still contain private memory. Windows Error Reporting LocalDumps is a different collection path with limited support for custom crash handlers. Check which one collected the evidence.\n\n## Worked example\nGive an assistant a controlled category and a build number first. Resolve stack frames locally. If more is needed, show the person what would leave the machine and ask first. Never silently attach an event log, stack trace, full memory dump or user path.\n\n```js\nfunction report(event) {\n  const pick = (v, allowed) => allowed.includes(v) ? v : 'unknown';\n  return {\n    build: Number.isSafeInteger(event.build) && event.build > 0 ? event.build : null,\n    process: pick(event.process, ['main','renderer','gpu']),\n    reason: pick(event.reason, ['oom','crashed','killed','launch-failed'])\n  };\n}\n```\n\n## Failure checks\nCrash a disposable renderer in a test build. Require one locally symbolicated report and zero outbound requests. Feed a synthetic private path and sentence into every field and verify neither reaches the summary. Rotate logs at a chosen cap, for example 5 files of 2 MiB. Treat a hang as a separate sampling job.\n\n## Evidence\nThe JavaScript example runs in tests/unit/client-services-knowledge.test.ts. The platform and deployment checks above are a test plan.",
+    "sources": [
+      "https://www.electronjs.org/docs/latest/api/crash-reporter",
+      "https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "mobile/offline-sync/reconcile-edits",
+    "title": "Keep both edits when a phone reconnects",
+    "summary": "Write an outbox and the local change together. Detect conflicts before replaying a stale edit.",
+    "when": "Two people edited the same row offline, or a save appears twice after a train ride.",
+    "keywords": ["outbox", "offline", "synchronization", "If-Match", "version", "edits", "conflict"],
+    "body": "## Decision\nRead the local database in the UI. In one transaction save the draft, its base revision and a durable unique operation ID. Drain in per-record order with a persistent worker. Send a strong If-Match validator. On a precondition failure fetch the current version and retain both drafts. Last-write-wins can work for a colour preference but discards concurrent text.\n\n## Worked example\nOn the server bind operation IDs to user and document, compare an immutable payload on retries, and commit receipt and change together. The simple reducer below models a single document and string edits. A conflict stays in the local outbox for resolution with a fresh ID.\n\n```js\nfunction apply(doc, op) {\n  const prior = doc.receipts.get(op.id);\n  if (prior) return prior.text === op.text && prior.base === op.base ? 'duplicate' : 'id conflict';\n  if (op.base !== doc.rev) return 'merge';\n  doc.text = op.text;\n  doc.rev++;\n  doc.receipts.set(op.id, {text: op.text, base: op.base});\n  return 'saved';\n}\n```\n\n## Failure checks\nReplay 50 edits twice. Drop a reply after commit, restart the client and reconnect a second phone on the old version. Expect exactly 50 accepted writes, a visible conflict for the stale draft and both clients converging after explicit resolution. Keep receipt history longer than the retry horizon.\n\n## Evidence\nThe JavaScript example runs in tests/unit/client-services-knowledge.test.ts. The platform and deployment checks above are a test plan.",
+    "sources": [
+      "https://developer.android.com/topic/architecture/data-layer/offline-first",
+      "https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "web/http-caching/release-assets",
+    "title": "Keep an open tab working across deployments",
+    "summary": "Revalidate entry HTML and keep fingerprinted files from previous builds available.",
+    "when": "A returning visitor sees stale pages, a missing chunk or a blank tab after release.",
+    "keywords": ["HTTP", "cache", "control", "immutable", "chunks", "revalidation", "deployment"],
+    "body": "## Decision\nSeparate public immutable assets, changing HTML and personal responses. Change the URL whenever bytes change for an immutable asset. Revalidate the shell with Cache-Control no-cache and an ETag. Use private, no-store for sensitive personalized data. Review service worker caches independently. For an emergency rollback restore the shell and keep both sets of files.\n\n## Worked example\nPublish hashed files before swapping the HTML. Retain the old manifest and its lazy chunks for the supported session lifetime. This selector uses trusted build metadata, never a filename alone. Personal routes take precedence over all other classifications.\n\n```js\nfunction policy(asset) {\n  if (asset.personal !== false) return 'private, no-store';\n  return asset.fingerprinted === true && asset.kind === 'asset'\n    ? 'public, max-age=31536000, immutable' : 'no-cache';\n}\n```\n\n## Failure checks\nLeave build A open. Deploy B and open an unvisited lazy route from A. Require zero chunk failures, then reload to B. Test a conditional request and a changed ETag. Confirm two signed-in users never share personal responses. Offer a reload after saving drafts when the supported session lifetime ends.\n\n## Evidence\nThe JavaScript example runs in tests/unit/client-services-knowledge.test.ts. The platform and deployment checks above are a test plan.",
+    "sources": [
+      "https://www.rfc-editor.org/rfc/rfc9111.html",
+      "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "web/semantic-html-forms/validation-summary",
+    "title": "Make rejected forms easy to repair",
+    "summary": "Keep entered values, explain each mistake and link directly to its field.",
+    "when": "A long form fails submission and keyboard or screen reader users cannot find the problem.",
+    "keywords": ["form", "labels", "validation", "summary", "invalid", "focus", "keyboard"],
+    "body": "## Decision\nStart with native labels and controls. For one obvious field use inline feedback. For a long form, on failed submit focus a summary with a heading and links to the invalid controls in document order. Repeat each message beside its field and reference it through aria-describedby. Use aria-invalid only after validating. Avoid moving focus during typing.\n\n## Worked example\nKeep the error catalogue local, with stable DOM IDs. Build the list from field order rather than response order. Render messages as text. Map an unknown server failure to a form-level message so a submission never appears successful by accident.\n\n```js\nfunction issues(fields, errors) {\n  const rows = fields.filter(id => Object.hasOwn(errors, id)).map(id => ({ href: '#' + id, text: errors[id] }));\n  if (Object.keys(errors).some(id => !fields.includes(id))) rows.unshift({ href: null, text: 'Could not save. Review the form and try again.' });\n  return rows;\n}\n```\n\n## Failure checks\nSubmit with two errors in reverse response order. Expect one focus move, two working links and no lost input. Fix the first field and verify its error disappears without losing hints. Repeat with keyboard only, zoom at 200% and a screen reader. Test server errors with JavaScript disabled where supported.\n\n## Evidence\nThe JavaScript example runs in tests/unit/client-services-knowledge.test.ts. The platform and deployment checks above are a test plan.",
+    "sources": [
+      "https://www.w3.org/WAI/tutorials/forms/notifications/",
+      "https://design-system.service.gov.uk/components/error-summary/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  }
+]

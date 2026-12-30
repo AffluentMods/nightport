@@ -47,9 +47,76 @@ const PLAIN_SEGMENTS = new Set(
   ], // prettier-ignore
 );
 
-const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
-/** A Windows path (C:\a\b), a home path (~/a) or an absolute one (/a/b) inside a sentence. */
-const PATH_IN_TEXT = /(?:[A-Za-z]:[\\/]|~[\\/]|\/)(?:[^\s"'<>|:*?\\/]+[\\/])*[^\s"'<>|:*?\\/.,;)]+/g;
+const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
+/** Programs that change things. One after an "&" starts a command, and is never part of a folder's name. */
+const PROGRAMS =
+  'rm|del|erase|rmdir|rd|mv|move|cp|copy|xcopy|robocopy|sudo|git|npm|npx|node|python|curl|sh|bash|cmd|powershell|' +
+  'docker|kubectl|terraform|kill|taskkill|chmod|chown|dd|format|shutdown|start|cd|type|cat|echo';
+const CMDLET = String.raw`(?:Remove|Get|Set|New|Move|Copy|Invoke|Start|Stop|Clear|Rename|Write|Out|Add|Restart|Format)-\p{Lu}\w+`;
+/** What one word of a path in a sentence is made of: no space, quote or shell sign, but the ' in O'Neil and the & in R&D. */
+const CHAR = String.raw`(?:[^\s"'\x60<>|:*?;&$\\/]|(?<!&)&(?!&|(?:${PROGRAMS})\s)|\$(?!\()|(?<=\p{L})'(?=\p{L}))`;
+const WORD = `${CHAR}+`;
+/** The same in a path with "/", where a space in a name may be written "\ ". */
+const POSIX_WORD = String.raw`(?:${CHAR}|\\ (?=${CHAR}))+`;
+const FILE_END = String.raw`\.[A-Za-z]\w{0,4}`;
+/** A space inside a name, not the one after a file or a clause. */
+const SPACE = String.raw`(?<![.,)]|${FILE_END}) +`;
+/** Such a space with the next word: not before a flag or another drive, and " & " only where a name goes on, not a command. */
+const GAP =
+  `(?:${SPACE}(?!-{1,2}\\w|&|[A-Za-z]:[\\\\/])|` +
+  String.raw`${SPACE}& +(?!(?:${PROGRAMS}|${CMDLET})(?!${CHAR})|[A-Za-z]:[\\/])(?=\p{Lu}|${WORD}[\\/]|${CHAR}*(?!\.(?:exe|bat|cmd|ps1|sh)\b)${FILE_END}(?!${CHAR})))`;
+/** The last name: "Private Project.md" and "Sam Lee", and not the rest of the sentence or the full stop that ends it. */
+const lastName = (word: string) =>
+  String.raw`(?:${word}(?:${GAP}${word}){0,4}${GAP}${CHAR}*${FILE_END}(?!${CHAR})|${word}(?:${GAP}(?=\p{Lu})${word}){0,3}(?<![.,)])|${CHAR}*(?<![.,)]))`;
+/** Not in the middle of an address or of another path. */
+const FRESH = String.raw`(?<![\p{L}\p{N}_.~:/\\)\]}*-])`;
+/** A drive, or a share on the network (its backslashes all single, or all doubled: "\\bword\\b" is no share). */
+const HOST = String.raw`[\p{L}\p{N}_.$-]{2,}`;
+const SHARE = String.raw`(?<!\\)(?:\\\\(?=${HOST}\\(?!\\))|\\{4}(?=${HOST}\\\\(?!\\)))`;
+const DRIVE = String.raw`(?<![\p{L}\p{N}])[A-Za-z]:[\\/]+`;
+const WINDOWS = String.raw`(?:${DRIVE}|${SHARE})(?:${WORD}(?:${GAP}${WORD}){0,5}[\\/]+)*${lastName(WORD)}`;
+/**
+ * An absolute path with spaces and no quotes reads just like a program and its arguments. Any word is
+ * taken as part of it up to the next "/", at the start of a line as well ("/opt/my files/y"); PLAIN_WORDS
+ * keeps what a command does readable. Not after "sudo", in a folder of programs, or after a switch ("/q build/x").
+ */
+const DATA = String.raw`${FRESH}/(?:srv|mnt|media|Volumes|data|var|Library|Applications|export|storage|backups?|shared)/|${FRESH}//${WORD}/`;
+const SWITCHES = '[A-Za-z]|mir|MIR|purge|PURGE|mov|MOV|move|MOVE|quiet|QUIET|force|FORCE|all|ALL';
+const PROGRAM_FOLDERS = String.raw`(?:usr/(?:local/)?)?(?:s?bin|libexec|lib|lib64)|snap|nix|proc|dev|sys`;
+const ANYWHERE = String.raw`${FRESH}(?<!\b(?:sudo|env|exec|time|nohup|nice|xargs|sh|bash|[Rr]uns?|then|do) )/(?!(?:${PROGRAM_FOLDERS})/|(?:${SWITCHES})\s)`;
+const ANY_NAMES = String.raw`(?:(?:/mnt)?(?:/[a-z])?/(?:Users|home)/|${DATA}|${ANYWHERE})(?:${POSIX_WORD}(?:${GAP}${POSIX_WORD}){0,5}/+)*${lastName(POSIX_WORD)}`;
+/** After those, only words with a capital go on with it ("/usr/bin/env rm build/x" is a command). */
+const CAPITAL_NAMES = String.raw`${FRESH}/(?:${POSIX_WORD}(?:${GAP}(?=\p{Lu})${POSIX_WORD}){0,5}/+)*${POSIX_WORD}(?:${GAP}(?=\p{Lu})${POSIX_WORD}){0,3}(?<![.,)])`;
+const PLAIN = String.raw`(?:~[\\/]+|/)(?:${POSIX_WORD}[\\/]+)*${POSIX_WORD}(?<![.,)])`;
+/** A path in quotes, up to the same quote: spaces and all. */
+const QUOTED = String.raw`(?<![\p{L}\p{N}])(["'\x60])((?:[A-Za-z]:[\\/]|${SHARE}|~[\\/]|/)[^\n]*?)\1`;
+/** Every way a path stands in a sentence or a command. */
+const PATH_IN_TEXT = new RegExp(`${QUOTED}|${WINDOWS}|${ANY_NAMES}|${CAPITAL_NAMES}|${PLAIN}`, 'gu');
+/** What is in quotes is a command that starts with a path, not a path: flags, shell signs, a program, or a second path. */
+const COMMAND = new RegExp(
+  String.raw`\s-{1,2}[A-Za-z]|&&|[;|<>{}]|\$\(|\s(?:${PROGRAMS}|${CMDLET})\s|\s["'\x60]?(?:[A-Za-z]:[\\/]|~[\\/]|/|\\\\)`,
+  'u',
+);
+/**
+ * Words that name nobody, left as they are between the words of a path with spaces, where it can't be
+ * told from the rest of a command ("C:\tools\env rm build\x"): what it does stays readable.
+ */
+const PLAIN_WORDS = new Set([
+  ...PROGRAMS.split('|'),
+  ...[
+    'and', 'or', 'to', 'from', 'in', 'into', 'on', 'of', 'the', 'a', 'with', 'then', 'by', 'for', 'at', 'is', 'as',
+    'also', 'not', 'delete', 'remove', 'run', 'push', 'reset', 'install', 'uninstall', 'publish', 'deploy', 'upload',
+    'write', 'overwrite', 'send', 'destroy', 'drop', 'purge', 'prune', 'wipe', 'truncate', 'clean', 'apply', 'exec',
+    'nuke', 'revert', 'rollback', 'restore', 'migrate', 'import', 'export', 'create', 'update', 'upgrade', 'add',
+    'set', 'get', 'list', 'show', 'open', 'read', 'close', 'enable', 'disable', 'grant', 'transfer', 'release',
+    'submit', 'post', 'flush', 'reboot', 'halt', 'mount', 'unmount', 'scale', 'rotate', 'encrypt', 'decrypt',
+    'stop', 'restart', 'build', 'test', 'merge', 'rebase', 'checkout', 'commit', 'revoke', 'sync', 'all', 'force',
+  ], // prettier-ignore
+]);
+
+/** A switch of a Windows command ("rmdir /s /q", "robocopy a b /MIR"): no path, and it says how much is at stake. */
+const SWITCH = new RegExp(`^/(?:${SWITCHES})$`);
+const CMDLET_WORD = new RegExp(`^${CMDLET}$`, 'u');
 
 /** FNV-1a over the salt and the value: small, fast, and the same in any language. */
 export function hashOf(salt: string, value: string): number {
@@ -178,16 +245,34 @@ export class Redactor {
     if (!this.state.on || !raw.trim()) return raw;
     return raw
       .split(/([\\/]+)/)
-      .map((seg, i) => {
-        if (!seg || /^[\\/]+$/.test(seg) || seg === '~' || seg === '.' || seg === '..') return seg;
-        if (i === 0 && /^[A-Za-z]:$/.test(seg)) return seg;
-        if (PLAIN_SEGMENTS.has(seg.toLowerCase())) return seg;
-        const dot = seg.lastIndexOf('.');
-        const ext = dot > 0 && seg.length - dot <= 6 ? seg.slice(dot) : '';
-        const stem = ext ? seg.slice(0, dot) : seg;
-        return `${this.state.level === 'strict' ? this.word(stem) : this.layoutSegment(stem)}${ext}`;
-      })
+      .map((seg, i) => (i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : this.segment(seg)))
       .join('');
+  }
+
+  private segment(seg: string): string {
+    if (!seg || /^[\\/]+$/.test(seg) || seg === '~' || seg === '.' || seg === '..') return seg;
+    if (PLAIN_SEGMENTS.has(seg.toLowerCase())) return seg;
+    const dot = seg.lastIndexOf('.');
+    const ext = dot > 0 && seg.length - dot <= 6 ? seg.slice(dot) : '';
+    const stem = ext ? seg.slice(0, dot) : seg;
+    return `${this.state.level === 'strict' ? this.word(stem) : this.layoutSegment(stem)}${ext}`;
+  }
+
+  /** The paths inside a sentence or a command. */
+  private paths(text: string): string {
+    return text.replace(PATH_IN_TEXT, (m: string, quote?: string, inside?: string) => {
+      if (quote && inside) return `${quote}${COMMAND.test(inside) ? this.paths(inside) : this.path(inside)}${quote}`;
+      if (SWITCH.test(m)) return m;
+      if (!m.includes(' ')) return this.path(m);
+      // Not in quotes: where the path ends is a guess, so each word gets its own stand-in and none is lost.
+      return m
+        .split(/([\\/]+| +)/)
+        .map((w, i) => {
+          if ((i === 0 && /^[A-Za-z]:$/.test(w)) || !/[\p{L}\p{N}]/u.test(w)) return w;
+          return PLAIN_WORDS.has(w.toLowerCase()) || CMDLET_WORD.test(w) ? w : this.segment(w);
+        })
+        .join('');
+    });
   }
 
   private layoutSegment(seg: string): string {
@@ -201,7 +286,7 @@ export class Redactor {
   text(value: string | null | undefined): string {
     const raw = value ?? '';
     if (!this.state.on || !raw) return raw;
-    let out = raw.replace(EMAIL, (m) => this.email(m)).replace(PATH_IN_TEXT, (m) => this.path(m));
+    let out = this.paths(raw.replace(EMAIL, (m) => this.email(m)));
     const table = this.built();
     if (this.pattern?.of !== table) {
       const names = [...table.keys()].filter((n) => n.length >= 3).sort((a, b) => b.length - a.length);

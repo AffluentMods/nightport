@@ -413,6 +413,30 @@ describe('what Full auto still asks about', () => {
       expect(clickAsks(l), l).toBe(false);
   });
 
+  it('discards only the browser action the person refused', async () => {
+    const discarded: unknown[] = [];
+    const ctx = makeManager({
+      trusted: ['browser'],
+      browserAct: (_tool, input) => ({
+        allowed: false,
+        description: 'Click',
+        risky: true,
+        discard: () => discarded.push(input),
+      }),
+    });
+    cleanups.push(ctx.cleanup);
+    await ctx.manager.setOptions(ctx.chatId, { permissionMode: 'fullAuto' });
+    ctx.manager.send(ctx.chatId, 'work');
+    await ctx.waitIdle();
+    const { emitCard } = ctx.attachManualResolver();
+    emitCard('first', 'mcp__browser__click', { tab: 1, ref: 1 });
+    emitCard('second', 'mcp__browser__click', { tab: 1, ref: 2 });
+    await flush();
+    ctx.manager.answerPermission(ctx.chatId, 'first', { allow: false });
+    ctx.manager.answerPermission(ctx.chatId, 'second', { allow: true });
+    expect(discarded).toEqual([{ tab: 1, ref: 1 }]);
+  });
+
   it('shows a card for them in Full auto, and for a risky click', async () => {
     const ctx = makeManager({
       trusted: ['switchboard', 'browser'],

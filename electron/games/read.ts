@@ -9,6 +9,8 @@ export interface Reading {
   state: Extract<GameCheckState, 'passed' | 'failed' | 'blocked'>;
   summary: string;
   problems: GameProblem[];
+  /** Tests: the full names of those that passed, and how many neither passed nor failed. */
+  tests?: { passed: string[]; left: number };
 }
 
 export interface Ended {
@@ -27,6 +29,23 @@ const count = (n: number, one: string) => `${n.toLocaleString('en-US')} ${one}${
 const LONG = 600;
 
 const clip = (s: string) => (s.length > LONG ? `${s.slice(0, LONG)}...` : s).trim();
+
+/**
+ * The names in a test filter that none of these tests answers to, read as the engine reads them: anywhere in a name.
+ * Unreal passes over case and spaces, Unity doesn't.
+ */
+export function unmatched(filter: string, tests: readonly string[], engine: GameEngine): string[] {
+  const plain = (s: string) => (engine === 'unreal' ? s.replace(/\s+/g, '').toLowerCase() : s.trim());
+  const all = tests.map(plain);
+  return filter
+    .split('+')
+    .map((t) => t.trim())
+    .filter((t) => {
+      const start = /^StartsWith:/i.test(t);
+      const name = plain(start ? t.slice('StartsWith:'.length) : t);
+      return name !== '' && !all.some((x) => (start ? x.startsWith(name) : x.includes(name)));
+    });
+}
 
 /** A file as the game's own people would name it, or the whole path when it is elsewhere. */
 function own(dir: string, file: string): string {
@@ -214,9 +233,13 @@ function unrealTests(e: Ended): Reading {
   const bad = r.failed ?? 0;
   const cut = (r.notRun ?? 0) + (r.inProcess ?? 0);
   const problems: GameProblem[] = [];
+  const good: string[] = [];
   for (const t of r.tests ?? []) {
-    if (/^success/i.test(t.state ?? '')) continue;
     const name = t.fullTestPath || t.testDisplayName || 'A test';
+    if (/^success/i.test(t.state ?? '')) {
+      good.push(name);
+      continue;
+    }
     const said = (t.entries ?? []).filter((x) => x.event?.type === 'Error');
     if (!said.length)
       problems.push({ kind: 'error', file: null, line: null, text: clip(`${name}: ${t.state ?? 'did not finish'}`) });
@@ -236,7 +259,10 @@ function unrealTests(e: Ended): Reading {
       once(problems),
     );
   if (!ok) return failed('No test matched, so nothing was tested');
-  return passed(`${count(ok, 'test')} passed`);
+  return {
+    ...passed(`${count(ok, 'test')} passed`),
+    tests: { passed: good, left: (r.tests ?? []).length - good.length },
+  };
 }
 
 function unrealPackage(e: Ended): Reading {
@@ -327,7 +353,9 @@ function unityTests(e: Ended): Reading {
   if (!run) return failed('No test ran: Unity wrote no report');
   const n = (name: string) => Number(new RegExp(`\\b${name}="(\\d+)"`).exec(run)?.[1] ?? 0);
   const bad: GameProblem[] = [];
+  const good: string[] = [];
   for (const m of (e.report ?? '').matchAll(/<test-case\b((?:[^>"/]|"[^"]*")*)(?:\/>|>([\s\S]*?)<\/test-case>)/g)) {
+    if (/\bresult="Passed"/.test(m[1]!)) good.push(unxml(/\bfullname="([^"]*)"/.exec(m[1]!)?.[1] ?? ''));
     if (!m[2] || !/\bresult="Failed"/.test(m[1]!)) continue;
     const name = unxml(/\bfullname="([^"]*)"/.exec(m[1]!)?.[1] ?? 'A test');
     const said = unxml(/<message>([\s\S]*?)<\/message>/.exec(m[2])?.[1]?.trim() ?? 'failed');
@@ -344,7 +372,10 @@ function unityTests(e: Ended): Reading {
   if (n('failed') || bad.length) return failed(`${n('failed') || bad.length} of ${n('total')} tests failed`, bad);
   if (!n('passed'))
     return blocked(`Unity found no ${e.check === 'playtests' ? 'play mode' : 'edit mode'} tests to run`);
-  return passed(`${count(n('passed'), 'test')} passed`);
+  return {
+    ...passed(`${count(n('passed'), 'test')} passed`),
+    tests: { passed: good, left: Math.max(n('total') - n('passed'), n('skipped') + n('inconclusive')) },
+  };
 }
 
 /** Godot says "SCRIPT ERROR: Parse Error: ..." and on the next line "at: GDScript::reload (res://player.gd:12)". */
@@ -384,6 +415,8 @@ function godot(e: Ended): Reading {
 
 /** What a finished check says. */
 export function readCheck(e: Ended): Reading {
+  // Its tools are read where they are run (electron/roblox/checks.ts): no other engine's words fit them.
+  if (e.engine === 'roblox') return blocked('Nightport has no engine to ask about a Roblox game');
   if (e.engine === 'unreal') {
     if (e.check === 'compile') return unrealCompile(e);
     if (e.check === 'blueprints') return unrealBlueprints(e);

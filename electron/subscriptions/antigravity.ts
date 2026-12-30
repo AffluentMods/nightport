@@ -30,10 +30,12 @@ import type {
   StartOptions,
 } from '../providers/types';
 import type { MemoryService } from '../memory/service';
+import { Asides } from '../knowledge/chat';
 import { ChatSeat, type PipeAccess } from '../chat/seat';
 import { AcpConnection } from './acp';
 import { askedAt, keepReading } from './plan-reading';
 import { touchesMemory } from '../chat/memory-guard';
+import { commandOf } from '../shared/risk';
 import { changesHumanRules, HUMAN_RULES_DIR, inHumanRules, readsOnly } from '../chat/human-rules-guard';
 import { chatFolderDirs, chatFolderNote, listFolderNote, withAttachments } from '../providers/attachments';
 import { sharedMediaNote } from '../chat/shared-media';
@@ -137,6 +139,12 @@ export function agyToolName(name: string): string {
   return AGY_TOOLS[name] ?? name;
 }
 
+/** What a call is given. agy sends it as rawInput or as args: the one that holds anything. */
+const agyInput = (call: Json): Json => {
+  const raw = obj(call.rawInput);
+  return Object.keys(raw).length ? raw : obj(call.args);
+};
+
 /**
  * One of agy's tool calls, by the tool it really is. Since 1.6 agy calls every tool server's tools
  * through one wrapper of its own (`call_mcp_tool`, a command by its kind, with ServerName, ToolName
@@ -144,8 +152,8 @@ export function agyToolName(name: string): string {
  * its exact name, comes out as `mcp_switchboard_<tool>`.
  */
 export function agyRealCall(call: Json): Json {
-  if (str(call.name) !== 'call_mcp_tool') return call;
-  const raw = obj(call.rawInput ?? call.args);
+  const raw = agyInput(call);
+  if (str(call.name) !== 'call_mcp_tool') return { ...call, rawInput: raw, args: undefined };
   const server = str(raw.ServerName) ?? '';
   const tool = str(raw.ToolName) ?? '';
   let input = raw.Arguments;
@@ -339,7 +347,7 @@ export function agyPaths(call: Json): string[] {
     if (Array.isArray(v)) for (const x of v) walk(x, key, depth + 1);
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k, depth + 1);
   };
-  walk(call.rawInput ?? call.args, '', 0);
+  walk(agyInput(call), '', 0);
   return [...out];
 }
 
@@ -359,8 +367,14 @@ function fileUrlPath(url: string): string {
 export type AgyVerdict =
   | { allow: true }
   | { allow: false; refused: string }
-  /** A write outside the project's parent folder: the person decides, on a card. */
+  /** The person decides, on a card: a write outside the project's parent folder, or a change to memory. */
   | { allow: 'ask'; path: string; memory?: boolean };
+
+/** The command a call runs, if it is one: the one reading of it, for the decision and for the card. */
+const agyCommand = (call: Json): string | undefined => {
+  const raw = agyInput(call);
+  return str(raw.CommandLine) ?? (commandOf(raw) || undefined);
+};
 
 /**
  * Nightport's answer to one of agy's permission requests. Nightport's own tool server: yes (what in
@@ -377,12 +391,11 @@ export function agyVerdict(
   call = agyRealCall(call);
   const name = str(call.name) ?? str(call.title) ?? 'a tool';
   const kind = str(call.kind) ?? 'other';
+  const command = agyCommand(call);
   if (name.startsWith('mcp_'))
     return name.startsWith('mcp_switchboard_') ? { allow: true } : { allow: false, refused: `use ${name}` };
   // A project's 00_Human_Rules is the person's alone to change (human-rules-guard.ts).
   {
-    const raw = obj(call.rawInput);
-    const command = str(raw.CommandLine) ?? str(raw.command);
     const reading = kind === 'read' || kind === 'search' || kind === 'fetch' || READ_TOOLS.has(name);
     if (
       (command && changesHumanRules('Bash', { command }, cwd)) ||
@@ -400,8 +413,6 @@ export function agyVerdict(
   // A command or a write that would change my about-me or rules: always a card (memory-guard.ts).
   const memory = edit.memory ?? [];
   if (edit.on && memory.length) {
-    const raw = obj(call.rawInput);
-    const command = str(raw.CommandLine) ?? str(raw.command);
     const hit = agyPaths(call).find((p) => touchesMemory('Write', { file_path: p }, memory, cwd));
     if (hit) return { allow: 'ask', path: path.resolve(cwd, hit), memory: true };
     if (command && touchesMemory('Bash', { command }, memory, cwd))
@@ -522,6 +533,12 @@ export class AgySession implements ProviderSession {
   private model: string | null;
   private effort: EffortLevel | null;
   private notesSent: boolean;
+  private readonly asides: Asides;
+  /**
+   * The hint for a conversation that began before it existed: it goes with the next message, once.
+   * With no tool server (Node isn't there) each message brings the entry that fits it instead.
+   */
+  private hintDue: boolean;
   private isAlive = true;
   private readonly mapper: AcpMapper;
   private stderr = '';
@@ -545,6 +562,8 @@ export class AgySession implements ProviderSession {
     this.model = opts.model ?? null;
     this.effort = opts.effort ?? null;
     this.notesSent = Boolean(opts.resume);
+    this.asides = new Asides(opts.knowledge);
+    this.hintDue = opts.knowledge?.unheard ?? false;
     this.mapper = new AcpMapper(resolveAgyModel(this.model, this.effort));
     this.guard = readGuard(opts.denyRules ?? [], os.homedir());
     this.closed = editGuard(opts.denyRules ?? [], os.homedir());
@@ -563,16 +582,34 @@ export class AgySession implements ProviderSession {
     this.opts.onEvent(e);
   }
 
+  private server() {
+    return this.deps.memory?.serverCommand(this.opts.scope, 'gemini') ?? null;
+  }
+
+  private get hasTools(): boolean {
+    return this.server() !== null;
+  }
+
+  private hint(): string {
+    return this.hasTools ? (this.opts.knowledge?.hint ?? '') : '';
+  }
+
   /** The note every new conversation starts with: about me, my rules, skills, the chat folder, a recap. */
   private notes(): string {
+    const server = this.server();
+    const tools = server !== null;
+    // The other chats are reached through that server too: without Node there is no way to them.
+    const chats = tools && this.seat !== null;
     return [
       this.opts.preamble,
-      this.opts.skills?.note,
+      this.opts.toolNote?.({ tools, chats, askLocal: server?.args.includes('--ask-local') }),
+      this.hint(),
+      tools ? this.opts.skills?.note : '',
       chatFolderNote(this.opts.chatFolder, !this.opts.readOnly, !this.opts.readOnly),
       sharedMediaNote(this.opts.sharedMedia, !this.opts.readOnly),
-      listFolderNote(this.opts.listFolder, this.seat !== null),
-      this.seat !== null ? goAheadNote(this.opts.goAheadCode) : '',
-      this.opts.teamRoleNote ?? '',
+      listFolderNote(this.opts.listFolder, chats),
+      chats ? goAheadNote(this.opts.goAheadCode) : '',
+      this.opts.teamRoleNote?.({ tools, chats }) ?? '',
       this.opts.recap,
     ]
       .filter(Boolean)
@@ -581,7 +618,7 @@ export class AgySession implements ProviderSession {
 
   /** Nightport's tool server for the session; the pipe's key goes over agy's stdin, not a command line. */
   private mcpServers(): Json[] {
-    const server = this.deps.memory?.serverCommand(this.opts.scope, 'gemini');
+    const server = this.server();
     if (!server) return [];
     const key = this.seat?.register() ?? null;
     return [
@@ -716,10 +753,11 @@ export class AgySession implements ProviderSession {
 
   /** One of agy's permission requests, answered by Nightport's rules (agyVerdict). */
   private async permission(params: Json): Promise<Json> {
-    const call = obj(params.toolCall);
+    // What it really calls, read once: the decision and the card go by the same input.
+    const call = agyRealCall(obj(params.toolCall));
     const options = Array.isArray(params.options) ? params.options.map(obj) : [];
     // agy asks before each step: where its files really are is looked up off this thread.
-    const paths = agyPaths(agyRealCall(call));
+    const paths = agyPaths(call);
     const { cwd } = this.opts;
     const { declined } = this;
     const [guard, closed] = await Promise.all([this.guard.knowing(paths, cwd), this.closed.knowing(paths, cwd)]);
@@ -751,8 +789,13 @@ export class AgySession implements ProviderSession {
     return pick ? { outcome: { outcome: 'selected', optionId: pick.optionId } } : { outcome: { outcome: 'cancelled' } };
   }
 
-  /** Puts an Allow or Deny card in the chat for a write outside the project's parent folder. */
+  /**
+   * Puts an Allow or Deny card in the chat. One about memory is marked for the person: no permission mode answers
+   * it. A command goes on it as a command, so Nightport's own checks read it as one and the card shows what it does.
+   */
   private ask(call: Json, target: string, memory = false): Promise<boolean> {
+    const command = str(call.kind) === 'execute' || str(call.name) === 'run_command' ? agyCommand(call) : undefined;
+    const tool = str(call.name) ?? str(call.title) ?? 'write_file';
     const requestId = randomUUID();
     const toolUseId = str(call.toolCallId) ?? requestId;
     return new Promise<boolean>((resolve) => {
@@ -762,13 +805,14 @@ export class AgySession implements ProviderSession {
         request: {
           requestId,
           toolUseId,
-          tool: str(call.name) ?? str(call.title) ?? 'write_file',
-          input: { path: target },
+          tool: command ? agyToolName(tool) : tool,
+          input: command ? { command } : { path: target },
           title: memory
             ? 'Gemini wants to change your memory (about-me or rules)'
             : `Gemini wants to change a file outside ${editRoot(this.opts.cwd)}`,
           description: target,
           canRemember: false,
+          ...(memory ? { mustAsk: 'memory' as const } : {}),
         },
       });
     });
@@ -791,8 +835,11 @@ export class AgySession implements ProviderSession {
         this.emit({ kind: 'done', reason: 'interrupted', isError: false });
         return;
       }
-      const notes = this.notesSent ? '' : this.notes();
+      const heard = this.notesSent;
+      const due = this.hintDue;
+      const notes = heard ? (due ? this.hint() : '') : this.notes();
       this.notesSent = true;
+      this.hintDue = false;
       this.mapper.nextTurn();
       this.refused.clear();
       this.refusals = 0;
@@ -800,11 +847,14 @@ export class AgySession implements ProviderSession {
       if (!conn) throw new Error('Antigravity stopped.');
       const ask = async (text: string) =>
         obj(await conn.request<Json>('session/prompt', { sessionId: id, prompt: [{ type: 'text', text }] }));
-      let result = await ask(notes ? `${notes}\n\n${body}` : body);
+      const asked = this.hasTools ? body : this.asides.before(body);
+      let result = await ask(notes ? `${notes}\n\n${asked}` : asked);
       // Google's service was down: agy ends the turn at once, with nothing in it and no error.
       if (this.mapper.silent && !this.interrupting && result.stopReason !== 'cancelled' && !result.usage) {
         // It may not have kept the message: my notes go with the next one again.
-        if (notes) this.notesSent = false;
+        this.notesSent = heard;
+        this.hintDue = due;
+        this.asides.failed();
         throw new Error(EMPTY_ANSWER);
       }
       // agy drops the whole turn when one step is refused, and says nothing: it is told to go on.

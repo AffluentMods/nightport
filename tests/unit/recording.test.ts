@@ -167,6 +167,128 @@ describe('sentences the app wrote', () => {
   });
 });
 
+describe('paths with spaces, quotes and doubled backslashes', () => {
+  const two = (p: string) => p.split(BS).join(BS + BS);
+  const lee = win('Sam Lee', 'Private Project', 'secret.md');
+  const real = /\b(Sam|Lee|samdoe|Private|Project|Personal|secret|O'Neil|Neil)\b/i;
+  const hide = (text: string, level: 'strict' | 'layout' = 'strict') => new Redactor(state({ level })).text(text);
+
+  it.each([
+    ['quoted', `type "${lee}"`],
+    ['quoted and doubled', `type "${two(lee)}"`],
+    ['inside JSON', JSON.stringify({ command: `type "${lee}"` })],
+    ['doubled, no spaces', `type ${two(win('samdoe', 'Personal', 'secret.md'))}`],
+    ['not quoted', `type ${lee}`],
+    ['a sentence that ends in it', `Saved to ${win('Sam Lee', 'Private Project')}.`],
+    ['a file with a space in its name', `Saved ${win('samdoe', 'Private Project.md')} for you`],
+    ['the home folder alone', `Works in ${win('Sam Lee')}`],
+    ['forward slashes', `type "${lee.split(BS).join('/')}"`],
+    ['quoted POSIX', 'cat "/srv/Sam Lee/Private Project/secret.md"'],
+    ['single quotes', "cat '/srv/Sam Lee/Private Project/secret.md'"],
+    ['a home folder, not quoted', 'Read /Users/Sam Lee/Private Project/secret.md'],
+    ['escaped spaces', 'cat /srv/Sam\\ Lee/Private\\ Project/secret.md'],
+    ['~ in quotes', 'cat "~/Private Project/secret.md"'],
+    ['an apostrophe in a name', `type "${win("Sam O'Neil", 'secret.md')}"`],
+    ['an ampersand in quotes', `type "${win('Sam & Lee', 'secret.md')}"`],
+    ['a share', String.raw`type \\nas01\Private Project\Sam Lee\secret.md`],
+    ['a share in quotes', String.raw`type "\\nas01\Private Project\secret.md"`],
+    ['a share, doubled', String.raw`type \\\\nas01\\Private Project\\secret.md`],
+    ['a share after another path', String.raw`copy C:\a\b \\nas01\Private Project\secret.md`],
+    ['POSIX outside a home folder', 'cat /srv/Sam Lee/Private Project/secret.md'],
+    ['POSIX in any folder', 'cat /opt/Sam Lee/Private Project/secret.md'],
+    ['a path alone, in small letters', '/opt/private project/secret.md'],
+    ['at the start of the next line', 'Files:\n/opt/private project/personal lee/secret.md'],
+    ['after a Windows line end', 'Files:\r\n/opt/private project/secret.md'],
+    ['a first folder of two words', '/private project/secret.md'],
+    ['in brackets', 'the file (/opt/private project/secret.md) is new'],
+    ['an ampersand, not quoted', `type ${win('Sam & Lee', 'secret.md')}`],
+    ['an ampersand at the end', String.raw`Open C:\Work\Sam & Lee`],
+    ['an ampersand in POSIX', 'cat /srv/Sam & Lee/secret.md'],
+    ['two drives', String.raw`move C:\Work\Private Project D:\Sam Lee\secret.md`],
+    ['a name with dots', `type ${win('samdoe', 'secret.Private.md')}`],
+  ])('%s: nothing of the names is left', (_name, text) => {
+    for (const level of ['strict', 'layout'] as const) expect(hide(text, level)).not.toMatch(real);
+    const off = new Redactor(state({ on: false }));
+    expect(off.text(text)).toBe(text);
+  });
+
+  it('a quoted path has the stand-in it has everywhere else', () => {
+    const r = new Redactor(state());
+    expect(r.text(`cd "${lee}"`)).toBe(`cd "${r.path(lee)}"`);
+  });
+
+  it('what a command does stays readable around the paths', () => {
+    expect(hide(`copy "${lee}" "D:${BS}out" /Y && del ${win('samdoe', 'a.txt')} --force`)).toMatch(
+      /^copy "C:.*" "D:.*" \/\S+ && del C:\S+\.txt --force$/,
+    );
+    expect(hide('bash -c "/usr/bin/env FOO=1 && rm -rf /srv/x"')).toMatch(/ FOO=1 && rm -rf \/srv?\S*"$|&& rm -rf \//);
+    expect(hide('/opt/tool rm build/x')).toMatch(/^\/opt\/\S+ rm build\//);
+    expect(hide(`${win('samdoe', 'tool')} rm build${BS}x`)).toMatch(/ rm \S+/);
+    expect(hide(`rm ${win('samdoe', 'a.txt')} notes.txt | sort`)).toMatch(/^rm C:\S+\.txt notes\.txt \| sort$/);
+    expect(hide(`cd ${win('samdoe', 'x')} && npm test`)).toMatch(/ && npm test$/);
+  });
+
+  it.each([
+    [String.raw`C:\a\run & del build\x`, / & del \S+$/],
+    [String.raw`C:\a\run & netsh advfirewall reset`, / & netsh advfirewall reset$/],
+    [String.raw`cd C:\repo & Remove-Item old\x`, / & Remove-Item \S+$/],
+    [String.raw`C:\a\x&del C:\b`, /&del C:\S+$/],
+    ['bash -c "/srv/run & rm x"', / & rm x"$/],
+    ['/opt/tool terraform destroy infra/x', / terraform destroy /],
+    ['/opt/tool rm build/x', /^\/opt\/\S+ rm \S+\/\S+$/],
+    ['cd x\n/opt/tool rm build/x --force', /\n\/opt\/\S+ rm \S+\/\S+ --force$/],
+    ['/opt/tool revoke client/x && /opt/tool deploy infra/x', / revoke \S+ && \/opt\/\S+ deploy \S+$/],
+    ['/usr/bin/env mytool erase client/x', / mytool erase /],
+    ['rmdir /s /q build/x', /^rmdir \/s \/q \S+$/],
+    ['sudo /app/tool wipe infra/x', /^sudo \/\S+ wipe /],
+    [String.raw`rmdir /s /q C:\work\x`, /^rmdir \/s \/q C:\S+$/],
+    [String.raw`robocopy C:\a\b D:\c /MIR`, /^robocopy C:\S+ D:\S+ \/MIR$/],
+    ['/tmp/x;rm -rf /y', /;rm -rf \/\S+$/],
+  ])('%s: the action can still be read, at both levels', (command, action) => {
+    for (const level of ['strict', 'layout'] as const) expect(hide(command, level)).toMatch(action);
+  });
+
+  it('two backslashes in a pattern are no share', () => {
+    for (const t of [String.raw`grep -E "\\bfoo\\b" a`, String.raw`grep "\\d+\\w" a`]) expect(hide(t)).toBe(t);
+  });
+
+  it('text with no path in it is left alone', () => {
+    for (const t of [
+      'either this and that',
+      '3 of 4 checks, 50% done',
+      "don't stop",
+      'a "quoted" word',
+      '- one\n+ two',
+    ])
+      expect(hide(t)).toBe(t);
+  });
+
+  it('a very long text is done at once', () => {
+    const long = [
+      'C:\\' + 'word '.repeat(40_000),
+      '/'.repeat(100_000),
+      'C:' + '\\'.repeat(100_000),
+      '"/' + 'a b '.repeat(40_000),
+      '"/a '.repeat(20_000),
+      'x'.repeat(200_000),
+      '/a'.repeat(50_000),
+      'C:\\' + 'a'.repeat(100_000) + '|',
+      'C:\\a' + ' & b'.repeat(40_000),
+      'cat /srv/' + 'word '.repeat(40_000),
+      (BS + BS + 'nas' + BS + 'a b ').repeat(20_000),
+      BS + BS + 'a'.repeat(100_000),
+      '/opt/' + 'word '.repeat(40_000),
+      '/a b '.repeat(40_000),
+      '/a b\n'.repeat(40_000),
+    ];
+    for (const t of long) {
+      const at = performance.now();
+      hide(t);
+      expect(performance.now() - at, t.slice(0, 12)).toBeLessThan(1500);
+    }
+  });
+});
+
 describe('the level from settings', () => {
   it('is strict unless layout was stored', () => {
     expect(redactLevelOf('layout')).toBe('layout');

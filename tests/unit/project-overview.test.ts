@@ -40,7 +40,7 @@ describe("a project's page while its agents work", () => {
   /** The chats working now, with the turn each is in. */
   let working: Record<number, number>;
   let hidden: boolean;
-  const open = (profile: 'mobile' | null = null, huddles: HuddleSummary[] = []) => {
+  const open = (profile: 'mobile' | null = null, huddles: HuddleSummary[] = [], more: object = {}) => {
     const pane = draw(ProjectOverviewPane, {
       project: { id: 1, name: 'Game', path: 'C:\\game' } as Project,
       profile,
@@ -58,6 +58,7 @@ describe("a project's page while its agents work", () => {
       onOpenSkills: vi.fn(),
       onNewChat: vi.fn(),
       onError: vi.fn(),
+      ...more,
     });
     return {
       ...pane,
@@ -120,6 +121,50 @@ describe("a project's page while its agents work", () => {
     // What is counted is listed, with its name.
     expect(words(waits.find('ov-approvals')?.children)).toContain('Topic 2');
     expect(waits.find('ov-huddle-1')).toBeNull();
+  });
+
+  it('offers the workspace in one place at a time', async () => {
+    const onOpenGameStudio = vi.fn();
+    const at = async (studioStatus: object | null) => {
+      const pane = open(null, [], { studioStatus, onOpenGameStudio });
+      await pane.settle();
+      return ['ov-game-studio', 'ov-studio-upgrade-banner', 'ov-workspace-setup-nudge'].filter((id) => pane.find(id));
+    };
+    expect(await at(null)).toEqual(['ov-workspace-setup-nudge']);
+    expect(await at({ state: 'none', version: null, news: [] })).toEqual(['ov-workspace-setup-nudge']);
+    expect(await at({ state: 'current', version: 2, mode: null, news: [] })).toEqual(['ov-game-studio']);
+    expect(await at({ state: 'upgrade', version: 1, news: [] })).toEqual(['ov-studio-upgrade-banner']);
+    // Put away: the button in the header is there instead.
+    vi.stubGlobal('localStorage', { getItem: () => '[1]', setItem: () => undefined });
+    expect(await at(null)).toEqual(['ov-game-studio']);
+  });
+
+  it('says what an upgrade brings, the first lines of it', async () => {
+    const news = ['One', 'Two', 'Three', 'Four', 'Five'];
+    const pane = open(null, [], {
+      studioStatus: { state: 'upgrade', version: 1, news },
+      onOpenGameStudio: vi.fn(),
+    });
+    await pane.settle();
+    const said = words(pane.find('ov-studio-upgrade-banner')?.children);
+    expect(said).toContain('Three');
+    expect(said).not.toContain('Four');
+    expect(said).toMatch(/2\s*more in the review/);
+  });
+
+  it('shows every agent at work or waiting, and the idle ones past the first few when asked', async () => {
+    const chats = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, title: `Chat ${i + 1}`, provider: 'claude' }));
+    const pane = open(null, [], {
+      chats,
+      activity: { 11: { busy: true, waiting: 1 }, 12: { busy: true, waiting: 0 } },
+    });
+    await pane.settle();
+    const seen = () => chats.filter((c) => pane.find(`ov-agent-${c.id}`)).map((c) => c.id);
+    expect(seen()).toEqual([1, 2, 3, 4, 5, 11, 12]);
+    (pane.find('ov-agents-more') as unknown as { onClick(): void }).onClick();
+    await pane.settle();
+    expect(seen()).toHaveLength(12);
+    expect(pane.find('ov-agents-more')).toBeNull();
   });
 
   it("goes through the project's folder when it opens and once an agent finished, not when one starts", async () => {

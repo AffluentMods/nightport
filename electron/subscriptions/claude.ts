@@ -50,6 +50,7 @@ import {
 } from '../memory/tools';
 import { GRAPH_TOOL_DESCRIPTIONS } from '../graph/tools';
 import { SKILLS_TOOL_DEF } from '../skills/guide';
+import { KNOWLEDGE_TOOL_DEF } from '../knowledge/chat';
 import { GRAPH_NODE_TYPES } from '../shared/types';
 import { ASK_LOCAL_DESCRIPTION, ASK_LOCAL_MAX, type LocalAiTools, MAKE_IMAGE_DESCRIPTION } from '../local-ai/ask';
 import {
@@ -302,6 +303,8 @@ export const MEMORY_TOOLS = [
   'mcp__switchboard__save_skill',
   // Finding and reading a skill: read-only.
   'mcp__switchboard__skills',
+  // The development knowledge that comes with Nightport: read-only, and none of it is mine.
+  'mcp__switchboard__dev_knowledge',
   // The local model doing a quick job, and an image saved in the chat's own artifacts folder (Gemini's
   // spend is held to a daily limit in Settings). Neither touches the project.
   'mcp__switchboard__ask_local',
@@ -393,6 +396,14 @@ interface Pending {
 
 /** Claude Code CLI's --permission-mode has no fullAuto; Nightport enforces Full auto rules over Auto. */
 const claudePermissionMode = (mode: ChatPermissionMode): PermissionMode => (mode === 'fullAuto' ? 'auto' : mode);
+
+/** What the Agent SDK's canUseTool also says about a request: who may answer it, and for how long a yes may count. */
+type AskMarks = Parameters<CanUseTool>[2] & {
+  matchedAskRule?: unknown;
+  autoModeUnchecked?: boolean;
+  defaultToNo?: boolean;
+  suppressAlwaysAllowRule?: boolean;
+};
 
 export class ClaudeSession implements ProviderSession {
   private readonly input = new AsyncQueue<SDKUserMessage>();
@@ -521,7 +532,20 @@ export class ClaudeSession implements ProviderSession {
                     'skills',
                     SKILLS_TOOL_DEF.description,
                     { query: z.string().max(300).optional(), name: z.string().max(100).optional() },
-                    async (a) => text(memory.skills(a)),
+                    async (a) => text(memory.skills(scope, a)),
+                  ),
+                  sdk.tool(
+                    'dev_knowledge',
+                    KNOWLEDGE_TOOL_DEF.description,
+                    {
+                      pipeline: z.string().max(120).optional(),
+                      query: z.string().max(2000).optional(),
+                      ids: z.array(z.string().max(300)).max(20).optional(),
+                      workspace: z.string().max(60).optional(),
+                      topic: z.string().max(200).optional(),
+                      offset: z.number().int().min(0).optional(),
+                    },
+                    async (a) => text(memory.knowledge(scope, a)),
                   ),
                   sdk.tool(
                     'save_skill',
@@ -607,13 +631,16 @@ export class ClaudeSession implements ProviderSession {
               }),
             }
           : undefined;
+      const crew = Boolean(mcpServers && this.deps.crew);
       const preamble = [
         o.preamble,
+        o.toolNote?.({ tools: Boolean(mcpServers), chats: crew, askLocal: Boolean(this.deps.localAi) }) ?? '',
+        mcpServers ? (o.knowledge?.hint ?? '') : '',
         chatFolderNote(o.chatFolder, true, true),
         sharedMediaNote(o.sharedMedia, true),
-        listFolderNote(o.listFolder, Boolean(this.deps.crew)),
-        this.deps.crew ? goAheadNote(o.goAheadCode) : '',
-        o.teamRoleNote ?? '',
+        listFolderNote(o.listFolder, crew),
+        crew ? goAheadNote(o.goAheadCode) : '',
+        o.teamRoleNote?.({ tools: Boolean(mcpServers), chats: crew }) ?? '',
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -1129,6 +1156,11 @@ export class ClaudeSession implements ProviderSession {
     this.mapper.turnOpen = false;
   }
 
+  /** Claude Code says a person has to answer this one: my own ask rule, a check that didn't run, or a yes too easy to give. */
+  private static personOnly(o: AskMarks): boolean {
+    return Boolean(o.matchedAskRule || o.autoModeUnchecked || o.defaultToNo);
+  }
+
   private canUseTool: CanUseTool = (tool, input, options) =>
     new Promise<PermissionResult>((resolve) => {
       // Its own artifacts folder and its sidebar folder's shared folder: where Claude writes without asking.
@@ -1156,7 +1188,8 @@ export class ClaudeSession implements ProviderSession {
           input,
           title: options.title,
           description: options.description ?? options.decisionReason,
-          canRemember: (options.suggestions?.length ?? 0) > 0,
+          canRemember: (options.suggestions?.length ?? 0) > 0 && !(options as AskMarks).suppressAlwaysAllowRule,
+          ...(ClaudeSession.personOnly(options) ? { mustAsk: 'provider' as const } : {}),
         },
       });
     });

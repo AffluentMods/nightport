@@ -7,7 +7,8 @@ export const TEAM_TOOL = 'team_work';
 
 export const TEAM_TOOL_DESCRIPTION =
   "Your team's work list. action list: every task, who has it and where it stands (for everyone on the team). The rest " +
-  'is for the lead. hand_out: put tasks on the list, several at once if you can; each has a title, a brief (what to ' +
+  'is for the lead. Only assign to builder IDs returned by list, not every chat with a project role. If rejected, ' +
+  'check list and correct the reported problem before retrying. hand_out: put tasks on the list, several at once if you can; each has a title, a brief (what to ' +
   'build and how to tell it works), files (the files and folders it may change: two tasks that share one never run at ' +
   "the same time), to (a builder's chat id; left out, it goes to whoever is free first) and after (numbers of tasks " +
   'you must accept first). Numbers count on from the last task, 1 for the first one ever, so tasks in one call can come ' +

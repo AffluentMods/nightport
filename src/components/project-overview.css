@@ -7,6 +7,7 @@
   overflow-y: auto;
   background: var(--color-page);
   color: var(--color-text);
+  container: overview / inline-size;
 }
 
 .ov-head {
@@ -24,6 +25,7 @@
   font-size: 26px;
   font-weight: 600;
   letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
 }
 
 .ov-lead {
@@ -32,14 +34,83 @@
   font-size: var(--text-md);
 }
 
-/* What waits on me, what isn't committed, and how far the release is. */
-.ov-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 12px;
-  max-width: 1280px;
+.ov-head-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* A workspace to set up, or an upgrade of the one there is. The upgrade has the brand's edge. */
+.ov-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  width: calc(100% - 64px);
+  max-width: 1216px;
   margin: 0 auto 16px;
-  padding: 0 32px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+
+.ov-offer.is-upgrade {
+  border-color: color-mix(in oklch, var(--color-brand) 45%, transparent);
+}
+
+.ov-offer-main {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.ov-offer h2 {
+  margin: 0 0 4px;
+  font-size: var(--text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ov-offer p {
+  max-width: 80ch;
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.ov-offer-news {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.ov-offer-news li::marker {
+  color: var(--color-text-3);
+}
+
+.ov-offer-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* What waits on me, what isn't committed, and how far the release is: one bar, a line between each. */
+.ov-strip {
+  display: flex;
+  flex-wrap: wrap;
+  width: calc(100% - 64px);
+  max-width: 1216px;
+  margin: 0 auto 16px;
+  overflow: hidden;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
 }
 
 .ov-stat,
@@ -48,11 +119,16 @@ button.ov-stat {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 2px 12px;
+  flex: 1 1 240px;
   min-height: 64px;
   padding: 10px 16px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-raised);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  /* The line to the left and above: the bar's own edge hides the first ones, however it wraps. */
+  box-shadow:
+    -1px 0 0 var(--color-border-subtle),
+    0 -1px 0 var(--color-border-subtle);
   color: var(--color-text);
   font-weight: 400;
   text-align: left;
@@ -60,6 +136,11 @@ button.ov-stat {
 
 button.ov-stat:hover {
   background: var(--color-hover);
+}
+
+/* The bar cuts what stands outside it, a focus ring too. */
+button.ov-stat:focus-visible {
+  outline-offset: -2px;
 }
 
 .ov-stat > svg {
@@ -141,6 +222,15 @@ button.ov-stat:hover {
   display: flex;
   flex-direction: column;
   min-height: 260px;
+}
+
+.ov-live.is-empty {
+  min-height: 0;
+}
+
+.ov-live.is-empty > .ov-empty {
+  align-items: flex-start;
+  text-align: left;
 }
 
 .ov-live > .ov-frame,
@@ -252,12 +342,26 @@ button.ov-stat:hover {
   flex: none;
 }
 
+.ov-more {
+  margin-top: 6px;
+}
+
 .ov-assets-line {
   margin-top: 10px;
 }
 
-@media (max-width: 960px) {
+/* By the page's own width: the sidebar takes its part of the window first. */
+@container overview (max-width: 860px) {
   .ov-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ov-head {
+    flex-wrap: wrap;
+    padding-top: 24px;
+  }
+
+  .ov-head-actions {
+    justify-content: flex-start;
   }
 }

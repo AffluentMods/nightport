@@ -53,7 +53,12 @@ export function cardFile(d: CardWriteDeps, scope: string, rel: string): string {
   const root = rootOf(d, scope);
   const clean = safeRel(rel);
   if (!clean || !/\.(md|markdown)$/i.test(clean)) throw new UserError("That isn't a card's path.");
-  if (root.include && !root.include(clean)) throw new UserError('That folder is not part of the playbooks.');
+  if (root.include && !root.include(clean))
+    throw new UserError(
+      root.projectId === null
+        ? 'That folder is not part of the playbooks.'
+        : "The Brain doesn't have the notes in that folder of this project.",
+    );
   const abs = path.join(root.dir, ...clean.split('/'));
   const realRoot = realpathSync.native(root.dir);
   // The folder it sits in must really be inside the root (a junction could point anywhere).

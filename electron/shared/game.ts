@@ -19,6 +19,11 @@ export const GAME_CHECK_IDS = [
   'start',
   'sizes',
   'package',
+  // A Roblox game's, which only read its files.
+  'types',
+  'lint',
+  'format',
+  'preflight',
 ] as const;
 export type GameCheckId = (typeof GAME_CHECK_IDS)[number];
 
@@ -61,6 +66,16 @@ export interface GameProblem {
 
 export type GameCheckState = 'waiting' | 'running' | 'passed' | 'failed' | 'blocked' | 'stopped';
 
+export interface RanTests {
+  /** The filter it ran with; '' for every test of the game. */
+  filter: string;
+  passed: number;
+  /** Picked, and neither passed nor failed: skipped, or left out. */
+  left: number;
+  /** Names in the filter that no passed test answers to. */
+  unmatched: string[];
+}
+
 export interface GameCheckResult {
   id: GameCheckId;
   title: string;
@@ -71,6 +86,8 @@ export interface GameCheckResult {
   summary: string;
   /** Only the tests a chat picked ran, so a pass says nothing about the rest. */
   partly?: true;
+  /** tests and playtests: what was asked of the engine, and what its report says ran. Older results don't have it. */
+  ran?: RanTests;
   /** The first ones; `more` counts the rest. */
   problems: GameProblem[];
   more: number;

@@ -1,0 +1,120 @@
+.tool-map {
+  margin: 14px 0 22px;
+  border: 1px solid var(--color-border-button);
+  border-radius: 14px;
+  padding: 0 18px;
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.tool-map summary {
+  padding: 15px 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+.tool-map summary span,
+.tool-map article span {
+  color: var(--color-text-3);
+  font-size: 13px;
+  font-weight: 400;
+  margin-inline-start: 8px;
+}
+.tool-map input[type='search'] {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid var(--color-border-control);
+  background: var(--color-page);
+  color: var(--color-text);
+  padding-inline: 12px;
+  border-radius: 9px;
+  font: inherit;
+}
+.tm-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  color: var(--color-text-2);
+}
+.tool-map article > div {
+  align-items: center;
+}
+.tool-map article span {
+  margin-right: auto;
+}
+.tool-map article button[aria-pressed='true'] {
+  color: var(--color-brand-text);
+  background: var(--color-brand-soft);
+}
+.tool-map h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.tm-layout {
+  display: grid;
+  grid-template-columns: minmax(140px, 28%) minmax(0, 1fr);
+  gap: 18px;
+  margin-block: 18px;
+}
+.tm-layout nav {
+  max-height: 440px;
+  overflow: auto;
+}
+.tm-layout nav button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  min-height: 44px;
+}
+.tm-layout nav button[aria-pressed='true'] {
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+}
+.tool-map p,
+.tool-map li {
+  font-size: 14px;
+  color: var(--color-text-2);
+  line-height: 1.5;
+  margin: 4px 0 10px;
+}
+.tool-map ol {
+  padding-inline-start: 24px;
+}
+.tool-map li::marker,
+.tool-map a {
+  color: var(--color-brand-text);
+}
+.tool-map article {
+  border-top: 1px solid var(--color-border-button);
+  padding-top: 12px;
+}
+.tool-map article > div,
+.tm-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.tool-map strong {
+  color: var(--color-ok);
+  font-size: 13px;
+}
+.tm-controls {
+  justify-content: flex-start;
+}
+.tool-map {
+  container-type: inline-size;
+}
+@container (max-width:530px) {
+  .tm-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tm-layout nav {
+    display: flex;
+    max-height: 120px;
+  }
+  .tm-layout nav button {
+    flex: none;
+    width: auto;
+  }
+}

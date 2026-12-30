@@ -33,9 +33,30 @@
 	<li>On a model profile (an API key or Ollama), files from your project go only when you turned on project access for that chat, and only the ones its model reads.</li>
 	<li>Claude Code, Codex and Antigravity chats read files with their own tools, and what they read goes to their provider. They are also told the names and descriptions of your skills, and Codex and Antigravity where each one is kept.</li>
 	<li>Those chats can also search your other chats, with any model and in any project you haven't put away, and your notes, without asking. What they find goes to their provider.</li>
-	<li>What you dictate goes to the connection you pick in Settings, Voice and Quick Ask. If you pick none, it goes to your first OpenAI connection with a key, or without one to your first OpenAI-compatible service with a key. Your project and folder names and your own word list go with it so they are spelled right.</li>
+	<li>What you dictate goes to a provider only when a connection does the transcribing. <a href="#dictation">Where your voice goes</a>.</li>
 	<li>That provider's own privacy terms apply to what you send it. Ollama on your own computer keeps everything local.</li>
 </ul>
+
+<h2 id="dictation">Dictation</h2>
+<p>
+	The microphone is off until you press it in the message box or use its shortcut, and off again when
+	you stop, or after 15 minutes. The words go into the message box, and nothing is sent to the chat until
+	you send it. What turns your voice into text is <strong>Transcribe with</strong>, in Settings, Voice and
+	Quick Ask:
+</p>
+<ul>
+	<li><strong>This computer</strong> (from version 1.6.0, on Windows and Linux). Your recording is turned into text on your computer, offline, and goes to nobody. It is never written to a file.</li>
+	<li><strong>A connection.</strong> When you stop, the recording goes to that OpenAI connection or speech server, under its own terms. Your project and folder names and your own word list go with it so they are spelled right.</li>
+	<li><strong>If you haven't picked,</strong> a connection that can already transcribe is used: your first OpenAI connection with a key, or without one your first OpenAI-compatible service with a key. With neither, it is this computer where that works. Pick This computer to be sure your voice stays on it.</li>
+	<li><strong>One never stands in for the other.</strong> If This computer fails, the recording isn't sent to a connection instead. A recording that fails stays in memory until you try again, delete it or close Nightport.</li>
+	<li><strong>One download first.</strong> This computer needs a speech program from GitHub and a voice model from Hugging Face, about 200 MB together. Nightport gets them only when you press the button, and checks that each is exactly the file it expects. Like any download, it shows those sites your IP address, and nothing you say. After that, nothing is downloaded to transcribe.</li>
+	<li><strong>The log</strong> keeps a recording's size, how long it took to transcribe and how many characters came out, never the sound or the words.</li>
+	<li>Voice typing that belongs to Windows (Windows key+H) is Microsoft's, not ours, and may send your voice to them.</li>
+</ul>
+<p>
+	Once you send it, dictated text is a message like any other and goes to that chat's provider. The phone
+	app's microphone is on the <a href="/privacy#phone">privacy page</a>.
+</p>
 
 <h2 id="errors">Errors you see</h2>
 <p>

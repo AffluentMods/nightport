@@ -10,6 +10,7 @@ import { sharedFile } from '../chat/team-tool';
 import type { GameCheckId, GameCheckResult, GameInfo, GameRun } from '../shared/game';
 import {
   MAX_ROUNDS,
+  NARROWED,
   type ProofAsk,
   type ProofPoint,
   type ProofState,
@@ -20,8 +21,9 @@ import {
 } from '../shared/proof';
 import type { TeamTaskState } from '../shared/types';
 import { UserError } from '../store/repo';
+import { NO_TESTS_FOUND } from './plan';
 import type { ProofArgs, ProofInput } from './proof-tool';
-import type { Eyes } from './runner';
+import type { Eyes, GameChecks } from './runner';
 import { filesFor } from './sizes';
 import { holdsSpeed, readSpeed, type Speed, speedWords } from './speed';
 import type { Standing } from './state';
@@ -103,7 +105,7 @@ interface Row {
   sealed: string | null;
 }
 
-type Latest = { result: GameCheckResult; runId: string }[];
+type Latest = ReturnType<GameChecks['latest']>;
 
 /** A game's folder as it is right now, for every proof that is built in it. */
 interface Sight {
@@ -143,15 +145,15 @@ export interface ProofDeps {
   info(dir: string, projectId: number): Promise<GameInfo | null>;
   folderIn(dir: string): string;
   latest(projectId: number, copyOf: number | null): Latest;
-  eyes(dir: string): Eyes;
+  eyes(dir: string, projectId: number): Eyes;
   /** The file a chat names, on disk and among what it may use. It throws in plain words otherwise. */
   file(chatId: number, given: string): string;
   /** A picture's size, and whether it is all one color; null when it is no picture. */
   picture(file: string): { width: number; height: number; flat: boolean } | null;
   teamOf(chatId: number): { id: number; lead: boolean } | null;
   task(teamId: number, n: number): ProofTask | null;
-  /** Something on the team's list is being built right now. */
-  building(teamId: number): boolean;
+  /** Some team of this project builds something right now, whether or not it has to show anything. */
+  building(projectId: number): boolean;
   /** The task goes back to its builder with this note. */
   giveBack(teamId: number, n: number, note: string): void;
   /** It came back too often: it waits for its lead, marked stuck. */
@@ -188,12 +190,24 @@ const toProof = (r: Row): Proof => ({
   sealed: parse<ProofPoint[] | null>(r.sealed, null),
 });
 
-const toAsks = (given: readonly ProofInput[]): ProofAsk[] =>
-  given.map((a, i) => ({ n: i + 1, what: a.what, by: a.by, checks: a.checks ?? [], fps: a.fps ?? null }));
+/** `was`: what was asked before. The same tests of the same checks were named then, not now. */
+const toAsks = (given: readonly ProofInput[], now: number, was: readonly ProofAsk[] = []): ProofAsk[] =>
+  given.map((a, i) => {
+    const checks = a.checks ?? [];
+    const before = was.find((b) => b.tests === a.tests && b.checks.join() === checks.join());
+    return {
+      n: i + 1,
+      what: a.what,
+      by: a.by,
+      checks,
+      ...(a.tests ? { tests: a.tests, since: before?.since ?? now } : {}),
+      fps: a.fps ?? null,
+    };
+  });
 
-const wayWords = (a: Pick<ProofAsk, 'by' | 'checks' | 'fps'>): string =>
+const wayWords = (a: Pick<ProofAsk, 'by' | 'checks' | 'tests' | 'fps'>): string =>
   a.by === 'run'
-    ? `checks${a.checks.length ? ` (${a.checks.join(', ')})` : ''}`
+    ? `checks${a.checks.length ? ` (${a.checks.join(', ')}${a.tests ? `, only the tests ${a.tests}` : ''})` : ''}`
     : a.by === 'speed'
       ? `speed, ${a.fps} frames a second`
       : a.by;
@@ -203,6 +217,14 @@ const askLines = (asks: readonly ProofAsk[]): string => asks.map((a) => `${a.n}.
 /** Whether anything asked could show the game running. */
 const runsIt = (asks: readonly Pick<ProofInput, 'by' | 'checks'>[]): boolean =>
   asks.some((a) => a.by !== 'run' || a.checks?.some((c) => STARTS_IT.has(c)));
+
+/** Whether what one check said is about what was asked: another pick of the tests is not. */
+const inScope = (a: ProofAsk, c: GameCheckResult): boolean =>
+  !a.tests || !NARROWED.has(c.id) || c.ran?.filter === a.tests;
+
+/** Whether one of its asks is about this check. */
+const asksFor = (p: Proof, c: GameCheckResult, fits: (a: ProofAsk) => boolean = () => true): boolean =>
+  p.asks.some((a) => a.by === 'run' && (!a.checks.length || a.checks.includes(c.id)) && fits(a));
 
 const hashOf = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const files = (l: readonly string[]) => `${l.slice(0, 3).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}`;
@@ -324,7 +346,7 @@ export class GameProofs {
       if (was && was.title !== title) this.save({ ...was, title });
       return;
     }
-    const asks = toAsks(proof);
+    const asks = toAsks(proof, this.now(), was?.asks);
     if (!was) {
       if (asks.length) this.add({ projectId: team.projectId, chatId: null, teamId: team.id, task: n, title, asks });
       return;
@@ -339,9 +361,17 @@ export class GameProofs {
 
   /** Said to a lead when nothing it asked for would show the game running; '' otherwise. */
   hint(asked: readonly (ProofInput[] | undefined)[]): string {
-    return asked.some((a) => a && runsIt(a))
-      ? ''
-      : 'None of these has to show the game running (proof), so all you will know is that it builds.';
+    const all = asked.flatMap((a) => a ?? []);
+    return [
+      asked.some((a) => a && runsIt(a))
+        ? ''
+        : 'None of these has to show the game running (proof), so all you will know is that it builds.',
+      all.some((a) => a.tests)
+        ? "A proof with only some tests says nothing about the rest: run the whole suite, and the package, once it's all together."
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
   }
 
   /** Under a task's words, for whoever builds it; '' when nothing was asked. */
@@ -350,6 +380,9 @@ export class GameProofs {
     if (!p) return '';
     return (
       `What it has to show before it counts as done (proof ${p.id}):\n${askLines(p.asks)}\n` +
+      (p.asks.some((a) => a.tests)
+        ? 'Where it names the tests, run exactly those (run_game_checks, tests): another pick, or all of them, is no answer. '
+        : '') +
       "Run the checks it names, and show the rest with game_proof (show) before you end your turn. What can't be shown " +
       "here, say so there (cant). You don't judge your own work, and a build that works was not played."
     );
@@ -473,7 +506,7 @@ export class GameProofs {
     // The one before it is over: a chat works on one thing at a time.
     for (const p of this.rows('chat_id = ? AND team_id IS NULL AND ended_at IS NULL', chat.id))
       this.seal(p, (await this.view(p)).points);
-    const asks = toAsks(given);
+    const asks = toAsks(given, this.now());
     const p = this.add({ projectId: chat.projectId, chatId: chat.id, teamId: null, task: null, title, asks });
     return (
       `Kept as proof ${p.id}, "${title}":\n${askLines(asks)}\nBuild it, run the checks, and show the rest.` +
@@ -727,21 +760,21 @@ export class GameProofs {
     const failed = run.checks.filter((c) => c.state === 'failed');
     // In a chat's own copy it is about that chat's work alone, and it has the result.
     if (!failed.length || run.copy) return { told, lines: [] };
-    const waits = this.rows('project_id = ? AND team_id IS NOT NULL AND ended_at IS NULL', run.projectId).filter(
+    const open = this.rows('project_id = ? AND ended_at IS NULL', run.projectId);
+    const waits = open.filter(
       (p) =>
-        this.d.task(p.teamId!, p.task!)?.state === 'check' &&
-        p.asks.some((a) => a.by === 'run' && failed.some((c) => !a.checks.length || a.checks.includes(c.id))),
+        p.teamId !== null && this.d.task(p.teamId, p.task!)?.state === 'check' && failed.some((c) => asksFor(p, c)),
     );
     if (!waits.length) return { told, lines: [] };
     // The engine names files from the game's folder, a task from the project's.
     const folder = this.d.folderIn(this.d.projectDir(run.projectId));
-    const at = failed.flatMap((c) =>
-      c.problems.flatMap((x) => (x.kind === 'error' && x.file ? [folder ? `${folder}/${x.file}` : x.file] : [])),
-    );
-    let theirs = waits.filter((p) => sharedFile(this.taskFiles(p), at) !== null);
-    // Nobody else is at work and nothing else waits, so it can only be that one.
-    if (!theirs.length && waits.length === 1 && !this.d.building(waits[0]!.teamId!)) theirs = waits;
-    if (!theirs.length)
+    /** The files of its errors; '' for one that names none. */
+    const errors = (c: GameCheckResult): string[] =>
+      c.problems.flatMap((x) => (x.kind === 'error' ? [!x.file ? '' : folder ? `${folder}/${x.file}` : x.file] : []));
+    const at = failed.flatMap((c) => errors(c).filter((f) => f !== ''));
+    const direct = waits.filter((p) => sharedFile(this.taskFiles(p), at) !== null);
+    const theirs = new Set([...direct, ...this.onlyOne(run, open, waits, failed, errors)]);
+    if (!theirs.size)
       return {
         told,
         lines: [
@@ -749,7 +782,7 @@ export class GameProofs {
             `${waits.length === 1 ? 'waits' : 'wait'} for the lead).`,
         ],
       };
-    const lines = theirs.flatMap((p) => {
+    const lines = [...theirs].flatMap((p) => {
       const by = this.builder(p);
       if (by !== null) told.add(by);
       const said = this.back(
@@ -760,6 +793,36 @@ export class GameProofs {
       return said ? [said] : [];
     });
     return { told, lines };
+  }
+
+  /**
+   * For errors whose files say nothing: the one piece of work each failed check can be about. Nobody when two could be
+   * meant, somebody still builds, or whoever ran it is of no team or another one and may have caused it.
+   */
+  private onlyOne(
+    run: GameRun,
+    open: readonly Proof[],
+    waits: readonly Proof[],
+    failed: readonly GameCheckResult[],
+    errors: (c: GameCheckResult) => string[],
+  ): Proof[] {
+    const by = run.chatId === null ? null : this.d.teamOf(run.chatId);
+    if (this.d.building(run.projectId)) return [];
+    // Work a chat does by itself in the project's folder can be meant as well.
+    const could = [...waits, ...open.filter((p) => p.teamId === null && this.place(p).copyOf === null)];
+    return failed.flatMap((c) => {
+      const [p, more] = could.filter((x) => asksFor(x, c, (a) => inScope(a, c)));
+      if (!p || more || p.teamId === null || (run.chatId !== null && by?.id !== p.teamId)) return [];
+      // A file of no task tells nothing against it, unless it has files of its own and no tests by name.
+      const named = asksFor(p, c, (a) => Boolean(a.tests) && NARROWED.has(c.id) && inScope(a, c));
+      const all = errors(c);
+      const loose = all.some(
+        (f) =>
+          !f ||
+          ((named || !this.taskFiles(p).length) && !open.some((o) => sharedFile(this.taskFiles(o), [f]) !== null)),
+      );
+      return loose || !all.length ? [p] : [];
+    });
   }
 
   /** A chat that works by itself ended its turn. When the rest waits for me, I hear so, once. */
@@ -787,7 +850,7 @@ export class GameProofs {
     if (ask.by === 'run' || ask.by === 'speed') throw new UserError('Nightport measures that one itself.');
     const why = given.trim();
     if (!holds && !why) throw new UserError("Say in a few words what isn't right, so it can be fixed.");
-    const stand = await this.d.eyes(this.place(before).dir).standing();
+    const stand = await this.d.eyes(this.place(before).dir, before.projectId).standing();
     const p = this.get(id);
     const word: Word = { ask: n, at: this.now(), by: null, who: 'affluent', holds, why, stand };
     const now = this.save({
@@ -868,7 +931,7 @@ export class GameProofs {
         return {
           info,
           latest: this.d.latest(p.projectId, copyOf),
-          eyes: this.d.eyes(dir),
+          eyes: this.d.eyes(dir, p.projectId),
           folder: info?.folder ?? '',
           evidence: new Set(shown.flatMap((s) => (s.own ? [s.own] : []))),
         };
@@ -900,6 +963,7 @@ export class GameProofs {
       title: p.title,
       chatId: by,
       builder: by === null ? null : (this.d.chat(by)?.title ?? null),
+      teamId: p.teamId,
       task: p.task,
       points,
       verdict: proofVerdict(points),
@@ -929,7 +993,11 @@ export class GameProofs {
     const since = async (then: Standing | null) =>
       this.about(p, sight.folder, sight.evidence, await sight.eyes.changedSince(then));
 
-    if (w && w.by === null) {
+    const { another } = sight.eyes;
+    const mine = w && w.by === null ? another(w.stand) : null;
+    if (mine && a.by === 'person')
+      return { ...base, state: 'yours', why: `You said ${w!.holds ? 'yes' : `no ("${w!.why}")`} before. ${mine}` };
+    if (w && w.by === null && !mine) {
       const changed = await since(w.stand);
       if (!changed?.length)
         return {
@@ -951,6 +1019,8 @@ export class GameProofs {
     if (a.by === 'person') return { ...base, state: 'yours', why: 'Only you can say this one' };
     if (!s) return { ...base, why: a.by === 'speed' ? 'No frame times yet' : 'Nothing shown yet' };
     if (s.cant) return { ...base, state: 'skipped', why: s.cant };
+    const other = another(s.stand);
+    if (other) return { ...base, state: 'old', why: other };
     const said = w && w.by !== null ? w : null;
     if (said && !said.holds) return { ...base, state: 'fails', says: 'chat', who: said.who, why: said.why };
     const changed = await since(s.stand);
@@ -984,10 +1054,29 @@ export class GameProofs {
         const none = { at: null, unsure: false };
         const check = info.checks.find((c) => c.id === id);
         if (!check) return { ...none, state: 'skipped', why: `This game has no check called ${id}` };
-        const last = latest.find((l) => l.result.id === id && (l.result.startedAt ?? 0) >= p.createdAt);
+        const newest = latest.find((l) => l.result.id === id);
+        const only = NARROWED.has(id) ? base.tests : undefined;
+        const from = Math.max(p.createdAt, (only && base.since) || 0);
+        // Each task can name its own tests, so another one's run in between takes nothing from this one's.
+        // For all of them, a pass of some takes nothing from a full one, and hides no failure that came after it.
+        const last = (
+          only ? [newest?.byFilter.find((l) => l.result.ran?.filter === only)] : [newest?.failed, newest?.full, newest]
+        ).find((l) => l && (l.result.startedAt ?? 0) >= from);
+        // Tests that are named can run in a game whose own ones Nightport doesn't find.
+        const blocked = only && check.blocked === NO_TESTS_FOUND ? null : check.blocked;
+        if (!last && only && !blocked) {
+          const ran = newest && (newest.result.startedAt ?? 0) >= from ? newest.result : null;
+          return {
+            ...none,
+            state: 'missing',
+            why:
+              `${check.title} hasn't run with only ${only} since that was asked` +
+              (ran?.ran ? `. Its last run was of ${ran.ran.filter || 'all of them'}` : ''),
+          };
+        }
         if (!last)
-          return check.blocked
-            ? { ...none, state: 'skipped', why: `${check.title} can't run here: ${check.blocked}` }
+          return blocked
+            ? { ...none, state: 'skipped', why: `${check.title} can't run here: ${blocked}` }
             : { ...none, state: 'missing', why: `${check.title} hasn't run since this began` };
         const { startedAt: at, state, summary, partly } = last.result;
         const changed = this.about(p, folder, evidence, filesFor(check.id, await eyes.changedSinceRun(last.runId)));
@@ -999,7 +1088,20 @@ export class GameProofs {
             state: 'old',
             why: `${check.title} ${state === 'failed' ? 'failed' : 'passed'}, and it changed since: ${files(changed)}`,
           };
-        if (state === 'failed') return { at, unsure: false, state: 'fails', why: said };
+        if (state === 'failed')
+          return {
+            at,
+            unsure: false,
+            state: 'fails',
+            why: only || last.runId === newest?.runId ? said : `${said}. Those tests haven't all passed since`,
+          };
+        if (only) {
+          const lacks = scopeLacks(last.result, changed);
+          const words = partly ? said : `${said}, of ${only} only`;
+          return lacks
+            ? { at, unsure: false, state: 'missing', why: `${words}. ${lacks}` }
+            : { at, unsure: false, state: 'holds', why: words };
+        }
         if (partly) return { at, unsure: false, state: 'missing', why: `${said}. All of them have to run` };
         return { at, unsure: changed === null, state: 'holds', why: said };
       }),
@@ -1053,6 +1155,14 @@ export class GameProofs {
     if (open.length > some.length) texts.push(`And ${open.length - some.length} more.`);
     return texts.join('\n\n');
   }
+}
+
+/** Why a run of just the named tests that passed is still no answer; '' when it is one. */
+function scopeLacks({ ran }: GameCheckResult, changed: string[] | null): string {
+  if (!ran?.passed) return 'No test ran';
+  if (ran.unmatched.length) return `Nothing ran for ${ran.unmatched.join(', ')}`;
+  if (ran.left) return `${ran.left} of them didn't run`;
+  return changed === null ? 'Without git, nobody can tell which version of the game they ran on' : '';
 }
 
 /** The page says "you" to me. A model reads whom that is, or it takes itself for it. */

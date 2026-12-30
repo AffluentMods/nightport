@@ -7,7 +7,7 @@ import { changeDraft, useDraft } from './useDraft';
 import { DiffView, formatDiffComments, readComments, type DiffComment } from './DiffView';
 import { Icon } from './Icon';
 import { confirmDialog } from './ConfirmDialog';
-import { confirmMerge } from './CopyBar';
+import { confirmMerge, HIDDEN_CHANGES } from './CopyBar';
 import { LoadFailed } from './LoadFailed';
 import { PullRequestBox } from './PullRequestBox';
 
@@ -77,6 +77,9 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
   // The commit message I was writing, through closing the panel or opening another chat (useDraft.ts).
   const [message, setMessage] = useDraft(`nightport:draft:commit:${chat.id}`);
   const [all, setAll] = useState(true);
+  /** On a phone: files changed that the list leaves out. Everything at once would take them along. */
+  const hidden = status?.hiddenChanges === true;
+  const everything = all && !hidden;
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
   /** What I had written before a draft took its place. */
@@ -192,7 +195,7 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
 
   const commit = () =>
     act(async () => {
-      await unwrap(api.git.commit({ chatId: chat.id, message, all }));
+      await unwrap(api.git.commit({ chatId: chat.id, message, all: everything }));
       setMessage('');
       setMine('');
     });
@@ -222,7 +225,7 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
         {failed && <LoadFailed what="the changes" onRetry={() => void load()} />}
       </aside>
     );
-  const nothingStaged = !all && !status.files.some(isStaged);
+  const nothingStaged = !everything && !status.files.some(isStaged);
   const whileBusy = 'Wait until the chat has finished its turn';
 
   return (
@@ -336,8 +339,13 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
             </button>
           </li>
         ))}
-        {status.files.length === 0 && <li className="hint">Nothing changed.</li>}
+        {status.files.length === 0 && !hidden && <li className="hint">Nothing changed.</li>}
       </ul>
+      {hidden && (
+        <p className="hint" role="note" data-testid="hidden-changes">
+          {HIDDEN_CHANGES} Review and commit them on the PC.
+        </p>
+      )}
 
       {diff &&
         selected &&
@@ -396,7 +404,14 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
             onChange={(e) => setMessage(e.target.value)}
           />
           <label className="check">
-            <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Stage everything first
+            <input
+              type="checkbox"
+              checked={everything}
+              disabled={hidden}
+              title={hidden ? 'Stage the files you want one by one: some changes are not listed here' : undefined}
+              onChange={(e) => setAll(e.target.checked)}
+            />{' '}
+            Stage everything first
           </label>
           <div className="row-actions">
             <button
@@ -461,8 +476,16 @@ export function ChangesPane({ chat, refreshKey, busy, onAskChat, onError }: Prop
           </ul>
           <button
             type="button"
-            disabled={working || busy || status.commits.length === 0}
-            title={busy ? whileBusy : status.commits.length === 0 ? 'Commit something here first' : undefined}
+            disabled={working || busy || hidden || status.commits.length === 0}
+            title={
+              busy
+                ? whileBusy
+                : hidden
+                  ? 'Review the changes that are not listed here on the PC first'
+                  : status.commits.length === 0
+                    ? 'Commit something here first'
+                    : undefined
+            }
             onClick={merge}
             data-testid="merge-back"
           >

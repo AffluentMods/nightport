@@ -44,6 +44,7 @@ export const DOCS = [
 				parts: [
 					{ id: 'keys', label: 'Your API keys', words: 'keychain keyring encrypted storage' },
 					{ id: 'providers', label: 'What goes to a provider', words: 'privacy data sent about me rules files dictation' },
+					{ id: 'dictation', label: 'Dictation', words: 'microphone voice speech recording offline whisper' },
 					{ id: 'errors', label: 'Errors you see' },
 					{ id: 'project-access', label: 'Project access', words: 'files env secrets change auto ask first' },
 					{ id: 'huddles', label: 'Huddles' },

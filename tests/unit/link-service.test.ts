@@ -200,7 +200,9 @@ describe('Desktop link service', () => {
       edition: 'public',
       contracts: { profiles: 1, events: 1, pairing: 1 },
     });
-    expect((await get(port, key, '/api/v1/projects')).data).toEqual([{ id: '1', name: 'demo', pinned: false }]);
+    expect((await get(port, key, '/api/v1/projects')).data).toEqual([
+      { id: '1', name: 'demo', pinned: false, leadChatId: '8' },
+    ]);
     const chats = (await get(port, key, '/api/v1/chats')).data as Record<string, unknown>[];
     expect(chats.map((c) => c.id)).toEqual(['8', '7']);
     expect(chats[1]).toMatchObject({

@@ -1139,6 +1139,25 @@ export function huddleMembers(inFolder: readonly Chat[]): Chat[] {
   );
 }
 
+// Only the initial invitation. Manual choices and resumed huddles keep their exact members.
+export function defaultHuddleMembers(chats: readonly Chat[], profileModel: (id: string) => string | undefined): Chat[] {
+  const picks = new Map<string, Chat>();
+  const eligible = huddleMembers(chats).sort((a, b) => Number(a.provider === 'api') - Number(b.provider === 'api'));
+  for (const c of eligible) {
+    const model =
+      c.provider === 'api'
+        ? (c.model || (c.profileId && profileModel(c.profileId)) || c.profileId || 'api').trim().toLowerCase()
+        : '';
+    const family =
+      c.provider === 'api'
+        ? (model.match(/(?:^|[/:.\s-])(claude|gemini|codex)(?=$|[.:\s-]|\d)/)?.[1] ?? 'api:' + model)
+        : c.provider;
+    if (!picks.has(family)) picks.set(family, c);
+    if (picks.size === 6) break;
+  }
+  return [...picks.values()];
+}
+
 export type { HuddleEntry };
 
 /** A fresh chat that can join a huddle on one chat, and whether it joins unless I change it. */

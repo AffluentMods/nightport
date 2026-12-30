@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { BrowserStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { isRemote } from '../remote/bridge';
 import { confirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
@@ -34,6 +35,8 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
   const [folder, setFolder] = useState<string | null>(null);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
   const enabled = status?.enabled ?? false;
+  // Shown only: what is copied, opened and saved stays the real one.
+  const r = useRedactor();
 
   // With the link on, the folder to load and the code to paste show at once: no button to reveal them.
   useEffect(() => {
@@ -126,7 +129,7 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
       <SettingsGroup
         title="Browser"
         id="browser-settings"
-        description="Lets your chats and huddles use your browser through the Nightport extension, only in its own Nightport tab group. Reading, scrolling and screenshots happen without asking; opening a site, clicking, typing and keys ask on a card first, unless the site is on your list. Sending a file asks there too. A chat on Auto asks once: after your yes it uses the browser without asking, on any page, until that chat closes. Close the Nightport tab group to stop it."
+        description="Lets your chats and huddles use your browser through the Nightport extension, only in its own tab group in a separate browser window. Reading, scrolling and screenshots happen without asking; opening a site, clicking, typing and keys ask on a card first, unless the site is on your list. Sending a file asks there too. A chat on Auto asks once: after your yes it uses the browser without asking, on any page, until that chat closes. Close the Nightport tab group to stop it."
       >
         <SettingRow
           label="Let chats use my browser"
@@ -195,7 +198,7 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
             >
               <div className="browser-field">
                 <code className="browser-value" data-testid="browser-folder">
-                  {folder ?? '...'}
+                  {folder ? r.path(folder) : '...'}
                 </code>
                 <button
                   type="button"
@@ -225,7 +228,7 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
               testId="browser-step-pair"
             >
               <div className="browser-field">
-                <code className="browser-value" data-testid="browser-code">
+                <code className="browser-value recording-cover" data-testid="browser-code">
                   {code ?? '...'}
                 </code>
                 <button
@@ -273,7 +276,7 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
             >
               <textarea
                 id="browser-sites"
-                className="text-input browser-sites"
+                className={`text-input browser-sites${sites.trim() ? ' recording-cover' : ''}`}
                 rows={3}
                 value={sites}
                 placeholder={'reddit.com\nnews.ycombinator.com'}

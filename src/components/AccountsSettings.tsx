@@ -25,6 +25,43 @@ const SHARED_SIGN_IN: Record<AccountProvider, string> = {
 };
 type Filter = 'all' | 'claude' | 'codex' | 'gemini';
 
+/** What a phone's page shows in place of the accounts, which only the PC lists: whether each model is ready there. */
+export function ModelsOnPc({ onError }: { onError(message: string): void }) {
+  const r = useRedactor();
+  const [statuses, setStatuses] = useState<ProviderStatus[] | null>(null);
+  useEffect(() => {
+    void unwrap(api.providers.status())
+      .then(setStatuses)
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+  }, [onError]);
+  return (
+    <SettingsGroup
+      title="Models on your computer"
+      description="Whether each one is ready. Accounts are added and signed in to in Nightport on your computer."
+    >
+      {statuses ? (
+        <div className="acct-list" data-testid="models-on-pc">
+          {statuses
+            .filter((s) => !s.unused)
+            .map((s) => (
+              <div key={s.id} className="acct-row">
+                <span className={`status-dot ${s.ok ? 'ok' : 'bad'}`} aria-label={s.ok ? 'Ready' : 'Needs attention'} />
+                <div className="acct-words">
+                  <span className="acct-name">
+                    <ModelTag provider={s.id} />
+                  </span>
+                  <span className="acct-detail">{r.text(s.detail)}</span>
+                </div>
+              </div>
+            ))}
+        </div>
+      ) : (
+        <SettingNote>Checking each model...</SettingNote>
+      )}
+    </SettingsGroup>
+  );
+}
+
 export function AccountsSettings({ onError }: { onError(message: string): void }) {
   const r = useRedactor();
   const [accounts, setAccounts] = useState<ProviderAccountInfo[] | null>(null);

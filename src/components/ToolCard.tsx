@@ -225,6 +225,17 @@ export function ToolDetails({ tool, input }: { tool: string; input: unknown }) {
 
 const COLLAPSED_LINES = 20;
 
+export function stepLabel(tool: string): string {
+  const builtIn = /^mcp__switchboard__([a-z0-9_]+)$/.exec(tool)?.[1];
+  if (!builtIn) return tool;
+  if (builtIn === 'team_work') return 'Team tasks';
+  return builtIn.charAt(0).toUpperCase() + builtIn.slice(1).replaceAll('_', ' ');
+}
+
+export function stepFailed(item: Pick<ToolItem, 'decision' | 'ok'>) {
+  return item.ok === false && !item.decision.endsWith('denied');
+}
+
 export function ToolCard({ item }: { item: ToolItem }) {
   const rec = useRedactor();
   const [open, setOpen] = useState(false);
@@ -240,9 +251,14 @@ export function ToolCard({ item }: { item: ToolItem }) {
   const displayResult = item.result === null ? null : rec.on ? rec.text(item.result) : item.result;
   const summary = toolSummary(item.tool, displayInput);
   const decision = DECISIONS[item.decision];
-  const status =
-    item.ok === null ? (item.decision.endsWith('denied') ? 'Stopped' : 'Running') : item.ok ? 'Done' : 'Failed';
-  const lines = (displayResult ?? '').split('\n');
+  const status = item.decision.endsWith('denied')
+    ? 'Stopped'
+    : item.ok === null
+      ? 'Running'
+      : item.ok
+        ? 'Done'
+        : 'Failed';
+  const lines = (open ? (displayResult ?? '') : '').split('\n');
   const shown = all ? lines : lines.slice(0, COLLAPSED_LINES);
   // A file the step wrote or edited: Diff and Open right on the card, without unfolding it first.
   const files = useContext(StepFilesContext);
@@ -254,7 +270,7 @@ export function ToolCard({ item }: { item: ToolItem }) {
 
   return (
     <div
-      className={`tool-card ${item.ok === false ? 'failed' : ''}`}
+      className={`tool-card ${stepFailed(item) ? 'failed' : ''}`}
       data-testid={`tool-${item.toolUseId ?? item.id}`}
       data-tid={item.id}
       data-find-partial={partial ? '1' : undefined}
@@ -264,7 +280,9 @@ export function ToolCard({ item }: { item: ToolItem }) {
           <span className="chevron" aria-hidden="true">
             <Icon name="chevronRight" size={14} />
           </span>
-          <span className="tool-name">{item.tool}</span>
+          <span className="tool-name" title={item.tool}>
+            {stepLabel(item.tool)}
+          </span>
           <span className="tool-summary">{summary}</span>
           {decision && <span className={`badge decision-${item.decision}`}>{decision}</span>}
           <span className={`tool-status s-${status.toLowerCase()}`}>
@@ -302,6 +320,7 @@ export function ToolCard({ item }: { item: ToolItem }) {
       </div>
       {open && (
         <div className="tool-body">
+          {stepLabel(item.tool) !== item.tool && <div className="tool-file-path">{item.tool}</div>}
           <StepActions item={item} shownFile={shownFile} />
           {wrote && shownFile && <div className="tool-file-path">{shownFile}</div>}
           <ToolDetails tool={item.tool} input={displayInput} />
@@ -329,15 +348,34 @@ export function ToolCard({ item }: { item: ToolItem }) {
  */
 export function ToolGroup({ items }: { items: ToolItem[] }) {
   const [open, setOpen] = useState(false);
+  const [onlyFailures, setOnlyFailures] = useState(false);
+  const rec = useRedactor();
   useRevealed(
     (key) => items.some((i) => `t:${i.id}` === key),
-    () => setOpen(true),
+    () => {
+      setOnlyFailures(false);
+      setOpen(true);
+    },
   );
   const running = items.find((i) => i.ok === null && !i.decision.endsWith('denied'));
-  const failed = items.filter((i) => i.ok === false && !i.decision.endsWith('denied')).length;
+  const problems = items.filter(stepFailed);
+  const failed = problems.length;
+  const last = problems.at(-1);
+  const reason = last?.result?.trim().split('\n', 1)[0]?.trim();
+  const filtered = onlyFailures && failed > 0;
+  const completed = items.filter((i) => i.ok === true);
   const blocked = items.filter((i) => i.decision === 'rule_denied').length;
   const refused = items.filter((i) => i.decision === 'denied').length;
-  const text = running ? toolWords(running.tool) : stepsWords(items.map((i) => i.tool));
+  const words = stepsWords(completed.map((i) => i.tool));
+  const text = running
+    ? toolWords(running.tool)
+    : failed > 0
+      ? `${items.length} ${items.length === 1 ? 'step' : 'steps'}`
+      : !completed.length
+        ? 'Activity'
+        : words.length > 64
+          ? `${completed.length} steps completed`
+          : words;
   return (
     <div
       className={`tool-group ${open ? 'open' : ''}`}
@@ -347,22 +385,43 @@ export function ToolGroup({ items }: { items: ToolItem[] }) {
       <button
         type="button"
         className="tool-group-head"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        title={open ? 'Hide the steps' : `Show the ${items.length === 1 ? 'step' : `${items.length} steps`}`}
+        aria-expanded={open && !filtered}
+        onClick={() => {
+          setOnlyFailures(false);
+          setOpen(filtered || !open);
+        }}
+        title={
+          open && !filtered ? 'Hide the steps' : `Show the ${items.length === 1 ? 'step' : `${items.length} steps`}`
+        }
       >
         {running && <span className="dot busy" aria-hidden="true" />}
         <span className="tool-group-text">{text}</span>
-        {failed > 0 && <span className="tool-group-note is-danger">{failed} failed</span>}
+        {failed > 0 && (open || failed > 1) && <span className="tool-group-note is-danger">{failed} failed</span>}
         {blocked > 0 && <span className="tool-group-note">{blocked} blocked by a rule</span>}
         {refused > 0 && <span className="tool-group-note">{refused} not allowed</span>}
         <span className="chevron" aria-hidden="true">
           <Icon name="chevronRight" size={14} />
         </span>
       </button>
+      {last && (!open || filtered) && (
+        <button
+          type="button"
+          className="step-problem"
+          aria-expanded={open && filtered}
+          onClick={() => {
+            setOpen(!(open && filtered));
+            setOnlyFailures(true);
+          }}
+        >
+          <Icon name="x" size={14} />
+          <strong>{stepLabel(last.tool)}</strong>
+          <span>{reason && !rec.on ? reason.slice(0, 240) : 'Step failed'}</span>
+          <small>{open && filtered ? 'Hide failures' : failed === 1 ? 'Inspect failure' : 'Inspect failures'}</small>
+        </button>
+      )}
       {open && (
         <div className="tool-group-body">
-          {items.map((item) => (
+          {(filtered ? problems : items).map((item) => (
             <ToolCard key={item.id} item={item} />
           ))}
         </div>

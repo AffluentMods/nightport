@@ -49,7 +49,7 @@ function baseHeaders(key, size) {
 /** @type {import('./$types').RequestHandler} */
 export async function GET({ params, request, platform }) {
 	const key = keyFor(params.file);
-	const bucket = platform?.env?.DOWNLOADS;
+	const bucket = dev ? null : platform?.env?.DOWNLOADS;
 	if (!bucket) return dev ? fromDisk(key) : error(404, 'Not found');
 
 	let obj;
@@ -87,6 +87,13 @@ export async function GET({ params, request, platform }) {
 /** @type {import('./$types').RequestHandler} */
 export async function HEAD({ params, platform }) {
 	const key = keyFor(params.file);
+	if (dev) {
+		const { stat } = await import('node:fs/promises');
+		const file = await stat(`downloads/${key}`).catch(() => null);
+		return file?.isFile()
+			? new Response(null, { headers: baseHeaders(key, file.size) })
+			: new Response(null, { status: 404 });
+	}
 	const obj = platform?.env?.DOWNLOADS ? await platform.env.DOWNLOADS.head(key) : null;
 	if (!obj) return new Response(null, { status: 404 });
 	const headers = new Headers(baseHeaders(key, obj.size));

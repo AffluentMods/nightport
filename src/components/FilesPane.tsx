@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { AttachmentInfo, ChatFileEntry, ChatFiles, FilePreview, LinkedNote } from '../../electron/shared/types';
 import { opensInApp } from '../../electron/shared/file-kinds';
@@ -8,7 +8,7 @@ import { formatWhen } from '../format';
 import { KIND_LABELS, isoForFormat } from '../vault';
 import { Icon } from './Icon';
 import { LoadFailed } from './LoadFailed';
-import { Markdown } from './Markdown';
+import { DocumentPreview, MediaPlayer } from './DocumentPreview';
 import { Menu, type MenuItem } from './Menu';
 import { isRemote } from '../remote/bridge';
 import { LinkFromContext } from './snippetContext';
@@ -18,10 +18,22 @@ export { SaveSnippetContext } from './snippetContext';
 const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
 /** Files whose contents can be copied as plain text on hover. */
 const BINARY_FILE =
-  /\.(png|jpe?g|gif|webp|ico|bmp|pdf|docx|xlsx|pptx|zip|7z|tar|gz|exe|dll|bin|woff2?|ttf|otf|mp3|mp4|wav|mov)$/i;
+  /\.(png|jpe?g|gif|webp|ico|bmp|pdf|docx|xlsx|pptx|zip|7z|tar|gz|exe|dll|bin|woff2?|ttf|otf|mp3|mp4|wav|mov|webm|m4v|ogv|m4a|aac|ogg|opus|flac)$/i;
 
 function isTextPreview(p: FilePreview): p is Extract<FilePreview, { kind: 'markdown' | 'text' | 'html' }> {
   return p.kind === 'markdown' || p.kind === 'text' || p.kind === 'html';
+}
+
+/** Stronger than the usual cover: a heading in a full-size screenshot could be made out through that one. */
+const COVER = 'blur(40px) saturate(0.4)';
+
+/** Said by a picture that is covered while recording. */
+function CoveredNote() {
+  return (
+    <span className="small-label" data-testid="picture-covered">
+      Recording mode is on, so the picture is covered.
+    </span>
+  );
 }
 
 /** A file's name from its viewer path (artifacts/x.md, or a full Windows or POSIX path). */
@@ -34,6 +46,8 @@ export const fileName = (p: string) => p.split(/[\\/]/).pop() || p;
 export function fileMenuItems(opts: {
   chatId: number;
   name: string;
+  /** Its name as messages say it, if not the real one (recording mode). */
+  shownName?: string;
   where(): Promise<string>;
   /** Shown in Nightport's own viewer (left out in the Files panel, where a click does that). */
   onView?(path: string): void;
@@ -65,7 +79,7 @@ export function fileMenuItems(opts: {
         void where()
           .then((p) => unwrap(api.chatFiles.preview({ chatId, path: p })))
           .then(async (p) => {
-            if (!isTextPreview(p)) throw new Error(`Can't copy text from ${name}.`);
+            if (!isTextPreview(p)) throw new Error(`Can't copy text from ${opts.shownName ?? name}.`);
             await navigator.clipboard.writeText(p.text);
             opts.onCopied?.();
           })
@@ -257,16 +271,21 @@ export function AttachmentChip({
   onOpen(path: string): void;
 }) {
   const thumb = useThumb(chatId, attachment);
+  const shown = useRedactor().path(attachment.name);
   return (
     <button
       type="button"
       className="attach-chip sent"
-      title={`${attachment.name}, ${fileSize(attachment.size)}. Show it in Files.`}
+      title={`${shown}, ${fileSize(attachment.size)}. Show it in Files.`}
       onClick={() => onOpen(attachment.path)}
       data-testid={`attachment-${attachment.id}`}
     >
-      {thumb ? <img src={thumb} alt="" /> : <Icon name={IMAGE.test(attachment.name) ? 'image' : 'file'} size={14} />}
-      <span className="label">{attachment.name}</span>
+      {thumb ? (
+        <img className="recording-cover" src={thumb} alt="" />
+      ) : (
+        <Icon name={IMAGE.test(attachment.name) ? 'image' : 'file'} size={14} />
+      )}
+      <span className="label">{shown}</span>
     </button>
   );
 }
@@ -320,7 +339,7 @@ function FileList({
     try {
       const p = await unwrap(api.chatFiles.preview({ chatId, path: e.path }));
       if (!isTextPreview(p)) {
-        onError(`Can't copy text from ${e.name}.`);
+        onError(`Can't copy text from ${rec.path(e.name)}.`);
         return;
       }
       await navigator.clipboard.writeText(p.text);
@@ -338,6 +357,7 @@ function FileList({
     const items = fileMenuItems({
       chatId,
       name: e.name,
+      shownName: rec.path(e.name),
       where: async () => e.path,
       fullPath: resolveDisplayPath(folder, e.path),
       onError,
@@ -356,17 +376,18 @@ function FileList({
       {entries.map((e) => {
         const isCopied = copiedPath === e.path;
         const canCopy = !BINARY_FILE.test(e.name);
+        const shown = rec.path(e.name);
         return (
           <li key={e.path} className={`row ${selected === e.path ? 'selected' : ''}${isCopied ? ' copied' : ''}`}>
             <button
               type="button"
               className="row-main"
               onClick={() => onSelect(e.path)}
-              title={`${absolute(e.path) ? rec.path(e.path) : e.path}\n${fileSize(e.size)}, changed ${formatWhen(e.modifiedAt.replace('T', ' ').slice(0, 19)).toLowerCase()}`}
+              title={`${rec.path(e.path)}\n${fileSize(e.size)}, changed ${formatWhen(e.modifiedAt.replace('T', ' ').slice(0, 19)).toLowerCase()}`}
             >
               <Icon name={IMAGE.test(e.name) ? 'image' : 'file'} size={14} />
               <span className="label">
-                {absolute(e.path) ? e.name : e.path.split('/').slice(1).join('/')}
+                {absolute(e.path) ? shown : rec.path(e.path.split('/').slice(1).join('/'))}
                 {absolute(e.path) && <span className="file-where"> {shortFolder(rec.path(e.path))}</span>}
               </span>
               <span className="file-size">{fileSize(e.size)}</span>
@@ -376,15 +397,15 @@ function FileList({
                 <button
                   type="button"
                   className={`ghost small icon-only file-copy-btn${isCopied ? ' is-copied' : ''}`}
-                  aria-label={isCopied ? `Copied ${e.name}` : `Copy ${e.name}`}
-                  title={isCopied ? 'Copied' : `Copy contents of ${e.name}`}
+                  aria-label={isCopied ? `Copied ${shown}` : `Copy ${shown}`}
+                  title={isCopied ? 'Copied' : `Copy contents of ${shown}`}
                   onClick={() => void copyEntry(e)}
                   data-testid={`file-copy-${e.name}`}
                 >
                   <Icon name={isCopied ? 'check' : 'copy'} size={13} />
                 </button>
               )}
-              <Menu label={`More for ${e.name}`} items={menu(e)} testId={`file-menu-${e.name}`} />
+              <Menu label={`More for ${shown}`} items={menu(e)} testId={`file-menu-${e.name}`} />
             </span>
           </li>
         );
@@ -399,12 +420,13 @@ function FileList({
  * page at reading width. Esc or the close button returns.
  */
 export function FullView({
-  name,
+  name: given,
   size,
   preview,
   onError,
   onClose,
   actions,
+  position,
   scripts: scriptsAtFirst = false,
 }: {
   name: string;
@@ -416,8 +438,21 @@ export function FullView({
   actions?: ReactNode;
   /** An HTML page with its scripts already on (they were in the preview). */
   scripts?: boolean;
+  position?: { current: { url: string; time: number } | null };
 }) {
-  const [actual, setActual] = useState(false);
+  const rec = useRedactor();
+  // Masked here when whoever opens it gives the real name; a stand-in (from a huddle) is left as it comes.
+  const from = useContext(LinkFromContext);
+  const name = from && given === fileName(from) ? rec.path(given) : given;
+  const [isFullScreen, setFullScreen] = useState(false);
+  useEffect(() => {
+    const sync = () => setFullScreen(document.fullscreenElement === rootRef.current);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+  const [actualSize, setActual] = useState(false);
+  // At its full size big letters could be read through the cover: while recording it always fits the window.
+  const actual = actualSize && !rec.on;
   const [scripts, setScripts] = useState(scriptsAtFirst);
   const [copiedText, setCopiedText] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -451,7 +486,8 @@ export function FullView({
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       // A link's menu open over it takes its own Escape, and so does a file opened from a link in it.
-      if (e.key !== 'Escape' || (e.target as Element | null)?.closest?.('[role="menu"]')) return;
+      if (document.fullscreenElement || e.key !== 'Escape' || (e.target as Element | null)?.closest?.('[role="menu"]'))
+        return;
       if ([...document.querySelectorAll('.fullview')].at(-1) === rootRef.current) {
         e.stopPropagation();
         closeNow.current();
@@ -477,7 +513,22 @@ export function FullView({
         <span className="small-label">{size}</span>
         <span className="spacer" />
         {actions}
-        {preview.kind === 'image' && (
+        {document.fullscreenEnabled && (
+          <button
+            type="button"
+            className="ghost small"
+            aria-pressed={isFullScreen}
+            onClick={() =>
+              void (isFullScreen ? document.exitFullscreen() : rootRef.current?.requestFullscreen())?.catch(() =>
+                onError('The system did not allow full screen.'),
+              )
+            }
+          >
+            {isFullScreen ? 'Exit full screen' : 'Fill display'}
+          </button>
+        )}
+        {preview.kind === 'image' && rec.on && <CoveredNote />}
+        {preview.kind === 'image' && !rec.on && (
           <button type="button" className="ghost small" onClick={() => setActual((a) => !a)}>
             <Icon name="fit" size={13} />
             {actual ? 'Fit to window' : 'Actual size'}
@@ -505,20 +556,29 @@ export function FullView({
           if (e.target === e.currentTarget) onClose();
         }}
       >
+        {preview.kind === 'media' && <MediaPlayer position={position} name={name} media={preview} covered={rec.on} />}
         {preview.kind === 'image' && (
           <img
             src={preview.dataUrl}
             alt={name}
-            onClick={() => setActual((a) => !a)}
-            title={actual ? 'Click to fit' : 'Click for actual size'}
+            className="recording-cover"
+            // Still pressed while covered, or a press on it would count as one beside it and close the viewer.
+            style={rec.on ? { filter: COVER, pointerEvents: 'auto', cursor: 'default' } : undefined}
+            draggable={!rec.on}
+            onClick={() => !rec.on && setActual((a) => !a)}
+            title={rec.on ? undefined : actual ? 'Click to fit' : 'Click for actual size'}
           />
         )}
         {preview.kind === 'markdown' && (
           <div className="fullview-doc">
-            <Markdown text={preview.text} />
+            <DocumentPreview name={given} text={preview.text} markdown full />
           </div>
         )}
-        {preview.kind === 'text' && <pre className="fullview-doc fullview-text">{preview.text}</pre>}
+        {preview.kind === 'text' && (
+          <div className="fullview-doc">
+            <DocumentPreview name={given} text={preview.text} markdown={false} full />
+          </div>
+        )}
         {preview.kind === 'html' && (
           <div className="fullview-page">
             <HtmlFrame
@@ -557,13 +617,16 @@ function Preview({
   onClose(): void;
 }) {
   const rec = useRedactor();
-  const name = fileName(path);
+  const realName = fileName(path);
+  /** Shown only: everything done with the file goes by its path. */
+  const name = rec.path(realName);
   const fullPath = resolveDisplayPath(folder, path);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
   const [copied, setCopied] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
+  const position = useRef<{ url: string; time: number } | null>(null);
   const [full, setFull] = useState(false);
   const [scripts, setScripts] = useState(false);
   const copyTimer = useRef<number | null>(null);
@@ -573,6 +636,7 @@ function Preview({
     setSaved(null);
     setCopiedText(false);
     setCopiedPath(false);
+    position.current = null;
     setFull(false);
     setScripts(false);
   }, [path]);
@@ -588,6 +652,7 @@ function Preview({
     [],
   );
   const canFull =
+    preview.kind === 'media' ||
     preview.kind === 'image' ||
     preview.kind === 'markdown' ||
     preview.kind === 'text' ||
@@ -689,7 +754,18 @@ function Preview({
           <Icon name="importIcon" size={13} />
           Save a copy
         </button>
-        {opensInApp(name) && (
+        {!isRemote && !rec.on && canFull && preview.kind !== 'pdf' && (
+          <button
+            type="button"
+            className="ghost small"
+            title="Open a one-time local snapshot. Scripts stay off. Text opens as source."
+            onClick={() => void unwrap(api.chatFiles.open({ chatId, path, browser: true })).catch(report)}
+          >
+            {' '}
+            <Icon name="external" size={13} /> Open in browser
+          </button>
+        )}
+        {opensInApp(realName) && (
           <button
             type="button"
             className="ghost small"
@@ -697,7 +773,7 @@ function Preview({
             data-testid="file-open"
           >
             <Icon name="external" size={13} />
-            Open
+            Open in its app
           </button>
         )}
         <button
@@ -716,14 +792,14 @@ function Preview({
       )}
       {saved && (
         <p className="small-label" data-testid="file-saved">
-          Saved a copy to {saved}.
+          Saved a copy to {rec.path(saved)}.
         </p>
       )}
       {copied && (
         <p className="small-label" data-testid="library-copied">
           Copied to{' '}
           <button type="button" className="link" onClick={() => onOpenNote(copied)}>
-            {copied}
+            {rec.path(copied)}
           </button>
           , with a link back to this chat.
         </p>
@@ -742,7 +818,7 @@ function Preview({
             {copiedText ? 'Copied' : 'Copy'}
           </button>
           <div className="preview-body">
-            <Markdown text={preview.text} />
+            <DocumentPreview key={path} name={realName} text={preview.text} markdown />
           </div>
         </div>
       )}
@@ -759,27 +835,39 @@ function Preview({
             <Icon name={copiedText ? 'check' : 'copy'} size={13} />
             {copiedText ? 'Copied' : 'Copy'}
           </button>
-          <pre className="tool-io preview-text">{preview.text}</pre>
+          <DocumentPreview key={path} name={realName} text={preview.text} markdown={false} />
         </div>
       )}
       {preview.kind === 'image' && (
         <button
           type="button"
           className="preview-image-button"
+          // The cover fades out past the picture's edge: kept off the buttons above it.
+          style={rec.on ? { overflow: 'hidden' } : undefined}
           onClick={() => setFull(true)}
           title="Click to see it full screen"
           data-testid="preview-image"
         >
-          <img className="preview-image" src={preview.dataUrl} alt={name} />
+          <img
+            className="preview-image recording-cover"
+            style={rec.on ? { filter: COVER } : undefined}
+            src={preview.dataUrl}
+            alt={name}
+          />
         </button>
       )}
+      {preview.kind === 'image' && rec.on && <CoveredNote />}
       {preview.kind === 'html' && (
         <HtmlFrame name={name} html={preview.text} className="preview-frame" scripts={scripts} onScripts={setScripts} />
       )}
       {preview.kind === 'pdf' && <PdfFrame data={preview.data} name={name} className="preview-frame preview-pdf" />}
       {preview.kind === 'none' && <p className="muted">{preview.reason}</p>}
+      {preview.kind === 'media' && !full && (
+        <MediaPlayer position={position} key={path} name={name} media={preview} covered={rec.on} />
+      )}
       {full && (
         <FullView
+          position={position}
           name={name}
           size={fileSize(preview.size)}
           preview={preview}
@@ -943,7 +1031,7 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
       {/* At the top, under the folder: a chat can have made hundreds of files, and a preview below
           them all was out of sight. */}
       {selected && !preview && failed === 'file' && (
-        <LoadFailed what={selected.split(/[\\/]/).pop() ?? 'this file'} onRetry={() => setAgain((n) => n + 1)} />
+        <LoadFailed what={rec.path(fileName(selected))} onRetry={() => setAgain((n) => n + 1)} />
       )}
       {selected && preview && (
         <LinkFromContext.Provider value={selected}>
@@ -1061,11 +1149,11 @@ export function FilesPane({ chatId, refreshKey, focus, onOpenNote, onError }: Pr
                   type="button"
                   className="row-main"
                   onClick={() => onOpenNote(n.path)}
-                  title={`${absolute(n.path) ? rec.path(n.path) : n.path}\n${KIND_LABELS[n.kind]}, changed ${formatWhen(isoForFormat(n.modifiedAt)).toLowerCase()}`}
+                  title={`${rec.path(n.path)}\n${KIND_LABELS[n.kind]}, changed ${formatWhen(isoForFormat(n.modifiedAt)).toLowerCase()}`}
                   data-testid={`linked-${n.kind}`}
                 >
                   <Icon name={n.kind === 'research' ? 'search' : 'notes'} size={14} />
-                  <span className="label">{n.title}</span>
+                  <span className="label">{rec.name(n.title)}</span>
                   <span className="file-size">{KIND_LABELS[n.kind]}</span>
                 </button>
                 {n.url && (

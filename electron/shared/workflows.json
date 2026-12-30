@@ -1,0 +1,122 @@
+[
+  {
+    "name": "3D assets",
+    "tools": ["Tripo3D", "Meshy", "Blender", "Krita"],
+    "steps": "Set scale, target engine and triangle budget. Start with a blockout or one generated mesh. Compare silhouettes before paying for another. Retopologize, unwrap, bake normals and pack textures in Blender. Export GLB or the engine preset. Reimport into a clean scene and inspect pivots, materials and LOD transitions.",
+    "check": "Compare one candidate against the original at gameplay distance. Reject flipped normals, wrong units, missing texture paths or a broken collision hull. Record triangle count and texture memory from the imported asset."
+  },
+  {
+    "name": "Images and icons",
+    "tools": ["Krita", "Inkscape", "Blender"],
+    "steps": "Ask for a palette and three composition sketches. Choose one at thumbnail size. Keep layers or vector paths editable. Export transparent variants at target sizes and check on light and dark backgrounds.",
+    "check": "Export at 1x and 2x. Inspect alpha edges against black and white, compare the 16 px silhouette and confirm the vector master still opens."
+  },
+  {
+    "name": "Video creation",
+    "tools": ["OBS Studio", "Resolve", "FFmpeg"],
+    "steps": "Draft a shot list and timed narration. Record clean takes, cut proxies, relink originals and grade. Export a short test first. Check captions, audio sync and final playback on the target device.",
+    "check": "Record frame rate, resolution and color space before editing. Probe the export, seek near the start, middle and end, and check dialogue against captions at each point."
+  },
+  {
+    "name": "Music",
+    "tools": ["LMMS", "Audacity", "FFmpeg"],
+    "steps": "Write an original cue brief with tempo, mood and loop length. Arrange MIDI in separate parts. Render stems and a reference mix. Check the loop seam, mono fold-down and rights for every sample.",
+    "check": "Bounce a lossless master. Play three loops without a gap, listen on headphones and a phone, and log every instrument and sample license."
+  },
+  {
+    "name": "Sound effects",
+    "tools": ["Audacity", "ElevenLabs", "FFmpeg"],
+    "steps": "Start with a licensed recording or generate one isolated event. Trim, fade and export three pitch or timing variants. Compare at game volume and test overlapping playback for clipping.",
+    "check": "Test the variations in a dense gameplay scene. Keep the attack audible without clipping the mix. Check that ten rapid triggers respect the voice budget."
+  },
+  {
+    "name": "Website and UI",
+    "tools": ["Figma MCP", "Playwright MCP", "GitHub MCP"],
+    "steps": "Read approved design frames and extract tokens. Implement a responsive vertical slice. Capture the same states at 320 and 1440 pixels. Test focus order, zoom, slow requests and empty results.",
+    "check": "Compare browser screenshots with the approved frame. Fail on sideways scrolling, clipped focus, missing labels or a broken keyboard-only checkout."
+  },
+  {
+    "name": "Windows software",
+    "tools": ["WinDbg", "PerfView", "GitHub MCP"],
+    "steps": "Record build ID and reproduction steps. Check Reliability Monitor and Event Viewer locally. Match the dump to its symbols. Share only a reviewed exception and stack. Add a failing test and compare clean-install, upgrade and rollback behavior.",
+    "check": "Reproduce with synthetic data first. Record exception code, module, build and symbol status. Confirm the same action succeeds after a restart. Never attach a full dump by default."
+  },
+  {
+    "name": "Mobile apps",
+    "tools": ["Android Studio", "Xcode", "OpenTelemetry"],
+    "steps": "Start with one offline path. Exercise permission denial, process death and restore. Trace a cold launch, then repeat on low-memory hardware. Upgrade over an older build and check stored data.",
+    "check": "Test denied permission, rotation, no network, background eviction and a cold relaunch. Confirm one submission creates one record after reconnect."
+  },
+  {
+    "name": "Backend and SaaS",
+    "tools": ["PostgreSQL", "OpenTelemetry", "GitHub MCP"],
+    "steps": "Define tenant boundaries and API contracts. Rehearse migrations on fixtures. Test concurrent retries, inspect query plans and follow a trace across services. Roll out gradually and rehearse rollback.",
+    "check": "Run the migration against a copy, replay a timed-out request and test tenant separation. Verify rollback restores row counts and application behavior."
+  },
+  {
+    "name": "Data and AI",
+    "tools": ["Jupyter", "Ollama", "PostgreSQL"],
+    "steps": "Freeze a licensed dataset and a held-out evaluation set. Compare against a simple baseline. Log errors, latency and cost per accepted answer. Review weak slices before shipping.",
+    "check": "Compare cost and accuracy on the same examples. Include empty results, malformed inputs and missing labels. Record model version and disclose data exclusions."
+  },
+  {
+    "name": "Unity",
+    "tools": ["Unity", "Blender", "GitHub MCP"],
+    "steps": "Pin the editor and packages. Build one scene with assembly boundaries. Test logic and scene transitions separately. Profile CPU, GPU and allocations in a device build before adding content.",
+    "check": "Compare the same 60-second scene before and after. Separate main-thread, render-thread and GPU time. Check memory after ten scene reloads."
+  },
+  {
+    "name": "Unreal",
+    "tools": ["Unreal Engine", "Blender", "GitHub MCP"],
+    "steps": "Block out a playable route. Separate gameplay rules from presentation. Run asset validation, cook and package. Compare frame traces in the shipping configuration.",
+    "check": "Run a packaged build without the editor. Save a trace of a cold traversal and repeat it warm. Investigate shader stalls and missing cooked assets separately."
+  },
+  {
+    "name": "Godot",
+    "tools": ["Godot", "Blender", "GitHub MCP"],
+    "steps": "Compose a small scene with typed signals. Test save and reload headlessly. Export with matching templates and check input, file paths and shader stutter on target.",
+    "check": "Start the export from a fresh profile. Reload a save, change scenes repeatedly and verify paths on a case-sensitive filesystem."
+  },
+  {
+    "name": "Roblox",
+    "tools": ["Roblox Studio", "Blender"],
+    "steps": "Verify the test place and marker. Build locally, inspect imports, then test with two clients. Measure server time and device memory. Keep publishing a separate human decision.",
+    "check": "Use a disposable place and two clients. Check a late join, reconnect and server transfer. Treat a static check and a real playtest as separate evidence."
+  },
+  {
+    "name": "Mobile games",
+    "tools": ["Unity", "Godot", "Android Studio", "Xcode"],
+    "steps": "Use the existing engine. Set a frame budget and fallback quality levels. Test touch targets and interruptions. Run a sustained session on a warm device and verify purchases recover after a disconnect.",
+    "check": "Log frame times and thermal state at the start and end of a 20-minute run. Exercise purchase cancellation and restore on a test account."
+  },
+  {
+    "name": "VR and AR",
+    "tools": ["OpenXR", "Unity", "Unreal Engine"],
+    "steps": "Use the existing engine and target runtime. Verify floor origin, grip and aim. Test seated and standing, recentring and tracking loss. Measure dropped frames on hardware and review comfort with people.",
+    "check": "At 90 Hz budget 11.1 ms per frame. Measure on the headset, test a lost controller and recenter, and stop at discomfort. For AR, test relocalization after interruption."
+  },
+  {
+    "name": "Xbox",
+    "tools": ["Xbox", "Unity", "Unreal Engine"],
+    "steps": "Prototype controller navigation on PC. Obtain partner access for device work. Follow the current platform checklist for sign-in, suspend, storage and disconnected controllers on approved hardware.",
+    "check": "Use a partner-approved test account. Check secondary controller assignment, lost network, suspend and resume. Record the device build and checklist revision privately."
+  },
+  {
+    "name": "PlayStation",
+    "tools": ["PlayStation", "Unity", "Unreal Engine"],
+    "steps": "Confirm engine platform support with the platform holder. Test safe areas, account switching, save ownership, resume and controller removal on authorized hardware. Keep restricted docs inside the partner environment.",
+    "check": "Exercise initial setup, storage full, controller transfer, interrupted saving and restore on approved devices. Do not infer certification from a PC build."
+  },
+  {
+    "name": "Marketing",
+    "tools": ["Search Console", "Resolve", "Krita"],
+    "steps": "Choose one audience and a measurable conversion. Verify claims with real product footage. Prepare two variants, annotate the launch and compare conversion and retention over a fixed period.",
+    "check": "Define the conversion event and stopping rule before launch. Check every CTA on mobile, record the sample size and distinguish observed lift from uncertainty."
+  },
+  {
+    "name": "Embedded and hardware",
+    "tools": ["KiCad", "GitHub MCP"],
+    "steps": "Write interface and power budgets. Simulate inputs, run schematic and layout checks and review the bill of materials. Test the prototype on a current-limited bench with human supervision.",
+    "check": "Measure supply rails before connecting peripherals. Record firmware and board revisions. Exercise a reset under load and verify the device returns to a safe state."
+  }
+]

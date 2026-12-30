@@ -1,0 +1,217 @@
+[
+  {
+    "id": "vr/comfort-locomotion/where-the-floor-is",
+    "title": "Where zero is: floor height, tracking origin and recentring in VR",
+    "summary": "Pick the reference space on purpose, know which ones carry a floor, and move the scene at the moment the runtime recentres.",
+    "when": "Players float above the floor or sink into it, the view starts at the wrong height, or everything jumps after recentring.",
+    "keywords": [
+      "tracking origin",
+      "reference space",
+      "stage space",
+      "local floor",
+      "floor height",
+      "wrong height",
+      "floating above the floor",
+      "recentre",
+      "tracked head pose",
+      "predicted display time",
+      "xrlocateviews",
+      "openxr"
+    ],
+    "body": "## Decision\nA head pose means nothing without the space it is measured in. OpenXR 1.1 has these to choose from:\n\n| Space | Zero is | Is it always there? |\n| --- | --- | --- |\n| LOCAL | near the eyes at the start, level with the horizon | yes |\n| LOCAL_FLOOR | the same place, on the floor | yes from 1.1, and the height may be an estimate |\n| STAGE | the middle of the play area, on the floor | no, and it may exist without being locatable yet |\n| VIEW | the head itself | yes |\n\nTake STAGE when people walk about, LOCAL_FLOOR when they stand or sit in one spot, and LOCAL as the last resort, with a height you ask for. VIEW is for the few things that stick to the face.\n\nAsk for the views (`xrLocateViews`) with the predicted display time of the frame being drawn. Only the real head moves the camera: no shake, no tilt, no cutscene that takes it over.\n\n## Alternatives\n- **Always LOCAL plus a fixed 1.7 m.** Quick, and wrong for children, wheelchairs and tall people.\n- **Ask players to touch the floor** with a controller. Slow but exact, and a good repair when an estimate is off.\n- **The engine's setting.** Unreal and Unity both offer a floor origin. Use it, and still test the case where no play area was set up.\n\n## Worked example\nRight-handed, y up, forward is -z, a positive yaw turns left, as in OpenXR.\n```js\n/** offered: the spaces the runtime lists. located: can STAGE be found right now? walks: does play need steps? */\nexport function chooseSpace(offered, { located = false, walks = false } = {}) {\n  const usable = (s) => offered.includes(s) && (s !== 'STAGE' || located);\n  const order = walks ? ['STAGE', 'LOCAL_FLOOR'] : ['LOCAL_FLOOR', 'STAGE'];\n  const space = order.find(usable) ?? 'LOCAL';\n  return { space, hasFloor: space !== 'LOCAL', canWalk: space === 'STAGE' };\n}\n\n/** Where the scene's floor goes: at zero with a floor, otherwise down by the height of the eyes. */\nexport const floorAt = (choice, eyeHeight) => (choice.hasFloor ? 0 : -eyeHeight);\n\n/** The same real place after the origin moved to pose: { x, y, z, yaw }, given in the old space. */\nexport function seenFromNew(point, pose) {\n  const [dx, dz] = [point.x - pose.x, point.z - pose.z];\n  const [c, s] = [Math.cos(pose.yaw), Math.sin(pose.yaw)];\n  return { x: dx * c - dz * s, y: point.y - pose.y, z: dx * s + dz * c };\n}\n\n/** changes: [{ time, valid, pose }] in order. Null: the old place can't be known any more, so place it again. */\nexport function placeAt(point, changes, displayTime) {\n  let p = point;\n  for (const change of changes) {\n    if (change.time > displayTime) break;\n    if (!change.valid) return null;\n    p = seenFromNew(p, change.pose);\n  }\n  return p;\n}\n```\nUse `placeAt` for what belongs to the real room, such as a marked table. Menus and the start keep their numbers, so they end up before the player by themselves.\n\n## Failure modes\n- STAGE was created without an error, so nobody checks whether it can be located. The scene stays at the last pose or at zero.\n- The event says when the change happens (`changeTime`). Applied at once, one or two frames are drawn in the wrong place.\n- `poseValid` is false and the pose is used all the same. Objects land metres away.\n- Crouching in the game lowers the origin, and a seated player goes through the floor.\n- Tests run on one PC where the room was set up long ago.\n\n## Checks\n- Start in 4 states: room set up, room deleted, seated, and headset put on after the start. The floor is within 2 cm of the real one, or the game asks.\n- Recentre while turned by 90 degrees: a marked real corner stays within 5 cm, and the menu stands in front.\n- 0 frames in a recording move the camera without the head.\n- Proof: tests/unit/knowledge-references.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/developing-for-headmounted-experiences-with-openxr-in-unreal-engine",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/xr-best-practices-in-unreal-engine"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/spatial-ui/sharp-panels-as-layers",
+    "title": "Sharp text and panels in VR with compositor layers",
+    "summary": "Hand reading panels, video and reticles to the system's compositor, count what each layer costs, and keep the space in front of them free.",
+    "when": "Text or video in the headset is softer than its texture, a HUD shimmers, or overlay panels show through walls and hands.",
+    "keywords": [
+      "compositor layer",
+      "stereo layer",
+      "overlay",
+      "quad layer",
+      "sharp text",
+      "blurry panel",
+      "hud",
+      "reticle",
+      "video",
+      "texture resolution",
+      "pixels per degree",
+      "ustereolayercomponent",
+      "xrcompositionlayerquad",
+      "shimmer"
+    ],
+    "body": "## Decision\nA panel inside the scene is sampled twice: into the eye picture, and again when the lens is corrected. A layer goes straight to the compositor. It is sampled once, keeps the rate of the display when the game drops frames, and skips the game's post effects.\n\nUse layers for what is read or watched: text panels, video, a reticle, the loading screen. Keep the rest in the scene. A quad is the shape to count on: Epic says every OpenXR runtime has it, and other shapes only some.\n\nThe price is depth. A layer lies over the picture even when a wall or a hand is nearer. The eyes then get two stories about the distance, which hurts. So leave the room before a panel empty, or fade it when something comes between.\n\n## Alternatives\n- **In the scene, larger and with MSAA.** Lit, hidden by hands, and right for signs and buttons on things.\n- **A layer behind a hole:** the panel lies under the scene, and the scene is cut open there. Hands stay in front. More work, and the cut needs care at the edges.\n- **Raising the whole render scale.** Everything gets sharper and everything gets paid for.\n\n## Worked example\nMeta measured about 0.1 ms for a layer and about 0.6 ms for one that fills the view (Quest 2, processor levels 4). The straight line between those two points is our simplification.\n```js\n/** Pixels across for a panel this wide at this distance. More are lost, fewer are soft. */\nexport const panelPixels = (metres, distance, perDegree) =>\n  Math.ceil(((2 * Math.atan(metres / 2 / distance) * 180) / Math.PI) * perDegree);\n\nexport const layerCost = (share) => 0.1 + 0.5 * Math.min(1, share);\n\n/**\n * panels: [{ id, share, priority, alpha }]. share: the part of the view it fills. One place is kept for the scene.\n * Highest priority first. What doesn't fit goes into the scene, and an invisible one goes nowhere.\n */\nexport function planLayers(panels, { most = 16, ms = 1 } = {}) {\n  const [layers, inScene] = [[], []];\n  let spent = 0;\n  const seen = panels.filter((p) => p.alpha !== 0).toSorted((a, b) => b.priority - a.priority);\n  for (const p of seen) {\n    const cost = layerCost(p.share);\n    if (layers.length + 1 < most && spent + cost <= ms + 1e-9) {\n      spent += cost;\n      layers.push(p.id);\n    } else inScene.push(p.id);\n  }\n  const twice = seen.filter((p) => seen.some((q) => q !== p && q.priority === p.priority)).map((p) => p.id);\n  return { layers, inScene, ms: spent, noOrder: twice };\n}\n```\nA Quest 2 has 20.67 pixels per degree by Meta's page, and other headsets log theirs (`DevicePPD`). On that one a panel of 1 m seen from 1.5 m fills 36.9 degrees, so it needs 763 pixels across.\n\n## Failure modes\n- Panels are hidden with alpha 0 and still cost their time each frame. Take the layer away.\n- Two overlap with the same priority. The order isn't defined, and it may change from one run to the next.\n- \"Supports Depth\" is ticked in Unreal. Under OpenXR it does nothing, by Epic's own page.\n- The desktop VR preview doesn't show the layers, and somebody reports them as broken. Look in the headset.\n- There are more layers than the runtime takes. OpenXR promises 16; ask for `maxLayerCount`. On Quest the surplus isn't drawn.\n\n## Checks\n- `planLayers` for the busiest screen gives at most 1 ms, and `noOrder` has 0 entries.\n- On the device `adb logcat -s VrApi` shows the count (LCnt) and the compositor's time (TW): both match the plan within 0.2 ms.\n- Hold a hand before each panel, 10 times: the panel fades, or nobody finds it unpleasant.\n- Proof: tests/unit/knowledge-references.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://developers.meta.com/vr/documentation/native/android/os-compositor-layers/",
+      "https://developers.meta.com/vr/documentation/unreal/unreal-overlay/",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/openxr-stero-layers-overview-in-unreal-engine",
+      "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/standalone-performance/see-through-surfaces-and-tiles",
+    "title": "Smoke, glass and extra passes on a headset's tile-based GPU",
+    "summary": "Find out what the frame waits for, count how often each pixel is painted, and keep the work inside the tile memory.",
+    "when": "Frames drop near smoke, fire, foliage or glass, a post effect costs far more than on the PC, or nobody knows if CPU or GPU is the limit.",
+    "keywords": [
+      "overdraw",
+      "translucent",
+      "transparency",
+      "particles",
+      "smoke",
+      "foliage",
+      "fill rate",
+      "tile-based gpu",
+      "tile memory",
+      "gmem",
+      "post process",
+      "msaa",
+      "vulkan",
+      "cpu bound",
+      "gpu bound"
+    ],
+    "body": "## Decision\nFirst find the limit. Draw nothing: no change means the CPU is late. Then draw at a tiny render scale: no change means there are too many vertices, a clear gain means too many painted pixels.\n\nPainted pixels are the usual trouble with see-through things. An opaque wall hides what is behind it before it is shaded. Ten layers of smoke are all shaded, for both eyes, and each reads the colour below it again.\n\nThese chips draw the picture in tiles, inside a small fast memory: 1 MB on Quest 2, about 2 MB on Quest 3. All that stays in the tile is cheap, such as 4x MSAA. All that needs the finished picture (bloom, blur, grabbing the screen for refraction) writes it out and reads it back.\n\nSo: few, small and short-lived see-through things, opaque shapes with cut or dithered edges where it looks the same, tone mapping inside the material, and no pass over the full view.\n\n## Alternatives\n- **Meshes in place of cards** for leaves and hair: more triangles, far fewer wasted pixels.\n- **One animated sheet** with a whole explosion on it, in place of forty sprites.\n- **Smoke in half resolution** pays on a PC. On tiles the extra pass can eat the gain, so measure.\n\n## Worked example\n```js\n/** Milliseconds of the same view: as it is, with nothing drawn, and at a tiny render scale. */\nexport function whatLimits({ full, nothing, tiny }, enough = 0.1) {\n  const gain = (ms) => (full - ms) / full;\n  if (gain(nothing) < enough) return 'processor';\n  return gain(tiny) < enough ? 'vertices' : 'pixels';\n}\n\n/** How many tiles one pass needs at least. Colour and depth together have 8 bytes for each sample here. */\nexport function tileCount({ width, height, samples = 4, views = 2, memory = 1024 * 1024, bytes = 8 }) {\n  return Math.ceil((width * height * views * samples * bytes) / memory);\n}\n\n/** things: [{ name, share, layers }]. share: the part of the view one layer covers. Layers over each pixel, on average. */\nexport function overdraw(things, most = 1) {\n  const all = things.map((t) => ({ name: t.name, paints: t.share * t.layers }));\n  const paints = all.reduce((n, t) => n + t.paints, 0);\n  return { paints, good: paints <= most, worst: all.toSorted((a, b) => b.paints - a.paints)[0]?.name ?? null };\n}\n\n/** passes: [{ name, loads, keepsSamples, fullView }]: what makes a pass leave the fast memory. */\nexport const costlyPasses = (passes) =>\n  passes.flatMap((p) => [\n    ...(p.loads ? [`${p.name}: clear or invalidate instead of loading the old picture`] : []),\n    ...(p.keepsSamples ? [`${p.name}: resolve, and don't store samples or depth`] : []),\n    ...(p.fullView ? [`${p.name}: runs outside the tiles and without fixed foveation`] : []),\n  ]);\n```\nThe limit of 1 see-through layer over the whole view is where we start, not a figure from Meta or Epic.\n\n## Failure modes\n- The scene is judged from afar. The worst case is a head inside the smoke.\n- Particles are culled by count and not by the part of the view they fill.\n- MSAA goes to 8x \"since it's cheap\". Meta says never above 4x: MSAA took 0.5 to 1.5 ms of a frame in its tests.\n- Mobile HDR stays on in Unreal for one effect and brings its passes to every frame.\n- A separate pass for see-through things is on by default. Epic turns it off for mobile VR (`r.SeparateTranslucency 0`).\n\n## Checks\n- `whatLimits` is asked before each round of tuning, with 3 numbers from the device and not from the editor.\n- With the head in the thickest effect the frame still keeps 10% of its time.\n- A frame capture has 0 passes over the full view, or each one has a name and a price.\n- Proof: tests/unit/knowledge-references.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://developers.meta.com/vr/documentation/native/android/mobile-msaa-analysis/",
+      "https://developers.meta.com/vr/documentation/unreal/po-advanced-gpu-pipelines/",
+      "https://developers.meta.com/vr/documentation/unreal/po-perf-opt-mobile/",
+      "https://developers.meta.com/vr/documentation/unreal/po-art-direction/",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/xr-best-practices-in-unreal-engine",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/mobile-rendering-features-in-unreal-engine"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/input-mapping/hold-with-grip-point-with-aim",
+    "title": "Tools that sit right in the hand: grip pose, aim pose and tilt",
+    "summary": "Hold with the grip pose, point menus with the aim pose, shoot along the barrel you draw, and keep one mirrored tilt for each controller.",
+    "when": "A gun or tool points too high or low, sits crooked on one controller, or the laser of the menu doesn't leave where the hand points.",
+    "keywords": [
+      "grip pose",
+      "aim pose",
+      "controller tilt",
+      "pitch offset",
+      "crooked",
+      "barrel",
+      "gun points up",
+      "laser pointer",
+      "hold angle",
+      "mirrored",
+      "left hand",
+      "calibration",
+      "openxr"
+    ],
+    "body": "## Decision\nOpenXR gives every hand two poses, and they answer two questions.\n\n- **Grip**: where is the thing that is held? It lies in the middle of the closed fist. Attach the tool here.\n- **Aim**: where does this hand point? It is the runtime's own idea of a ray, made for menus and for reaching from afar.\n\nAs soon as your game draws an object with a direction of its own, that object decides: the shot leaves the muzzle and follows the barrel. If the ray came from the aim pose while the model hangs on the grip pose, the two drift apart, by a different angle on each controller.\n\nHandles differ, so the same model needs another tilt on another controller. Store one small correction per profile, made for the right hand, and mirror it. Let players add a few degrees of their own.\n\n## Alternatives\n- **The palm** (`grip_surface`, in the core since 1.1) suits things that lie on an open hand.\n- **Attach everything to the aim pose.** Shots are right at once, and tools float beside the fist.\n- **An engine kit's presets** save the first evening. Check them on the hardware you name in the store.\n\n## Worked example\n```js\nconst mirrored = (o) => ({ ...o, x: -o.x, yaw: -o.yaw, roll: -o.roll });\nconst NONE = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0 };\n\n/** table: { profile: offset for the right hand }. own: the player's extra pitch in degrees, at most 15 either way. */\nexport function holdOffset(table, profile, hand, own = 0) {\n  const base = { ...NONE, ...table[profile] };\n  const o = hand === 'left' ? mirrored(base) : base;\n  return { ...o, pitch: o.pitch + Math.max(-15, Math.min(15, own)), known: Object.hasOwn(table, profile) };\n}\n\n/** What a ray starts from. held: { muzzle: { at, along } } when the hand holds something with a direction. */\nexport function rayFor({ held, aim }) {\n  if (held?.muzzle) return { from: 'muzzle', ...held.muzzle };\n  return aim ? { from: 'aim', ...aim } : null;\n}\n\n/** Degrees between two directions: between the drawn barrel and the line of the shot this has to be 0. */\nexport function between(a, b) {\n  const dot = a.x * b.x + a.y * b.y + a.z * b.z;\n  const size = Math.hypot(a.x, a.y, a.z) * Math.hypot(b.x, b.y, b.z);\n  return (Math.acos(Math.max(-1, Math.min(1, dot / size))) * 180) / Math.PI;\n}\n```\nAxes differ too. OpenXR is right-handed with -z ahead; Unreal is left-handed with +x ahead and +z up. Convert at one place in the code.\n\n## Failure modes\n- The offset is typed into the model file. The next controller needs another copy of the model.\n- The left hand gets the right hand's yaw and roll, and tools point outwards.\n- The tilt was found by pointing at a wall. People look along the sights: test that way.\n- A profile was suggested for a controller nobody on the team has. Epic's advice is to bind only what you can test, because a binding of your own switches the runtime's emulation off.\n- The aim pose is missing for a hand without tracking. Hide the ray rather than leaving it in the air.\n\n## Checks\n- `between(barrel, shot)` stays under 0.1 degrees in both hands, for each profile in the table.\n- 5 people raise the tool with closed eyes, open them, and are off by less than 5 degrees in the median.\n- Switch from one controller to another while playing: the tilt changes within 1 s.\n- Proof: tests/unit/knowledge-references.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/openxr-input-in-unreal-engine",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/developing-for-headmounted-experiences-with-openxr-in-unreal-engine"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/hands-interactions/short-pulses-that-mean-something",
+    "title": "Controller vibration that says something",
+    "summary": "Give each event its own short pulse, let the important one win, never let them pile up, and make the game work without any.",
+    "when": "Controllers buzz all the time, touches and hits feel the same or like nothing, or vibration goes on after the game was paused.",
+    "keywords": [
+      "haptics",
+      "vibration",
+      "rumble",
+      "haptic feedback",
+      "pulse",
+      "amplitude",
+      "frequency",
+      "xrapplyhapticfeedback",
+      "buzz",
+      "feel",
+      "touch feedback",
+      "controller",
+      "vibration off"
+    ],
+    "body": "## Decision\nA pulse is a word. Keep a small vocabulary: a tick when a hand reaches something it can take, a firmer tap when it has it, a longer one when a part clicks in, one strong hit. Four kinds are enough to start with, since people don't tell many apart.\n\nIn OpenXR a pulse has a duration in nanoseconds, a strength from 0 to 1 and a frequency. Ask for the shortest pulse with `XR_MIN_HAPTIC_DURATION` and leave the frequency to the runtime with `XR_FREQUENCY_UNSPECIFIED`. The runtime may bend duration and frequency to what the motor can do, so tell events apart by length and strength and never by pitch alone.\n\nTwo events in the same moment want the same motor. Somebody has to decide who may interrupt, and that is your code.\n\nVibration never carries news alone. Sound or a picture says the same.\n\n## Alternatives\n- **Following a sound file** gives rich textures on motors that can do it (an extension), and mush on the others.\n- **Long rumble** for engines and storms: weak, with pauses, and only while something changes.\n- **No vibration** is a fair setting, and hands without controllers have none.\n\n## Worked example\n```js\n/** Our starting values in milliseconds and strength: tune them by feel on each controller. */\nexport const PULSES = {\n  touch: { rank: 1, ms: 10, strength: 0.25, gap: 0.15 },\n  take: { rank: 2, ms: 25, strength: 0.5, gap: 0.05 },\n  click: { rank: 3, ms: 40, strength: 0.7, gap: 0.05 },\n  hit: { rank: 4, ms: 80, strength: 1, gap: 0.1 },\n};\n\n/** level: the player's setting, 0 to 1. Times in seconds. Gives the pulse to send, or null. */\nexport function makeHaptics(level = 1, pulses = PULSES) {\n  const busy = new Map(); // hand -> { rank, until }\n  const last = new Map(); // hand and kind -> when it was sent\n  return {\n    ask(hand, kind, now, focused = true) {\n      const p = pulses[kind];\n      if (!p || !focused || level <= 0) return null;\n      const running = busy.get(hand);\n      if (running && now < running.until && running.rank > p.rank) return null;\n      const key = `${hand} ${kind}`;\n      if (now - (last.get(key) ?? -Infinity) < p.gap) return null;\n      last.set(key, now);\n      busy.set(hand, { rank: p.rank, until: now + p.ms / 1000 });\n      return { hand, nanoseconds: p.ms * 1e6, amplitude: Math.min(1, p.strength * level), frequency: 0 };\n    },\n    /** On pause or lost focus: forget what ran, so that nothing is waited for afterwards. */\n    stop() {\n      busy.clear();\n      last.clear();\n    },\n  };\n}\n```\nAsk once when something begins, not on every step while it lasts.\n\n## Failure modes\n- The pulse is sent every frame while a hand rests on a table. One at the first touch is enough.\n- A weak tick cuts off the hit that came 10 ms before.\n- Both hands shake although one was hit.\n- The session loses focus and the call answers `XR_SESSION_NOT_FOCUSED`. That is no error to show: drop the pulse.\n- It was tuned on one controller. Motors differ a lot, and half strength on one may not be felt on the next.\n\n## Checks\n- Rest a hand on a surface for 10 s: 1 pulse.\n- 5 players name the 4 kinds with closed eyes and get at least 80% right.\n- With the setting at 0 no pulse is sent, and the tutorial can still be finished.\n- Proof: tests/unit/knowledge-references.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/openxr-input-in-unreal-engine"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/hands-interactions/holsters-that-follow-the-body",
+    "title": "Holsters and belts that stay on the body",
+    "summary": "Guess the body's heading from head and movement, hold still while people look around, and give each slot exactly one item.",
+    "when": "The belt turns with every glance, the holster runs away when somebody looks down at it, or items vanish or double when let go.",
+    "keywords": [
+      "holster",
+      "belt",
+      "chest slot",
+      "inventory",
+      "body slots",
+      "backpack",
+      "snap back",
+      "body heading",
+      "yaw",
+      "look down",
+      "waist",
+      "item lost",
+      "item duplicated"
+    ],
+    "body": "## Decision\nA headset knows the head and the hands. The hips are a guess, and a good guess is slow: the body faces where the head faced most of the time. So glances to the side leave the belt alone, and it comes along when the head turns far or the player walks.\n\nLooking down is the moment the belt is needed, and it is where simple code fails. The forward direction of the head then points at the floor and its heading jumps about. Take the head's up direction to help: when the face points down, the top of the head points forward.\n\nNever let pitch and roll reach the slots. Set their height as a part of the eye height, so that small and seated players reach them too.\n\nEach slot has one owner in the code. Taking, putting back and falling all go through it, or items get lost or doubled.\n\n## Alternatives\n- **Slots over the shoulder** need no look. Two at most, or people take the wrong one.\n- **A menu at the wrist** holds more and needs the eyes.\n- **Tracked hips** exist for a few headsets. Use them when they are there, and keep the guess for the others.\n\n## Worked example\nForward is -z, y is up, a positive yaw turns left. `forward` and `up` are the head's directions.\n```js\nconst wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));\n\n/** Heading of the head, steady even when it looks straight down or up. */\nexport function heading(forward, up) {\n  const x = forward.x - up.x * forward.y;\n  const z = forward.z - up.z * forward.y;\n  return Math.atan2(-x, -z);\n}\n\n/** free: how far the head turns (radians) before the belt comes along. pace: how fast it follows a walk. */\nexport function makeBody({ free = 0.7, pace = 4 } = {}) {\n  let yaw = null;\n  return (forward, up, dt, walking = false) => {\n    const head = heading(forward, up);\n    if (yaw === null) yaw = head;\n    let off = wrap(head - yaw);\n    if (Math.abs(off) > free) yaw += off - Math.sign(off) * free;\n    off = wrap(head - yaw);\n    if (walking) yaw += off * (1 - Math.exp(-dt * pace));\n    return (yaw = wrap(yaw));\n  };\n}\n\n/** slot: { right, ahead } in metres, { height } as a part of the eye height above the floor. */\nexport function slotAt(head, yaw, slot) {\n  const [c, s] = [Math.cos(yaw), Math.sin(yaw)];\n  return {\n    x: head.x + c * slot.right - s * slot.ahead,\n    y: head.y * slot.height,\n    z: head.z - s * slot.right - c * slot.ahead,\n  };\n}\n\n/** One item in a slot, one slot for an item. */\nexport function makeSlots(names) {\n  const inside = new Map(names.map((n) => [n, null]));\n  const home = new Map();\n  const where = (item) => names.find((n) => inside.get(n) === item) ?? null;\n  const put = (item, slot) => {\n    if (!inside.has(slot) || inside.get(slot) !== null || where(item)) return false;\n    inside.set(slot, item);\n    home.set(item, slot);\n    return true;\n  };\n  return {\n    put,\n    take(slot) {\n      const item = inside.get(slot) ?? null;\n      if (item !== null) inside.set(slot, null);\n      return item;\n    },\n    /** Let go in the air: back to its own slot, else to a free one. Null: it has to fall to the floor. */\n    letGo(item) {\n      if (where(item)) return where(item);\n      return [home.get(item), ...names].find((n) => n !== undefined && put(item, n)) ?? null;\n    },\n  };\n}\n```\n\n## Failure modes\n- The slots hang on the camera, so they swing up when somebody looks at the ceiling.\n- Bending over moves the head half a metre ahead of the hips. Put the slots a little behind the head, and make the reach generous (15 cm).\n- Two hands take from one slot in the same frame, and there are two swords.\n- Sitting down, the belt lies inside the thighs or the chair. Offer a height setting.\n- A held item covers the slot it should return to, and nothing shows that it would snap.\n\n## Checks\n- Look 35 degrees to each side, 10 times: the belt turns by 0 degrees.\n- Look straight down and back up, 20 times: it moves by less than 2 degrees.\n- 1,000 random takes, puts and drops: each item exists exactly once.\n- Proof: tests/unit/knowledge-references.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html",
+      "https://developers.meta.com/vr/design/comfort/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/official-sources/which-page-settles-it",
+    "title": "Official VR pages: which one settles which question",
+    "summary": "The current OpenXR, Epic and Meta pages with their edition and what they don't settle, and how to notice that a page has gone.",
+    "when": "A VR claim needs an official source, a documentation link is dead or moved, or two pages disagree.",
+    "keywords": [
+      "official source",
+      "official documentation",
+      "reference",
+      "citation",
+      "dead link",
+      "moved page",
+      "openxr specification",
+      "epic documentation",
+      "meta documentation",
+      "version limit",
+      "vrc",
+      "page not found"
+    ],
+    "body": "## Decision\nAsk the page that has the say. The OpenXR specification says what a runtime must and may do. Epic says what its plug-in makes of that. Meta says what its headsets can do and what its store wants. A page from one of them is no proof for the others.\n\nAll were read on 2026-12-29:\n\n| Question | Page | Edition | What it doesn't settle |\n| --- | --- | --- | --- |\n| Poses, spaces, layers, vibration | OpenXR 1.1 specification | 1.1.67 | what one runtime really does |\n| Set-up and bindings in Unreal | Developing for Head-Mounted Experiences | 5.9, no date | Unity, and other versions of Unreal |\n| Panels as layers in Unreal | OpenXR Stero Layers Overview (spelled so) | 5.9, no date | cost on a headset |\n| Foveation and what supports it | XR Performance Features | 5.9, no date | how it looks to a person |\n| Draw settings on a phone chip | Mobile Rendering Features | 5.9, no date | anything measured in VR |\n| General rules in Unreal | XR Best Practices | 5.9, no date | today's frame budgets |\n| Comfort | Comfort, in Meta's design guide | 17 December 2025 | whether your game is comfortable |\n| Tuning Unreal for Quest | Optimize your app for Meta VR Glasses | 15 October 2026 | how long until the headset is warm |\n| MSAA on Quest | Multisample Anti-Aliasing Analysis | 4 November 2026 | your scene: its figures are its own |\n| Lowest frame rate for the store | VRC.Quest.Performance.1 | read it again when you submit | the other store rules |\n\nThe addresses are in this guide's sources.\n\n## Alternatives\n- **Forums and videos** are good for finding the question. Quote the official page, or say that it is one person's experience.\n- **The engine's source code** beats its manual where they differ. Name the version.\n- **Measuring it yourself** beats all of them for one headset and one build.\n\n## Worked example\nA dead page often answers \"200 OK\". Epic's site does so for addresses that don't exist, with a page that has no title. Other old addresses lead on to a new place. So compare the title, and look at where you ended up.\n```js\nconst plain = (s) => (s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();\nconst spot = (url) => {\n  const u = new URL(url);\n  return u.host + u.pathname.replace(/\\/$/, '');\n};\n\n/** got: { status, url, title } after all redirects. want: { url, title }. */\nexport function judgePage(want, got) {\n  if (got.status === 404 || got.status === 410) return 'gone';\n  if (got.status !== 200) return 'try again';\n  if (!plain(got.title)) return 'gone';\n  if (!plain(got.title).includes(plain(want.title))) return 'another page';\n  return spot(got.url) === spot(want.url) ? 'good' : 'moved';\n}\n```\n\"Moved\" means: write down the new address. \"Another page\" means: read it. A renamed page is fine, a home page is a dead link with good manners.\n\n## Failure modes\n- The link checker only counts status codes and calls dead pages healthy.\n- An address was guessed from the pattern of its neighbours. Epic's page on stereo layers has a spelling mistake in its title and address, and the right spelling leads nowhere.\n- A number is quoted without the headset and the year. Limits for Quest 2 aren't those for Quest 3.\n- \"Up to date\" is concluded from a page without a date. Say \"undated\" and the day it was read.\n- A blocked address is reported as dead. Try from another network first.\n\n## Checks\n- Each claim about an engine or a headset has 1 official address, its edition and the day it was read.\n- `judgePage` says \"good\" for all addresses, once every 90 days and before a release.\n- 0 pages are cited that nobody opened.\n- Proof: tests/unit/knowledge-references.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/developing-for-headmounted-experiences-with-openxr-in-unreal-engine",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/openxr-stero-layers-overview-in-unreal-engine",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/xr-best-practices-in-unreal-engine",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/xr-performance-features-in-unreal-engine",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/mobile-rendering-features-in-unreal-engine",
+      "https://developers.meta.com/vr/design/comfort/",
+      "https://developers.meta.com/vr/documentation/unreal/optimize-performance/",
+      "https://developers.meta.com/vr/documentation/native/android/mobile-msaa-analysis/",
+      "https://developers.meta.com/vr/documentation/native/android/os-compositor-layers/",
+      "https://developers.meta.com/vr/documentation/unreal/po-perf-opt-mobile/",
+      "https://developers.meta.com/vr/resources/vrc-quest-performance-1/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  }
+]

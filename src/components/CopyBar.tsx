@@ -19,6 +19,9 @@ export function confirmMerge(base: string, commits: readonly GitCommit[]): Promi
   });
 }
 
+/** Said on a phone in place of the names of changed files that may hold a key (GitStatus.hiddenChanges). */
+export const HIDDEN_CHANGES = "Some changes aren't listed on a phone, because they may hold a key or a sign-in.";
+
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 export function CopyBar({
@@ -71,12 +74,20 @@ export function CopyBar({
   const merge = () =>
     act(async () => {
       const status = await unwrap(api.git.status({ chatId: chat.id }));
-      if (status.files.length > 0) {
+      const hidden = status.hiddenChanges === true;
+      if (status.files.length > 0 || hidden) {
         // Only commits merge: what isn't committed would stay behind without a word.
         const look = await confirmDialog({
           title: `Commit first, then merge into ${base}`,
-          body: `${status.files.length === 1 ? "1 file isn't" : `${status.files.length} files aren't`} committed yet, and only commits are merged. Changes has the box for it, and can write the message for you.`,
-          lists: [{ label: 'Not committed', items: status.files.map((f) => f.path) }],
+          body: [
+            status.files.length > 0 &&
+              `${status.files.length === 1 ? "1 file isn't" : `${status.files.length} files aren't`} committed yet, and only commits are merged. Changes has the box for it, and can write the message for you.`,
+            hidden &&
+              `${HIDDEN_CHANGES} They aren't committed yet, and only commits are merged. Review them on the PC first.`,
+          ]
+            .filter(Boolean)
+            .join(' '),
+          lists: status.files.length > 0 ? [{ label: 'Not committed', items: status.files.map((f) => f.path) }] : [],
           confirm: 'Show the changes',
         });
         if (look) onReview();

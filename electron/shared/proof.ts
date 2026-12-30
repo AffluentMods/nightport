@@ -25,6 +25,13 @@ export interface ProofAsk {
   by: ProofWay;
   /** run: the checks that have to pass, by id; empty for the quick ones. */
   checks: string[];
+  /**
+   * run: only these tests, as the engine takes the filter, said before they ran. Left out: every test the project has.
+   * Of its checks, it narrows tests and playtests alone.
+   */
+  tests?: string;
+  /** When those tests were named: a run from before it can't answer. */
+  since?: number;
   /** speed: the frames a second it has to hold. */
   fps: number | null;
 }
@@ -65,7 +72,9 @@ export interface ProofView {
   /** Who builds it; null when that chat is gone. */
   chatId: number | null;
   builder: string | null;
-  /** Its number on a team's work list; null for a chat's own. */
+  /** The team whose list it is on, ended or not; null for a chat's own. Every list counts its tasks from 1. */
+  teamId: number | null;
+  /** Its number on that team's work list; null for a chat's own. */
   task: number | null;
   points: ProofPoint[];
   verdict: ProofVerdict;
@@ -76,6 +85,9 @@ export interface ProofView {
   startedAt: number;
   endedAt: number | null;
 }
+
+/** The checks a test filter narrows. A build or a package is always the whole one. */
+export const NARROWED: ReadonlySet<string> = new Set(['tests', 'playtests']);
 
 /** Things one piece of work can be asked to show. */
 export const MAX_ASKS = 8;
@@ -99,13 +111,15 @@ export function proofWords(v: Pick<ProofView, 'points' | 'verdict' | 'seen'>): s
   const all = v.points.length;
   const waits = v.points.filter((p) => p.state === 'yours').length;
   const skipped = v.points.filter((p) => p.state === 'skipped').length;
+  // Which ones stands at the point itself.
+  const some = v.points.some((p) => p.state === 'holds' && p.tests) ? ' (some tests only)' : '';
   if (v.verdict === 'fails') return `${v.points.filter((p) => p.state === 'fails').length} of ${all} not right yet`;
   if (v.verdict === 'open') return `${n} of ${all} shown`;
   const unseen = v.seen ? '' : '. Nobody has seen it running yet';
-  if (v.verdict === 'holds') return `${all === 1 ? 'What it had to show holds' : `All ${all} hold`}${unseen}`;
+  if (v.verdict === 'holds') return `${all === 1 ? 'What it had to show holds' : `All ${all} hold`}${some}${unseen}`;
   return (
     [
-      `${n} of ${all} hold`,
+      `${n} of ${all} hold${some}`,
       waits ? `${waits} ${waits === 1 ? 'waits' : 'wait'} for you` : '',
       skipped ? `${skipped} couldn't be shown here` : '',
     ]

@@ -45,6 +45,7 @@ interface Props {
   onOpenSchedules(): void;
   onOpenSkills(): void;
   busyChatIds: number[];
+  setups?: number;
   waitingChatIds: number[];
   onNewHivemind?(): void;
   onOpenConnectAIs?(): void;
@@ -305,6 +306,20 @@ export function buildHomeNeeds(input: {
   };
 }
 
+/**
+ * How many things Needs you has, as Home says it. The lists and the live counts load at different
+ * moments, so the larger one is right.
+ */
+export function homeAsking(n: {
+  listed: number;
+  requests: number;
+  handoffs: number;
+  huddles: number;
+  setups: number;
+}): number {
+  return Math.max(n.listed, n.requests + n.handoffs + n.huddles) + n.setups;
+}
+
 function dotClass(provider: ProviderId | 'huddle'): string {
   return `hm-dot ${provider}`;
 }
@@ -317,6 +332,7 @@ export default function HomePane({
   onOpenSchedules,
   onOpenSkills,
   busyChatIds,
+  setups = 0,
   waitingChatIds,
   onAddProject,
   onTour,
@@ -340,6 +356,8 @@ export default function HomePane({
   const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
   const [handoffs, setHandoffs] = useState<Handoff[]>([]);
   const [notes, setNotes] = useState<NoteItem[]>([]);
+  /** Setup another AI proposed, waiting in Needs you. */
+
   // What I typed here and didn't send is still here when I come back (useDraft.ts).
   const [prompt, setPrompt] = useDraft('nightport:draft:home');
   const [getStartedHidden, setGetStartedHidden] = useState(getStartedDone);
@@ -472,14 +490,32 @@ export default function HomePane({
     [cards, deliverables, handoffs, notes, huddles, huddleProject, waiting, byId, projectName, shownProject],
   );
 
-  // What waits on me in Needs you, the same count as its sidebar badge: notes to approve are
-  // listed below too, but they are answered in Notes, so they aren't part of this number.
-  const asking = Math.max(
-    needs.total - needs.notes,
-    Math.max([...waiting].filter((id) => byId.has(id)).length, approvals.permissions) +
-      approvals.handoffs +
-      huddles.length,
+  // What waits on me in Needs you, the same count as on that page, whichever project shows here (its
+  // link opens all of it). Notes to approve are listed below too, but they are answered in Notes, so
+  // they aren't part of this number; setup another AI proposed is only there, and is.
+  const everywhere = useMemo(
+    () =>
+      shownProject === null
+        ? needs
+        : buildHomeNeeds({
+            cards,
+            deliverables,
+            handoffs,
+            notes,
+            huddles,
+            waitingChatIds: waiting,
+            chatsById: byId,
+            projectName,
+          }),
+    [needs, shownProject, cards, deliverables, handoffs, notes, huddles, waiting, byId, projectName],
   );
+  const asking = homeAsking({
+    listed: everywhere.total - everywhere.notes,
+    requests: Math.max([...waiting].filter((id) => byId.has(id)).length, approvals.permissions),
+    handoffs: approvals.handoffs,
+    huddles: huddles.length,
+    setups,
+  });
 
   const defaultProject = projects.find((p) => p.id === latest[0]?.projectId) ?? newChatProject ?? projects[0] ?? null;
   const activeProjectValue =

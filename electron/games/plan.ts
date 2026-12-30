@@ -59,9 +59,16 @@ const TITLES: Record<GameCheckId, string> = {
   start: 'Starts',
   sizes: 'Model and texture sizes',
   package: 'Quest package',
+  types: 'Types',
+  lint: 'Lint',
+  format: 'Format',
+  preflight: 'File check',
 };
 
 export const checkTitle = (id: GameCheckId) => TITLES[id];
+
+/** Unreal's tests, when no name of one is known. With a filter of its own a run needs none, so then this blocks nothing. */
+export const NO_TESTS_FOUND = 'Nightport found no automation tests in this game. Ask a chat to write the first one.';
 
 /** Why every check is out of reach, or null. */
 function blockedAll(game: FoundGame, tools: EngineTools | null): string | null {
@@ -73,6 +80,7 @@ function blockedAll(game: FoundGame, tools: EngineTools | null): string | null {
   return "Nightport can't find Godot on this computer. Choose its program once.";
 }
 
+/** A Roblox game's are in electron/roblox/checks.ts, since they need its project's own yes. */
 export function checksFor(game: FoundGame, tools: EngineTools | null, filter = ''): GameCheck[] {
   const none = blockedAll(game, tools);
   const check = (id: GameCheckId, about: string, quick: boolean, blocked: string | null = null): GameCheck => ({
@@ -99,9 +107,7 @@ export function checksFor(game: FoundGame, tools: EngineTools | null, filter = '
           ? `Runs the automation tests that start with ${game.tests.slice(0, 3).join(', ')}.`
           : 'Runs automation tests.',
         true,
-        game.tests.length || filter.trim()
-          ? null
-          : 'Nightport found no automation tests in this game. Ask a chat to write the first one.',
+        game.tests.length || filter.trim() ? null : NO_TESTS_FOUND,
       ),
       sizes(false),
       ...(game.android
@@ -152,6 +158,33 @@ const script = (root: string, name: string, platform: NodeJS.Platform) => {
   if (name === 'Build') return path.join(at, platform === 'darwin' ? 'Mac' : 'Linux', 'Build.sh');
   return path.join(at, `${name}.sh`);
 };
+
+/**
+ * The same filter as Unity takes it: a list with ; between, each a regular expression found anywhere in a test's full
+ * name. A + there would mean "once or more", and a value that begins with - would be read as an option of its own, and
+ * every test would run. '' for every test.
+ */
+export function unityFilter(tests: string): string {
+  if (!tests.trim()) return '';
+  if (!TEST_FILTER.test(tests)) throw new Error('That test filter has characters Unity would misread.');
+  const names = tests
+    .split('+')
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((t) => {
+      const start = /^StartsWith:/i.test(t);
+      const name = start ? t.slice('StartsWith:'.length).trim() : t;
+      if (!name) throw new Error('StartsWith: in the test filter needs the start of a name.');
+      if (/^(?:Group|Filter):/i.test(name))
+        throw new Error(
+          "Unity has no Group: or Filter: in a test filter. Use the tests' names, with + between several.",
+        );
+      return `${start ? '^' : ''}${name.replace(/[.-]/g, '\\$&')}`;
+    });
+  // Nothing left would run them all.
+  if (!names.length) throw new Error('That test filter names no test.');
+  return names.join(';');
+}
 
 /** The command for one check. `out` is a folder of this run's own, for the engine's report. */
 export function commandFor(
@@ -249,6 +282,7 @@ export function commandFor(
     if (id === 'compile') return { file: tools.editor, args: [...base, '-quit'], cwd, minutes: 60 };
     if (id === 'tests' || id === 'playtests') {
       const report = path.join(o.out, `${id}.xml`);
+      const filter = unityFilter(o.tests);
       // Never -quit here: Unity would close before its tests ran.
       return {
         file: tools.editor,
@@ -259,7 +293,7 @@ export function commandFor(
           id === 'tests' ? 'EditMode' : 'PlayMode',
           '-testResults',
           report,
-          ...(o.tests ? ['-testFilter', o.tests] : []),
+          ...(filter ? ['-testFilter', filter] : []),
         ],
         cwd,
         minutes: 60,

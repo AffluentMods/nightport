@@ -1373,11 +1373,6 @@ button.section-toggle:hover {
   white-space: nowrap;
 }
 
-.chat-who-sub {
-  color: var(--color-text-2);
-  font-weight: 400;
-}
-
 /* A long name is cut (the tooltip has all of it): the bar's buttons keep their place. */
 .chat-who {
   flex: 0 1 auto;
@@ -1390,17 +1385,6 @@ button.section-toggle:hover {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* The model behind it gives way first. */
-.chat-who > .chat-who-sub {
-  flex-shrink: 3;
-}
-
-@container topbar (max-width: 760px) {
-  .chat-who-sub {
-    display: none;
-  }
 }
 
 .chat-actions button.ghost.small {
@@ -1424,12 +1408,7 @@ button.section-toggle:hover {
     flex: 1 1 48px;
   }
 
-  .chat-who-block {
-    display: none;
-  }
-
   .chat-actions .btn-label,
-  .chat-crew-word,
   .chat-crumb,
   .chat-crumb-sep {
     display: none;
@@ -2127,10 +2106,68 @@ button.msg-tool:hover {
 .tool-group-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 6px 0 4px 2px;
-  padding-left: 14px;
-  border-left: 2px solid var(--color-border-subtle);
+  margin: 6px 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.step-problem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+.step-problem:hover {
+  background: var(--color-hover);
+}
+.step-problem svg {
+  color: var(--color-danger);
+  flex: none;
+}
+.step-problem strong,
+.step-problem span,
+.tool-group .tool-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 40%;
+}
+.step-problem span {
+  flex: 1;
+  max-width: none;
+  color: var(--color-text-2);
+}
+.step-problem small {
+  flex: none;
+  color: var(--color-brand);
+}
+.tool-group .tool-card {
+  border: 0;
+  border-radius: 0;
+}
+.tool-group .tool-card + .tool-card {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.tool-group .tool-status.s-done {
+  color: var(--color-text-3);
+}
+.tool-group .tool-head {
+  min-height: 36px;
+}
+.tool-group .tool-group-head {
+  flex-wrap: wrap;
+  white-space: normal;
+  text-align: left;
+}
+.tool-group .tool-group-text {
+  overflow-wrap: anywhere;
 }
 
 /* A huddle's rounds in a chat that took part: one quiet line that opens to show them. */
@@ -7245,6 +7282,8 @@ button.setup-import {
 
 .room-empty-faces {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 6px;
 }
 
@@ -8659,11 +8698,8 @@ button.room-people-toggle.on {
   border-style: dashed;
   border-color: var(--color-border-subtle);
   background: transparent;
-  color: var(--color-text-3);
-}
-
-.room-who-chip.out .room-who-name {
-  text-decoration: line-through;
+  padding-inline-start: 10px;
+  color: var(--color-text-2);
 }
 
 .room-who-name {
@@ -12477,13 +12513,6 @@ button.asst-field.active {
   margin-left: 0;
 }
 
-/* Who the chat is with and its star stay by the title. */
-.chat-header .chat-who-block {
-  flex: 0 1 auto;
-  min-width: calc-size(max-content, min(size, 150px));
-  margin-left: 4px;
-}
-
 /* The box around the huddle's message shows the focus; the text inside it doesn't show it again. */
 .room-input textarea:focus-visible {
   outline: none;
@@ -12537,7 +12566,7 @@ button.asst-field.active {
 .chat-tabstrip {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   padding: 4px 10px;
   background: var(--color-chrome);
@@ -12556,7 +12585,7 @@ button.asst-field.active {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -12648,6 +12677,7 @@ button.asst-field.active {
   flex-shrink: 0;
 }
 .chat-tabstrip-split {
+  margin-inline-start: auto;
   flex-shrink: 0;
 }
 .chat-tabstrip-split.active {

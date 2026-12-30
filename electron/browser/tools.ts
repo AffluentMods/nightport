@@ -78,9 +78,20 @@ export const TOOL_DEFS: { name: BrowserTool; description: string; inputSchema: R
     name: 'read',
     description:
       "Read a tab: its title, address, the visible text and what can be used on it (links, buttons, boxes to tick, lists, fields, file fields), each with an [n] number for the other tools, its state and its value. Pages embedded in it come along. Read again after the page changes; numbers aren't kept between reads.",
-    inputSchema: obj({ tab, full: { type: 'boolean', description: 'The whole page, not just what is on screen.' } }, [
-      'tab',
-    ]),
+    inputSchema: obj(
+      {
+        tab,
+        full: { type: 'boolean', description: 'Include offscreen text. Follow each continuation until finished.' },
+        offset: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 1000000,
+          description:
+            'Use only the continuation offset returned by read with full=true for the unchanged main page. Restart after navigation or edits.',
+        },
+      },
+      ['tab'],
+    ),
   },
   {
     name: 'find',
@@ -113,7 +124,7 @@ export const TOOL_DEFS: { name: BrowserTool; description: string; inputSchema: R
   {
     name: 'screenshot',
     description:
-      "A picture of what a tab shows right now, or with ref a close-up of one element. It shows in the user's window for a moment, so use read unless you need to see the page.",
+      'A picture of what a tab shows right now, or with ref a close-up of one element. It switches tabs inside the separate Nightport window. Use read unless you need a picture.',
     inputSchema: obj({ tab, ref }, ['tab']),
   },
   {
@@ -265,7 +276,20 @@ export function checkArgs(name: BrowserTool, a: Record<string, unknown>): Record
     if (!url) return 'Only http and https pages can be opened.';
     out.url = url;
   }
-  if (name === 'read') out.full = a.full === true;
+  if (name === 'read') {
+    out.full = a.full === true;
+    if (a.offset !== undefined) {
+      if (
+        !out.full ||
+        typeof a.offset !== 'number' ||
+        !Number.isSafeInteger(a.offset) ||
+        a.offset < 0 ||
+        a.offset > 1000000
+      )
+        return 'A continuation needs full=true and the returned offset.';
+      out.offset = a.offset;
+    }
+  }
   if (name === 'find') {
     const text = typeof a.text === 'string' ? a.text.trim().slice(0, 200) : '';
     const spot = [a.x, a.y].every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0);

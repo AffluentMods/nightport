@@ -8,12 +8,14 @@ import {
   searchHistoryTool,
   searchVaultTool,
   memoryEditTool,
+  type AlsoHas,
   type MemoryScope,
 } from './tools';
 import { toolGraph } from '../graph/current';
-import { READS_GRAPH, callGraphTool, type GraphToolName } from '../graph/tools';
+import { READS_GRAPH, callGraphTool, projectBriefTool, type GraphToolName } from '../graph/tools';
 import { vaultIs } from '../vault/kept';
 import { skillsFromDb, skillsTool } from '../skills/guide';
+import { type SessionKnowledge, knowledgeForChat, sessionKnowledge } from '../knowledge/chat';
 import { type Op, named } from '../slices';
 
 import { proposeSetupTool, setupStateText } from '../setup/bridge';
@@ -32,12 +34,19 @@ export interface MemoryService {
   setupState(): Promise<string>;
   /** propose_setup: a pending proposal for the user to approve on a card. */
   proposeSetup(args: unknown, source: string): string;
-  searchVault(args: { query: string }): string;
+  /** `has`: which of the other tools the asking model has, so the answer names no other. */
+  searchVault(args: { query: string }, has?: AlsoHas): string;
   readNote(args: { path: string; offset?: number }): string;
   /** The knowledge graph tools (graph_map, graph_find, graph_node, project_brief). */
   graph(name: GraphToolName, args: Record<string, unknown>): Promise<string>;
-  /** skills: finds a skill for a task, or reads one. */
-  skills(args: { query?: string; name?: string }): string;
+  /** project_brief for a model that has no other graph tool. */
+  brief(args: { project: string }): Promise<string>;
+  /** skills: finds a skill for a task, or reads one. A chat gets the ones its project has. */
+  skills(scope: MemoryScope, args: { query?: string; name?: string }): string;
+  /** dev_knowledge: the built-in development knowledge, as this chat's project may see it. */
+  knowledge(scope: MemoryScope, args: Record<string, unknown>): string;
+  /** What a new session is told of it, and the way to it for a model Nightport runs the tools of. */
+  sessionKnowledge(scope: MemoryScope, unheard: boolean): SessionKnowledge;
   /** update_memory and save_skill: my memory and skills, changed when I ask a chat to. */
   editMemory(name: 'update_memory' | 'save_skill', args: Record<string, unknown>): string;
   /** null when the system Node or the server script is missing. */
@@ -89,16 +98,24 @@ export function createMemoryService(opts: {
         await collectSetupState(opts.db, { dataDir: path.dirname(opts.dbFile), vaultRoot: opts.vaultRoot ?? null }),
       ),
     proposeSetup: (args, source) => proposeSetupTool(opts.db, args, source, path.dirname(opts.dbFile)),
-    searchVault: (args) => named(opts.op, 'tool:search_vault', () => searchVaultTool(opts.db, args)),
+    searchVault: (args, has) => named(opts.op, 'tool:search_vault', () => searchVaultTool(opts.db, args, has)),
     readNote: (args) => readNoteTool(opts.db, args),
-    skills: (args) =>
-      opts.vaultRoot ? skillsTool(skillsFromDb(opts.db, opts.vaultRoot), args) : 'The Nightport folder is not set up.',
+    skills: (scope, args) =>
+      opts.vaultRoot
+        ? skillsTool(skillsFromDb(opts.db, opts.vaultRoot, scope), args)
+        : 'The Nightport folder is not set up.',
+    knowledge: (scope, args) => named(opts.op, 'tool:dev_knowledge', () => knowledgeForChat(opts.db, scope, args)),
+    sessionKnowledge: (scope, unheard) => sessionKnowledge(opts.db, scope, unheard),
     editMemory: (name, args) =>
       opts.vaultRoot ? memoryEditTool(opts.vaultRoot, name, args) : 'The Nightport folder is not set up.',
     graph: async (name, args) => {
       const g = READS_GRAPH.has(name) ? await toolGraph(opts.db, opts.op) : undefined;
       const r = named(opts.op, `tool:${name}`, () => callGraphTool(opts.db, name, args, g));
       return typeof r === 'string' ? r : `Error: ${r.error}`;
+    },
+    brief: async (args) => {
+      const g = await toolGraph(opts.db, opts.op);
+      return named(opts.op, 'tool:project_brief', () => projectBriefTool(opts.db, args, g, { nodes: false }));
     },
     serverCommand,
     desktopCommand: (vaultRoot) => {

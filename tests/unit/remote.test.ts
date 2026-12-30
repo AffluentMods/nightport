@@ -186,6 +186,27 @@ describe('remote wire format', () => {
       'link:pair',
     ])
       expect(remoteAllowed(c), c).toBe(false);
+    // Nor what opens a window, a dialog or an app on the PC, or changes my notes, memory and skills.
+    for (const c of [
+      'chatFiles:open',
+      'chatFiles:reveal',
+      'chatFiles:openInObsidian',
+      'vault:openInObsidian',
+      'vault:reveal',
+      'vault:openClaude',
+      'vault:editMemory',
+      'vault:openSkillsFolder',
+      'vault:save',
+      'research:open',
+      'attachments:pick',
+      'profile:choosePicture',
+      'data:exportChat',
+    ])
+      expect(remoteAllowed(c), c).toBe(false);
+    // What a phone does every day stays: reading notes and files, attaching from itself, the research brief.
+    for (const c of ['vault:read', 'vault:search', 'chatFiles:list', 'chatFiles:preview', 'attachments:addData'])
+      expect(remoteAllowed(c), c).toBe(true);
+    expect(remoteAllowed('research:brief')).toBe(true);
     // A channel nobody has listed is the PC's alone.
     expect(remoteAllowed('chats:somethingNew')).toBe(false);
   });

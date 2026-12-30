@@ -1,4 +1,4 @@
-// Compact, accessible dialog for Game Studio setup, project conversion, selective upgrades, and rollback.
+// Guided 3-step dialog for workspace setup, project conversion, selective upgrades, and rollback.
 // Consumes the GameStudioClient interface so unit tests run with mocked data and runtime binds to IPC cleanly.
 import { WorkspaceChecks } from './WorkspaceChecks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,6 +16,7 @@ import { defaultGameStudioClient } from './client';
 import {
   CHANGE_KIND_LABELS,
   PreviewCoordinator,
+  SETUP_STEPS,
   applyBulkSelection,
   buildApplyPayload,
   canSelectChange,
@@ -23,6 +24,7 @@ import {
   engineLabel,
   formatStudioVersion,
   initialChatAssignments,
+  initialSetupStep,
   knowledgeLayerLabel,
   knowledgeWords,
   normalizeWorkspaces,
@@ -32,12 +34,16 @@ import {
   reconcileSelectionOnPreview,
   rolesForWorkspaces,
   runStateLabel,
+  scanWords,
   selectedCreateSeats,
   summarizeApplied,
+  summarizeReviewBuckets,
   summarizeRollback,
+  stepSubtitles,
   summarizeWorkspaceCapabilities,
   toggleWorkspaceSelection,
   workspaceTitles,
+  type SetupStepId,
 } from './model';
 import {
   STUDIO_MODES,
@@ -121,6 +127,7 @@ export function GameStudioDialog({
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [step, setStep] = useState<SetupStepId>(() => initialSetupStep(initialStatus, requestedProfiles));
   const [mode, setMode] = useState<StudioMode>(() => initialStatus?.mode ?? 'studio');
   const [workspaces, setWorkspaces] = useState<WorkspaceId[]>(() =>
     normalizeWorkspaces(requestedProfiles ?? initialStatus?.workspaces),
@@ -136,8 +143,11 @@ export function GameStudioDialog({
   const [assignments, setAssignments] = useState<Record<number, StudioRoleId | null>>({});
   const [createSeatKeys, setCreateSeatKeys] = useState<Record<string, string>>({});
 
-  const [showChats, setShowChats] = useState(false);
+  // On-demand disclosures keep each step calm and uncluttered until the user asks for detail.
+  const [showCapabilities, setShowCapabilities] = useState(false);
   const [showSpecialists, setShowSpecialists] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const [showRetained, setShowRetained] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
 
   const [applied, setApplied] = useState<StudioApplied | null>(null);
@@ -146,6 +156,7 @@ export function GameStudioDialog({
 
   const assignmentsEdited = useRef(false);
   const workspacesEdited = useRef(Boolean(requestedProfiles?.length));
+  const stepTouched = useRef(false);
   /** User-toggled ticks by change id, preserved across debounced preview refreshes and bulk actions. */
   const touchedTicks = useRef<Map<string, boolean>>(new Map());
 
@@ -232,9 +243,12 @@ export function GameStudioDialog({
           }
           if (!job.assignments && !assignmentsEdited.current) {
             setAssignments(resolvedAssignments);
-            if (next.chats.some((c) => !c.roleId && c.suggestion)) {
-              setShowChats(true);
+            if (next.chats.length === 0) {
+              setShowSpecialists(true);
             }
+          }
+          if (!stepTouched.current && !requestedProfiles?.length && next.kind === 'upgrade') {
+            setStep('review');
           }
         },
         onError: (e) => {
@@ -342,13 +356,40 @@ export function GameStudioDialog({
   );
 
   const previewBuckets = useMemo(() => partitionPreviewBuckets(supportedChanges), [supportedChanges]);
+  const bucketSummaries = useMemo(
+    () => summarizeReviewBuckets(previewBuckets, selectedIds),
+    [previewBuckets, selectedIds],
+  );
   const retainedCustomizations = useMemo(
     () => (preview ? collectRetainedCustomizations(preview, (s) => rec.name(s)) : []),
     [preview, rec],
   );
   const packById = useMemo(() => new Map((preview?.status.packs ?? []).map((p) => [p.id, p])), [preview]);
-
   const createChanges = useMemo(() => (preview?.changes ?? []).filter((c) => c.kind === 'create'), [preview]);
+  const selectedCreateChanges = useMemo(
+    () => createChanges.filter((c) => selectedIds.has(c.id) && Boolean(c.roleId && activeCreateSeats[c.roleId])),
+    [createChanges, selectedIds, activeCreateSeats],
+  );
+
+  const mappedChatCount = useMemo(() => {
+    if (!preview) return 0;
+    return preview.chats.filter((c) => Boolean(assignments[c.chatId])).length;
+  }, [preview, assignments]);
+
+  const subtitles = useMemo(
+    () =>
+      stepSubtitles({
+        workspaces: effectiveWorkspaces,
+        mode,
+        chatCount: preview?.chats.length ?? 0,
+        mappedCount: mappedChatCount,
+        createCount: selectedCreateChanges.length,
+        selectedCount,
+        loading,
+        hasPreview: Boolean(preview),
+      }),
+    [effectiveWorkspaces, mode, preview, mappedChatCount, selectedCreateChanges.length, selectedCount, loading],
+  );
 
   const toggleChange = (id: string) => {
     setSelectedIds((cur) => {
@@ -362,6 +403,7 @@ export function GameStudioDialog({
   };
 
   const toggleWorkspace = (id: WorkspaceId) => {
+    stepTouched.current = true;
     workspacesEdited.current = true;
     const nextWs = toggleWorkspaceSelection(effectiveWorkspaces, id);
     setWorkspaces(nextWs);
@@ -373,10 +415,10 @@ export function GameStudioDialog({
       if (proposed && !allowed.has(proposed)) nextAssignments[c.chatId] = c.roleId;
     }
     const nextSeats = { ...activeCreateSeats };
-    for (const id of Object.keys(nextSeats)) {
-      if (!allowed.has(id as StudioRoleId)) {
-        delete nextSeats[id];
-        touchedTicks.current.set('create:' + id, false);
+    for (const roleId of Object.keys(nextSeats)) {
+      if (!allowed.has(roleId as StudioRoleId)) {
+        delete nextSeats[roleId];
+        touchedTicks.current.set('create:' + roleId, false);
       }
     }
     setAssignments(nextAssignments);
@@ -472,7 +514,10 @@ export function GameStudioDialog({
     }
   };
 
-  const missingWorkspace = preview?.changes.some((c) => c.id === 'workspaces') && !selectedIds.has('workspaces');
+  const missingWorkspace = Boolean(
+    preview?.changes.some((c) => c.id === 'workspaces') && !selectedIds.has('workspaces'),
+  );
+
   const handleApply = async () => {
     if (!preview || missingWorkspace || !previewMatchesInputs || busy || selectedCount === 0) return;
     setBusy(true);
@@ -579,22 +624,41 @@ export function GameStudioDialog({
     await handlePreviewRollback(match);
   };
 
-  // What came of it is at the top, and Apply was pressed further down.
+  const goStep = (next: SetupStepId) => {
+    stepTouched.current = true;
+    setStep(next);
+    bodyRef.current?.scrollTo({ top: 0 });
+  };
+
+  // Scroll to top when showing outcomes or rollback results.
   useEffect(() => {
-    if (applied || rolledBack) bodyRef.current?.scrollTo({ top: 0 });
-  }, [applied, rolledBack]);
+    if (applied || rolledBack || rollbackPreview) bodyRef.current?.scrollTo({ top: 0 });
+  }, [applied, rolledBack, rollbackPreview]);
 
   const appliedSummary = applied ? summarizeApplied(applied) : null;
   const rollbackSummary = rolledBack ? summarizeRollback(rolledBack.outcomes) : null;
-  // Once it is applied, the preview is what was there before.
   const packWords = applied ? '' : knowledgeWords(preview);
   const activeWsTitles = workspaceTitles(effectiveWorkspaces);
-  const title =
-    preview?.kind === 'upgrade'
-      ? `Upgrade workspace: ${rec.name(project.name)}`
-      : preview?.kind === 'current'
-        ? `Workspace setup: ${rec.name(project.name)}`
-        : `Set up workspace: ${rec.name(project.name)}`;
+  const isUpgrade = (preview?.kind ?? (initialStatus?.state === 'upgrade' ? 'upgrade' : 'setup')) === 'upgrade';
+
+  const title = isUpgrade
+    ? `Upgrade workspace: ${rec.name(project.name)}`
+    : preview?.kind === 'current'
+      ? `Workspace setup: ${rec.name(project.name)}`
+      : `Set up workspace: ${rec.name(project.name)}`;
+
+  const stepIndex = SETUP_STEPS.findIndex((s) => s.id === step);
+  const showingOutcome = Boolean(applied && appliedSummary);
+
+  const nextAction = () => {
+    if (step === 'workspace') goStep('team');
+    else if (step === 'team') goStep('review');
+  };
+
+  const prevAction = () => {
+    if (step === 'review') goStep('team');
+    else if (step === 'team') goStep('workspace');
+  };
 
   return (
     <dialog
@@ -604,84 +668,104 @@ export function GameStudioDialog({
       {...dialogProps}
       data-testid="game-studio-dialog"
     >
-      <div className="modal-card">
-        <header className="modal-head">
-          <div>
-            <h2 id="gs-title">{title}</h2>
-            <p className="muted">
-              Read-only preview first. Stack development workspaces and choose exact changes; existing chats and custom
-              roles stay intact.
+      <div className="modal-card gs-card">
+        <header className="modal-head gs-head">
+          <div className="gs-head-main">
+            <div className="gs-head-title-row">
+              <h2 id="gs-title">{title}</h2>
+              {projects && projects.length > 1 && onSwitchProject && (
+                <div className="gs-project-picker">
+                  <label htmlFor="gs-project-select" className="sr-only">
+                    Project
+                  </label>
+                  <Select
+                    id="gs-project-select"
+                    value={project.id}
+                    disabled={busy}
+                    onChange={(e) => onSwitchProject(Number(e.target.value))}
+                    data-testid="gs-project-select"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {rec.name(p.name)}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
+            </div>
+            <p className="gs-head-sub" data-testid="gs-meta-strip">
+              {preview ? (
+                <>
+                  <span data-testid="gs-studio-version">
+                    {formatStudioVersion(preview.status.version, preview.status.latestVersion)}
+                  </span>
+                  {preview.status.engine && <span> · {engineLabel(preview.status)}</span>}
+                  <span>
+                    {' · '}
+                    {preview.chatCount} existing {preview.chatCount === 1 ? 'chat' : 'chats'}
+                  </span>
+                  {packWords && (
+                    <span className="gs-head-accent" data-testid="gs-pack-updates">
+                      {' · '}
+                      {packWords}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span>Previewing project changes safely before anything is written.</span>
+              )}
             </p>
-            {projects && projects.length > 1 && onSwitchProject && (
-              <div className="gs-project-picker">
-                <label htmlFor="gs-project-select" className="muted small-label">
-                  Project
-                </label>
-                <Select
-                  id="gs-project-select"
-                  value={project.id}
-                  disabled={busy}
-                  onChange={(e) => onSwitchProject(Number(e.target.value))}
-                  data-testid="gs-project-select"
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {rec.name(p.name)}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            )}
           </div>
           <button type="button" className="ghost icon-only" aria-label="Close" onClick={tryClose}>
             <Icon name="x" size={16} />
           </button>
         </header>
 
-        <div className="gs-body" ref={bodyRef}>
-          {preview && (
-            <div className="gs-meta-strip" data-testid="gs-meta-strip">
-              {preview.status.engine ? (
-                <span className="gs-meta-pill">{engineLabel(preview.status)}</span>
-              ) : activeWsTitles.length > 0 ? (
-                <span className="gs-meta-pill">{activeWsTitles.join(' + ')}</span>
-              ) : (
-                <span className="gs-meta-pill">General project</span>
-              )}
-              <span>
-                {preview.chatCount} existing {preview.chatCount === 1 ? 'chat' : 'chats'}
-                {' · '}
-                {preview.activeCount} active {preview.activeCount === 1 ? 'agent' : 'agents'}
-              </span>
-              <span
-                className={`gs-meta-pill${preview.status.state === 'upgrade' ? ' is-upgrade' : ''}`}
-                data-testid="gs-studio-version"
-              >
-                {formatStudioVersion(preview.status.version, preview.status.latestVersion)}
-              </span>
-              {packWords && (
-                <span className="gs-meta-pill is-upgrade" data-testid="gs-pack-updates">
-                  {packWords}
-                </span>
-              )}
-            </div>
-          )}
+        {!showingOutcome && (
+          <nav className="gs-stepper" aria-label="Workspace setup steps" data-testid="gs-stepper">
+            {SETUP_STEPS.map((s, idx) => {
+              const active = s.id === step;
+              const completed = idx < stepIndex;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`gs-step-tab${active ? ' is-active' : ''}${completed ? ' is-done' : ''}`}
+                  aria-current={active ? 'step' : undefined}
+                  disabled={busy}
+                  onClick={() => goStep(s.id)}
+                  data-testid={`gs-step-tab-${s.id}`}
+                >
+                  <span className="gs-step-num" aria-hidden="true">
+                    {completed ? <Icon name="check" size={12} /> : s.num}
+                  </span>
+                  <span className="gs-step-copy">
+                    <span className="gs-step-title">{s.title}</span>
+                    <span className="gs-step-sub">{subtitles[s.id]}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
+        <div className="gs-body" ref={bodyRef}>
           {rolledBack && rollbackSummary && (
-            <section className="gs-section" aria-label="Rollback result" data-testid="gs-rollback-result">
-              <div className={`gs-result-head ${rollbackSummary.failed > 0 ? 'is-bad' : 'is-ok'}`} role="status">
+            <section className="gs-panel" aria-label="Rollback result" data-testid="gs-rollback-result">
+              <div className={`gs-result-banner ${rollbackSummary.failed > 0 ? 'is-bad' : 'is-ok'}`} role="status">
                 <div>
                   <strong>{rollbackSummary.headline}</strong>
-                  <div className="gs-item-summary">Later chats, messages, and edited files were kept untouched.</div>
+                  <p>Later chats, messages, and edited files were kept untouched.</p>
                 </div>
               </div>
               <ul className="gs-list">
                 {rolledBack.outcomes.map((o) => (
-                  <li key={o.id}>
+                  <li key={o.id} className="gs-outcome-row">
                     <div className="gs-item-top">
                       <strong>{o.label}</strong>
-                      <span className={`gs-badge is-${o.result === 'done' ? 'applied' : o.result}`}>
-                        {o.result === 'done' ? 'restored' : o.result === 'skipped' ? 'kept (changed since)' : o.result}
+                      <span className={`gs-status-tag is-${o.result === 'done' ? 'applied' : o.result}`}>
+                        {o.result === 'done' ? 'Restored' : o.result === 'skipped' ? 'Kept (changed since)' : 'Failed'}
                       </span>
                     </div>
                     {o.note && <div className="gs-item-summary">{o.note}</div>}
@@ -692,13 +776,11 @@ export function GameStudioDialog({
           )}
 
           {rollbackPreview && (
-            <section className="gs-section" aria-label="Rollback preview" data-testid="gs-rollback-preview">
-              <div className="gs-result-head is-warn">
+            <section className="gs-panel" aria-label="Rollback preview" data-testid="gs-rollback-preview">
+              <div className="gs-result-banner is-warn">
                 <div>
                   <strong>Preview rollback ({formatWhen(new Date(rollbackPreview.run.at).toISOString())})</strong>
-                  <div className="gs-item-summary">
-                    Nothing has been undone yet. Items marked skipped changed later and will stay untouched.
-                  </div>
+                  <p>Nothing has been undone yet. Items that changed later stay untouched.</p>
                 </div>
                 <div className="row-actions">
                   <button
@@ -722,15 +804,15 @@ export function GameStudioDialog({
               </div>
               <ul className="gs-list">
                 {rollbackPreview.dry.outcomes.map((o) => (
-                  <li key={o.id}>
+                  <li key={o.id} className="gs-outcome-row">
                     <div className="gs-item-top">
                       <strong>{o.label}</strong>
-                      <span className={`gs-badge is-${o.result === 'done' ? 'applied' : o.result}`}>
+                      <span className={`gs-status-tag is-${o.result === 'done' ? 'applied' : o.result}`}>
                         {o.result === 'done'
-                          ? 'will restore'
+                          ? 'Will restore'
                           : o.result === 'skipped'
-                            ? 'kept (changed since)'
-                            : o.result}
+                            ? 'Kept (changed since)'
+                            : 'Failed'}
                       </span>
                     </div>
                     {o.note && <div className="gs-item-summary">{o.note}</div>}
@@ -740,10 +822,10 @@ export function GameStudioDialog({
             </section>
           )}
 
-          {applied && appliedSummary ? (
-            <section className="gs-section" aria-label="Update results" data-testid="gs-apply-result">
+          {showingOutcome && applied && appliedSummary ? (
+            <section className="gs-panel" aria-label="Update results" data-testid="gs-apply-result">
               <div
-                className={`gs-result-head ${
+                className={`gs-result-banner ${
                   appliedSummary.failed > 0
                     ? 'is-bad'
                     : appliedSummary.skipped > 0
@@ -757,9 +839,9 @@ export function GameStudioDialog({
                 <div>
                   <strong data-testid="gs-result-headline">{appliedSummary.headline}</strong>
                   {applied.made.length > 0 && (
-                    <div className="gs-item-summary">
+                    <p>
                       Created {applied.made.length} new specialist {applied.made.length === 1 ? 'chat' : 'chats'}.
-                    </div>
+                    </p>
                   )}
                 </div>
                 {applied.runId && (
@@ -776,10 +858,10 @@ export function GameStudioDialog({
               </div>
 
               {applied.lead && appliedSummary.done > 0 && (
-                <div className="gs-result-head" data-testid="gs-lead">
-                  <div className="gs-item-summary">
-                    <strong>{rec.name(applied.lead.title)}</strong> leads this project. It gets a full report of these
-                    changes with your next message.
+                <div className="gs-lead-card" data-testid="gs-lead">
+                  <div className="gs-lead-copy">
+                    <strong>{rec.name(applied.lead.title)}</strong>
+                    <p>Leads this project and gets a full report of these changes with your next message.</p>
                   </div>
                   {onAskLead && (
                     <button
@@ -800,28 +882,30 @@ export function GameStudioDialog({
 
               <ul className="gs-list">
                 {applied.outcomes.map((o) => (
-                  <li key={o.id} data-testid={`gs-outcome-${o.id}`}>
+                  <li key={o.id} className="gs-outcome-row" data-testid={`gs-outcome-${o.id}`}>
                     <div className="gs-item-top">
                       <strong>{o.label}</strong>
-                      <span className={`gs-badge is-${o.result === 'done' ? 'applied' : o.result}`}>{o.result}</span>
+                      <span className={`gs-status-tag is-${o.result === 'done' ? 'applied' : o.result}`}>
+                        {o.result === 'done' ? 'Done' : o.result === 'skipped' ? 'Skipped' : 'Failed'}
+                      </span>
                     </div>
                     {o.note && <div className="gs-item-summary">{o.note}</div>}
                   </li>
                 ))}
               </ul>
             </section>
-          ) : (
-            <>
+          ) : step === 'workspace' ? (
+            <div className="gs-step-pane" data-testid="gs-step-workspace">
               <section className="gs-section" aria-label="Development workspaces" data-testid="gs-workspaces-section">
                 <div className="gs-section-head">
-                  <h3>
-                    Development workspaces{' '}
-                    {effectiveWorkspaces.length > 0 && (
-                      <span className="gs-count-badge">{effectiveWorkspaces.length} selected</span>
-                    )}
-                  </h3>
-                  <span className="muted small-label">Stack any combination that fits this repo</span>
+                  <div>
+                    <h3>What are you building?</h3>
+                    <p className="gs-section-sub" role="status" data-testid="gs-scan-status">
+                      {scanWords(loading && !preview, preview ? detectedById.size : null)}
+                    </p>
+                  </div>
                 </div>
+
                 <div className="gs-ws-grid" role="group" aria-label="Stackable development workspaces">
                   {WORKSPACES.map((ws) => {
                     const selected = effectiveWorkspaces.includes(ws.id);
@@ -830,103 +914,422 @@ export function GameStudioDialog({
                       <button
                         key={ws.id}
                         type="button"
-                        className={`gs-ws-chip${selected ? ' is-selected' : ''}`}
+                        className={`gs-ws-tile${selected ? ' is-selected' : ''}`}
                         aria-pressed={selected}
                         disabled={busy}
                         title={detectedReason ? `${ws.about} Detected: ${detectedReason}` : ws.about}
                         onClick={() => toggleWorkspace(ws.id)}
                         data-testid={`gs-ws-${ws.id}`}
                       >
-                        <span>{ws.title}</span>
-                        {detectedReason && <span className="gs-ws-detected-dot">Detected</span>}
+                        <span className="gs-ws-check" aria-hidden="true">
+                          {selected && <Icon name="check" size={12} />}
+                        </span>
+                        <span className="gs-ws-label">
+                          {ws.title}
+                          {detectedReason && <span className="gs-ws-detected-mark">Detected</span>}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
-                {((preview?.detected && preview.detected.length > 0) ||
-                  wsCapabilities.checks.length > 0 ||
-                  wsCapabilities.tools.length > 0) && (
-                  <div className="gs-ws-details" data-testid="gs-ws-details">
-                    {preview?.detected && preview.detected.length > 0 && (
-                      <div className="gs-ws-detail-row" data-testid="gs-ws-detected">
-                        <strong>Detected:</strong>
-                        <span>
-                          {preview.detected
-                            .map((d) => `${WORKSPACES.find((w) => w.id === d.id)?.title ?? d.id} (${d.reason})`)
-                            .join(' · ')}
-                        </span>
-                      </div>
-                    )}
-                    {wsCapabilities.checks.length > 0 && (
-                      <div className="gs-ws-detail-row" data-testid="gs-ws-checks">
-                        <strong>Verification checks:</strong>
-                        <span>{wsCapabilities.checks.join(' · ')}</span>
-                      </div>
-                    )}
-                    {wsCapabilities.tools.length > 0 && (
-                      <div className="gs-ws-detail-row" data-testid="gs-ws-tools">
-                        <strong>Recommended tools:</strong>
-                        <span>{wsCapabilities.tools.join(' · ')}</span>
+
+                {(wsCapabilities.checks.length > 0 || wsCapabilities.tools.length > 0) && (
+                  <div className="gs-disclosure" data-testid="gs-ws-details">
+                    <button
+                      type="button"
+                      className="gs-disclosure-btn"
+                      aria-expanded={showCapabilities}
+                      onClick={() => setShowCapabilities((v) => !v)}
+                      data-testid="gs-toggle-capabilities"
+                    >
+                      <Icon name={showCapabilities ? 'chevronDown' : 'chevronRight'} size={14} />
+                      <span>Included checks and tools</span>
+                      <span className="gs-disclosure-meta">
+                        {wsCapabilities.checks.length} {wsCapabilities.checks.length === 1 ? 'check' : 'checks'},{' '}
+                        {wsCapabilities.tools.length} {wsCapabilities.tools.length === 1 ? 'tool' : 'tools'}
+                      </span>
+                    </button>
+                    {showCapabilities && (
+                      <div className="gs-disclosure-body">
+                        {wsCapabilities.checks.length > 0 && (
+                          <div className="gs-ws-detail-row" data-testid="gs-ws-checks">
+                            <strong>Verification checks:</strong>
+                            <span>{wsCapabilities.checks.join(', ')}</span>
+                          </div>
+                        )}
+                        {wsCapabilities.tools.length > 0 && (
+                          <div className="gs-ws-detail-row" data-testid="gs-ws-tools">
+                            <strong>Recommended tools:</strong>
+                            <span>{wsCapabilities.tools.join(', ')}</span>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 )}
               </section>
 
-              <div className="gs-section">
+              <section className="gs-section" aria-label="Workflow mode">
                 <div className="gs-section-head">
-                  <h3>Workflow mode</h3>
+                  <div>
+                    <h3>Workflow depth</h3>
+                    <p className="gs-section-sub">Start with one chat or share the work across a team.</p>
+                  </div>
                 </div>
-                <div className="gs-modes" role="radiogroup" aria-label="Workspace mode">
+                <div className="gs-mode-list" role="radiogroup" aria-label="Workspace mode">
                   {STUDIO_MODES.map((m) => {
                     const info = STUDIO_MODE_INFO[m];
                     const selected = mode === m;
+                    const roleCount = info.roles.length;
                     return (
-                      <label key={m} className={`gs-mode-card${selected ? ' is-selected' : ''}`}>
+                      <label key={m} className={`gs-mode-row${selected ? ' is-selected' : ''}`}>
                         <input
                           type="radio"
                           name="gs-mode"
                           checked={selected}
                           disabled={busy}
-                          onChange={() => setMode(m)}
+                          onChange={() => {
+                            stepTouched.current = true;
+                            setMode(m);
+                          }}
                           data-testid={`gs-mode-${m}`}
                         />
                         <span className="gs-mode-copy">
                           <strong>{info.name}</strong>
                           <small>{info.about}</small>
                         </span>
+                        <span className="gs-mode-meta">
+                          {roleCount} {roleCount === 1 ? 'role' : 'roles'}
+                        </span>
                       </label>
                     );
                   })}
                 </div>
-              </div>
+              </section>
+            </div>
+          ) : step === 'team' ? (
+            <div className="gs-step-pane" data-testid="gs-step-team">
+              {loading && !preview ? (
+                <p className="gs-empty-note" role="status" data-testid="gs-loading">
+                  Scanning project chats and suggested roles...
+                </p>
+              ) : preview ? (
+                <>
+                  <section className="gs-section" aria-label="Map existing chats" data-testid="gs-chats-section">
+                    <div className="gs-section-head">
+                      <div>
+                        <h3>Existing chats</h3>
+                        <p className="gs-section-sub">
+                          Match chats to specialist roles or leave them general. Custom role instructions stay
+                          untouched.
+                        </p>
+                      </div>
+                      {preview.chats.length > 0 && (
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="ghost small"
+                            disabled={busy}
+                            onClick={applyRecommendations}
+                            data-testid="gs-use-recommendations"
+                          >
+                            Use suggestions
+                          </button>
+                          <button
+                            type="button"
+                            className="ghost small"
+                            disabled={busy}
+                            onClick={clearAssignments}
+                            data-testid="gs-clear-assignments"
+                          >
+                            Keep all general
+                          </button>
+                        </div>
+                      )}
+                    </div>
 
-              {loading && !preview && (
-                <p className="muted" role="status" data-testid="gs-loading">
+                    {preview.chats.length === 0 ? (
+                      <div className="gs-empty-box">
+                        <p>No chats in this project yet.</p>
+                        <span>You can add optional specialists below, or start chats anytime later.</span>
+                      </div>
+                    ) : (
+                      <ul className="gs-list" data-testid="gs-chat-map-list">
+                        {preview.chats.map((c) => {
+                          const picked = assignments[c.chatId] ?? '';
+                          const chatRoles = rolesForWorkspaces(effectiveWorkspaces, [
+                            c.roleId,
+                            assignments[c.chatId],
+                            c.suggestion?.roleId,
+                          ]);
+                          return (
+                            <li key={c.chatId} className="gs-map-row">
+                              <div className="gs-map-info">
+                                <div className="gs-map-title">
+                                  <ModelIcon provider={c.provider} size={14} />
+                                  <span>{rec.name(c.title)}</span>
+                                  {c.working && <span className="gs-status-tag is-applied">Active</span>}
+                                  {c.ownRole && (
+                                    <span
+                                      className="gs-status-tag is-skipped"
+                                      title="Your own role words stay as they are; this only adds the specialist job beside it."
+                                    >
+                                      Custom: {c.ownRole}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="gs-map-reason">
+                                  {c.ownRole
+                                    ? `Custom role instructions kept.${c.suggestion ? ` Suggestion: ${c.suggestion.reason} (${c.suggestion.sure} match).` : ''}`
+                                    : c.suggestion
+                                      ? `${c.suggestion.reason} (${c.suggestion.sure} match${c.suggestion.sure === 'low' ? ', left unticked' : ''})`
+                                      : `${c.messages} ${c.messages === 1 ? 'message' : 'messages'}`}
+                                </span>
+                              </div>
+                              <Select
+                                aria-label={`Specialist role for ${rec.name(c.title)}`}
+                                value={picked}
+                                disabled={busy}
+                                onChange={(e) =>
+                                  changeChatRole(c.chatId, (e.target.value || null) as StudioRoleId | null)
+                                }
+                                data-testid={`gs-chat-role-${c.chatId}`}
+                              >
+                                <option value="">Keep as general chat</option>
+                                {chatRoles.map((r) => (
+                                  <option key={r.id} value={r.id}>
+                                    {r.name}
+                                  </option>
+                                ))}
+                              </Select>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </section>
+
+                  {createChanges.length > 0 && (
+                    <section className="gs-section" aria-label="Optional missing specialists">
+                      <div className="gs-disclosure">
+                        <button
+                          type="button"
+                          className="gs-disclosure-btn"
+                          aria-expanded={showSpecialists}
+                          onClick={() => setShowSpecialists((v) => !v)}
+                          data-testid="gs-toggle-specialists"
+                        >
+                          <Icon name={showSpecialists ? 'chevronDown' : 'chevronRight'} size={14} />
+                          <span>Add missing specialists (optional)</span>
+                          <span className="gs-disclosure-meta">
+                            {selectedCreateChanges.length} of {createChanges.length} selected
+                          </span>
+                        </button>
+                        {showSpecialists && (
+                          <ul className="gs-list gs-disclosure-list" data-testid="gs-missing-specialists">
+                            {createChanges.map((ch) => {
+                              const role = ch.roleId ? studioRole(ch.roleId) : null;
+                              const roleId = ch.roleId;
+                              const seatKey = roleId ? (createSeatKeys[roleId] ?? defaultChoice?.key ?? '') : '';
+                              const checked = selectedIds.has(ch.id) && Boolean(roleId && createSeats[roleId]);
+                              const canPick = ch.supported && joinableChoices.length > 0;
+                              return (
+                                <li key={ch.id} className="gs-map-row">
+                                  <label className={`gs-item-row${canPick ? '' : ' is-unsupported'}`}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      disabled={busy || !canPick || !roleId}
+                                      onChange={(e) =>
+                                        roleId && toggleCreateSpecialist(ch.id, roleId, e.target.checked)
+                                      }
+                                      data-testid={`gs-create-specialist-${roleId ?? ch.id}`}
+                                    />
+                                    <span className="gs-item-main">
+                                      <strong>{role?.name ?? ch.label}</strong>
+                                      <span className="gs-item-summary">{role?.about ?? ch.detail}</span>
+                                      {!ch.supported && ch.reason && (
+                                        <span className="gs-item-reason">{ch.reason}</span>
+                                      )}
+                                    </span>
+                                  </label>
+                                  {roleId && (
+                                    <Select
+                                      aria-label={`AI for ${role?.name ?? roleId}`}
+                                      value={seatKey}
+                                      disabled={busy || !canPick}
+                                      onChange={(e) => pickSpecialistSeat(ch.id, roleId, e.target.value)}
+                                      data-testid={`gs-create-seat-${roleId}`}
+                                    >
+                                      {joinableChoices.length === 0 && <option value="">No AI connected</option>}
+                                      {joinableChoices.map((c) => (
+                                        <option key={c.key} value={c.key}>
+                                          {c.label}
+                                          {connected[c.key] === false ? ' (not connected)' : ''}
+                                        </option>
+                                      ))}
+                                    </Select>
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
+                    </section>
+                  )}
+                </>
+              ) : null}
+            </div>
+          ) : (
+            <div className="gs-step-pane" data-testid="gs-step-review">
+              {loading && !preview ? (
+                <p className="gs-empty-note" role="status" data-testid="gs-loading">
                   Scanning project for preview...
                 </p>
-              )}
-
-              {preview && (
+              ) : preview ? (
                 <>
+                  <section className="gs-review-card" aria-label="Change summary" data-testid="gs-review-summary">
+                    <div className="gs-review-head">
+                      <div>
+                        <h3>
+                          {loading
+                            ? 'Updating preview...'
+                            : selectedCount === 0 && unsupportedChanges.length === 0
+                              ? `Up to date for ${STUDIO_MODE_INFO[mode].name}`
+                              : isUpgrade
+                                ? `Ready to apply ${selectedCount} ${selectedCount === 1 ? 'upgrade' : 'upgrades'}`
+                                : `Ready to apply ${selectedCount} ${selectedCount === 1 ? 'change' : 'changes'}`}
+                        </h3>
+                        <p className="gs-section-sub">
+                          {activeWsTitles.length > 0 ? activeWsTitles.join(' + ') : 'General project'} ·{' '}
+                          {STUDIO_MODE_INFO[mode].name}
+                          {preview.chats.length > 0
+                            ? ` · ${mappedChatCount} of ${preview.chats.length} chats mapped`
+                            : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="ghost small"
+                        disabled={loading || busy}
+                        onClick={() =>
+                          void loadPreviewNow(
+                            mode,
+                            assignmentsEdited.current ? assignments : undefined,
+                            activeCreateSeats,
+                            true,
+                            explicitWorkspaces,
+                          )
+                        }
+                        data-testid="gs-refresh-preview"
+                      >
+                        <Icon name="refresh" size={13} />
+                        Refresh
+                      </button>
+                    </div>
+
+                    {(bucketSummaries.length > 0 ||
+                      selectedCreateChanges.length > 0 ||
+                      unsupportedChanges.length > 0) && (
+                      <ul className="gs-summary-rows">
+                        {bucketSummaries.map((b) => (
+                          <li key={b.id} className="gs-summary-row" data-testid={`gs-summary-${b.id}`}>
+                            <div className="gs-summary-main">
+                              <div className="gs-summary-title">
+                                <strong>{b.title}</strong>
+                                <span
+                                  className={`gs-status-tag ${
+                                    b.id === 'knowledge' ? 'is-knowledge' : b.id === 'roles' ? 'is-role' : 'is-skipped'
+                                  }`}
+                                >
+                                  {b.selectedCount} of {b.totalCount} selected
+                                </span>
+                              </div>
+                              <p className="gs-item-summary">{b.previewLine}</p>
+                              {b.note && <span className="gs-summary-note">{b.note}</span>}
+                            </div>
+                            <button type="button" className="ghost small" onClick={() => setShowDetails(true)}>
+                              Customize
+                            </button>
+                          </li>
+                        ))}
+
+                        {selectedCreateChanges.length > 0 && (
+                          <li className="gs-summary-row" data-testid="gs-summary-create">
+                            <div className="gs-summary-main">
+                              <div className="gs-summary-title">
+                                <strong>New specialist chats</strong>
+                                <span className="gs-status-tag is-role">{selectedCreateChanges.length} selected</span>
+                              </div>
+                              <p className="gs-item-summary">
+                                {selectedCreateChanges
+                                  .map((c) => (c.roleId ? (studioRole(c.roleId)?.name ?? c.label) : c.label))
+                                  .join(', ')}
+                              </p>
+                            </div>
+                            <button type="button" className="ghost small" onClick={() => goStep('team')}>
+                              Edit team
+                            </button>
+                          </li>
+                        )}
+
+                        {unsupportedChanges.length > 0 && (
+                          <li className="gs-summary-row" data-testid="gs-summary-unsupported">
+                            <div className="gs-summary-main">
+                              <div className="gs-summary-title">
+                                <strong>Not supported on this PC</strong>
+                                <span className="gs-status-tag is-unsupported">
+                                  {unsupportedChanges.length} skipped
+                                </span>
+                              </div>
+                              <p className="gs-item-summary">{unsupportedChanges.map((u) => u.label).join(', ')}</p>
+                            </div>
+                            <button type="button" className="ghost small" onClick={() => setShowDetails(true)}>
+                              Details
+                            </button>
+                          </li>
+                        )}
+                      </ul>
+                    )}
+                  </section>
+
                   {retainedCustomizations.length > 0 && (
                     <section
-                      className="gs-retained-box"
+                      className="gs-retained-card"
                       aria-label="Retained customizations"
                       data-testid="gs-retained-customizations"
                     >
-                      <div className="gs-retained-head">
-                        <strong>Retained customizations and existing work</strong>
-                        <span className="gs-count-badge">{retainedCustomizations.length}</span>
+                      <div className="gs-retained-top">
+                        <div className="gs-retained-copy">
+                          <Icon name="shield" size={15} className="gs-ok-icon" />
+                          <div>
+                            <strong>What stays the same</strong>
+                            <p className="gs-item-summary">
+                              Your chat history, existing files and custom instructions stay in place.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="ghost small"
+                          aria-expanded={showRetained}
+                          onClick={() => setShowRetained((v) => !v)}
+                          data-testid="gs-toggle-retained"
+                        >
+                          {showRetained ? 'Hide details' : `View all (${retainedCustomizations.length})`}
+                        </button>
                       </div>
-                      <ul className="gs-retained-list" data-testid="gs-preserves">
-                        {retainedCustomizations.map((item) => (
-                          <li key={item.id} data-testid={`gs-retained-${item.category}`}>
-                            <strong>{item.label}</strong>
-                            <span>{item.detail}</span>
-                          </li>
-                        ))}
-                      </ul>
+                      {showRetained && (
+                        <ul className="gs-retained-list" data-testid="gs-preserves">
+                          {retainedCustomizations.map((item) => (
+                            <li key={item.id} data-testid={`gs-retained-${item.category}`}>
+                              <strong>{item.label}</strong>
+                              <span>{item.detail}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </section>
                   )}
 
@@ -939,437 +1342,287 @@ export function GameStudioDialog({
                     </div>
                   )}
 
-                  <section className="gs-section" aria-label="Selective changes">
-                    <div className="gs-section-head">
-                      <h3>
-                        Preview changes{' '}
-                        <span className="gs-count-badge">
-                          {selectedCount} of {selectableChanges.length}
-                        </span>
-                      </h3>
-                      <div className="row-actions">
-                        <button
-                          type="button"
-                          className="ghost small"
-                          disabled={busy || selectableChanges.length === 0}
-                          onClick={() =>
-                            setSelectedIds((cur) =>
-                              applyBulkSelection(preview.changes, cur, touchedTicks.current, 'select_all'),
-                            )
-                          }
-                          data-testid="gs-select-all"
-                        >
-                          Select all
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost small"
-                          disabled={busy || selectedCount === 0}
-                          onClick={() => {
-                            const hadCreate = Object.keys(activeCreateSeats).length > 0;
-                            setSelectedIds((cur) =>
-                              applyBulkSelection(preview.changes, cur, touchedTicks.current, 'clear'),
-                            );
-                            // If any create specialist was active, refresh preview without it so dependent packs drop.
-                            if (hadCreate) {
-                              schedulePreview(
-                                mode,
-                                assignmentsEdited.current ? assignments : undefined,
-                                {},
-                                true,
-                                explicitWorkspaces,
-                              );
-                            }
-                          }}
-                          data-testid="gs-select-none"
-                        >
-                          Clear
-                        </button>
-                      </div>
+                  {missingWorkspace && (
+                    <div className="gs-warning-box" role="status" data-testid="gs-missing-workspace-note">
+                      <span>Select the workspace change below to apply this setup.</span>
                     </div>
+                  )}
 
-                    {previewBuckets.length === 0 && unsupportedChanges.length === 0 ? (
-                      <p className="muted">This project is already up to date for {STUDIO_MODE_INFO[mode].name}.</p>
-                    ) : (
-                      <div className="gs-buckets" data-testid="gs-items-list">
-                        {previewBuckets.map((bucket) => {
-                          const bucketSelected = bucket.items.filter((i) => selectedIds.has(i.id)).length;
-                          const allBucketSelected = bucketSelected === bucket.items.length;
-                          return (
-                            <div
-                              key={bucket.id}
-                              className="gs-bucket"
-                              data-testid={`gs-bucket-${bucket.id}`}
-                              role="group"
-                              aria-label={bucket.title}
-                            >
-                              <div className="gs-bucket-head">
-                                <div className="gs-bucket-copy">
-                                  <strong>
-                                    {bucket.title}{' '}
-                                    <span className="gs-count-badge">
-                                      {bucketSelected} / {bucket.items.length}
-                                    </span>
-                                  </strong>
-                                  <small>{bucket.subtitle}</small>
-                                </div>
+                  {(previewBuckets.length > 0 || unsupportedChanges.length > 0) && (
+                    <section className="gs-section" aria-label="Selective changes">
+                      <div className="gs-disclosure">
+                        <button
+                          type="button"
+                          className="gs-disclosure-btn"
+                          aria-expanded={showDetails || missingWorkspace}
+                          onClick={() => setShowDetails((v) => !v)}
+                          data-testid="gs-toggle-details"
+                        >
+                          <Icon name={showDetails || missingWorkspace ? 'chevronDown' : 'chevronRight'} size={14} />
+                          <span>Customize individual changes</span>
+                          <span className="gs-disclosure-meta">
+                            {selectedCount} of {selectableChanges.length} selected
+                          </span>
+                        </button>
+
+                        {(showDetails || missingWorkspace) && (
+                          <div className="gs-details-body" data-testid="gs-items-list">
+                            <div className="gs-details-toolbar">
+                              <span className="gs-item-summary">
+                                Untick anything you want to skip. Role updates and knowledge packs can be applied
+                                independently.
+                              </span>
+                              <div className="row-actions">
                                 <button
                                   type="button"
                                   className="ghost small"
-                                  disabled={busy}
+                                  disabled={busy || selectableChanges.length === 0}
                                   onClick={() =>
                                     setSelectedIds((cur) =>
-                                      applyBulkSelection(
-                                        preview.changes,
-                                        cur,
-                                        touchedTicks.current,
-                                        allBucketSelected ? 'clear_ids' : 'select_ids',
-                                        bucket.items.map((i) => i.id),
-                                      ),
+                                      applyBulkSelection(preview.changes, cur, touchedTicks.current, 'select_all'),
                                     )
                                   }
-                                  data-testid={`gs-bucket-toggle-${bucket.id}`}
+                                  data-testid="gs-select-all"
                                 >
-                                  {allBucketSelected ? 'Skip section' : 'Select section'}
+                                  Select all
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ghost small"
+                                  disabled={busy || selectedCount === 0}
+                                  onClick={() => {
+                                    const hadCreate = Object.keys(activeCreateSeats).length > 0;
+                                    setSelectedIds((cur) =>
+                                      applyBulkSelection(preview.changes, cur, touchedTicks.current, 'clear'),
+                                    );
+                                    if (hadCreate) {
+                                      schedulePreview(
+                                        mode,
+                                        assignmentsEdited.current ? assignments : undefined,
+                                        {},
+                                        true,
+                                        explicitWorkspaces,
+                                      );
+                                    }
+                                  }}
+                                  data-testid="gs-select-none"
+                                >
+                                  Clear
                                 </button>
                               </div>
-                              <ul className="gs-list">
-                                {bucket.items.map((item) => {
-                                  const check = canSelectChange(item, activeCreateSeats);
-                                  const checked = check.ok && selectedIds.has(item.id);
-                                  const layer = knowledgeLayerLabel(item.id);
-                                  const pack = item.id.startsWith('knowledge:')
-                                    ? packById.get(item.id.slice('knowledge:'.length))
-                                    : undefined;
-                                  return (
-                                    <li key={item.id}>
-                                      <label className={`gs-item-row${check.ok ? '' : ' is-unsupported'}`}>
-                                        <input
-                                          type="checkbox"
-                                          checked={checked}
-                                          disabled={busy || !check.ok}
-                                          onChange={() => toggleChange(item.id)}
-                                          data-testid={`gs-item-${item.id}`}
-                                        />
-                                        <span className="gs-item-main">
-                                          <span className="gs-item-top">
-                                            <strong>{item.label}</strong>
-                                            <span
-                                              className={`gs-badge ${
-                                                bucket.id === 'knowledge'
-                                                  ? 'is-knowledge'
-                                                  : bucket.id === 'roles'
-                                                    ? 'is-role'
-                                                    : 'is-skipped'
-                                              }`}
-                                            >
-                                              {layer ?? CHANGE_KIND_LABELS[item.kind] ?? item.kind}
-                                            </span>
-                                          </span>
-                                          <span className="gs-item-summary">
-                                            {item.from && pack?.news ? `What changed: ${pack.news}` : item.detail}
-                                          </span>
-                                          {(item.from || item.to) && (
-                                            <span className="gs-item-summary">
-                                              {item.from ? `${item.from} -> ` : ''}
-                                              {item.to ?? ''}
-                                            </span>
-                                          )}
-                                          {item.files.length > 0 && (
-                                            <span className="gs-item-summary">New files: {item.files.join(', ')}</span>
-                                          )}
-                                        </span>
-                                      </label>
-                                    </li>
-                                  );
-                                })}
-                              </ul>
                             </div>
-                          );
-                        })}
 
-                        {unsupportedChanges.length > 0 && (
-                          <div className="gs-bucket" data-testid="gs-bucket-unsupported">
-                            <div className="gs-bucket-head">
-                              <div className="gs-bucket-copy">
-                                <strong>
-                                  Not supported on this project yet{' '}
-                                  <span className="gs-count-badge">{unsupportedChanges.length}</span>
-                                </strong>
-                                <small>Shown for transparency and never selected or applied.</small>
-                              </div>
+                            <div className="gs-buckets">
+                              {previewBuckets.map((bucket) => {
+                                const bucketSelected = bucket.items.filter((i) => selectedIds.has(i.id)).length;
+                                const allBucketSelected = bucketSelected === bucket.items.length;
+                                return (
+                                  <div
+                                    key={bucket.id}
+                                    className="gs-bucket"
+                                    data-testid={`gs-bucket-${bucket.id}`}
+                                    role="group"
+                                    aria-label={bucket.title}
+                                  >
+                                    <div className="gs-bucket-head">
+                                      <div className="gs-bucket-copy">
+                                        <strong>
+                                          {bucket.title}{' '}
+                                          <span className="gs-count-inline">
+                                            ({bucketSelected} of {bucket.items.length})
+                                          </span>
+                                        </strong>
+                                        <small>{bucket.subtitle}</small>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="ghost small"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          setSelectedIds((cur) =>
+                                            applyBulkSelection(
+                                              preview.changes,
+                                              cur,
+                                              touchedTicks.current,
+                                              allBucketSelected ? 'clear_ids' : 'select_ids',
+                                              bucket.items.map((i) => i.id),
+                                            ),
+                                          )
+                                        }
+                                        data-testid={`gs-bucket-toggle-${bucket.id}`}
+                                      >
+                                        {allBucketSelected ? 'Skip section' : 'Select section'}
+                                      </button>
+                                    </div>
+                                    <ul className="gs-list">
+                                      {bucket.items.map((item) => {
+                                        const check = canSelectChange(item, activeCreateSeats);
+                                        const checked = check.ok && selectedIds.has(item.id);
+                                        const layer = knowledgeLayerLabel(item.id);
+                                        const pack = item.id.startsWith('knowledge:')
+                                          ? packById.get(item.id.slice('knowledge:'.length))
+                                          : undefined;
+                                        return (
+                                          <li key={item.id}>
+                                            <label className={`gs-item-row${check.ok ? '' : ' is-unsupported'}`}>
+                                              <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                disabled={busy || !check.ok}
+                                                onChange={() => toggleChange(item.id)}
+                                                data-testid={`gs-item-${item.id}`}
+                                              />
+                                              <span className="gs-item-main">
+                                                <span className="gs-item-top">
+                                                  <strong>{item.label}</strong>
+                                                  <span
+                                                    className={`gs-status-tag ${
+                                                      bucket.id === 'knowledge'
+                                                        ? 'is-knowledge'
+                                                        : bucket.id === 'roles'
+                                                          ? 'is-role'
+                                                          : 'is-skipped'
+                                                    }`}
+                                                  >
+                                                    {layer ?? CHANGE_KIND_LABELS[item.kind] ?? item.kind}
+                                                  </span>
+                                                </span>
+                                                <span className="gs-item-summary">
+                                                  {item.from && pack?.news ? `What changed: ${pack.news}` : item.detail}
+                                                </span>
+                                                {(item.from || item.to) && (
+                                                  <span className="gs-item-meta">
+                                                    {item.from ? `${item.from} -> ` : ''}
+                                                    {item.to ?? ''}
+                                                  </span>
+                                                )}
+                                                {item.files.length > 0 && (
+                                                  <span className="gs-item-meta">
+                                                    New files: {item.files.join(', ')}
+                                                  </span>
+                                                )}
+                                              </span>
+                                            </label>
+                                          </li>
+                                        );
+                                      })}
+                                    </ul>
+                                  </div>
+                                );
+                              })}
+
+                              {unsupportedChanges.length > 0 && (
+                                <div className="gs-bucket" data-testid="gs-bucket-unsupported">
+                                  <div className="gs-bucket-head">
+                                    <div className="gs-bucket-copy">
+                                      <strong>
+                                        Not supported on this project yet{' '}
+                                        <span className="gs-count-inline">({unsupportedChanges.length})</span>
+                                      </strong>
+                                      <small>Shown for transparency and never selected or applied.</small>
+                                    </div>
+                                  </div>
+                                  <ul className="gs-list">
+                                    {unsupportedChanges.map((item) => (
+                                      <li key={item.id}>
+                                        <label className="gs-item-row is-unsupported">
+                                          <input
+                                            type="checkbox"
+                                            checked={false}
+                                            disabled
+                                            readOnly
+                                            data-testid={`gs-item-${item.id}`}
+                                          />
+                                          <span className="gs-item-main">
+                                            <span className="gs-item-top">
+                                              <strong>{item.label}</strong>
+                                              <span className="gs-status-tag is-unsupported">Not supported</span>
+                                            </span>
+                                            <span className="gs-item-summary">{item.detail}</span>
+                                            {item.reason && <span className="gs-item-reason">{item.reason}</span>}
+                                          </span>
+                                        </label>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
                             </div>
-                            <ul className="gs-list">
-                              {unsupportedChanges.map((item) => (
-                                <li key={item.id}>
-                                  <label className="gs-item-row is-unsupported">
-                                    <input
-                                      type="checkbox"
-                                      checked={false}
-                                      disabled
-                                      readOnly
-                                      data-testid={`gs-item-${item.id}`}
-                                    />
-                                    <span className="gs-item-main">
-                                      <span className="gs-item-top">
-                                        <strong>{item.label}</strong>
-                                        <span className="gs-badge is-unsupported">Not supported</span>
-                                      </span>
-                                      <span className="gs-item-summary">{item.detail}</span>
-                                      {item.reason && <span className="gs-item-reason">{item.reason}</span>}
-                                    </span>
-                                  </label>
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  )}
+
+                  <div className="gs-secondary-tools">
+                    <WorkspaceChecks key={project.id} projectId={project.id} disabled={busy} />
+                    {runs.length > 0 && (
+                      <section className="gs-section" aria-label="Rollback history">
+                        <div className="gs-disclosure">
+                          <button
+                            type="button"
+                            className="gs-disclosure-btn"
+                            aria-expanded={showHistory}
+                            onClick={() => setShowHistory((v) => !v)}
+                            data-testid="gs-toggle-rollback"
+                          >
+                            <Icon name={showHistory ? 'chevronDown' : 'chevronRight'} size={14} />
+                            <span>Previous runs (rollback)</span>
+                            <span className="gs-disclosure-meta">
+                              {runs.length} {runs.length === 1 ? 'run' : 'runs'}
+                            </span>
+                          </button>
+                          {showHistory && (
+                            <ul className="gs-list gs-disclosure-list" data-testid="gs-rollback-list">
+                              {runs.map((run) => (
+                                <li key={run.id} className="gs-snap-row">
+                                  <div className="gs-snap-meta">
+                                    <strong>
+                                      {run.kind === 'upgrade' ? 'Upgrade' : 'Setup'} ({STUDIO_MODE_INFO[run.mode].name})
+                                    </strong>
+                                    <small>
+                                      {formatWhen(new Date(run.at).toISOString())} · {runStateLabel(run.state)} ·{' '}
+                                      {run.outcomes.length} {run.outcomes.length === 1 ? 'item' : 'items'}
+                                    </small>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="secondary small"
+                                    disabled={busy || !run.canRollBack}
+                                    onClick={() => void handlePreviewRollback(run)}
+                                    data-testid={`gs-rollback-${run.id}`}
+                                  >
+                                    {run.state === 'undone' ? 'Undone' : 'Roll back'}
+                                  </button>
                                 </li>
                               ))}
                             </ul>
-                          </div>
-                        )}
-                      </div>
+                          )}
+                        </div>
+                      </section>
                     )}
-                  </section>
-
-                  {preview.chats.length > 0 && (
-                    <section className="gs-section" aria-label="Map existing chats">
-                      <div className="gs-section-head">
-                        <button
-                          type="button"
-                          className="gs-section-toggle"
-                          aria-expanded={showChats}
-                          onClick={() => setShowChats((v) => !v)}
-                          data-testid="gs-toggle-chats"
-                        >
-                          <Icon name={showChats ? 'chevronDown' : 'chevronRight'} size={14} />
-                          <span>Map existing chats</span>
-                          <span className="gs-count-badge">{preview.chats.length}</span>
-                        </button>
-                        {showChats && (
-                          <div className="row-actions">
-                            <button
-                              type="button"
-                              className="ghost small"
-                              disabled={busy}
-                              onClick={applyRecommendations}
-                              data-testid="gs-use-recommendations"
-                            >
-                              Use recommendations
-                            </button>
-                            <button
-                              type="button"
-                              className="ghost small"
-                              disabled={busy}
-                              onClick={clearAssignments}
-                              data-testid="gs-clear-assignments"
-                            >
-                              Leave general
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                      {showChats && (
-                        <ul className="gs-list" data-testid="gs-chat-map-list">
-                          {preview.chats.map((c) => {
-                            const picked = assignments[c.chatId] ?? '';
-                            const chatRoles = rolesForWorkspaces(effectiveWorkspaces, [
-                              c.roleId,
-                              assignments[c.chatId],
-                              c.suggestion?.roleId,
-                            ]);
-                            return (
-                              <li key={c.chatId} className="gs-map-row">
-                                <div className="gs-map-info">
-                                  <div className="gs-map-title">
-                                    <ModelIcon provider={c.provider} size={14} />
-                                    <span>{rec.name(c.title)}</span>
-                                    {c.working && <span className="gs-badge is-applied">Active</span>}
-                                    {c.ownRole && (
-                                      <span
-                                        className="gs-badge is-skipped"
-                                        title="Your own role words stay as they are; this only adds the specialist job beside it."
-                                      >
-                                        Custom: {c.ownRole} (kept)
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="gs-map-reason">
-                                    {c.ownRole
-                                      ? `Your custom role words stay untouched.${c.suggestion ? ` Suggestion: ${c.suggestion.reason} (${c.suggestion.sure} match).` : ''}`
-                                      : c.suggestion
-                                        ? `${c.suggestion.reason} (${c.suggestion.sure} match${c.suggestion.sure === 'low' ? ', left unticked' : ''})`
-                                        : `${c.messages} ${c.messages === 1 ? 'message' : 'messages'}`}
-                                  </span>
-                                </div>
-                                <Select
-                                  aria-label={`Specialist role for ${rec.name(c.title)}`}
-                                  value={picked}
-                                  disabled={busy}
-                                  onChange={(e) =>
-                                    changeChatRole(c.chatId, (e.target.value || null) as StudioRoleId | null)
-                                  }
-                                  data-testid={`gs-chat-role-${c.chatId}`}
-                                >
-                                  <option value="">Keep as general chat</option>
-                                  {chatRoles.map((r) => (
-                                    <option key={r.id} value={r.id}>
-                                      {r.name}
-                                    </option>
-                                  ))}
-                                </Select>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </section>
-                  )}
-
-                  {createChanges.length > 0 && (
-                    <section className="gs-section" aria-label="Optional missing specialists">
-                      <div className="gs-section-head">
-                        <button
-                          type="button"
-                          className="gs-section-toggle"
-                          aria-expanded={showSpecialists}
-                          onClick={() => setShowSpecialists((v) => !v)}
-                          data-testid="gs-toggle-specialists"
-                        >
-                          <Icon name={showSpecialists ? 'chevronDown' : 'chevronRight'} size={14} />
-                          <span>Optional missing specialists</span>
-                          <span className="gs-count-badge">
-                            {createChanges.filter((c) => selectedIds.has(c.id)).length} / {createChanges.length}
-                          </span>
-                        </button>
-                      </div>
-                      {showSpecialists && (
-                        <ul className="gs-list" data-testid="gs-missing-specialists">
-                          {createChanges.map((ch) => {
-                            const role = ch.roleId ? studioRole(ch.roleId) : null;
-                            const roleId = ch.roleId;
-                            const seatKey = roleId ? (createSeatKeys[roleId] ?? defaultChoice?.key ?? '') : '';
-                            const checked = selectedIds.has(ch.id) && Boolean(roleId && createSeats[roleId]);
-                            const canPick = ch.supported && joinableChoices.length > 0;
-                            return (
-                              <li key={ch.id} className="gs-map-row">
-                                <label className={`gs-item-row${canPick ? '' : ' is-unsupported'}`}>
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    disabled={busy || !canPick || !roleId}
-                                    onChange={(e) => roleId && toggleCreateSpecialist(ch.id, roleId, e.target.checked)}
-                                    data-testid={`gs-create-specialist-${roleId ?? ch.id}`}
-                                  />
-                                  <span className="gs-item-main">
-                                    <strong>{role?.name ?? ch.label}</strong>
-                                    <span className="gs-item-summary">{role?.about ?? ch.detail}</span>
-                                    {!ch.supported && ch.reason && <span className="gs-item-reason">{ch.reason}</span>}
-                                  </span>
-                                </label>
-                                {roleId && (
-                                  <Select
-                                    aria-label={`AI for ${role?.name ?? roleId}`}
-                                    value={seatKey}
-                                    disabled={busy || !canPick}
-                                    onChange={(e) => pickSpecialistSeat(ch.id, roleId, e.target.value)}
-                                    data-testid={`gs-create-seat-${roleId}`}
-                                  >
-                                    {joinableChoices.length === 0 && <option value="">No AI connected</option>}
-                                    {joinableChoices.map((c) => (
-                                      <option key={c.key} value={c.key}>
-                                        {c.label}
-                                        {connected[c.key] === false ? ' (not connected)' : ''}
-                                      </option>
-                                    ))}
-                                  </Select>
-                                )}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </section>
-                  )}
-                </>
-              )}
-
-              <WorkspaceChecks key={project.id} projectId={project.id} disabled={busy} />
-              {runs.length > 0 && (
-                <section className="gs-section" aria-label="Rollback history">
-                  <div className="gs-section-head">
-                    <button
-                      type="button"
-                      className="gs-section-toggle"
-                      aria-expanded={showHistory}
-                      onClick={() => setShowHistory((v) => !v)}
-                      data-testid="gs-toggle-rollback"
-                    >
-                      <Icon name={showHistory ? 'chevronDown' : 'chevronRight'} size={14} />
-                      <span>Previous studio runs (rollback)</span>
-                      <span className="gs-count-badge">{runs.length}</span>
-                    </button>
                   </div>
-                  {showHistory && (
-                    <ul className="gs-list" data-testid="gs-rollback-list">
-                      {runs.map((run) => (
-                        <li key={run.id} className="gs-snap-row">
-                          <div className="gs-snap-meta">
-                            <strong>
-                              {run.kind === 'upgrade' ? 'Upgrade' : 'Setup'} ({STUDIO_MODE_INFO[run.mode].name})
-                            </strong>
-                            <small>
-                              {formatWhen(new Date(run.at).toISOString())} · {runStateLabel(run.state)} ·{' '}
-                              {run.outcomes.length} {run.outcomes.length === 1 ? 'item' : 'items'}
-                            </small>
-                          </div>
-                          <button
-                            type="button"
-                            className="secondary small"
-                            disabled={busy || !run.canRollBack}
-                            onClick={() => void handlePreviewRollback(run)}
-                            data-testid={`gs-rollback-${run.id}`}
-                          >
-                            {run.state === 'undone' ? 'Undone' : 'Roll back'}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              )}
-            </>
+                </>
+              ) : null}
+            </div>
           )}
         </div>
 
         {error && (
-          <p className="create-job-error" role="alert" data-testid="gs-error">
+          <p className="create-job-error gs-error-bar" role="alert" data-testid="gs-error">
             {error}
           </p>
         )}
 
-        <footer className="modal-foot">
+        <footer className="modal-foot gs-foot">
           <div className="gs-foot-left">
-            {missingWorkspace && !applied && (
-              <span role="status">Select the workspace change to apply this setup.</span>
-            )}
-            {!applied && (
-              <button
-                type="button"
-                className="ghost small"
-                disabled={loading || busy}
-                onClick={() =>
-                  void loadPreviewNow(
-                    mode,
-                    assignmentsEdited.current ? assignments : undefined,
-                    activeCreateSeats,
-                    true,
-                    explicitWorkspaces,
-                  )
-                }
-                data-testid="gs-refresh-preview"
-              >
-                <Icon name="refresh" size={13} />
-                Refresh preview
+            {!showingOutcome && step !== 'workspace' && (
+              <button type="button" className="ghost" disabled={busy} onClick={prevAction} data-testid="gs-step-back">
+                <Icon name="chevronLeft" size={14} />
+                Back
               </button>
             )}
-            {!applied && preview?.status.state === 'upgrade' && (
+            {!showingOutcome && preview?.status.state === 'upgrade' && (step === 'workspace' || step === 'review') && (
               <button
                 type="button"
                 className="ghost small"
@@ -1381,11 +1634,12 @@ export function GameStudioDialog({
               </button>
             )}
           </div>
-          {applied ? (
+
+          {showingOutcome ? (
             <button type="button" className="primary" onClick={onClose} data-testid="gs-done">
               Done
             </button>
-          ) : (
+          ) : step === 'review' ? (
             <>
               <button type="button" className="secondary" onClick={tryClose}>
                 Cancel
@@ -1399,9 +1653,19 @@ export function GameStudioDialog({
               >
                 {busy
                   ? 'Applying...'
-                  : preview?.kind === 'upgrade'
-                    ? `Apply ${selectedCount} selected`
+                  : isUpgrade
+                    ? `Apply upgrade (${selectedCount})`
                     : `Apply setup (${selectedCount})`}
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="secondary" onClick={tryClose}>
+                Cancel
+              </button>
+              <button type="button" className="primary" disabled={busy} onClick={nextAction} data-testid="gs-step-next">
+                {step === 'workspace' ? 'Continue to team' : 'Review changes'}
+                <Icon name="arrowRight" size={14} />
               </button>
             </>
           )}

@@ -12,6 +12,8 @@ import { absOf } from '../vault/layout';
 import { claudeOwnSkills, listSkills, type OwnSkill, type PluginExtras } from '../vault/skills';
 import { BUILTIN_SKILLS, type BuiltinSkill } from './builtin';
 import { fittingSkill, indexSkills, searchSkills, type SkillIndex } from './match';
+import { hasRobloxSkills, type SkillScope } from './project';
+import { ROBLOX_LIMITS, ROBLOX_SKILLS } from './roblox';
 
 /** Settings: what I chose per skill ({ name: mode }), and the Claude config folders with skills in them. */
 export const SKILL_MODES_KEY = 'skillModes';
@@ -50,12 +52,37 @@ export function shortLine(text: string, max = LINE): string {
   return `${cut.slice(0, at > 0 ? at : max).replace(/[\s,.;:!?-]+$/, '')}...`;
 }
 
-/** Nightport's own first by group, then mine, then Claude Code's. One of mine takes the place of a namesake. */
-export function allSkills(root: string, modes: SkillModes, own: readonly OwnSkill[] = []): SkillEntry[] {
-  const mine = listSkills(root).map((s) => ({ ...s, key: s.folder.split('/').pop()! }));
+/** The skills for Roblox games by name: only a chat hasRobloxSkills() says yes for gets them. */
+const FOR_ROBLOX: ReadonlySet<string> = new Set(ROBLOX_SKILLS.map((b) => b.name));
+
+/**
+ * One for Roblox games is found when it fits, or off, and never told to a chat from its start: that couldn't be taken
+ * back once Roblox support is off for its project.
+ */
+const robloxMode = (mode: SkillMode | undefined): SkillMode => (mode === 'off' ? 'off' : 'fits');
+
+/** Whether a skill comes and goes with Roblox support. One of mine I set to be in every chat doesn't. */
+export const robloxOnly = (s: Pick<SkillEntry, 'name' | 'source' | 'mode'>): boolean =>
+  FOR_ROBLOX.has(s.name) && (s.source === 'nightport' || (s.source === 'yours' && s.mode !== 'always'));
+
+/**
+ * Nightport's own first by group, then mine, then Claude Code's. One of mine takes the place of a namesake.
+ * `roblox`: with the ones for Roblox games, for who has them (hasRobloxSkills).
+ */
+export function allSkills(
+  root: string,
+  modes: SkillModes,
+  own: readonly OwnSkill[] = [],
+  roblox = false,
+): SkillEntry[] {
+  const builtins = roblox ? [...BUILTIN_SKILLS, ...ROBLOX_SKILLS] : BUILTIN_SKILLS;
+  const mine = listSkills(root)
+    .map((s) => ({ ...s, key: s.folder.split('/').pop()! }))
+    // My version of one for Roblox games goes where that one goes, unless I set it to be in every chat.
+    .filter((s) => roblox || !robloxOnly({ name: s.key, source: 'yours', mode: modes[s.key] ?? 'always' }));
   const taken = new Set(mine.map((s) => s.key));
   const out: SkillEntry[] = [];
-  for (const b of BUILTIN_SKILLS) {
+  for (const b of builtins) {
     if (taken.has(b.name)) continue;
     out.push({
       name: b.name,
@@ -64,7 +91,7 @@ export function allSkills(root: string, modes: SkillModes, own: readonly OwnSkil
       description: `${b.does} ${b.when}`,
       does: b.does,
       when: b.when,
-      mode: modes[b.name] ?? b.mode,
+      mode: FOR_ROBLOX.has(b.name) ? robloxMode(modes[b.name]) : (modes[b.name] ?? b.mode),
       source: 'nightport',
       folder: null,
       asks: b.asks,
@@ -73,7 +100,7 @@ export function allSkills(root: string, modes: SkillModes, own: readonly OwnSkil
     });
   }
   for (const s of mine) {
-    const b = BUILTIN_SKILLS.find((x) => x.name === s.key);
+    const b = builtins.find((x) => x.name === s.key);
     out.push({
       name: s.key,
       title: b?.title ?? titleOf(s.key),
@@ -118,7 +145,8 @@ export const builtinFile = (b: BuiltinSkill): string =>
 
 /** What the plugin folder gets besides the vault's skills, and which of those it leaves out. */
 export function pluginExtras(root: string, modes: SkillModes): PluginExtras {
-  const all = allSkills(root, modes);
+  // All of mine have to be known here, or a copy that belongs to Roblox games would go to every Claude chat.
+  const all = allSkills(root, modes, [], true);
   return {
     files: all
       .filter((s) => s.builtin && s.mode === 'always')
@@ -174,7 +202,7 @@ const READ_MAX = 40_000;
 
 /** A skill's instructions, without its front matter, and where its other files are. */
 export function skillText(s: SkillEntry): string {
-  if (s.builtin) return s.builtin.steps;
+  if (s.builtin) return s.builtin.game === 'roblox' ? `${ROBLOX_LIMITS}\n\n${s.builtin.steps}` : s.builtin.steps;
   // Looked at again: the file may have become a link since the list was made. Claude Code follows links
   // in its own folder, where people put them on purpose, so those stay as Claude Code has them.
   if (s.source === 'yours' && !lstatSync(s.file!).isFile()) throw new Error(`${s.name} is a link, not a file.`);
@@ -220,8 +248,8 @@ export function skillsTool(skills: readonly SkillEntry[], args: { query?: unknow
   return usable.length ? usable.map((s) => `- ${s.name}: ${shortLine(s.does, 90)}`).join('\n') : 'No skills are on.';
 }
 
-/** The skills as the stdio server sees them: it reads what I chose from the database, never writes it. */
-export function skillsFromDb(db: DatabaseSync, root: string): SkillEntry[] {
+/** The skills as a chat's tool sees them. It reads what I chose from the database and never writes it. */
+export function skillsFromDb(db: DatabaseSync, root: string, scope: SkillScope | null = null): SkillEntry[] {
   const get = (key: string): unknown => {
     try {
       const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
@@ -230,7 +258,12 @@ export function skillsFromDb(db: DatabaseSync, root: string): SkillEntry[] {
       return null;
     }
   };
-  return allSkills(root, asModes(get(SKILL_MODES_KEY)), claudeOwnSkills(asDirs(get(SKILL_DIRS_KEY)), root));
+  return allSkills(
+    root,
+    asModes(get(SKILL_MODES_KEY)),
+    claudeOwnSkills(asDirs(get(SKILL_DIRS_KEY)), root),
+    scope !== null && hasRobloxSkills(db, scope),
+  );
 }
 
 // ---- The line a message gets ----
@@ -251,21 +284,17 @@ export class SkillGuide {
   private readonly told = new Map<number, Map<string, number>>();
 
   constructor(
-    private readonly skills: () => SkillEntry[],
+    /** What a chat has now: not every chat has the ones for Roblox games. */
+    private readonly skills: (chatId: number) => SkillEntry[],
     /** The engine of the game a chat works on; null when its project is no game. */
     private readonly engineOf: (chatId: number) => GameEngine | null = () => null,
   ) {}
 
-  private current(): SkillIndex<SkillEntry> {
-    const all = this.skills();
+  private current(chatId: number): SkillIndex<SkillEntry> {
+    const all = this.skills(chatId);
     const key = all.map((s) => [s.name, s.mode, s.source, s.file, s.description].join('\n')).join('\n\n');
     if (this.index?.key !== key) this.index = { key, of: indexSkills(all) };
     return this.index.of;
-  }
-
-  /** A skill by its name, for "/name". */
-  named(name: string): SkillEntry | null {
-    return this.skills().find((s) => s.name.toLowerCase() === name.toLowerCase()) ?? null;
   }
 
   /** What to add to this message, and the skill it is about; null when none clearly fits. */
@@ -276,7 +305,13 @@ export class SkillGuide {
     item = 0,
   ): { skill: string; line: string; asked: boolean } | null {
     const engine = this.engineOf(chatId);
-    const hit = fittingSkill(this.current(), text, (s) => isFor(s, engine));
+    // In a Roblox game its own skill goes before a general one that fits as well.
+    const hit = fittingSkill(
+      this.current(chatId),
+      text,
+      (s) => isFor(s, engine),
+      (s) => (FOR_ROBLOX.has(s.name) ? 1 : 0),
+    );
     if (!hit) return null;
     const { skill, asked } = hit;
     if (!asked && (skill.mode === 'off' || this.told.get(chatId)?.has(skill.name))) return null;

@@ -16,8 +16,8 @@ export interface SendDeps {
   createChat(projectId: number, title: string, provider: ProviderId): Promise<Chat>;
   /** Claude Code's own command or skill by that name (/compact, /context), as it last reported them. */
   claudeKnows?(name: string): boolean;
-  /** A skill by that name, which any model can be pointed to. */
-  isSkill?(name: string): boolean;
+  /** A skill by that name that this chat has: any model can be pointed to it. */
+  isSkill?(name: string, chatId: number): boolean;
   log: Logger;
 }
 
@@ -61,7 +61,7 @@ export async function routeAndSend(
     // A skill goes to whichever model the chat has, with a line that tells it which one (skills/guide.ts).
     if (
       !d.operator.knows(decision.name) &&
-      (d.isSkill?.(decision.name) || (from.provider === 'claude' && d.claudeKnows?.(decision.name)))
+      (d.isSkill?.(decision.name, chatId) || (from.provider === 'claude' && d.claudeKnows?.(decision.name)))
     ) {
       if (d.chats.isBusy(chatId)) {
         const q = d.chats.enqueue(chatId, text.trim(), attachmentIds);

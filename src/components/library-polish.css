@@ -1,0 +1,156 @@
+/* Evidence: the picture large, and what a piece of work has to show inside the task it belongs to. */
+
+dialog.proof-large {
+  padding: 0;
+  color: var(--color-text);
+}
+
+.proof-large-in {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px;
+}
+
+.proof-large .proof-large-in > img {
+  min-height: 0;
+  max-height: calc(94vh - 130px);
+  margin: 0 auto;
+}
+
+.proof-large-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 24px;
+}
+
+.proof-large-foot > div {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.proof-large-foot p {
+  margin: 4px 0 0;
+}
+
+.proof-large-foot button {
+  flex: none;
+}
+
+/* Its own width, not the window's: the same points show on a wide page and in a narrow task. */
+.proof-points {
+  container: proof-points / inline-size;
+}
+
+.proof-facts {
+  overflow-wrap: anywhere;
+}
+
+.proof-evidence {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text);
+}
+
+.proof-evidence > h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.proof-evidence > h3 .check-when {
+  margin-left: 6px;
+  font-weight: 400;
+}
+
+.proof-evidence .proof-points {
+  margin-top: 8px;
+}
+
+.proof-evidence .check-title h3 {
+  font-weight: 500;
+}
+
+@container proof-points (max-width: 520px) {
+  .proof-points .proof-point {
+    flex-wrap: wrap;
+  }
+
+  .proof-points .check-main {
+    flex: 1 1 calc(100% - 40px);
+  }
+
+  .proof-points .proof-picture {
+    margin-left: 30px;
+  }
+}
+
+/* ---- On a team's list ---- */
+
+.team-tasks {
+  container: team-tasks / inline-size;
+}
+
+.team-tasks .team-task-row.has-evidence {
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 132px);
+}
+
+.team-tasks button.team-task-evidence {
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.team-tasks button.team-task-evidence.is-fails {
+  color: var(--color-danger);
+}
+
+.team-tasks button.team-task-evidence.is-yours {
+  color: var(--color-warn);
+}
+
+.team-tasks .team-task-more .proof-evidence p {
+  margin: 4px 0 0;
+  white-space: normal;
+}
+
+/* The title has the row; how far it is, its evidence and who has it go under it. */
+@container team-tasks (max-width: 560px) {
+  .team-tasks .team-task-row,
+  .team-tasks .team-task-row.has-evidence {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    padding-bottom: 6px;
+  }
+
+  .team-tasks button.team-task-main {
+    flex: 1 0 100%;
+  }
+
+  .team-tasks .team-task-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .team-tasks .team-task-state {
+    padding-left: 28px;
+  }
+
+  .team-tasks button.team-task-evidence {
+    order: 1;
+  }
+
+  .team-tasks .team-task-who {
+    max-width: 100%;
+  }
+
+  .team-tasks .team-task-more {
+    padding-left: 6px;
+  }
+}

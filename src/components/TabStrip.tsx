@@ -16,6 +16,7 @@ interface Props {
   onSelect(chatId: number): void;
   onClose(chatId: number): void;
   onCloseOthers(chatId: number): void;
+  onCloseSide(chatId: number, side: 'left' | 'right'): void;
   onOpenInSplit(chatId: number): void;
   onToggleSplit(): void;
   onNewChat(): void;
@@ -30,6 +31,7 @@ export function TabStrip({
   onSelect,
   onClose,
   onCloseOthers,
+  onCloseSide,
   onOpenInSplit,
   onToggleSplit,
   onNewChat,
@@ -45,14 +47,33 @@ export function TabStrip({
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [activeChatId, which]);
 
-  if (tabs.length === 0) return null;
+  const hasTabs = tabs.length > 0;
+  useEffect(() => {
+    const strip = list.current;
+    if (!strip) return;
+    // A regular mouse wheel should reach the same tabs as a sideways trackpad gesture.
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.deltaX || !e.deltaY) return;
+      const unit = e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? strip.clientWidth : 1;
+      const start = strip.scrollLeft;
+      strip.scrollLeft += e.deltaY * unit;
+      if (strip.scrollLeft !== start) e.preventDefault();
+    };
+    strip.addEventListener('wheel', wheel, { passive: false });
+    return () => strip.removeEventListener('wheel', wheel);
+  }, [hasTabs]);
+
+  if (!hasTabs) return null;
 
   /** The tab Tab goes to: the open one, or the first on a page without one. The arrows go on from there. */
   const stop = tabs.some((c) => c.id === activeChatId) ? activeChatId : tabs[0]!.id;
   const onTabKey = (e: KeyboardEvent<HTMLElement>, id: number) => {
     // Keys on the cross are its own.
     if (e.target !== e.currentTarget) return;
-    if (e.key === 'Enter' || e.key === ' ') onSelect(id);
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      const chat = tabs.find((t) => t.id === id)!;
+      context.open(e, rec.name(chat.title), menuFor(chat));
+    } else if (e.key === 'Enter' || e.key === ' ') onSelect(id);
     else if (e.key === 'Delete') onClose(id);
     else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
       const all = [...(list.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
@@ -90,6 +111,17 @@ export function TabStrip({
       disabled: tabs.length <= 1,
       run: () => onCloseOthers(c.id),
     },
+    ...(['left', 'right'] as const).map((side) => {
+      const at = tabs.indexOf(c);
+      const count = side === 'left' ? at : tabs.length - at - 1;
+      return {
+        id: 'close-' + side,
+        label: side === 'left' ? 'Close tabs to the left' : 'Close tabs to the right',
+        disabled: count === 0,
+        hint: count ? String(count) : undefined,
+        run: () => onCloseSide(c.id, side),
+      };
+    }),
   ];
 
   return (
@@ -150,17 +182,17 @@ export function TabStrip({
             );
           })}
         </div>
-        <button
-          type="button"
-          className="ghost icon-only chat-tab-add"
-          onClick={onNewChat}
-          aria-label="New chat tab"
-          title={`New chat (${keys.newChat})`}
-          data-testid="chat-tab-new"
-        >
-          <Icon name="plus" size={14} />
-        </button>
       </div>
+      <button
+        type="button"
+        className="ghost icon-only chat-tab-add"
+        onClick={onNewChat}
+        aria-label="New chat tab"
+        title={`New chat (${keys.newChat})`}
+        data-testid="chat-tab-new"
+      >
+        <Icon name="plus" size={14} />
+      </button>
       {tabs.length >= 2 && (
         <button
           type="button"

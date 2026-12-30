@@ -3,12 +3,15 @@
 // out (team-tool.ts). No Electron imports.
 import { z } from 'zod';
 import { GAME_CHECK_IDS, type GameCheckId } from '../shared/game';
-import { MAX_ASKS, PROOF_WAYS, type ProofWay } from '../shared/proof';
+import { MAX_ASKS, NARROWED, PROOF_WAYS, type ProofWay } from '../shared/proof';
+import { TEST_FILTER } from './plan';
 
 export const GAME_PROOF_TOOL = 'game_proof';
 
 const WAYS =
-  'by: run (checks pass; checks names which, else the quick ones; Nightport reads the results itself), picture (a PNG or ' +
+  'by: run (checks pass; checks names which, else the quick ones; Nightport reads the results itself; tests, with ' +
+  "checks naming tests or playtests, asks for only those tests, like run_game_checks' tests: Tidy+World, which then has " +
+  'to be run with exactly that, and never stands for the whole suite), picture (a PNG or ' +
   'JPEG of the game running), speed (fps to hold, from a file of frame times), device (it ran on a real phone or headset) ' +
   'or person (only the user can say: fun, comfort, feel)';
 
@@ -27,12 +30,18 @@ const ASK_FIELDS = {
   what: { type: 'string', minLength: 1, maxLength: 300, description: WHAT },
   by: { type: 'string', enum: [...PROOF_WAYS] },
   checks: { type: 'array', maxItems: GAME_CHECK_IDS.length, items: { type: 'string', enum: [...GAME_CHECK_IDS] } },
+  tests: {
+    type: 'string',
+    minLength: 1,
+    maxLength: 200,
+    description: 'run: only these tests, names with + between several; left out, all of them',
+  },
   fps: { type: 'integer', minimum: 10, maximum: 240, description: 'speed: the frames a second to hold' },
 } as const;
 
 /** A task's proof in team_work, for a game's team alone. */
 export const TEAM_PROOF_WORDS =
-  ` proof (hand_out, change): what the task has to show before you can accept it, up to ${MAX_ASKS}, each with what and ` +
+  ` Include proof on each task in the original hand_out. A later change can be too late once work starts. proof (hand_out, change): what the task has to show before you can accept it, up to ${MAX_ASKS}, each with what and ` +
   `${WAYS}. Ask for one that shows the game running: a build alone never does. game_proof says how each stands.`;
 
 export const PROOF_JSON = {
@@ -49,6 +58,7 @@ export const proofZod = () =>
         what: z.string().min(1).max(300),
         by: z.enum(PROOF_WAYS),
         checks: z.array(z.enum(GAME_CHECK_IDS)).max(GAME_CHECK_IDS.length).optional(),
+        tests: z.string().min(1).max(200).optional(),
         fps: z.number().int().min(10).max(240).optional(),
       }),
     )
@@ -98,6 +108,8 @@ export interface ProofInput {
   what: string;
   by: ProofWay;
   checks?: GameCheckId[];
+  /** Only these tests, as the engine takes the filter. */
+  tests?: string;
   fps?: number;
 }
 
@@ -110,6 +122,20 @@ export type ProofArgs =
 function words(v: unknown, what: string, max: number): string {
   const t = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
   if (!t || t.length > max) throw new Error(`${what} must be 1 to ${max.toLocaleString('en-US')} characters.`);
+  return t;
+}
+
+/** The names in a test filter. */
+const testNames = (filter: string): string[] => filter.split('+').map((t) => t.trim());
+
+/** The tests an ask is about. Each name has to be one that a report can be held against, or nobody could tell it ran. */
+function scope(given: unknown, by: ProofWay, checks: readonly string[] | undefined): string {
+  if (by !== 'run' || !checks?.some((c) => NARROWED.has(c)))
+    throw new Error('tests goes with by run, and checks that name tests or playtests.');
+  const t = typeof given === 'string' ? given.trim() : '';
+  if (!t || !TEST_FILTER.test(t)) throw new Error('tests: names, dots and + between several.');
+  if (!testNames(t).every((n) => /^(?:StartsWith:)?[^:]*\w[^:]*$/i.test(n) && !/^StartsWith:\W*$/i.test(n)))
+    throw new Error('tests needs a name on each side of a +, and names of tests, not a Group: or Filter: of them.');
   return t;
 }
 
@@ -126,6 +152,7 @@ export function proofAsks(v: unknown): ProofInput[] {
         throw new Error(`A check is one of ${GAME_CHECK_IDS.join(', ')}.`);
       out.checks = [...new Set(a.checks as GameCheckId[])];
     }
+    if (a.tests !== undefined) out.tests = scope(a.tests, by, out.checks);
     if (by === 'speed') {
       if (typeof a.fps !== 'number' || !Number.isInteger(a.fps) || a.fps < 10 || a.fps > 240)
         throw new Error('speed needs fps: the frames a second to hold, 10 to 240.');

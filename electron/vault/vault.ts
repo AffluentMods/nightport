@@ -169,9 +169,9 @@ export class Vault {
     return memoryPreamble(readMemory(this.root), approvedNotes(this.deps.db, projectId));
   }
 
-  /** What every chat is told about the vault's knowledge base ('' when there is none). */
-  knowledgeNote(): string {
-    return knowledgeNote(this.root);
+  /** What a chat is told about the vault's knowledge base ('' when there is none). */
+  knowledgeNote(how: 'read' | 'search' = 'read'): string {
+    return knowledgeNote(this.root, how);
   }
 
   memoryFile(file: 'about-me' | 'rules'): string {

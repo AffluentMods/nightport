@@ -13,7 +13,9 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync,
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { cardFile } from '../cards/write';
+import { NO_CHATS } from '../chat/roles';
 import { TEAM_TOOL } from '../chat/team-tool';
+import { robloxCan, robloxOn, stillThatGame } from '../roblox/capabilities';
 import { ENGINE_NAMES } from '../shared/game';
 import {
   STUDIO_CHANGE_KINDS,
@@ -54,6 +56,7 @@ import { GAME_PROOF_TOOL } from './proof-tool';
 import { DOCS, DOCS_DIR, docFile, docText, findNotes, SOURCES_FILE, sourcesText } from './studio-docs';
 import { STUDIO_PACKS, type StudioPack } from './studio-packs';
 import { suggestRoles } from './studio-suggest';
+import { detectVrProject, vrPackSources, vrPackTopics, type VrSource, type VrTopic } from './studio-vr';
 
 /** What there is to set up. Handed in, so a test can bring out a newer one. */
 export interface StudioCatalog {
@@ -108,6 +111,8 @@ export interface StudioDeps {
   setRole(chatId: number, role: RoleWords | null): void;
   /** Tells a chat that is going something, with its next message. */
   tellChat(chatId: number, text: string): void;
+  /** Whether a chat's session can reach the other chats (CrewLink.reaches); it can where this isn't given. */
+  reaches?(chatId: number): boolean;
   /** Throws in plain words when that AI can't be used. */
   makeChat(projectId: number, title: string, seat: StudioSeat, role: RoleWords): Promise<Chat>;
   /** It can change files, so it can be on a team. */
@@ -308,10 +313,31 @@ export class GameStudio {
         .run(projectId, packId, version);
   }
 
-  /** The parts of the knowledge that are for this game and the jobs it has. */
-  private packsFor(game: FoundGame | null, roles: ReadonlySet<StudioRoleId>): StudioPack[] {
+  /** True when the project targets VR/headsets by workspace, XR specialist, or detected OpenXR/VR metadata. */
+  private isVrRelevant(
+    project: Project,
+    workspaces: readonly WorkspaceId[],
+    game: FoundGame | null,
+    roles: ReadonlySet<StudioRoleId>,
+  ): boolean {
+    if (workspaces.includes('vr') || roles.has('xr')) return true;
+    return detectVrProject(project.path, game, this.d.denied).length > 0;
+  }
+
+  /** The parts of the knowledge that are for this project, its engine, its workspaces and the jobs it has. */
+  private packsFor(
+    game: FoundGame | null,
+    roles: ReadonlySet<StudioRoleId>,
+    vr = false,
+    installed: ReadonlyMap<string, number> = new Map(),
+  ): StudioPack[] {
     return this.what.packs.filter(
-      (p) => p.version > 0 && (!p.engine || p.engine === game?.engine) && (!p.role || roles.has(p.role)),
+      (p) =>
+        p.version > 0 &&
+        (!p.engine || p.engine === game?.engine) &&
+        (!p.role || roles.has(p.role)) &&
+        (!p.roles || p.roles.some((r) => roles.has(r))) &&
+        (!p.workspace || (p.workspace === 'vr' && (vr || installed.has(p.id)))),
     );
   }
 
@@ -345,12 +371,17 @@ export class GameStudio {
   // ---------- What is there ----------
 
   /** What is newer than what I was shown last, one line each. */
-  private news(row: StudioRow, packs: readonly StudioPack[]): string[] {
+  private news(row: StudioRow, packs: readonly StudioPack[], installed: ReadonlyMap<string, number>): string[] {
     const setup = row.seen.setup ?? row.version;
     return [
       ...this.what.releases.filter((r) => r.version > setup && r.version <= this.what.version).flatMap((r) => r.news),
       ...packs
-        .filter((p) => p.version > (row.seen[p.id] ?? 0))
+        .filter((p) => {
+          const seen = row.seen[p.id] ?? 0;
+          if (p.version <= seen) return false;
+          // Opt-in packs notify once when first relevant, and thereafter only when adopted.
+          return !p.optIn || installed.has(p.id) || seen === 0;
+        })
         .map((p) => `${p.title}: ${p.news || 'better knowledge.'}`),
     ];
   }
@@ -366,9 +397,13 @@ export class GameStudio {
     const game = this.gameIn(project);
     const row = this.row(projectId);
     const members = this.members(projectId);
-    const packs = this.packsFor(row && !usesGame(row.workspaces) ? null : game, new Set(members.map((m) => m.role_id)));
+    const workspaces = row?.workspaces ?? [];
+    const roles = new Set(members.map((m) => m.role_id));
+    const effectiveGame = row && !usesGame(workspaces) ? null : game;
     const has = this.packsOf(projectId);
-    const news = row ? this.news(row, packs) : [];
+    const vr = this.isVrRelevant(project, workspaces, effectiveGame, roles);
+    const packs = this.packsFor(effectiveGame, roles, vr, has);
+    const news = row ? this.news(row, packs, has) : [];
     const isGame = game !== null || this.profile(projectId) === 'game';
     return {
       projectId,
@@ -441,13 +476,20 @@ export class GameStudio {
   knowledgeFor(chatId: number): { id: string; title: string; version: number }[] {
     const job = this.jobOf(chatId);
     if (!job) return [];
-    const game = usesGame(this.row(job.projectId)?.workspaces ?? [])
-      ? this.gameIn(this.d.store.getProject(job.projectId))
-      : null;
+    const project = this.d.store.getProject(job.projectId);
+    const workspaces = this.row(job.projectId)?.workspaces ?? [];
+    const game = usesGame(workspaces) ? this.gameIn(project) : null;
+    const roles = new Set(this.members(job.projectId).map((m) => m.role_id));
+    roles.add(job.role.id);
+    const vr = this.isVrRelevant(project, workspaces, game, roles);
     const has = this.packsOf(job.projectId);
     return this.what.packs.flatMap((p) => {
       const version = has.get(p.id);
-      const mine = (!p.engine || p.engine === game?.engine) && (!p.role || p.role === job.role.id);
+      const mine =
+        (!p.engine || p.engine === game?.engine) &&
+        (!p.role || p.role === job.role.id) &&
+        (!p.roles || p.roles.includes(job.role.id)) &&
+        (!p.workspace || (p.workspace === 'vr' && vr));
       return version && mine ? [{ id: p.id, title: p.title, version }] : [];
     });
   }
@@ -460,6 +502,33 @@ export class GameStudio {
       )
       .get(projectId, packId) as { body: string } | undefined;
     return r?.body ?? null;
+  }
+
+  /** On-demand retrieval of an installed pack's pinned text, topics, official sources and version limits. */
+  knowledgeDetail(
+    projectId: number,
+    packId: string,
+  ): {
+    id: string;
+    title: string;
+    version: number;
+    body: string;
+    sources: readonly VrSource[];
+    topics: readonly VrTopic[];
+  } | null {
+    const version = this.packsOf(projectId).get(packId);
+    if (version === undefined) return null;
+    const body = this.knowledgeText(projectId, packId);
+    if (body === null) return null;
+    const pack = this.what.packs.find((p) => p.id === packId);
+    return {
+      id: packId,
+      title: pack?.title ?? packId,
+      version,
+      body,
+      sources: pack?.sources ?? vrPackSources(packId),
+      topics: vrPackTopics(packId),
+    };
   }
 
   /** The chat I picked to lead, while it is one of the project's own. */
@@ -492,10 +561,12 @@ export class GameStudio {
     return c ? { chatId: c.id, title: c.title } : null;
   }
 
-  private leadBrief(projectId: number): string {
+  /** [chats]: whether the lead's session can reach the other chats; without them it is sent to no tool of theirs. */
+  private leadBrief(projectId: number, chatId: number, chats: boolean): string {
     const row = this.row(projectId);
     if (!row) return '';
     const engine = usesGame(row.workspaces) ? this.gameIn(this.d.store.getProject(projectId))?.engine : null;
+    const team = this.d.teams.list().find((t) => t.projectId === projectId && t.leadChatId === chatId);
     const roster = this.members(projectId).map((m) => m.chat_id + '=' + m.role_id);
     const packs = [...this.packsOf(projectId)].map(([id, v]) => id + ' v' + v);
     const short = (list: string[]) =>
@@ -503,22 +574,35 @@ export class GameStudio {
     return [
       'Workspace lead review: ' + row.workspaces.join(', ') + ' (' + row.mode + ', setup v' + row.version + ').',
       'Assigned chat IDs: ' + (short(roster) || 'none') + '. Knowledge: ' + (short(packs) || 'none') + '.',
+      team
+        ? `Team builders at briefing: ${team.builders.join(', ') || 'none'}. ${chats ? `Confirm current eligibility with ${TEAM_TOOL} list before assigning.` : 'That may have changed since.'} A role alone does not add a builder.`
+        : 'You have no team to dispatch here. A specialist role alone does not add a builder.',
       'Review the current plan, saved decisions, custom roles, open tasks and missing coverage before delegating. Report gaps and next steps. Keep user changes. Distinguish verified results from pending human checks.',
       `Assets > Shared holds reusable media for every project${this.d.sharedMedia ? ` in ${this.d.sharedMedia}` : ''}. Copy before editing, preserve licences and keep deliverables out of temp. Project checks require selection and Allow and run in the desktop window. Review failures, changed files and test counts.`,
-      ...(engine && engine !== 'roblox'
+      ...(engine && this.checkable(projectId, engine)
         ? [
             'Game work says beforehand what it has to show before it counts as done: engine checks that pass, a picture ' +
-              'of it running, the speed it holds, a run on a real device, or a word only the user can give. Ask for it ' +
-              `with each task (${TEAM_TOOL}, proof), and write it down for work outside a team (${GAME_PROOF_TOOL}). Tasks ` +
-              `handed out before this ask for nothing yet: add it to the ones still waiting (${TEAM_TOOL}, change).`,
+              'of it running, the speed it holds, a run on a real device, or a word only the user can give. ' +
+              (chats
+                ? `Ask for it in the initial hand_out for each task (${TEAM_TOOL}, proof), and write it down for work outside a team (${GAME_PROOF_TOOL}). Tasks ` +
+                  `already listed may have proof. Check first and add missing proof to waiting tasks (${TEAM_TOOL}, change).`
+                : 'Say it with each task you plan.') +
+              (engine === 'roblox'
+                ? " This game's checks only read its files: how it plays has to be shown some other way."
+                : ''),
           ]
         : []),
-      'If another project can help, use list_chats with others true and find, then message_chat with the returned ID and matching title. Share only relevant context. This briefing grants no permission to run checks, change files or send messages.',
+      (chats
+        ? 'If another project can help, use list_chats with others true and find, then message_chat with the returned ID and matching title. Share only relevant context. '
+        : '') + 'This briefing grants no permission to run checks, change files or send messages.',
     ].join('\n');
   }
 
-  /** What a chat with a job is told when its session starts, next to its role. Short: every session has it. */
-  note(chatId: number): string {
+  /**
+   * What a chat with a job is told when its session starts, next to its role. Short: every session has it.
+   * [chats]: whether that session can reach the other chats.
+   */
+  note(chatId: number, chats = true): string {
     const job = this.jobOf(chatId);
     if (!job) {
       const c = this.db
@@ -526,7 +610,7 @@ export class GameStudio {
           'SELECT c.project_id FROM chats c JOIN game_studios s ON c.project_id=s.project_id WHERE c.id=? AND c.archived_at IS NULL',
         )
         .get(chatId) as { project_id: number } | undefined;
-      return c && this.teamLeads(c.project_id).includes(chatId) ? this.leadBrief(c.project_id) : '';
+      return c && this.teamLeads(c.project_id).includes(chatId) ? this.leadBrief(c.project_id, chatId, chats) : '';
     }
     let notes: boolean;
     try {
@@ -560,11 +644,11 @@ export class GameStudio {
         ? 'Consult docs/workspace/overview.md for project decisions. Draft suggestions require confirmation.'
         : '',
       job.role.id === 'studio-lead' || this.teamLeads(job.projectId).includes(chatId)
-        ? this.leadBrief(job.projectId)
+        ? this.leadBrief(job.projectId, chatId, chats)
         : '',
       ...guidance,
       notes
-        ? `Its design notes are in ${DOCS_DIR}: read the ones your task touches before you start, and write down there what is decided or turned down, and why. One that still says it is a draft is not settled. Where they differ from a skill or from general knowledge, they count.`
+        ? `Its design notes are in ${DOCS_DIR}: read the ones your task touches before you start, and write down there what is decided or turned down, and why. For drafts, check the original HANDOFF.md, PLAN.md and DESIGN.md if present. Cite file and line for decisions. Drafts are not settled. Where they differ from a skill or from general knowledge, they count.`
         : '',
     ]
       .filter(Boolean)
@@ -584,6 +668,38 @@ export class GameStudio {
 
   private evidence(c: Chat) {
     const team = this.teamWith(c.id);
+    const projectPath = this.d.store.getProject(c.projectId).path;
+    const roots = [c.worktreePath, projectPath].filter((r): r is string => Boolean(r));
+    const toRel = (raw: string): string | null => {
+      const s = raw.trim();
+      if (!s || s.length > 260 || /[\0\r\n]/.test(s)) return null;
+      const isWinAbs = /^[A-Za-z]:[\\/]/.test(s);
+      const isPosixAbs = s.startsWith('/');
+      if (!isWinAbs && !isPosixAbs) {
+        const norm = s
+          .replace(/\\/g, '/')
+          .replace(/^\.\/+/, '')
+          .replace(/\/+/g, '/');
+        const parts = norm.split('/').filter(Boolean);
+        return parts.length > 0 && !parts.some((p) => p === '..' || p === '.') ? parts.join('/') : null;
+      }
+      const pMod = isWinAbs ? path.win32 : path.posix;
+      const fold = (v: string) => (isWinAbs || process.platform === 'win32' ? v.toLowerCase() : v);
+      const target = pMod.resolve(s);
+      for (const root of roots) {
+        if (isWinAbs !== /^[A-Za-z]:[\\/]/.test(root) && isPosixAbs !== root.startsWith('/')) continue;
+        const base = pMod.resolve(root);
+        const rel = pMod.relative(fold(base), fold(target));
+        if (!rel || rel.startsWith('..') || pMod.isAbsolute(rel)) continue;
+        // Preserve original case by slicing the resolved path when possible.
+        const rawRel = pMod.relative(base, target);
+        const finalRel = !rawRel || rawRel.startsWith('..') || pMod.isAbsolute(rawRel) ? rel : rawRel;
+        const posix = finalRel.replace(/\\/g, '/').replace(/\/+/g, '/');
+        if (posix && !posix.split('/').some((seg) => seg === '..' || seg === '.')) return posix;
+      }
+      return null;
+    };
+
     const asked = this.db
       .prepare(
         `SELECT substr(text, 1, 1500) AS t FROM messages WHERE chat_id = ? AND author = 'affluent' AND kind = 'text'
@@ -591,8 +707,68 @@ export class GameStudio {
       )
       .all(c.id) as { t: string }[];
     const tasks = this.db
-      .prepare('SELECT title FROM team_tasks WHERE chat_id = ? ORDER BY updated_at DESC LIMIT 40')
-      .all(c.id) as { title: string }[];
+      .prepare('SELECT title, files FROM team_tasks WHERE chat_id = ? ORDER BY updated_at DESC LIMIT 40')
+      .all(c.id) as { title: string; files: string }[];
+
+    const files: string[] = [];
+    const pushFile = (raw: unknown) => {
+      if (files.length >= 200 || typeof raw !== 'string') return;
+      const rel = toRel(raw);
+      if (rel) files.push(rel);
+    };
+
+    // Bounded local file-touch evidence from recent successful edit/write/patch tool calls (paths only, never bodies).
+    const directEdits = this.db
+      .prepare(
+        `SELECT COALESCE(
+            json_extract(input, '$.file_path'),
+            json_extract(input, '$.notebook_path'),
+            json_extract(input, '$.path')
+          ) AS p
+         FROM tool_events
+         WHERE chat_id = ?
+           AND tool IN ('Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'write_file', 'edit_file', 'replace')
+           AND decision IN ('auto', 'allowed')
+           AND (ok IS NULL OR ok = 1)
+           AND json_valid(input) = 1
+         ORDER BY id DESC LIMIT 120`,
+      )
+      .all(c.id) as { p: string | null }[];
+    for (const r of directEdits) pushFile(r.p);
+
+    const patchEdits = this.db
+      .prepare(
+        `SELECT json_extract(j.value, '$.path') AS p
+         FROM (
+           SELECT input FROM tool_events
+           WHERE chat_id = ?
+             AND tool = 'Patch'
+             AND decision IN ('auto', 'allowed')
+             AND (ok IS NULL OR ok = 1)
+             AND json_valid(input) = 1
+             AND json_type(input, '$.changes') = 'array'
+           ORDER BY id DESC LIMIT 40
+         ) e, json_each(e.input, '$.changes') j
+         WHERE CASE WHEN j.type = 'object' THEN
+           COALESCE(json_extract(j.value, '$.kind'), '') != 'delete'
+           AND json_type(j.value, '$.path') = 'text' END
+         LIMIT 120`,
+      )
+      .all(c.id) as { p: string | null }[];
+    for (const r of patchEdits) pushFile(r.p);
+
+    for (const t of tasks) {
+      if (files.length >= 200) break;
+      try {
+        const list = JSON.parse(t.files) as unknown;
+        if (Array.isArray(list)) {
+          for (const item of list.slice(0, 40)) pushFile(item);
+        }
+      } catch {
+        // Ignore malformed task file JSON.
+      }
+    }
+
     return {
       chatId: c.id,
       title: c.title,
@@ -601,6 +777,7 @@ export class GameStudio {
       picked: this.picked(c.projectId) === c.id,
       tasks: tasks.map((t) => t.title),
       asked: asked.map((r) => r.t),
+      files,
     };
   }
 
@@ -775,7 +952,9 @@ export class GameStudio {
       );
     }
 
-    this.planKnowledge(projectId, this.packsFor(game, new Set([...after.values(), ...making])), add);
+    const activeRoles = new Set([...after.values(), ...making]);
+    const vr = this.isVrRelevant(project, workspaces, game, activeRoles);
+    this.planKnowledge(projectId, this.packsFor(game, activeRoles, vr, this.packsOf(projectId)), add);
 
     const changed = JSON.stringify(row?.workspaces) !== JSON.stringify(workspaces);
     const names = (ids: WorkspaceId[]) =>
@@ -849,7 +1028,7 @@ export class GameStudio {
           kind: 'docs',
           label: DOCS[id].title,
           detail:
-            'A draft with what can be seen in the project and what belongs in it. The studio lead fills it in from your existing work. No model runs for it now.',
+            'A draft with what belongs in it and links to the parts of your notes about it. The studio lead fills it in from your existing work. No model runs for it now.',
           to: rel,
           files: [rel],
         },
@@ -984,9 +1163,16 @@ export class GameStudio {
     return this.d.builds(c.provider) && !c.worktreePath && !c.helperOf && this.teamWith(c.id) === null;
   }
 
+  /** A Roblox game's checks run only once its owner turned that on for the project. */
+  private checkable(projectId: number, engine: FoundGame['engine']): boolean {
+    return engine !== 'roblox' || robloxCan(this.d.store, projectId, 'checks');
+  }
+
   private planTesting(projectId: number, game: FoundGame | null, add: Add): void {
     if (this.d.auto(projectId)) return;
-    const can = game !== null && game.engine !== 'roblox';
+    const on = game?.engine === 'roblox' ? robloxOn(this.d.store, projectId) : null;
+    const refused = on && stillThatGame(on, game!.dir, game!.dir).why;
+    const can = game !== null && this.checkable(projectId, game.engine) && !refused;
     add(
       {
         id: 'testing',
@@ -1001,7 +1187,8 @@ export class GameStudio {
         reason: can
           ? null
           : game
-            ? "Nightport can't run the checks of a Roblox game."
+            ? (refused ??
+              "Nightport can't run the checks of a Roblox game before Roblox support is on for this project.")
             : "There's no Unreal, Unity or Godot game in this folder yet.",
       },
       (note) => {
@@ -1026,6 +1213,7 @@ export class GameStudio {
           detail: p.news || 'What the specialists look things up in.',
           from: now === null ? null : `Version ${now}`,
           to: `Version ${p.version}`,
+          selected: !(p.optIn && now === null),
           roleId: p.role,
         },
         (note) => {
@@ -1290,9 +1478,11 @@ export class GameStudio {
         : '';
       const over = !m && before.has(chatId) ? 'Your job here is over.\n' : '';
       const update = over + (lead ? operation + ' report. ' + summary + '.\n' : '');
+      const chats = this.d.reaches?.(chatId) ?? true;
+      const told = this.note(chatId, chats);
       this.d.tellChat(
         chatId,
-        `${JOB_NOTE}. It gives you no new permissions. This is what holds from now on, in place of what you were told about it before.]\n${update}${this.note(chatId)}${own}`,
+        `${JOB_NOTE}. It gives you no new permissions. This is what holds from now on, in place of what you were told about it before.]\n${update}${told}${told && !chats ? `\n${NO_CHATS}` : ''}${own}`,
       );
     }
   }

@@ -1,0 +1,144 @@
+/* The chat itself: one quiet line at the top, a reading column that grows with the window, and the
+   queue sitting on the message box. The conversation is what stands out. Loaded by ChatPane after
+   the app's own sheets; the message box's inside is in composer-tools.css. */
+
+/* ---------- A wide window: a wider column, for code and tables ---------- */
+
+@media (min-width: 1600px) {
+  .chat {
+    --reading-w: 840px;
+  }
+}
+
+@media (min-width: 2100px) {
+  .chat {
+    --reading-w: 920px;
+  }
+}
+
+/* ---------- The line at the top: project / title ---------- */
+
+/* The project's name opens its chats and crew. */
+.chat-header button.chat-crew {
+  flex: 0 2 auto;
+  min-width: 0;
+  max-width: max(28%, 132px);
+  min-height: 28px;
+  gap: 7px;
+  padding: 0 7px;
+  font-size: var(--text-nav);
+  font-weight: 400;
+  color: var(--color-text-2);
+}
+
+.chat-header button.chat-crew:hover {
+  color: var(--color-text);
+}
+
+.chat-header button.chat-crew > svg {
+  flex: none;
+}
+
+.chat-crew > .chat-crumb {
+  flex: 0 1 auto;
+  max-width: none;
+  color: inherit;
+}
+
+/* Its job, its branch, its sign-in: words after the title, not badges. */
+.chat-header .chat-team-role {
+  padding: 0 2px;
+  border-radius: 0;
+  background: none;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.chat-header .chat-meta {
+  gap: 12px;
+  margin-left: 6px;
+}
+
+.chat-header .chat-meta .badge {
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--text-sm);
+}
+
+/* ---------- Messages: one conversation, not a row of islands ---------- */
+
+/* The tools under a message show on hover and keep their row; the gap after it is that row already. */
+.chat .msg.user:not(.editing),
+.chat .msg.assistant:not(.is-last) {
+  margin-bottom: -14px;
+}
+
+/* ---------- The queue: on top of the message box, tucked behind it ---------- */
+
+.chat-main > .queue {
+  width: calc(100% - 72px);
+  max-width: calc(var(--reading-w) - 24px);
+  margin-bottom: -14px;
+  padding-bottom: 14px;
+  border-bottom: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.chat-main > .queue .queue-head {
+  color: var(--color-text-2);
+}
+
+/* ---------- The panels' rail: marks only, once the window is short of room ---------- */
+
+@media (max-width: 1180px) {
+  .activity-rail {
+    width: 44px;
+  }
+
+  .activity-rail button.rail-btn {
+    width: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+
+  .activity-rail .rail-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .activity-rail .rail-diffstat {
+    flex-direction: column;
+    gap: 0;
+    padding-bottom: 3px;
+  }
+
+  .activity-rail button.rail-btn:has(.rail-diffstat) {
+    padding-top: 7px;
+  }
+}
+
+/* ---------- Two chats side by side ---------- */
+
+/* In a small window both give way, so the second one's close button never leaves the window. */
+.workspace-split.has-split > .workspace-split-primary {
+  min-width: min(300px, 50%);
+}
+
+.workspace-split.has-split > .workspace-split-secondary {
+  min-width: min(340px, 48%);
+}
+
+.split-chat-title .small-label {
+  flex: 0 2 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

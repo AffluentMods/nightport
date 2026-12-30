@@ -14,6 +14,7 @@ import {
   type OnboardingConfig,
 } from '../getStarted/recommend';
 import { skillChanges, skillTitle } from '../getStarted/starterSkills';
+import { ToolMap } from './ToolMap';
 import { NO_LIVE_TOOLS, stepStatus, type LiveTools } from '../getStarted/liveStatus';
 import {
   clearWizardState,
@@ -416,6 +417,12 @@ export function GetStartedPane({
           </div>
           <p className="gs-lead">Three steps, about two minutes. You can skip any of them and come back any time.</p>
         </header>
+        <ToolMap
+          live={live}
+          creative={creative}
+          onMcp={() => onOpenSettingsAt('mcp-servers')}
+          onCreate={() => onOpenPage('create')}
+        />
 
         {step !== 3 && (
           <button type="button" className="gs-ai-card" onClick={() => setStep(3)} data-testid="gs-ai-path">
@@ -864,8 +871,8 @@ export function GetStartedPane({
                   <span className="gs-row-main">
                     <span className="gs-row-title">Talk instead of typing</span>
                     <span className="gs-row-sub">
-                      For free voice that stays on this computer, run a local Whisper server and point Voice at it. An
-                      OpenAI key works too.
+                      On supported computers, download the voice model once to dictate offline without a key. You can
+                      also choose a speech server.
                     </span>
                   </span>
                   <button type="button" className="secondary small" onClick={() => onOpenSettingsAt('voice-settings')}>

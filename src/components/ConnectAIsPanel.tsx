@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { SetupClientId, SetupClientInfo, SetupPasteClientId, SetupPasteText } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useProfilesStore } from '../public-ui/profilesStore';
+import { useRedactor } from '../recording';
 import { BrandMark, Icon } from './Icon';
 import { SettingNote, SettingsGroup } from './SettingsKit';
 
@@ -30,6 +31,7 @@ export function ConnectAIsSection({
   onError(message: string): void;
 }) {
   const { connections, profiles } = useProfilesStore();
+  const rec = useRedactor();
   const [tab, setTab] = useState<'link' | 'mcp'>('link');
   const [clients, setClients] = useState<SetupClientInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -128,7 +130,7 @@ export function ConnectAIsSection({
             </div>
           </div>
           <pre className="connect-paste-pre" data-testid="setup-paste-prompt">
-            {paste.prompt}
+            {rec.text(paste.prompt)}
           </pre>
         </div>
       )}
@@ -164,7 +166,7 @@ export function ConnectAIsSection({
         </>
       )}
 
-      {notice && <SettingNote>{notice}</SettingNote>}
+      {notice && <SettingNote>{rec.text(notice)}</SettingNote>}
 
       {plain || tab === 'link' ? (
         <>
@@ -187,7 +189,7 @@ export function ConnectAIsSection({
                 <li key={c.id} className="connect-row" data-testid={`setup-client-${c.id}`}>
                   <div className="connect-row-main">
                     <strong>{c.name}</strong>
-                    <small className="muted">{c.detail}</small>
+                    <small className="muted">{rec.text(c.detail)}</small>
                   </div>
                   <div className="connect-row-end">
                     {c.connected ? (

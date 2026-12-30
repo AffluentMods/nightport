@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { runInNewContext } from 'node:vm';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
@@ -125,6 +126,10 @@ describe('the rules', () => {
   });
 
   it('checks tool arguments before they reach the browser', () => {
+    expect(checkArgs('read', { tab: 7, full: true, offset: 29999 })).toEqual({ tab: 7, full: true, offset: 29999 });
+    for (const offset of [-1, 1.5, 1000001, '4'])
+      expect(checkArgs('read', { tab: 7, full: true, offset })).toBeTypeOf('string');
+    expect(checkArgs('read', { tab: 7, offset: 3 })).toBeTypeOf('string');
     expect(checkArgs('open', { url: 'javascript:alert(1)' })).toBeTypeOf('string');
     expect(checkArgs('scroll', { tab: 1, direction: 'down', screens: 50 })).toEqual({
       tab: 1,
@@ -494,6 +499,21 @@ describe('the newer tools', () => {
     text: 'Title: New item',
   };
 
+  it('drops a denied target without removing a later card for the same action', async () => {
+    let page = PAGE;
+    l = await linked(() => page);
+    const args = { tab: 7, ref: 1 };
+    await l.tool('read', { tab: 7 });
+    const oldCard = l.card('click', args);
+    page = { ...PAGE, url: 'https://shop.example.com/other', doc: 'd2' };
+    await l.tool('read', { tab: 7 });
+    l.card('click', args);
+    oldCard.discard?.();
+    oldCard.discard?.();
+    await l.tool('click', args);
+    expect(l.steps.at(-1)!.args).toMatchObject({ expectPage: page.url });
+  });
+
   it('says on the card what each would do, and an allowed site covers all but sending a file', async () => {
     l = await linked(() => PAGE);
     await l.tool('read', { tab: 7 });
@@ -775,4 +795,70 @@ describe('the service and its tools, over MCP', () => {
     for (const name of readdirSync(EXT_DIR))
       expect(readFileSync(path.join(folder, name)).equals(readFileSync(path.join(EXT_DIR, name))), name).toBe(true);
   }, 30_000);
+});
+
+it('re-pairing cancels a pending poll and announces the extension to the new desktop', async () => {
+  const data: Record<string, unknown> = { pairing: { port: 47831, token: 'a'.repeat(32) } };
+  type Listener = (msg: unknown, sender: unknown, reply: (v: unknown) => void) => void;
+  let listener!: Listener;
+  const noop = async () => {};
+  const event = { addListener: noop };
+  const calls: string[] = [];
+  const polls: AbortSignal[] = [];
+  const chrome = {
+    runtime: {
+      id: 'test',
+      getURL: () => 'chrome-extension://test/',
+      getManifest: () => ({ version: '1' }),
+      onMessage: {
+        addListener: (fn: Listener) => {
+          listener = fn;
+        },
+      },
+      onStartup: event,
+      onInstalled: event,
+    },
+    alarms: { onAlarm: event },
+    action: { setIcon: noop, setTitle: noop, setBadgeText: noop, setBadgeBackgroundColor: noop },
+    storage: {
+      local: {
+        get: async () => ({ ...data }),
+        set: async (patch: object) => Object.assign(data, patch),
+        remove: async (keys: string[]) => {
+          for (const key of keys) delete data[key];
+        },
+      },
+    },
+  };
+  const send = (msg: unknown) =>
+    new Promise((resolve) => listener(msg, { id: 'test', url: 'chrome-extension://test/popup.html' }, resolve));
+  runInNewContext(readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8'), {
+    chrome,
+    crypto: globalThis.crypto,
+    btoa,
+    TextEncoder,
+    navigator: { userAgent: 'Chromium' },
+    AbortController,
+    setInterval: () => 0,
+    clearInterval,
+    setTimeout,
+    fetch: async (url: string, opts: RequestInit) => {
+      calls.push(url);
+      if (url.endsWith('/hello')) return { ok: true, status: 200, json: async () => ({}) };
+      const signal = opts.signal!;
+      polls.push(signal);
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
+    },
+  });
+  try {
+    await expect.poll(() => polls.length).toBe(1);
+    await send({ type: 'pair', code: 'nightport-browser:47832:' + 'b'.repeat(32) });
+    await expect.poll(() => polls.length).toBe(2);
+    expect(polls[0]!.aborted).toBe(true);
+    expect(calls).toEqual(
+      [47831, 47832].flatMap((port) => ['hello', 'next'].map((route) => 'http://127.0.0.1:' + port + '/ext/' + route)),
+    );
+  } finally {
+    await send({ type: 'forget' });
+  }
 });

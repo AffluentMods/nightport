@@ -11,8 +11,8 @@ import type { Answer, TurnEnd } from './answers';
 import { sharedFile, type TaskInput, type TeamArgs } from './team-tool';
 import { cap, isStuck, listText, named, PAUSE_WORDS, resultText, stillText, tally, taskText } from './team-words';
 
-/** Chats that build on one team. */
-export const MAX_BUILDERS = 8;
+import { MAX_BUILDERS, MAX_ACTIVE_BUILDERS } from '../shared/team-limits';
+export { MAX_BUILDERS };
 /** Tasks not accepted or dropped yet. */
 export const MAX_OPEN_TASKS = 60;
 /** Results a team brings its lead before it waits for a word from me. */
@@ -256,6 +256,8 @@ export interface TeamDeps {
   turn(chatId: number): { item: number | null; busy: boolean };
   /** How the turn on a message ended; null while it runs. */
   ended(item: number): TurnEnd | null;
+  /** Starts a builder's next turn on the task it has, with what it waited for; the message it became. It throws when it can't. */
+  resume?(builder: Chat, text: string): number;
   /** Subagents of the chat still work: they wake it when they are done. */
   helpers(chatId: number): boolean;
   /** I stopped the chat's last turn, and it has done nothing since. */
@@ -276,8 +278,6 @@ export interface TeamDeps {
   log(event: string, data: Record<string, unknown>): void;
 }
 
-const PLAN_YES =
-  'From Nightport (management): the user said yes to the plan. Put the work on the list now (team_work, hand_out).';
 const CLOSED_NOTE =
   'It was cut off halfway, when Nightport or the project was closed. Look at what is there already, then go on from it.';
 const LEFT_NOTE =
@@ -286,14 +286,35 @@ const LEFT_NOTE =
 const withNote = (note: string | null, add: string) =>
   [note?.replace(CLOSED_NOTE, '').replace(LEFT_NOTE, '').trim(), add].filter(Boolean).join('\n\n');
 
+/** A run of the game's checks that a builder asked for, until it has the result. */
+interface Check {
+  run: string;
+  /** The message its turn was for when it asked. */
+  item: number | null;
+  /** Its tool call still waits, and answers it when the run ends in that same turn. */
+  tool: boolean;
+  /** The result, once the run ended. */
+  text: string | null;
+}
+
 /** A task that is out: which one, and the chat that has it. */
 interface Out {
   team: number;
   n: number;
   chatId: number;
+  /** The checks it hasn't heard the result of: until then the end of a turn is no report. */
+  checks?: Check[];
+  /** Its turn is over and it waits for them. The task, and its files, stay its own. */
+  parked?: boolean;
+  /** I stopped it on this task, rather than its turn failing. */
+  stopped?: boolean;
   /** I stopped its turn to say something: how that turn ended waits here until my message has gone. */
   held?: boolean;
   answer?: Answer;
+  /** That message of mine is what stopped the turn: it goes on with it, so this was no Stop. */
+  steered?: boolean;
+  /** The result of a run that ended in the moment between the two, once its team is over. */
+  missed?: string;
 }
 
 /** The list as far as the lead can move it: the same twice means nothing happened in between. */
@@ -308,6 +329,13 @@ export class Teams {
   private readonly resting = new Map<number, string>();
   /** The task a builder failed or was stopped on: what I say to it next goes on with that one. */
   private readonly broke = new Map<number, Out>();
+  /**
+   * Runs of game checks that builders wait for: who, and for which team. Each ends once. Null for one that waits
+   * no more, since the task isn't its own by now: the result starts nothing there.
+   */
+  private readonly checking = new Map<string, Map<number, number | null>>();
+  /** Results that came as Send now had a chat stopped, by chat: they follow what I sent. */
+  private readonly missed = new Map<number, string>();
   /** Results since I last wrote to the team. */
   private readonly results = new Map<number, number>();
   /** The list as it stood still, since when, and whether the lead was told about it. */
@@ -339,6 +367,9 @@ export class Teams {
 
   private putBack(team: Team): void {
     for (const [item, s] of this.sent) if (s.team === team.id) this.sent.delete(item);
+    // Nor does one I stopped go on with what it had, or hear of checks from before.
+    for (const [chatId, s] of this.broke) if (s.team === team.id) this.broke.delete(chatId);
+    this.unheard(team.id);
     if (!team.tasks.some(isOpen)) return;
     for (const t of team.tasks)
       if (t.state === 'doing')
@@ -373,14 +404,20 @@ export class Teams {
 
   // ---------- What I do ----------
 
-  setPaused(id: number, paused: boolean): Team {
+  setPaused(id: number, paused: boolean, startPlan = false): Team {
     const team = this.store.get(id);
+    if (startPlan && (paused || team.paused !== 'plan'))
+      throw new UserError('This team is no longer waiting for plan approval.');
+    if (team.paused === 'plan' && !paused) {
+      if (!startPlan) throw new UserError('Review the plan and press Start building.');
+      if (!team.tasks.some(isOpen)) throw new UserError('Wait for the lead to add tasks to the plan.');
+      if (team.leadChatId === null || this.d.turn(team.leadChatId).busy)
+        throw new UserError('Wait for the lead to finish writing the plan, then press Start building.');
+    }
     this.store.setPaused(id, paused ? 'me' : null);
-    this.d.log('team_paused', { id, paused });
+    this.d.log('team_paused', { id, paused, startPlan });
     if (!paused) {
       this.fresh(team);
-      const lead = team.leadChatId === null ? null : this.d.chat(team.leadChatId);
-      if (team.paused === 'plan' && lead && !team.tasks.some(isOpen)) this.d.nudge(lead, PLAN_YES);
       this.start();
       this.look();
       // Left with work only the lead can move on: it's told now, not after a while of standing still.
@@ -393,6 +430,12 @@ export class Teams {
 
   /** I wrote to a chat: on a team, its limit starts over, and one that waited for me goes on. */
   wrote(chatId: number): void {
+    // What I stopped is over once I ask for something else, and with its team gone nothing can go on with it.
+    if (this.d.stopped(chatId))
+      for (const who of this.checking.values()) {
+        const id = who.get(chatId);
+        if (typeof id === 'number' && this.isOver(id)) who.set(chatId, null);
+      }
     const rested = this.resting.delete(chatId);
     const team = this.store.of(chatId);
     if (!team) return;
@@ -444,7 +487,8 @@ export class Teams {
 
   /**
    * The open work of a builder that left goes to whoever is free. What it is building this moment it
-   * finishes first (finished() has the rest): two chats would be in the same files otherwise.
+   * finishes first (finished() has the rest): two chats would be in the same files otherwise. One that only
+   * waits for its checks builds nothing: look() lets its task go (settle).
    */
   membersChanged(id: number): Team {
     const team = this.store.get(id);
@@ -454,6 +498,11 @@ export class Teams {
       else if (t.state !== 'doing') this.store.setTask(id, t.n, { chatId: null, state: 'waiting' });
       else if (t.chatId === null || !this.d.chat(t.chatId)) this.leave(id, t);
     }
+    for (const [chatId, s] of this.broke)
+      if (s.team === id && !team.builders.includes(chatId)) {
+        this.broke.delete(chatId);
+        this.unheard(id, chatId);
+      }
     this.start();
     this.look();
     return this.tell(id);
@@ -462,6 +511,12 @@ export class Teams {
   end(id: number): void {
     const team = this.store.get(id);
     this.store.end(id);
+    // One I stopped can't go on with its task now, so its old result is nothing to whatever I ask it next.
+    for (const [chatId, s] of this.broke)
+      if (s.team === id) {
+        this.broke.delete(chatId);
+        if (s.stopped) this.unheard(id, chatId);
+      }
     this.d.proofs?.(team)?.teamOver(id);
     this.d.log('team_ended', { id });
     this.d.changed(team);
@@ -470,6 +525,16 @@ export class Teams {
   /** A task whose chat is gone, or left the team with it unfinished. */
   private leave(id: number, t: TeamTask): void {
     this.store.setTask(id, t.n, { state: 'waiting', chatId: null, note: withNote(t.note, LEFT_NOTE) });
+  }
+
+  /** What a team's builders, or one of them, still wait for is no longer theirs to hear. */
+  private unheard(id: number, chatId?: number): void {
+    for (const who of this.checking.values())
+      for (const [c, team] of who) if (team === id && (chatId === undefined || c === chatId)) who.set(c, null);
+  }
+
+  private isOver(id: number): boolean {
+    return !this.store.all(true).some((t) => t.id === id);
   }
 
   /** The lead opens a huddle for ideas: without my card while I allow it and the day's number isn't used up. */
@@ -640,6 +705,8 @@ export class Teams {
 
   /** Why a waiting task can't go out yet. `offs`: the builders that get nothing for now. */
   private holds(team: Team, t: TeamTask, offs: ReadonlyMap<number, string | null>): string | null {
+    if (team.tasks.filter((o) => o.state === 'doing').length >= MAX_ACTIVE_BUILDERS)
+      return `waiting for one of the ${MAX_ACTIVE_BUILDERS} active builders to finish`;
     if (team.leadChatId === null) return 'the team has no lead';
     if (this.d.chat(team.leadChatId)?.pausedAt) return 'the lead is paused';
     const open = t.after.filter((n) => team.tasks.some((o) => o.n === n && isOpen(o)));
@@ -674,7 +741,7 @@ export class Teams {
   private stateOf(team: Team): (chatId: number) => string {
     return (id) => {
       const t = team.tasks.find((o) => o.state === 'doing' && o.chatId === id);
-      if (t) return `on ${t.n}`;
+      if (t) return `on ${t.n}${this.outOf(id)?.[1].parked ? ', waiting for its game checks' : ''}`;
       return this.off(id) ?? (this.d.free(id) ? 'free' : 'busy with something else');
     };
   }
@@ -698,7 +765,10 @@ export class Teams {
 
   /** Sends what can go out, and tells a lead whose team stands still. Looked at once a second while work is open. */
   look(): void {
-    let going = false;
+    // Mostly the end of the run brings the result; here it goes to a chat that couldn't take it then.
+    for (const s of [...this.sent.values()]) if (s.parked) this.settle(s.chatId);
+    this.bringMissed();
+    let going = this.missed.size > 0 || [...this.sent.values()].some((s) => s.parked);
     for (const team of this.store.all()) {
       if (team.paused || !team.tasks.some(isOpen)) continue;
       going = true;
@@ -709,6 +779,21 @@ export class Teams {
       this.checkStill(team.id, lead);
     }
     if (!going) this.close();
+  }
+
+  private bringMissed(): void {
+    for (const [chatId, text] of this.missed) {
+      const chat = this.d.chat(chatId);
+      const off = !chat || this.d.stopped(chatId);
+      if (!off && (chat.pausedAt || !this.d.free(chatId))) continue;
+      this.missed.delete(chatId);
+      if (off) continue;
+      try {
+        this.d.resume!(chat, text);
+      } catch (e) {
+        this.d.log('team_check_failed', { chatId, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
   }
 
   /** Past the share of the weekly plan I set, the team stops: once, so Go on means that it may use more. */
@@ -778,9 +863,168 @@ export class Teams {
   }
 
   /** Which task a turn is for, and that its end is waited for. */
-  private track(chatId: number, item: number, t: Pick<Out, 'team' | 'n'>): void {
-    this.sent.set(item, { team: t.team, n: t.n, chatId });
+  private track(chatId: number, item: number, t: Pick<Out, 'team' | 'n' | 'checks'>): void {
+    this.sent.set(item, { team: t.team, n: t.n, chatId, ...(t.checks ? { checks: t.checks } : {}) });
     this.d.watch(chatId, item);
+  }
+
+  /** The task a chat has out, and the message it went with. */
+  private outOf(chatId: number): [number, Out] | undefined {
+    return [...this.sent].find(([, s]) => s.chatId === chatId);
+  }
+
+  /** The team and the task, while that chat still builds it. */
+  private building(out: Out): { team: Team; t: TeamTask } | null {
+    const team = this.store.all().find((t) => t.id === out.team);
+    const t = team?.tasks.find((x) => x.n === out.n);
+    return team && t?.state === 'doing' && t.chatId === out.chatId ? { team, t } : null;
+  }
+
+  // ---------- A builder that waits for its game's checks ----------
+
+  /**
+   * A chat asked for a run of its game's checks (electron/games/service.ts). While it has a task, that run is
+   * part of it: the turn may end meanwhile, but the task is reported only after the result was heard. `tool`: its
+   * tool call waits for the result. False for a chat without a task: it hears of the run as any chat does.
+   */
+  checkBegan(chatId: number, runId: string, tool: boolean): boolean {
+    const [item, out] = this.outOf(chatId) ?? [];
+    if (item === undefined || !out || !this.d.resume || !this.building(out)) return false;
+    const turn = this.d.turn(chatId);
+    // It reported already, and this turn is about something else.
+    if (!out.parked && turn.item !== item && this.d.ended(item) === 'done' && !this.d.helpers(chatId)) return false;
+    out.checks = [
+      ...(out.checks ?? []).filter((c) => c.run !== runId),
+      { run: runId, item: turn.item, tool, text: null },
+    ];
+    this.checking.set(runId, (this.checking.get(runId) ?? new Map<number, number | null>()).set(chatId, out.team));
+    this.d.log('team_check_began', { id: out.team, task: out.n, chatId, run: runId });
+    return true;
+  }
+
+  /**
+   * Its tool call stopped waiting, so the result comes as a message. False when that run isn't part of a task. One
+   * whose team ended meanwhile stays here too: checkEnded knows whether I stopped that chat by then.
+   */
+  checkLeft(chatId: number, runId: string): boolean {
+    if (!this.checking.get(runId)?.has(chatId)) return false;
+    for (const s of [...this.sent.values(), ...this.broke.values()])
+      for (const c of s.chatId === chatId ? (s.checks ?? []) : []) if (c.run === runId) c.tool = false;
+    return true;
+  }
+
+  /**
+   * A run ended, however it did. `told`: the chats that need no other word of it: it was part of their task, or
+   * their tool call answers them. `plain`: those whose team is over meanwhile, so it reaches them as it would any
+   * chat.
+   */
+  checkEnded(runId: string, text: string): { told: number[]; plain: number[] } {
+    const waiting = this.checking.get(runId);
+    // Once for each run: a second word of the same one finds nobody.
+    this.checking.delete(runId);
+    const told: number[] = [];
+    const plain: number[] = [];
+    for (const [chatId, teamId] of waiting ?? []) {
+      const waits = (s: Out) => s.chatId === chatId && s.checks?.some((c) => c.run === runId);
+      const [item, had] = [...this.sent].find(([, s]) => waits(s)) ?? [];
+      const out = had ?? [...this.broke.values()].find(waits);
+      const c = out?.checks?.find((x) => x.run === runId);
+      const turn = this.d.turn(chatId);
+      // Its call still waits in the turn it asked in, and brings the result, also when the team ended meanwhile.
+      if (out && c?.tool && turn.busy && turn.item === c.item) {
+        out.checks = out.checks!.filter((x) => x !== c);
+        told.push(chatId);
+        continue;
+      }
+      // Send now has it stopped this very moment: a turn for this would be in the way of what I send.
+      if (had?.held && !turn.busy && teamId !== null && this.isOver(teamId)) {
+        had.missed = text;
+        told.push(chatId);
+        continue;
+      }
+      // A chat I stopped stays stopped. The turn it asked in counts, not only the latest: finished() hears of a stop
+      // up to a second late, and by then the chat can be on something else.
+      const stopped =
+        this.d.stopped(chatId) || (item !== undefined && !had!.steered && this.d.ended(item) === 'stopped');
+      if (teamId !== null && this.isOver(teamId) && !stopped) {
+        plain.push(chatId);
+        continue;
+      }
+      told.push(chatId);
+      // The task went back on the list or to someone else: a result now would set two chats on the same files.
+      if (teamId === null || !c) this.d.log('team_check_dropped', { id: teamId, chatId, run: runId });
+      else c.text = text;
+    }
+    for (const chatId of told) this.settle(chatId);
+    return { told, plain };
+  }
+
+  /** Brings a builder that waits what it waited for, as soon as all of it is there and the chat is free. */
+  private settle(chatId: number): void {
+    const [item, out] = this.outOf(chatId) ?? [];
+    if (item === undefined || !out?.parked || out.held) return;
+    const has = this.building(out);
+    if (!has) {
+      this.sent.delete(item);
+      if (this.isOver(out.team)) return;
+      this.unheard(out.team, chatId);
+      // Its chat was deleted with the task still out: nobody else would let the files go.
+      const team = this.store.all().find((t) => t.id === out.team);
+      const t = team?.tasks.find((x) => x.n === out.n);
+      if (team && t?.state === 'doing' && t.chatId === null) this.release(team, t, out);
+      return;
+    }
+    // It builds here no more (taken off, leading now, archived, in another project), so it isn't woken: the task
+    // goes to the next one, once nothing of it writes in those files (a turn of mine, subagents).
+    if (!has.team.builders.includes(chatId)) {
+      if (this.d.chat(chatId) && (this.d.turn(chatId).busy || this.d.helpers(chatId))) {
+        this.start();
+        return;
+      }
+      this.sent.delete(item);
+      this.release(has.team, has.t, out);
+      return;
+    }
+    // I stopped what it did meanwhile: it stays stopped, and its lead hears so, as with any task.
+    if (this.d.stopped(chatId)) {
+      this.sent.delete(item);
+      this.over(has.team, has.t, out, { text: null, model: null, end: 'stopped', error: null });
+      return;
+    }
+    const texts = (out.checks ?? []).map((c) => c.text);
+    if (texts.includes(null)) return;
+    const chat = this.d.chat(chatId);
+    if (!chat || chat.pausedAt || !this.d.free(chatId)) {
+      this.start();
+      return;
+    }
+    this.sent.delete(item);
+    try {
+      const next = this.d.resume!(
+        chat,
+        [
+          ...texts,
+          `${cap(named(has.t))} is still yours, and nobody has checked it yet: go on with it, then end your turn with your report.`,
+        ].join('\n\n'),
+      );
+      this.track(chatId, next, { team: out.team, n: out.n });
+      this.d.log('team_check_heard', { id: out.team, task: out.n, chatId });
+      this.tell(out.team);
+    } catch (e) {
+      // A budget that is used up, a folder that is gone.
+      const error = e instanceof Error ? e.message : String(e);
+      this.over(has.team, has.t, out, { text: null, model: null, end: 'error', error });
+    }
+  }
+
+  /** The task of a builder that is gone goes back on the list, and out to the next one that can take it. */
+  private release(team: Team, t: TeamTask, out: Out): void {
+    this.unheard(team.id, out.chatId);
+    this.leave(team.id, t);
+    this.d.log('team_task_released', { id: team.id, task: t.n, chatId: out.chatId });
+    this.start();
+    this.look();
+    this.tell(team.id);
   }
 
   /**
@@ -859,6 +1103,8 @@ export class Teams {
     this.sent.delete(item);
     const team = this.store.all().find((t) => t.id === was.team);
     const t = team?.tasks.find((x) => x.n === was.n);
+    // I stopped it, and its team is over (end): the same, whatever the chat is on by now.
+    if (a.end === 'stopped' && !was.steered && this.isOver(was.team)) this.unheard(was.team, was.chatId);
     // The team is over, or someone else has the task by now: what was said stays in that chat.
     if (!team || !t || t.state !== 'doing' || t.chatId !== was.chatId) return;
     const turn = this.d.turn(was.chatId);
@@ -867,21 +1113,36 @@ export class Teams {
       this.track(was.chatId, turn.item, was);
       return;
     }
+    // Told to end its turn while the engine works: that is no report. It goes on once it has the result.
+    if (a.end === 'done' && was.checks?.length) {
+      for (const c of was.checks) c.tool = false;
+      was.parked = true;
+      this.sent.set(item, was);
+      this.d.log('team_task_waits', { id: team.id, task: t.n, chatId: was.chatId });
+      this.start();
+      this.settle(was.chatId);
+      this.tell(team.id);
+      return;
+    }
+    this.over(team, t, was, a);
+  }
+
+  /** The report of a task, or why there is none. */
+  private over(team: Team, t: TeamTask, was: Out, a: Answer): void {
     const by = this.d.chat(was.chatId);
     const on = team.builders.includes(was.chatId);
     const ok = a.end === 'done' && Boolean(a.text) && !isStuck(a.text!);
     this.d.log('team_task_over', { id: team.id, task: t.n, chatId: was.chatId, end: a.end, ok, on });
     this.nudged.delete(team.id);
     if (!by || (!on && !ok)) {
-      this.leave(team.id, t);
-      this.look();
-      this.tell(team.id);
+      this.release(team, t, was);
       return;
     }
     // Nothing more for a chat that failed or was stopped, or the whole list would run into the same wall.
     if (a.end === 'stopped') this.resting.set(by.id, 'its chat was stopped');
     if (a.end === 'error') this.resting.set(by.id, "its chat's last turn failed");
-    if (a.end !== 'done') this.broke.set(by.id, was);
+    // What it waits for stays with it, for when I say that it goes on.
+    if (a.end !== 'done') this.broke.set(by.id, { ...was, parked: false, held: false, stopped: a.end === 'stopped' });
     const lead = team.leadChatId === null ? null : this.d.chat(team.leadChatId);
     // It leads by now, and finished what it was building before: there is nobody else to check it.
     const own = lead?.id === by.id;
@@ -920,7 +1181,7 @@ export class Teams {
   follow(chatId: number): void {
     const { item, busy } = this.d.turn(chatId);
     if (item === null || !busy || this.sent.has(item)) return;
-    const old = [...this.sent].find(([, s]) => s.chatId === chatId);
+    const old = this.outOf(chatId);
     const was = old?.[1] ?? this.broke.get(chatId);
     if (!was) return;
     // It had finished the task by itself: that report counts, and what I say now is about something new.
@@ -940,15 +1201,24 @@ export class Teams {
 
   /** I stop a chat to say something at once: that is no reason to take its task for stopped (follow). */
   async steered<T>(chatId: number, say: () => Promise<T>): Promise<T> {
-    const [item, out] = [...this.sent].find(([, s]) => s.chatId === chatId) ?? [];
+    const [item, out] = this.outOf(chatId) ?? [];
+    // One I had stopped before that stays a stop.
+    const ran = item !== undefined && this.d.ended(item) === null;
     if (out) out.held = true;
     try {
-      return await say();
+      const said = await say();
+      if (out && ran && this.d.ended(item) === 'stopped') {
+        out.steered = true;
+        if (out.missed !== undefined) this.missed.set(chatId, out.missed);
+        if (this.missed.size) this.start();
+      }
+      return said;
     } finally {
       if (out) out.held = false;
       this.follow(chatId);
       // It never went, or it had finished by itself: how that turn ended counts after all.
       if (item !== undefined && out?.answer && this.sent.get(item) === out) this.finished(item, out.answer);
+      this.settle(chatId);
     }
   }
 

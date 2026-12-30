@@ -141,6 +141,11 @@
   padding-left: 30px;
 }
 
+.tasks-evidence {
+  padding-left: 30px;
+  overflow-wrap: anywhere;
+}
+
 .tasks-rows {
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
@@ -229,5 +234,20 @@
   .tasks-card-actions,
   .task-row > button {
     margin-left: 30px;
+  }
+
+  .tasks-card-actions {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+  }
+
+  /* A line of its own: the whole name has room. */
+  .task-title {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .tasks-evidence {
+    padding-left: 0;
   }
 }

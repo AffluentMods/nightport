@@ -76,3 +76,119 @@
 .project-go:hover .icon {
   color: var(--color-text);
 }
+
+/* Inside a project: how many chats it has, and an upgrade of its workspace to look at. */
+.nav-item .nav-count.is-plain {
+  background: transparent;
+  color: var(--color-text-3);
+}
+
+.nav-item.has-upgrade,
+.nav-item.has-upgrade .icon {
+  color: var(--color-brand-text);
+}
+
+.scoped-agents .scope-actions {
+  padding: 2px 2px 8px;
+}
+
+/* The row's menu takes its room only while it shows, and it stands before "Needs you": the name keeps
+   the width, and the button that answers never moves under the pointer. */
+@media (hover: hover) and (pointer: fine) {
+  .project-line .row-action:not(:focus-within, :has([aria-expanded='true'])) {
+    width: 0;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  .project-line:hover .row-action:not(:focus-within, :has([aria-expanded='true'])) {
+    width: auto;
+    margin-right: 2px;
+    overflow: visible;
+  }
+}
+
+/* ---------- The switch over the list ---------- */
+
+.sidebar-views {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  margin: 2px 8px 6px;
+  padding: 2px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-page);
+}
+
+.sidebar-views button {
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.sidebar-views button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.sidebar-views button[aria-pressed='true'] {
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+/* ---------- The pages, and a low window ---------- */
+
+.sidebar-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* A low window (or a big zoom): the pages stand two in a row, every one with its name, and the
+   projects and chats get the height. */
+@media (max-height: 760px) {
+  .sidebar-pages {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sidebar-pages .nav-item {
+    gap: 8px;
+    min-height: 32px;
+    padding: 0 8px;
+    font-size: var(--text-sm);
+  }
+
+  .sidebar-pages .nav-item.is-wide {
+    grid-column: 1 / -1;
+  }
+
+  .sidebar .sidebar-footer {
+    padding-block: 6px;
+  }
+}
+
+/* Lower still, the whole sidebar scrolls: the list never shrinks to nothing between the two. */
+@media (max-height: 520px) {
+  .sidebar {
+    overflow-y: auto;
+  }
+
+  .sidebar > .sidebar-header,
+  .sidebar > .sidebar-footer {
+    flex: none;
+  }
+
+  .sidebar > .sidebar-scroll {
+    flex: none;
+    overflow: visible;
+  }
+}

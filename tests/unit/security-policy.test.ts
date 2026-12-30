@@ -117,6 +117,7 @@ describe('CSP', () => {
     ]) {
       expect(PROD_CSP).toContain(d);
     }
+    expect(PROD_CSP.split('; ')).toContain("media-src 'self' data:");
     expect(PROD_CSP).not.toContain('unsafe-eval');
     expect(PROD_CSP).not.toMatch(/script-src[^;]*unsafe-inline/);
   });

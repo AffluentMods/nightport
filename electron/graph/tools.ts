@@ -629,10 +629,19 @@ export function graphFindTool(
 
 // ---------- graph_node ----------
 
+/** Which other tools the asking model has: an answer doesn't send it to one it hasn't. */
+export interface GraphReach {
+  /** graph_node, next to project_brief. */
+  nodes?: boolean;
+  /** get_chat and search_history. */
+  chats?: boolean;
+}
+
 export function graphNodeTool(
   db: DatabaseSync,
   args: { id: string; offset?: number },
   g: BuiltGraph = graphOf(db),
+  has: GraphReach = {},
 ): string {
   const node = resolveNode(g, args.id);
   if (!node)
@@ -668,9 +677,10 @@ export function graphNodeTool(
     if (ends.first) out.push(`<graph_text>\nthe user asked first:\n${fence(clip(ends.first, 1500))}\n</graph_text>`);
     if (ends.last)
       out.push(`<graph_text>\nThe last reply (${ends.lastAuthor}):\n${fence(clip(ends.last, 2500))}\n</graph_text>`);
-    out.push(
-      `Read the whole chat with get_chat and chat_id ${node.chatId} (and its title, when it is outside this project and sidebar folder), or search_history.`,
-    );
+    if (has.chats !== false)
+      out.push(
+        `Read the whole chat with get_chat and chat_id ${node.chatId} (and its title, when it is outside this project and sidebar folder), or search_history.`,
+      );
     // A note without a text was put away since: nothing of it is told, its first words neither.
   } else if (node.gist && node.type !== 'note') out.push(node.gist);
 
@@ -696,7 +706,14 @@ export function graphNodeTool(
 
 const BRIEF_BUDGET = 16_000;
 
-export function projectBriefTool(db: DatabaseSync, args: { project: string }, g: BuiltGraph = graphOf(db)): string {
+export function projectBriefTool(
+  db: DatabaseSync,
+  args: { project: string },
+  g: BuiltGraph = graphOf(db),
+  has: GraphReach = {},
+): string {
+  /** What graph_node gives more, for a model that has it. */
+  const more = (text: string) => (has.nodes === false ? '' : text);
   let p = resolveNode(g, args.project);
   if (p && p.type !== 'project' && p.project) p = g.byId.get(`p:${p.project}`) ?? null;
   if (!p || p.type !== 'project') {
@@ -747,11 +764,11 @@ export function projectBriefTool(db: DatabaseSync, args: { project: string }, g:
     push(
       '',
       `## ${lead.label} (${lead.id}), from the top`,
-      `<graph_text>\n${fence(text.slice(0, 3500))}${text.length > 3500 ? `\n… (the rest: graph_node ${lead.id} with offset 3500)` : ''}\n</graph_text>`,
+      `<graph_text>\n${fence(text.slice(0, 3500))}${text.length > 3500 ? more(`\n… (the rest: graph_node ${lead.id} with offset 3500)`) || '\n… (cut here)' : ''}\n</graph_text>`,
     );
   }
   // 2. What was done lately, in its chats.
-  section('## Chats, newest first (graph_node <id> gives the first ask and the last reply)', [
+  section(`## Chats, newest first${more(' (graph_node <id> gives the first ask and the last reply)')}`, [
     ...chats.slice(0, 10).map((c) => {
       const ends = c.chatId ? chatEnds(db, c.chatId) : null;
       return (
@@ -760,7 +777,9 @@ export function projectBriefTool(db: DatabaseSync, args: { project: string }, g:
         (ends?.last ? `\n    last reply: ${clip(ends.last, 300)}` : '')
       );
     }),
-    ...(chats.length > 10 ? [`- …and ${chats.length - 10} older chats (graph_node ${pid} lists them all)`] : []),
+    ...(chats.length > 10
+      ? [`- …and ${chats.length - 10} older chats${more(` (graph_node ${pid} lists them all)`)}`]
+      : []),
   ]);
   // 3. Where the work happened in the code.
   section(
@@ -787,7 +806,7 @@ export function projectBriefTool(db: DatabaseSync, args: { project: string }, g:
   );
   // 4. The docs: an outline for the first few, one line for the rest.
   section(
-    '## Docs (graph_node <id> gives the full text)',
+    `## Docs${more(' (graph_node <id> gives the full text)')}`,
     docs.map((d, i) => {
       const head = `- ${d.id} (${d.size} words)${d.gist ? `: ${clip(d.gist, i < 8 ? 200 : 110)}` : ''}`;
       if (i >= 8) return head;
@@ -799,7 +818,7 @@ export function projectBriefTool(db: DatabaseSync, args: { project: string }, g:
     '## Vault notes',
     notes.slice(0, 20).map((n) => `- ${nodeLine(n)}${n.gist ? `: ${clip(n.gist, 140)}` : ''}`),
   );
-  if (cut) out.push(`(Cut to fit. graph_node ${pid} lists every link.)`);
+  if (cut) out.push(`(Cut to fit.${more(` graph_node ${pid} lists every link.`)})`);
   out.push('</project_brief>');
   return out.join('\n');
 }
@@ -917,6 +936,7 @@ export function callGraphTool(
   name: string,
   args: Record<string, unknown>,
   g?: BuiltGraph,
+  has: GraphReach = {},
 ): string | { error: string } {
   const str = (k: string) => (typeof args[k] === 'string' ? (args[k] as string) : undefined);
   switch (name) {
@@ -933,12 +953,12 @@ export function callGraphTool(
       const id = str('id');
       if (!id) return { error: 'id must be a string' };
       const offset = typeof args.offset === 'number' && Number.isInteger(args.offset) ? args.offset : undefined;
-      return graphNodeTool(db, { id, offset }, g);
+      return graphNodeTool(db, { id, offset }, g, has);
     }
     case 'project_brief': {
       const project = str('project');
       if (!project) return { error: 'project must be a string' };
-      return projectBriefTool(db, { project }, g);
+      return projectBriefTool(db, { project }, g, has);
     }
     case 'brain_get_index': {
       const project = str('project');

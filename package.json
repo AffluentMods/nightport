@@ -1,7 +1,7 @@
 {
   "name": "nightport",
   "productName": "Nightport",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "A desktop app for chatting with language models on your own API keys, with your projects and notes in one place.",
   "license": "GPL-3.0-only",
@@ -46,6 +46,7 @@
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@noble/ciphers": "2.5.0",
     "@openai/codex-sdk": "0.169.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",

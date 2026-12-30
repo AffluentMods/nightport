@@ -8,7 +8,8 @@ import type { Logger } from '../log';
 import type { EffortLevel, ModelOption, RewindPreview } from '../shared/types';
 import { EFFORT_LEVELS } from '../shared/types';
 import { imageBase64, isInlineImage } from './attachments';
-import { ollamaUserMessage } from './ollama';
+import { OLLAMA_SYSTEM, ollamaUserMessage, type OllamaMessage, type OllamaProvider } from './ollama';
+import { Asides } from '../knowledge/chat';
 import { MAX_TOOL_CALLS, TRUST_RULES, runTier2Tool, tier2ToolsFor } from './tier2';
 import type {
   OneShotUsage,
@@ -132,6 +133,45 @@ export interface FallbackReply {
   outputTokens: number;
 }
 
+type FallbackHistory = { role: 'user' | 'assistant'; content: string }[];
+
+export interface FallbackRequest {
+  system: string;
+  history: FallbackHistory;
+  /** The same for a model that gets no tools: no hint about them, and the entry that fits instead. */
+  withoutTools(): { system: string; history: FallbackHistory };
+  signal: AbortSignal;
+  onDelta(text: string): void;
+  tools?: StartOptions['tier2'];
+  scope: StartOptions['scope'];
+  onToolStart(id: string, name: string, input: unknown): void;
+  onToolEnd(id: string, ok: boolean, text: string, unknown?: boolean): void;
+  /** Tool calls this reply already made through the API: the cap is per reply, not per model. */
+  callsUsed: number;
+}
+
+/** Ollama answering in Claude's place, with the same tools and the same instructions. */
+export function ollamaInstead(ollama: Pick<OllamaProvider, 'complete'>) {
+  return (o: FallbackRequest): Promise<FallbackReply> => {
+    const asked = (from: { system: string; history: FallbackHistory }): OllamaMessage[] => [
+      { role: 'system', content: `${OLLAMA_SYSTEM}\n\n${from.system}` },
+      ...from.history,
+    ];
+    const messages = asked(o);
+    return ollama.complete({
+      messages,
+      signal: o.signal,
+      onDelta: o.onDelta,
+      // Told before the model has said anything, so there is only what was asked to replace.
+      onNoTools: () => {
+        messages.splice(0, messages.length, ...asked(o.withoutTools()));
+      },
+      tools: o.tools ? { deps: o.tools, scope: o.scope, onStart: o.onToolStart, onEnd: o.onToolEnd } : undefined,
+      callsUsed: o.callsUsed,
+    });
+  };
+}
+
 interface Deps {
   log: Logger;
   /** The key, or null when none is set. Read on each turn, so a new key takes effect at once. */
@@ -139,19 +179,8 @@ interface Deps {
   client?(key: string): ApiClient;
   /** This month's spend and the cap in Settings (null: no cap). */
   budget?(): { spent: number; cap: number | null };
-  /** Ollama answering in its place, with the same tools. */
-  fallback?(o: {
-    system: string;
-    history: { role: 'user' | 'assistant'; content: string }[];
-    signal: AbortSignal;
-    onDelta(text: string): void;
-    tools?: StartOptions['tier2'];
-    scope: StartOptions['scope'];
-    onToolStart(id: string, name: string, input: unknown): void;
-    onToolEnd(id: string, ok: boolean, text: string, unknown?: boolean): void;
-    /** Tool calls this reply already made through the API: the cap is per reply, not per model. */
-    callsUsed: number;
-  }): Promise<FallbackReply>;
+  /** Ollama answering in its place (ollamaInstead). */
+  fallback?(o: FallbackRequest): Promise<FallbackReply>;
   now?(): number;
 }
 
@@ -182,6 +211,8 @@ export class ClaudeApiSession implements ProviderSession {
   private model: string;
   private effort: EffortLevel | null;
   private isAlive = true;
+  /** What I asked in the messages that went to a model without tools: those bring their entry along. */
+  private readonly guided = new Map<MessageParam, string>();
 
   constructor(
     private readonly opts: StartOptions,
@@ -205,8 +236,16 @@ export class ClaudeApiSession implements ProviderSession {
 
   /** The preamble carries the trust rules and the tier's job (tierLine); they're added if it doesn't. */
   private get system(): string {
+    return this.systemFor(true);
+  }
+
+  private systemFor(tools: boolean): string {
     const p = this.opts.preamble;
-    return p.includes(TRUST_RULES) ? p : [TRUST_RULES, p].filter(Boolean).join('\n\n');
+    const { tier2, toolNote, knowledge, teamRoleNote } = this.opts;
+    const about = tools && tier2 ? [toolNote?.({ tools: true }), tier2.knowledge ? knowledge?.hint : ''] : [];
+    // None of its tools reach the other chats, nor Ollama's when it answers instead: its role comes without them.
+    const role = teamRoleNote?.({ tools: false });
+    return [p.includes(TRUST_RULES) ? '' : TRUST_RULES, p, ...about, role].filter(Boolean).join('\n\n');
   }
 
   send(text: string, _messageId?: string, attachments: SendAttachment[] = []): void {
@@ -234,9 +273,11 @@ export class ClaudeApiSession implements ProviderSession {
   private async turn(text: string, attachments: SendAttachment[]): Promise<void> {
     const abort = new AbortController();
     this.abort = abort;
-    this.messages.push({ role: 'user', content: this.userContent(text, attachments) });
+    const mine: MessageParam = { role: 'user', content: this.userContent(text, attachments) };
+    this.messages.push(mine);
+    const guide = () => void this.guided.set(mine, text);
     const why = this.provider.unavailable();
-    if (why) return this.fallback(why, abort);
+    if (why) return this.fallback(why, abort, guide);
     const client = this.provider.client();
     this.provider.contextWindow(this.model);
     let calls = 0;
@@ -312,7 +353,7 @@ export class ClaudeApiSession implements ProviderSession {
       }
       const kind = failureKind(e);
       this.provider.failed(kind, (e as { status?: number }).status);
-      return this.fallback(kind === 'auth' ? 'key refused' : 'api', abort, calls);
+      return this.fallback(kind === 'auth' ? 'key refused' : 'api', abort, guide, calls);
     } finally {
       if (this.abort === abort) this.abort = null;
     }
@@ -365,8 +406,23 @@ export class ClaudeApiSession implements ProviderSession {
     });
   }
 
+  /**
+   * The conversation as text. With `guides`, the messages a model without tools answered carry the
+   * entry that fits each: picked anew every time, so none comes twice and what the project may see now
+   * is what counts. The kept messages never carry one, so Claude doesn't get them.
+   */
+  private asText(guides: boolean): FallbackHistory {
+    const asides = new Asides(this.opts.knowledge);
+    return this.messages.flatMap((m) => {
+      const content = textOf(m.content);
+      if ((m.role !== 'user' && m.role !== 'assistant') || !content.trim()) return [];
+      const asked = guides ? this.guided.get(m) : undefined;
+      return [{ role: m.role, content: asked === undefined ? content : asides.before(content, asked) }];
+    });
+  }
+
   /** Ollama answers in Claude's place. The notice names why, never the error text. */
-  private async fallback(why: string, abort: AbortController, callsUsed = 0): Promise<void> {
+  private async fallback(why: string, abort: AbortController, guide: () => void, callsUsed = 0): Promise<void> {
     const reasons: Record<string, string> = {
       'no key': 'Claude (API) has no key yet, so Ollama answered.',
       busy: 'Claude (API) is resting after errors, so Ollama answered.',
@@ -384,11 +440,11 @@ export class ClaudeApiSession implements ProviderSession {
     try {
       const r = await fallback({
         system: this.system,
-        history: this.messages.flatMap((m) =>
-          (m.role === 'user' || m.role === 'assistant') && textOf(m.content).trim()
-            ? [{ role: m.role, content: textOf(m.content) }]
-            : [],
-        ),
+        history: this.asText(false),
+        withoutTools: () => {
+          guide();
+          return { system: this.systemFor(false), history: this.asText(true) };
+        },
         signal: abort.signal,
         onDelta: (t) => this.emit({ kind: 'text-delta', text: t }),
         // Ollama answering in Claude's place can search, but not propose a handoff as this chat's model.

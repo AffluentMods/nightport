@@ -1,0 +1,190 @@
+[
+  {
+    "id": "roblox/environment/route-legibility",
+    "title": "Make a map readable before dressing it",
+    "summary": "Use sightlines and navigation trials to find confusing routes while changes are cheap.",
+    "when": "Players miss an exit, wander at spawn or need arrows to find the objective.",
+    "keywords": [
+      "level",
+      "design",
+      "map",
+      "composition",
+      "architecture",
+      "greybox",
+      "graybox",
+      "navigation",
+      "landmark"
+    ],
+    "body": "## Decision\nBlock out spawn, the first decision and the goal at avatar scale. Build the critical route with primitive geometry and test it before scripting. Offer an optional detour only after players can recognize the main route. For intentional exploration, measure whether players can return to a landmark instead of rewarding the shortest time.\n\n## Worked example\nAt a flooded station, frame the pump tower between two low roofs. Use a broken catwalk to reveal the return route. From each fork capture the normal camera view at phone and desktop aspect ratios. If the tower disappears behind a sign, move the sign before adding a waypoint.\n\n## Failure checks\nAsk five new testers to restore power without coaching. Record the first wrong turn, time to see the tower, camera collisions and recovery after respawn. An example prototype goal is four unaided arrivals in 90 seconds. Review the misses individually. Five trials can reveal confusion but cannot establish a population success rate.",
+    "sources": ["https://create.roblox.com/docs/tutorials/curriculums/core/building/greybox-a-playable-area"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "roblox/environment/visual-identity",
+    "title": "Turn art direction into repeatable scene decisions",
+    "summary": "Create a visual grammar that survives new rooms, lighting changes and low quality settings.",
+    "when": "Buildings feel like they belong to different worlds, or a map looks generic and inconsistent.",
+    "keywords": [
+      "art",
+      "direction",
+      "identity",
+      "architecture",
+      "modular",
+      "kit",
+      "lighting",
+      "color",
+      "palette",
+      "consistency",
+      "polish",
+      "buildings",
+      "cohesion",
+      "style"
+    ],
+    "body": "## Decision\nChoose a shape language, material family and one exceptional accent tied to gameplay. Establish a reference corner before producing the full map. Use modular pieces for repetition and reserve bespoke silhouettes for places that matter. Keep collision and interaction geometry independent from trim.\n\n## Worked example\nFor the station, repeat arched steel ribs at a fixed bay spacing, use stained concrete below a shared flood line and reserve amber rings for powered valves. Build straight, end and corner bays first. Hide joints with the same rib profile. If a decorative pipe reads as a usable valve, remove the ring.\n\n## Failure checks\nInspect a contact sheet from spawn, a junction and the exit with labels hidden. Compare mobile low quality and desktop at night. Check seams and collision on the kit grid. Have a reviewer identify the interactable and describe what makes the station distinctive. A palette match alone cannot certify originality.",
+    "sources": [
+      "https://create.roblox.com/docs/tutorials/curriculums/environmental-art/construct-your-world",
+      "https://create.roblox.com/docs/tutorials/curriculums/environmental-art/assemble-an-asset-library"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "roblox/multiplayer/reset-rehearsal",
+    "title": "Rehearse a two-player reset",
+    "summary": "Catch stale state and double rewards across respawn, reconnect and late join.",
+    "when": "A round works solo but fails on the second round or with two players.",
+    "keywords": ["studio", "multiplayer", "testing", "round", "reset", "server", "client", "replication", "reward"],
+    "body": "## Decision\nUse a disposable local place with confirmed identity. In Studio choose Server & Clients with two clients. Record the server round ID, each player's membership and the client-visible phase. Keep authoritative scoring on the server. A static build establishes no multiplayer behavior.\n\n## Worked example\nHave A finish while B resets. Start round two and trigger the old finish callback in a test fixture. Ignore an event whose round ID differs from the active one. Join B mid-round and initialize from a snapshot before accepting subsequent updates.\n\n## Failure checks\nRequire one reward per eligible player and round, matching phase on both clients, no old timer and no increasing connection count over ten resets. Save the exact build and observations. Mark missing clients or unavailable Studio as blocked.",
+    "sources": ["https://create.roblox.com/docs/studio/testing-modes"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "roblox/performance/frame-spike-review",
+    "title": "Trace a frame spike to one change",
+    "summary": "Compare equivalent gameplay captures before lowering fidelity.",
+    "when": "Frame time jumps during NPC waves, traversal or visual effects.",
+    "keywords": ["microprofiler", "stutter", "fps", "optimization", "gpu", "cpu", "mobile"],
+    "body": "## Decision\nRepeat a fixed camera route with a fixed wave seed. Inspect the slow frame and neighboring frames in MicroProfiler. Identify which tasks occupy the critical path. Measure on target hardware before changing visual settings globally.\n\n## Worked example\nFor a hitch every five seconds, compare a capture with all NPC route updates aligned against a second with updates distributed over ticks. Keep NPC count and movement identical. Check path freshness so distributing work does not create delayed reactions.\n\n## Failure checks\nReport p50, p95 and worst frame duration, missed frame count and longest route update delay. Compare equal warm runs. Reject a change that improves mean FPS but worsens the recurring hitch or exceeds the reaction budget.",
+    "sources": ["https://create.roblox.com/docs/performance-optimization/microprofiler"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "roblox/progression/first-session-diagnosis",
+    "title": "Find where new players lose the thread",
+    "summary": "Use an onboarding funnel to select a playtest question.",
+    "when": "Players leave before the first payoff or progression feels like a chore.",
+    "keywords": ["analytics", "psychology", "replayability", "motivation", "progression", "retention", "funnel"],
+    "body": "## Decision\nDefine the first meaningful choice and payoff. Measure a sequence of completed steps rather than screen impressions. Separate confusion, mechanical difficulty and voluntary stopping through observed play. Avoid incentives that punish leaving.\n\n## Worked example\nFor the station, follow spawn, finding a valve, turning it and choosing the next route. In a synthetic cohort of 100, 90, 45 and 42 players respectively, half the finders fail to turn it. Observe the prompt and interaction on touch before offering a larger reward.\n\n## Failure checks\nCheck step order, cohort window, duplicate events and device mix. Compare first success and voluntary second attempts after one change. A funnel shows where people stopped, not why. Use synthetic data until analytics collection is approved.",
+    "sources": ["https://create.roblox.com/docs/production/analytics/funnel-events"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "game/accessibility/redundant-cues",
+    "title": "Keep combat cues legible without color or audio",
+    "summary": "Pair time-critical signals across independent channels.",
+    "when": "Players miss hazards or cannot tell friend from foe.",
+    "keywords": ["combat", "audio", "visual", "accessibility", "colorblind", "telegraph", "animation"],
+    "body": "## Decision\nEncode the action in silhouette, motion or pattern as well as hue. Use audio or haptics to reinforce the cue where available. Preserve the timing of the actionable information when effects are reduced.\n\n## Worked example\nGive a sweeping attack a striped arc and a raised-arm windup. Give a slam a filled disk that contracts. Reserve the same shapes for the same responses across enemies. Keep the starting cue visible through allied effects.\n\n## Failure checks\nMute sound, remove color, reduce particles and replay a crowded fight at minimum graphics. Ask players to predict the response before damage. Count misclassifications and late cues separately. Check with players who use the relevant accessibility options.",
+    "sources": ["https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/103"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "web/accessibility/keyboard-occlusion",
+    "title": "Keep focus visible around sticky controls",
+    "summary": "Prevent fixed banners and footers from hiding keyboard targets.",
+    "when": "Tab moves focus behind a cookie banner, bottom bar or virtual keyboard.",
+    "keywords": ["wcag", "accessibility", "focus", "scroll", "sticky", "footer", "zoom"],
+    "body": "## Decision\nCheck every scroll container, including those inside dialogs. Prefer an in-flow action row when the viewport is shallow. If a fixed bar is essential, reserve space using its measured size and adjust scroll padding when it wraps.\n\n## Worked example\nWhen a checkout error focuses the postal code, compare its bounding rectangle to the visible region above the bottom bar. At high zoom a translated label turns the bar into two rows. Recalculate after layout rather than hardcoding the English height.\n\n## Failure checks\nTab forward and backward through the form at narrow widths. WCAG 2.2 minimum excludes complete obscuration by authored content. Aim for the whole control and focus indicator to remain visible. Check validation jumps separately.",
+    "sources": ["https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "web/accessibility/touch-targets",
+    "title": "Separate hit areas in a dense toolbar",
+    "summary": "Measure actionable regions independently of icon size.",
+    "when": "People hit an adjacent menu, delete button or date cell.",
+    "keywords": ["wcag", "target", "size", "spacing", "touch", "mobile", "pointer"],
+    "body": "## Decision\nUse actual clickable area in CSS pixels. WCAG 2.2 AA has a 24 by 24 CSS pixel minimum with exceptions including spacing. Prefer enlarging the hit area before relying on an exception. Native platforms have their own guidance.\n\n## Worked example\nTwo 16-pixel icons at 20-pixel center spacing give overlapping 24-pixel test circles. Give each its own 32-pixel button and move destructive actions away from routine ones. Do not let transparent padding overlap.\n\n## Failure checks\nMeasure after translation and zoom. Activate the edges and the gap between controls. Assert the intended action fires once. Test keyboard access separately and document any applicable exception.",
+    "sources": ["https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "web/accessibility/async-feedback",
+    "title": "Announce async results without moving focus",
+    "summary": "Make saves and background updates understandable to screen reader users.",
+    "when": "A user receives no confirmation or hears every intermediate change.",
+    "keywords": ["aria", "screen", "reader", "status", "live", "region", "notification", "feedback"],
+    "body": "## Decision\nUse a persistent status region for a nonurgent completion message. Use an alert sparingly for an urgent failure. Reserve focus changes for states that require action. Deduplicate repeated announcements.\n\n## Worked example\nA settings toggle saves revision 9 while revision 8 is still pending. Announce the result of 9 when confirmed. Ignore a later response for 8. Keep focus on the toggle and present a retry control on failure.\n\n## Failure checks\nCheck slow, failed and out-of-order responses. Verify the final state visually and with a screen reader. Require one completion announcement per user action without reading intermediate progress on each render.",
+    "sources": ["https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "web/testing/visual-review",
+    "title": "Detect visual regressions without approving a bad baseline",
+    "summary": "Use deterministic screenshots alongside behavior and design review.",
+    "when": "A redesign passes functional tests but clips, shifts or looks unfinished.",
+    "keywords": ["playwright", "screenshots", "visual", "diff", "layout", "design", "regression"],
+    "body": "## Decision\nPin browser, fonts, viewport, scale and rendering environment. Use representative fixtures with predictable clocks and wait for content and fonts. Mask only unrelated variable regions. Approve the initial baseline against the design brief.\n\n## Worked example\nCapture empty, populated, loading and error states at a narrow and wide width. Include a long translated title and a missing image. Assert that the primary action is visible and operable before taking a screenshot.\n\n## Failure checks\nDeliberately move a footer over the action to prove the check fails. Inspect changed regions before updating a baseline. Ask a person what they notice first and what they would click. Pixel equality cannot establish hierarchy.",
+    "sources": ["https://playwright.dev/docs/test-snapshots"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "backend/operations/canary-comparison",
+    "title": "Evaluate a rollout against a comparable control",
+    "summary": "Separate a release regression from fleet-wide load.",
+    "when": "Planning a staged release, rollback threshold or alert.",
+    "keywords": ["sre", "observability", "monitoring", "deployment", "canary", "reliability"],
+    "body": "## Decision\nDefine control and candidate groups with comparable request mix. Track traffic, latency, errors and saturation by version. Decide rollback thresholds and minimum sample size in advance. Keep a reversible path for data changes.\n\n## Worked example\nSuppose a candidate sees 20 failures in 1000 requests and control sees 10 in 10000. The rates are 2% and 0.1%. Segment by endpoint and region before blaming the release. A critical correctness failure can warrant stopping immediately.\n\n## Failure checks\nReplay healthy, overloaded and low-volume windows against the decision policy. Require insufficient evidence for an empty candidate window. Verify rollback restores service and leaves compatible data. Exercise on a fixture before any authorized rollout.",
+    "sources": [
+      "https://sre.google/sre-book/monitoring-distributed-systems/",
+      "https://sre.google/workbook/canarying-releases/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "ai/evaluation/first-attempt",
+    "title": "Score the first attempt separately from recovery",
+    "summary": "Measure whether retrieval improves outcomes under the same task and budget.",
+    "when": "Comparing a new knowledge library, model or prompt.",
+    "keywords": ["benchmark", "quality", "evaluation", "first", "try", "precision", "latency", "tokens"],
+    "body": "## Decision\nFreeze a representative set of tasks with expected behavior, unknowns and failure cases before tuning. Count the first submitted solution separately from later fixes. Compare identical budgets and inputs with and without retrieval. Separate retrieval misses from incorrect use of a good source.\n\n## Worked example\nFor a desktop update task, require an upgrade from a prior profile, an interrupted update and retained drafts. Record whether the installer guide appeared in the top three. If it did but the update lost a draft, record a retrieval hit and a failed task.\n\n## Failure checks\nReport first-pass successes over all assigned tasks, blocked cases separately, and corrected successes after retry. Compare tokens and latency only where measured. Require human review of visual or subjective goals. Inspect each domain and provider so a high average cannot hide an empty category.",
+    "sources": ["https://developers.openai.com/api/docs/guides/evaluation-best-practices"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "custom/quality/acceptance-brief",
+    "title": "Define a verifiable first deliverable",
+    "summary": "Translate a broad request into observable outcomes before choosing an implementation.",
+    "when": "Deciding when a feature is done, how to prove it works or what counts as finished.",
+    "keywords": [
+      "quality",
+      "brief",
+      "acceptance",
+      "criteria",
+      "scope",
+      "constraints",
+      "evidence",
+      "review",
+      "done",
+      "feature",
+      "definition",
+      "finished",
+      "requirements"
+    ],
+    "body": "## Decision\nIdentify the user, initial state, action, visible result and what must survive. Separate irreversible decisions requiring confirmation from reversible defaults. Look up the highest-risk unknown first. Use one normal path, one failure path and one recovery path.\n\n## Worked example\nFor an offline field tool, capture a note without service, close and reopen, then reconnect twice. Require one stored note with the original text and one synchronized record. A spinner or a success toast alone cannot prove persistence.\n\n## Failure checks\nRecord build, fixture, environment and outcome for each criterion. Mark unavailable hardware blocked. Ask a reviewer to complete the flow unaided. Keep ambiguous wording and visual quality open until reviewed.",
+    "sources": ["https://developers.openai.com/api/docs/guides/evaluation-best-practices"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  }
+]

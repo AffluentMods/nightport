@@ -48,15 +48,39 @@ export function tagsOf(props: Record<string, string | string[]>, body: string): 
   return out.slice(0, MAX_TAGS);
 }
 
-/** Every link target in a note, as written: wikilinks and embeds, Markdown links, and property links. */
-export function linkTargets(props: Record<string, string | string[]>, body: string): string[] {
-  const out: string[] = [];
+export type LinkKind = 'wikilink' | 'markdown' | 'property';
+
+export interface LinkTargetOptions {
+  /** Include ![[...]] and ![...](...) embeds (default true, as Obsidian does). */
+  embeds?: boolean;
+  /** Include [[...]] links inside front matter properties (default true). */
+  properties?: boolean;
+}
+
+export interface LinkRef {
+  /** Target as written (without wikilink |alias, percent-decoded for Markdown links). */
+  target: string;
+  kind: LinkKind;
+  embed: boolean;
+}
+
+/** Every link in a note with its syntax kind and whether it is an embed. */
+export function linkRefs(props: Record<string, string | string[]>, body: string, opts?: LinkTargetOptions): LinkRef[] {
+  const includeEmbeds = opts?.embeds !== false;
+  const includeProps = opts?.properties !== false;
+  const out: LinkRef[] = [];
   const text = withoutCode(body);
   const WIKI = /!?\[\[([^\]\n]+?)\]\]/g;
-  for (let m = WIKI.exec(text); m; m = WIKI.exec(text)) out.push(m[1]!.split('|')[0]!);
+  for (let m = WIKI.exec(text); m; m = WIKI.exec(text)) {
+    const embed = m[0].startsWith('!');
+    if (embed && !includeEmbeds) continue;
+    out.push({ target: m[1]!.split('|')[0]!, kind: 'wikilink', embed });
+  }
   // [text](target) and [text](<target with spaces>); web addresses aren't notes.
-  const MD = /!?\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
+  const MD = /!?\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
   for (let m = MD.exec(text); m; m = MD.exec(text)) {
+    const embed = m[0].startsWith('!');
+    if (embed && !includeEmbeds) continue;
     let target = m[1]!.replace(/^<|>$/g, '');
     if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
     try {
@@ -64,18 +88,42 @@ export function linkTargets(props: Record<string, string | string[]>, body: stri
     } catch {
       // A stray % stays as written.
     }
-    out.push(target);
+    out.push({ target, kind: 'markdown', embed });
   }
-  for (const v of Object.values(props))
-    for (const s of Array.isArray(v) ? v : [v]) {
-      const P = /\[\[([^\]\n]+?)\]\]/g;
-      for (let m = P.exec(s); m; m = P.exec(s)) out.push(m[1]!.split('|')[0]!);
-    }
+  if (includeProps) {
+    for (const v of Object.values(props))
+      for (const s of Array.isArray(v) ? v : [v]) {
+        const P = /\[\[([^\]\n]+?)\]\]/g;
+        for (let m = P.exec(s); m; m = P.exec(s))
+          out.push({ target: m[1]!.split('|')[0]!, kind: 'property', embed: false });
+      }
+  }
   return out;
 }
 
+/** Every link target in a note, as written: wikilinks and embeds, Markdown links, and property links. */
+export function linkTargets(
+  props: Record<string, string | string[]>,
+  body: string,
+  opts?: LinkTargetOptions,
+): string[] {
+  return linkRefs(props, body, opts).map((r) => r.target);
+}
+
 const lower = (s: string) => s.toLowerCase();
-const folderOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+export const folderOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+
+/**
+ * Resolves a target path relative to a source note's folder, normalized with posix slashes.
+ * Returns null when the path is empty, refers to a directory itself, or climbs above the root.
+ */
+export function resolveRelativePath(source: string, target: string): string | null {
+  const linkpath = target.split('#')[0]!.trim().replace(/\\/g, '/');
+  if (!linkpath || linkpath.startsWith('/') || linkpath.endsWith('/') || /(?:^|\/)\.\.?$/.test(linkpath)) return null;
+  const joined = path.posix.normalize(path.posix.join(folderOf(source.replace(/\\/g, '/')), linkpath));
+  if (!joined || joined === '.' || joined === '..' || joined.startsWith('../')) return null;
+  return joined;
+}
 
 /**
  * Resolves link targets the way Obsidian's metadata cache does: the part before # is the path; an
@@ -120,21 +168,30 @@ export class LinkResolver {
   }
 
   /** The file a link leads to, or null when it leads nowhere. */
-  resolve(target: string, source: string): string | null {
+  resolve(target: string, source: string, opts?: { preferRelative?: boolean }): string | null {
     const linkpath = target.split('#')[0]!.trim().replace(/\\/g, '/');
     if (!linkpath) return source;
     const exact = (p: string) => this.byPath.get(lower(p)) ?? this.byPath.get(lower(`${p}.md`)) ?? null;
-    if (/^\.\.?\//.test(linkpath)) {
-      const joined = path.posix.normalize(path.posix.join(folderOf(source), linkpath));
-      if (!joined.startsWith('..')) {
+    if (/^\.\.?(?:\/|$)/.test(linkpath)) {
+      const joined = resolveRelativePath(source, linkpath);
+      if (joined) {
+        const hit = exact(joined);
+        if (hit) return hit;
+      }
+      if (opts?.preferRelative) return null;
+    } else if (opts?.preferRelative && !linkpath.startsWith('/')) {
+      const joined = resolveRelativePath(source, linkpath);
+      if (joined) {
         const hit = exact(joined);
         if (hit) return hit;
       }
     }
-    const fromRoot = exact(linkpath.replace(/^\/+/, ''));
+    const stripped = linkpath.replace(/^\/+/, '');
+    const fromRoot = stripped ? exact(stripped) : null;
     if (fromRoot) return fromRoot;
+    if (opts?.preferRelative) return null;
     const name = lower(path.posix.basename(linkpath));
-    const want = lower(linkpath.replace(/^\/+/, ''));
+    const want = lower(stripped);
     const candidates = (this.byName.get(name) ?? []).filter((f) => {
       const p = lower(f);
       const bare = p.endsWith('.md') ? p.slice(0, -3) : p;

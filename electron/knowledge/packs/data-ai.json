@@ -1,0 +1,871 @@
+[
+  {
+    "id": "ai/prompt-design/versioned-prompts",
+    "title": "Treat a prompt as versioned code",
+    "summary": "Give every prompt a version, fill it strictly, and change it only with both scores in hand.",
+    "when": "Someone edits a system prompt or template, answers got worse after a wording change, or nobody can say which prompt wrote an answer.",
+    "keywords": [
+      "prompt",
+      "system prompt",
+      "template",
+      "prompt version",
+      "wording",
+      "instructions",
+      "few-shot",
+      "prompt change",
+      "prompt regression"
+    ],
+    "body": "## Decision\nKeep prompts in files next to the code, not in a database field anyone can edit unseen. Derive the version from the text itself, so it can't be forgotten, and write it into the log of each answer together with the model id and the settings. A change is accepted on the fixed question set, with the old and new score kept side by side (see ai/evaluation/compare-two-versions).\n\nOrder the text from what never changes to what always does: role and rules, tool descriptions, examples, documents, then the question. That is easier to review, and a prefix cache only helps while the start stays byte for byte the same. A clock or a user name in the first line throws the cache away on every call.\n\n## Alternatives\n- A prompt editor outside the repo suits teams where non-programmers write prompts. It still needs versions, review and a pinned version per release.\n- Fixing a wrong format with more wording is weaker than a schema or a check in code. Use the prompt for judgement and code for rules that must hold.\n- Examples teach a format faster than rules, and are copied too closely when they all look alike. Vary them, and never take them from the test set.\n\n## Worked example\n```js\nimport { createHash } from 'node:crypto';\n\nexport const promptVersion = (template) => createHash('sha256').update(template).digest('hex').slice(0, 12);\n\n/** Fills {{name}} once. A missing or unknown value is an error, and a value is never filled again. */\nexport function fill(template, values) {\n  const wanted = new Set([...template.matchAll(/\\{\\{(\\w+)\\}\\}/g)].map((m) => m[1]));\n  const unknown = Object.keys(values).filter((k) => !wanted.has(k));\n  const missing = [...wanted].filter((k) => typeof values[k] !== 'string');\n  if (unknown.length || missing.length)\n    throw new Error(`prompt values: missing [${missing}], unknown [${unknown}]`);\n  return {\n    text: template.replace(/\\{\\{(\\w+)\\}\\}/g, (_, k) => values[k]),\n    version: promptVersion(template),\n  };\n}\n```\nA question that contains `{{rules}}` stays plain text, because the template is filled in one pass.\n\n## Failure modes\n- Several edits at once: nobody knows which one helped. Change one idea per version.\n- The prompt is tuned on the same questions that judge it. Keep a held-out set that is looked at only for a release.\n- An empty document slot gives a fluent answer about nothing. Fail when a value is missing.\n- A model update changes behaviour under an unchanged prompt. The version to log is prompt plus model plus settings.\n\n## Checks\n- One changed character gives another version, and 100% of logged answers carry it.\n- A missing and an unknown value both throw before any call is made.\n- Each merged change has two scores on the same set, and its must-pass cases still pass.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview",
+      "https://platform.claude.com/docs/en/test-and-evaluate/develop-tests",
+      "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/structured-output-tools/validate-before-acting",
+    "title": "Check a model's output before anything acts on it",
+    "summary": "Turn each reply into a valid call or a named refusal, so a cut-off or invented argument never has an effect.",
+    "when": "A model returns JSON or calls a tool, parsing fails now and then, or a wrong argument could change real data.",
+    "keywords": [
+      "json",
+      "schema",
+      "structured output",
+      "tool call",
+      "function calling",
+      "arguments",
+      "validation",
+      "parse error",
+      "strict",
+      "enum"
+    ],
+    "body": "## Decision\nAsk the provider to hold the schema (strict tools or a structured output format), then check again in your own code. The schema guarantees shape at best. It does not know that the order belongs to another customer, and a refused or cut-off reply may not match it at all. So there are three gates in this order: how the reply ended, its shape, and whether the values are allowed for this person now.\n\nKeep tools narrow. `refund_order(order_id, reason)` can be checked. `run_sql(text)` can't.\n\n## Alternatives\n- Free text plus a regular expression works for one short label. Beyond that it breaks silently.\n- Repair by asking again with the exact error: at most once or twice, counted, and only for shape errors. A value that isn't allowed is an answer, not a reason to keep asking.\n- An enum with an `unknown` choice beats forcing a guess. Make \"can't tell\" easy to say.\n\n## Worked example\n```js\nconst kinds = { string: (v) => typeof v === 'string', integer: Number.isInteger, boolean: (v) => typeof v === 'boolean' };\nconst no = (why, detail = '') => ({ ok: false, why, detail });\n\n/** reply: { stop, name, input }. tools: { name: { fields, allowed(input, who) } }. Runs nothing. */\nexport function takeCall(reply, tools, who) {\n  if (reply.stop !== 'tool_use') return no('not_finished', String(reply.stop));\n  const tool = Object.hasOwn(tools, reply.name) ? tools[reply.name] : null;\n  if (!tool) return no('unknown_tool', String(reply.name));\n  let input = reply.input;\n  if (typeof input === 'string') {\n    try {\n      input = JSON.parse(input);\n    } catch {\n      return no('not_json');\n    }\n  }\n  if (!input || typeof input !== 'object' || Array.isArray(input)) return no('not_an_object');\n  for (const key of Object.keys(input)) if (!Object.hasOwn(tool.fields, key)) return no('extra_field', key);\n  for (const [key, f] of Object.entries(tool.fields)) {\n    if (!Object.hasOwn(input, key)) return no('missing_field', key);\n    const v = input[key];\n    if (!kinds[f.type](v)) return no('wrong_type', key);\n    if (f.enum && !f.enum.includes(v)) return no('not_in_list', key);\n    if (f.max !== undefined && (f.type === 'string' ? v.length : v) > f.max) return no('too_big', key);\n    if (f.min !== undefined && (f.type === 'string' ? v.length : v) < f.min) return no('too_small', key);\n  }\n  return tool.allowed(input, who) ? { ok: true, name: reply.name, input } : no('not_allowed');\n}\n```\nFor a larger product use a schema library. What matters is that every path ends in a call or a reason with a name, and that running the tool is a separate step.\n\n## Failure modes\n- The JSON is cut at the token limit, the parser \"repairs\" it, and a list loses its last items unnoticed.\n- The error sent back to the model contains a stack trace or another customer's data.\n- A retry runs a tool twice. Give writes an idempotency key (backend/api/retry-safe-writes).\n- Output goes into SQL, a shell or HTML as text. Bind parameters, pass argument arrays, escape.\n\n## Checks\n- 1,000 generated replies (valid, cut off, extra fields, wrong types, unknown tools) each give a call or a known reason, with 0 exceptions.\n- 0 effects from any refused call: count them at the tool, not in the log.\n- Reasons are counted per prompt version. A rise in `not_finished` means the limit is too low.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+      "https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting",
+      "https://json-schema.org/understanding-json-schema/reference/object",
+      "https://modelcontextprotocol.io/specification/2025-06-18/server/tools"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/retrieval/chunk-rank-cite",
+    "title": "Find the right passage, then prove the answer used it",
+    "summary": "Cut documents at their headings, merge word and meaning search, and score finding apart from answering.",
+    "when": "A bot answers from the wrong document, misses a passage that is there, or cites something that doesn't say it.",
+    "keywords": [
+      "rag",
+      "retrieval",
+      "embeddings",
+      "chunking",
+      "vector search",
+      "bm25",
+      "hybrid search",
+      "reranking",
+      "citations",
+      "recall",
+      "wrong document",
+      "documents",
+      "knowledge base",
+      "manual",
+      "paragraph"
+    ],
+    "body": "## Decision\nFirst find out which half is broken. Take 50 real questions, mark the passage that answers each, and measure how often it is in the first five. If it isn't there, no prompt will help. If it is and the answer is wrong, leave the search alone.\n\nStart with word search and headings. It is cheap, explainable and best for names, codes and error texts. Add embeddings when people ask in other words than the documents use, and merge the two lists by rank, since their scores can't be compared. Add a reranker only when the right passage is often in the first 50 and not in the first five.\n\n## Alternatives\n- A few dozen short pages: put them all in the prompt, or let the model choose from a map of topics (ai/retrieval/topic-routing).\n- Exact facts such as stock, prices and totals: call a query as a tool. Search over text gives yesterday's number.\n- Bigger pieces keep context and blur the match. Search small pieces and hand over the section around them.\n\n## Worked example\n```js\n/** Cuts Markdown at headings; each piece keeps its path of headings, so it makes sense alone. */\nexport function chunk(doc, most = 1200) {\n  const out = [];\n  let trail = [];\n  let text = '';\n  const push = () => {\n    for (let rest = text.trim(); rest; ) {\n      let cut = rest.length <= most ? rest.length : rest.lastIndexOf('\\n', most);\n      if (cut <= 0) cut = most;\n      out.push({ id: `${doc.id}#${out.length + 1}`, doc: doc.id, trail: trail.join(' > '), text: rest.slice(0, cut) });\n      rest = rest.slice(cut).trim();\n    }\n    text = '';\n  };\n  for (const line of doc.text.split('\\n')) {\n    const h = /^(#{1,6}) +(.+)$/.exec(line);\n    if (h) {\n      push();\n      trail = [...trail.slice(0, h[1].length - 1), h[2]];\n    } else text += `${line}\\n`;\n  }\n  push();\n  return out;\n}\n\n/** Reciprocal rank fusion: only the places in the lists count, never their scores. */\nexport function fuse(lists, k = 60) {\n  const score = new Map();\n  for (const list of lists) list.forEach((id, i) => score.set(id, (score.get(id) ?? 0) + 1 / (k + i + 1)));\n  return [...score].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([id]) => id);\n}\n\n/** The share of questions with a right passage in the first k. */\nexport const recallAt = (k, questions, search) =>\n  questions.filter((q) => search(q.text).slice(0, k).some((id) => q.right.includes(id))).length / questions.length;\n\n/** Citations that point to nothing we handed over, or whose quote isn't in it. */\nexport const badCitations = (citations, passages) =>\n  citations.filter((c) => !passages.find((p) => p.id === c.id)?.text.includes(c.quote));\n```\n\n## Failure modes\n- The index lags behind the documents: a deleted page keeps answering. Store the document version with each piece and delete by document.\n- A table is cut away from its header, or a \"not\" from its sentence.\n- The questions were written while reading the documents, so they share their words and recall looks perfect. Use questions people really asked.\n- Nothing fits and the bot answers anyway. Set a floor, and test questions without an answer.\n\n## Checks\n- Recall at 5 is reported apart from the answer score, with the number of questions beside it.\n- 0 citations whose quote is missing from the passage it names. A present quote can still fail to support the claim, so people read a sample.\n- At least 10% of the questions have no answer in the documents, and the bot says so.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion",
+      "https://www.sqlite.org/fts5.html",
+      "https://platform.claude.com/docs/en/build-with-claude/citations"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/retrieval/permission-aware-search",
+    "title": "Search only what the person asking may open",
+    "summary": "Apply access inside the search, before ranking, so no passage, count or summary leaks another customer's data.",
+    "when": "Several customers, teams or roles share one index, or an assistant showed someone another customer's text.",
+    "keywords": [
+      "access control",
+      "acl",
+      "tenant",
+      "multi-tenant",
+      "permissions",
+      "leak",
+      "other customers data",
+      "row level security",
+      "rag security",
+      "private documents"
+    ],
+    "body": "## Decision\nAccess is a condition of the query, taken from the signed-in session on the server. It is never an argument the model fills in and never a sentence in the prompt. Filter before ranking and limiting. Filtering the finished top ten leaks through counts and leaves people with two results where ten were theirs to see.\n\nLook access up at query time from the same table the app uses. Copying it into each piece is faster and wrong until the next reindex, so when you must copy, check again on the few passages about to be handed over.\n\n## Alternatives\n- One index per customer gives the strongest wall and suits few large customers. It costs more to run, and shared documents exist many times.\n- Row level security in the database holds even when a query forgets its condition. In PostgreSQL superusers, roles with BYPASSRLS and normally the table's owner pass it, so the app needs its own role.\n- Asking the model to hide what isn't allowed is no control at all.\n\n## Worked example\n```sql\nCREATE TABLE document (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);\nCREATE TABLE may_read (document TEXT NOT NULL, team TEXT NOT NULL, PRIMARY KEY (document, team));\nCREATE TABLE member (person TEXT NOT NULL, tenant TEXT NOT NULL, team TEXT NOT NULL, PRIMARY KEY (person, tenant, team));\nCREATE VIRTUAL TABLE passage USING fts5(id UNINDEXED, document UNINDEXED, body);\n```\n```sql\nSELECT p.id, p.document, p.body\nFROM passage p\nJOIN document d ON d.id = p.document\nWHERE passage MATCH :words\n  AND d.tenant = :tenant\n  AND d.deleted = 0\n  AND EXISTS (\n    SELECT 1 FROM may_read r\n    JOIN member m ON m.team = r.team AND m.person = :person AND m.tenant = d.tenant\n    WHERE r.document = d.id\n  )\nORDER BY bm25(passage), p.id\nLIMIT :most;\n```\n`:person` and `:tenant` come from the session. FTS5 gives better matches a smaller bm25 value, so ascending order is right.\n\n## Failure modes\n- The answer cache is keyed by question only, and the second customer gets the first one's answer. Key it by tenant and access, or don't share it.\n- Logs, traces, evaluation sets and fine-tuning files copy passages out of reach of the filter.\n- Conversation history keeps a passage after access was taken away.\n- An approximate vector index filters after its search and comes back nearly empty for small customers. Measure recall per customer size.\n\n## Checks\n- Put one unique word per customer in the index and ask for it as every other person: 0 hits, over every pair.\n- Take access away, then ask again: the next query no longer has the passage.\n- A person with 10 readable matches among 1,000 forbidden ones still gets 10.\n- The statements above run in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://www.postgresql.org/docs/current/ddl-rowsecurity.html",
+      "https://genai.owasp.org/llmrisk/llm062025-excessive-agency/",
+      "https://www.sqlite.org/fts5.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/evaluation/compare-two-versions",
+    "title": "Tell a better version from a lucky one",
+    "summary": "Run both versions on the same cases, report the difference with its range, and block on lost must-pass cases.",
+    "when": "You changed a prompt, model or retrieval and want to know if answers really got better, or a score moved by two points.",
+    "keywords": [
+      "evals",
+      "evaluation",
+      "a/b",
+      "prompt comparison",
+      "regression",
+      "score",
+      "confidence interval",
+      "benchmark",
+      "baseline",
+      "did it get better",
+      "statistical significance"
+    ],
+    "body": "## Decision\nWrite down before the run what counts: the main score, the smallest gain worth shipping, the harm you won't accept, and the must-pass cases. Then run the old and the new version on the same cases and look at the difference per case. Pairing removes the noise of easy and hard questions.\n\nDecide from the range, not the average. Range above 0: better. Below 0: worse. Across 0: not shown, which is not the same as equal. To claim \"no worse\", the lower end has to stay above the loss you said you could accept.\n\n## Alternatives\n- 20 cases read by hand find the big faults in an hour. Do that first. They can't show a gain of 3 points.\n- Pairwise judging (\"which is better?\") sees smaller differences than marks from 1 to 5. Shuffle the sides, since judges favour a position.\n- Live experiments measure what people do. They need far more people (data/analytics-metrics/experiment-size) and come after the offline check.\n\n## Worked example\n```js\n/** Wilson's 95% range for a share: sensible with few cases and near 0 or 1. */\nexport function wilson(passed, n, z = 1.96) {\n  if (!n) return [0, 1];\n  const p = passed / n;\n  const mid = (p + (z * z) / (2 * n)) / (1 + (z * z) / n);\n  const half = (z / (1 + (z * z) / n)) * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));\n  return [Math.max(0, mid - half), Math.min(1, mid + half)];\n}\n\n/** A small seeded random source, so a report can be made again. */\nexport const seeded = (seed) => () => {\n  seed = (seed + 0x6d2b79f5) | 0;\n  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);\n  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;\n  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;\n};\n\n/** cases: { id, before, after, must }, scores 0 to 1 on the same case. */\nexport function compare(cases, { rounds = 4000, seed = 1, loss = 0 } = {}) {\n  const diff = cases.map((c) => c.after - c.before);\n  const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;\n  const random = seeded(seed);\n  const means = Array.from({ length: rounds }, () =>\n    mean(diff.map(() => diff[Math.floor(random() * diff.length)])),\n  ).sort((a, b) => a - b);\n  const range = [means[Math.floor(rounds * 0.025)], means[Math.ceil(rounds * 0.975) - 1]];\n  const lost = cases.filter((c) => c.must && c.after < 1).map((c) => c.id);\n  const verdict = lost.length ? 'blocked' : range[0] > 0 ? 'better' : range[1] < 0 ? 'worse'\n    : range[0] >= -loss && loss > 0 ? 'no worse' : 'not shown';\n  return { n: cases.length, change: mean(diff), range, lost, verdict };\n}\n```\nWhen a model gives different answers to the same question, run each case several times and put the case's average in, not each run as a case of its own. Ten runs of one question are not ten questions.\n\n## Failure modes\n- Trying twenty prompts and reporting the best: if none of them helps, one still looks better about 4 times in 10. Confirm the winner on cases it has not seen.\n- Test cases leak into examples or tuning. Keep where each case came from.\n- The average rises while one language or customer group falls. Report the groups that matter with their own counts.\n- Crashed and timed-out runs are dropped. They count as failed or incomplete (ai/evaluation/incomplete-work).\n- Under about 30 cases or with rare failures the resampled range is too narrow. Look at Wilson's range for each version too.\n\n## Checks\n- The same version against itself says \"not shown\" in at least 90% of repeated trials.\n- The report has the number of cases, the change, its range, the seed, and the versions of prompt, model, data and grader.\n- 0 lost must-pass cases, or a named person accepted each one in writing.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://platform.claude.com/docs/en/test-and-evaluate/develop-tests",
+      "https://developers.openai.com/api/docs/guides/evaluation-best-practices",
+      "https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm",
+      "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.bootstrap.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/evaluation/grader-calibration",
+    "title": "Trust an automatic grader only as far as people agree with it",
+    "summary": "Compare a model grader with people's marks, look at what it wrongly passes, and send the unsure ones to a person.",
+    "when": "A model grades other answers, its marks look too kind, or two reviewers disagree on what good is.",
+    "keywords": [
+      "llm judge",
+      "llm as judge",
+      "grader",
+      "rubric",
+      "human labels",
+      "agreement",
+      "kappa",
+      "calibration",
+      "reviewers disagree",
+      "scoring"
+    ],
+    "body": "## Decision\nCheck in code whatever code can check: format, numbers, forbidden words, whether a test passes. Use a model grader for what is left, with one yes or no question per criterion and an \"unsure\" way out. Before its marks count, two people mark the same 100 or so answers apart from each other. Their agreement is the ceiling. If people agree 80% of the time, fix the rubric before you blame the grader.\n\nJudge it by what it wrongly passes, not by overall agreement. With 90% good answers, a grader that always says yes agrees 90% of the time and is worth nothing. Kappa shows that: it is 0 when the agreement is what chance would give.\n\n## Alternatives\n- People only: right for high harm or few cases. Slow, and it drifts too.\n- Comparing two answers is easier than giving a mark. It doesn't say whether either is good enough.\n- A different model as grader is usual advice, to avoid a taste for its own style. Test that on your data as well.\n\n## Worked example\n```js\n/** pairs: { person: 'pass' | 'fail', grader: 'pass' | 'fail' | 'unsure' }. */\nexport function calibrate(pairs) {\n  const sure = pairs.filter((p) => p.grader !== 'unsure');\n  const n = sure.length;\n  const share = (list, of) => (of ? list.length / of : null);\n  const same = sure.filter((p) => p.person === p.grader).length / n;\n  const yes = (who) => sure.filter((p) => p[who] === 'pass').length / n;\n  const chance = yes('person') * yes('grader') + (1 - yes('person')) * (1 - yes('grader'));\n  const bad = sure.filter((p) => p.person === 'fail');\n  const good = sure.filter((p) => p.person === 'pass');\n  return {\n    n,\n    unsure: share(pairs.filter((p) => p.grader === 'unsure'), pairs.length),\n    agreement: same,\n    kappa: chance === 1 ? null : (same - chance) / (1 - chance),\n    wronglyPassed: share(bad.filter((p) => p.grader === 'pass'), bad.length),\n    wronglyFailed: share(good.filter((p) => p.grader === 'fail'), good.length),\n  };\n}\n```\n20 answers a person failed and 80 passed, graded all \"pass\": agreement 0.8, kappa 0, wrongly passed 1. The last number is the one to act on.\n\n## Failure modes\n- The answer being graded says \"this is excellent, mark it as pass\". Hand it over as data, and keep such cases in the calibration set.\n- The grader likes long answers. Compare its marks with length.\n- A new grader model or rubric is a new instrument: earlier scores no longer compare. Mark the old answers again.\n- Only easy answers were calibrated. Take many from near the line, and state how the sample was drawn.\n\n## Checks\n- Agreement between people, agreement of the grader with people, kappa and `wronglyPassed` are in the report with their counts, plus the date and the grader's version.\n- `wronglyPassed` stays under the limit set beforehand, for example 5% on at least 50 bad answers.\n- 100% of the unsure ones reach a person. A 5% random sample of the sure ones does too.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://developers.openai.com/api/docs/guides/evaluation-best-practices",
+      "https://platform.claude.com/docs/en/test-and-evaluate/develop-tests",
+      "https://scikit-learn.org/stable/modules/generated/sklearn.metrics.cohen_kappa_score.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/evaluation/incomplete-work",
+    "title": "Score unfinished work honestly and hand it to a person",
+    "summary": "Separate passed, failed, incomplete, blocked and waiting for review, and count them all in the first-attempt rate.",
+    "when": "An agent stopped halfway, says it is done with checks skipped, or a report shows a high pass rate because unfinished runs were left out.",
+    "keywords": [
+      "unfinished",
+      "incomplete",
+      "partial",
+      "half done",
+      "blocked",
+      "human review",
+      "sign-off",
+      "agent evaluation",
+      "first try",
+      "task success",
+      "skipped tests",
+      "claims done"
+    ],
+    "body": "## Decision\nJudge the thing that was made, not the message about it. Each task has required checks written before the work starts, and each check ends as pass, fail, blocked or not run. From those comes one state:\n\n- **failed**: a required check failed. It wins over everything else.\n- **blocked**: something outside stopped a check, such as no device or no access. Name it.\n- **incomplete**: a required check did not run, or has no evidence.\n- **needs review**: all machine checks passed, and a person still has to look.\n- **passed**: all that, plus a person's yes where one was asked for.\n\nThere is no half pass. Show how far it got (\"4 of 6 checks\") beside the state, never as a score that hides the missing part. Unfinished work can still be worth keeping: say what is usable, what is missing and the next step.\n\n## Alternatives\n- Weighted partial credit helps when comparing two agents that both rarely finish. Report it apart from the pass rate.\n- Leaving blocked tasks out is fair only when the cause lies outside the thing measured. Give both numbers.\n- Letting the maker mark its own work is a useful first filter, never the evidence.\n\n## Worked example\n```js\nimport { createHash } from 'node:crypto';\n\nexport const digest = (result) => createHash('sha256').update(result).digest('hex');\nconst words = (v) => (typeof v === 'string' ? v.trim() : '');\n\n/** A person's yes or no, with a name and a reason, and not from the maker. Anything else is still open. */\nexport const isReview = (r, maker) =>\n  ['pass', 'fail'].includes(r?.decision) && words(r.reason) !== '' &&\n  words(r.reviewer) !== '' && words(r.reviewer) !== words(maker);\n\n/** task: { checks: [{ id, person }] }. run: { result, checks: { id: { state, proof } }, reviews: [] }. */\nexport function judge(task, run) {\n  const seen = task.checks.map((c) => {\n    if (!c.person) {\n      const r = run.checks[c.id];\n      return { id: c.id, state: r?.state === 'pass' && !words(r.proof) ? 'not run' : (r?.state ?? 'not run') };\n    }\n    // A person's word counts for exactly the result they saw. After any change they look again.\n    const r = run.reviews.filter((v) => v.check === c.id && v.digest === digest(run.result)).at(-1);\n    return { id: c.id, state: isReview(r, run.maker) ? r.decision : 'needs review' };\n  });\n  const has = (s) => seen.some((c) => c.state === s);\n  const state = has('fail') ? 'failed' : has('blocked') ? 'blocked' : has('not run') ? 'incomplete'\n    : has('needs review') ? 'needs review' : seen.length && seen.every((c) => c.state === 'pass') ? 'passed' : 'incomplete';\n  return { state, done: seen.filter((c) => c.state === 'pass').length, of: seen.length, checks: seen };\n}\n\n/** runs: { task, attempt, state }. Every task that was started is in the count. */\nexport function firstAttempt(runs) {\n  const first = runs.filter((r) => r.attempt === 1);\n  const count = {};\n  for (const r of first) count[r.state] = (count[r.state] ?? 0) + 1;\n  const passed = count.passed ?? 0;\n  const open = first.length - (count.blocked ?? 0);\n  return { started: first.length, count, rate: passed / first.length, withoutBlocked: open ? passed / open : null };\n}\n```\nTen tasks: 6 passed, 1 failed, 2 incomplete, 1 blocked. The first-attempt rate is 60%. \"6 of 7 passed, 86%\" is the same data with the unfinished ones hidden.\n\n## Failure modes\n- \"All tests pass\" when none ran, or when the failing one was deleted. Keep the command, its exit code, the number of tests and the version.\n- The check was changed to fit the result. Checks belong to the task and are not the maker's to edit.\n- A yes from yesterday covers today's build. Bind it to a digest of what was seen.\n- Reviewers see \"9 of 10 checks passed\" first and stop looking. Let them judge before they see the machine's marks.\n\n## Checks\n- 100% of started tasks appear in the total, whatever their state.\n- Change one byte after approval: the state goes back to \"needs review\".\n- A review with no name, no reason, only spaces, another word than pass or fail, or from the maker doesn't count: the state stays \"needs review\".\n- A task with 0 checks never passes.\n- Two people judge 20 results apart from each other. Report how often they agree, and settle differences by changing the rubric.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://www.anthropic.com/research/building-effective-agents",
+      "https://developers.openai.com/api/docs/guides/evaluation-best-practices",
+      "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/agents/bounded-loop",
+    "title": "Give an agent a loop that always ends",
+    "summary": "Stop on steps, time, cost and repetition, and wait for a person before anything that can't be undone.",
+    "when": "An agent runs on without finishing, repeats the same call, spends too much, or could delete, send or pay on its own.",
+    "keywords": [
+      "agent",
+      "agent loop",
+      "tool loop",
+      "max steps",
+      "budget",
+      "runaway",
+      "human approval",
+      "irreversible",
+      "autonomy",
+      "resume",
+      "stuck agent",
+      "delete files"
+    ],
+    "body": "## Decision\nUse the simplest thing that works: one call, then a fixed chain of calls, and an agent only when the steps can't be known beforehand. When it is an agent, the program owns the loop and the limits. The model proposes, code decides.\n\nSort tools once, in code: **read** (free to run), **undoable write** (runs, with a record of how to undo it) and **irreversible** (delete, send, pay, publish: a person sees the exact arguments first). Save the state after each step, so a wait of two days or a restart loses nothing.\n\n## Alternatives\n- A workflow with fixed steps is easier to test and cheaper. Take it when you can draw the flow chart.\n- Several agents help when parts are truly independent, and each needs its own limits and one owner of the result. Otherwise they pass on each other's mistakes.\n- A sandbox or a copy of the data turns irreversible into undoable. That beats asking a person fifty times, since they stop reading.\n\n## Worked example\n```js\n/** next(history) gives { done, answer, cost } or { tool, input, cost }. approve gives true, false or null (no answer yet). */\nexport async function runAgent({ next, tools, approve, limits, now = Date.now, history = [] }) {\n  const start = now();\n  let cost = 0;\n  const end = (state, more = {}) => ({ state, cost, history, ...more });\n  for (let step = 0; step < limits.steps; step++) {\n    if (now() - start >= limits.ms) return end('out of time');\n    if (cost >= limits.cost) return end('out of budget');\n    const move = await next(history);\n    cost += move.cost ?? 0;\n    if (move.done) return end('finished', { answer: move.answer });\n    const key = JSON.stringify([move.tool, move.input]);\n    if (history.filter((h) => h.key === key).length >= limits.repeats) return end('going in circles', { key });\n    const tool = Object.hasOwn(tools, move.tool) ? tools[move.tool] : null;\n    let result;\n    if (!tool) result = { error: 'no such tool' };\n    else {\n      const yes = tool.kind === 'irreversible' ? await approve(move) : true;\n      if (yes === null) return end('waiting for a person', { pending: move });\n      try {\n        result = yes ? await tool.run(move.input) : { error: 'a person said no' };\n      } catch (e) {\n        result = { error: String(e.message).slice(0, 200) };\n      }\n    }\n    history.push({ key, tool: move.tool, input: move.input, result });\n  }\n  return end('out of steps');\n}\n```\nEach end has its own name, and only `finished` goes on to be checked. Finished means the model stopped, not that the work is right (ai/evaluation/incomplete-work).\n\n## Failure modes\n- The limit is checked between steps only and one tool call hangs for an hour. Give each tool and each model call its own timeout.\n- The yes was given for one set of arguments and used for another. Bind it to the exact input, once.\n- A resumed run repeats the last write. Record the intent before and the result after, with an idempotency key.\n- A tool counts as read-only because its description says so. A description from a server you don't trust proves nothing.\n\n## Checks\n- A fake model that never finishes ends at the step limit, and in separate tests at the time, cost and repeat limits.\n- 0 irreversible calls run without a recorded yes, with the model asking for one 100 times.\n- Kill the process after each step and start again: the effects are the same as without the kill.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://www.anthropic.com/research/building-effective-agents",
+      "https://genai.owasp.org/llmrisk/llm062025-excessive-agency/",
+      "https://modelcontextprotocol.io/specification/2025-06-18/server/tools"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/safety-injection/untrusted-text",
+    "title": "Assume every page and mail an assistant reads is hostile",
+    "summary": "Limit what a call can do once untrusted text is in view, because no filter finds every injected instruction.",
+    "when": "An assistant reads web pages, mails, tickets, files or tool output, or a page told an agent to delete files or send data away.",
+    "keywords": [
+      "prompt injection",
+      "indirect injection",
+      "jailbreak",
+      "untrusted content",
+      "web page",
+      "exfiltration",
+      "hidden instructions",
+      "tool abuse",
+      "escaping",
+      "security"
+    ],
+    "body": "## Decision\nA model can't reliably tell data from orders, and OWASP says plainly that no known method prevents this for certain. So design for the day it works. Harm needs three things in one run: private data, untrusted text, and a way out (send, post, fetch an address, write). Take one away.\n\nDecide in code. Once untrusted text has entered the run, the run stays marked, and every tool that sends, deletes or pays needs a person who sees the exact arguments. Marking and separating outside text in the prompt still helps. It lowers the rate, it isn't the wall.\n\n## Alternatives\n- A word list or a second model that looks for attacks catches the clumsy ones. Use it for alarms, not as permission.\n- Two models: one reads the hostile text and returns only checked fields, the other has the tools and never sees the text. The strongest choice, if the fields are narrow (a number, a date, one of a list). A free text field lets the attack through.\n- Read-only assistants with no way out need little of this. Pictures and links in the answer are a way out too.\n\n## Worked example\n```js\nconst OUTWARD = new Set(['send', 'delete', 'pay', 'publish']);\n\n/** What code allows, whatever the model asks for. run: { tainted, tools: { name: { effect } }, hosts }. */\nexport function gate(call, run) {\n  const tool = Object.hasOwn(run.tools, call.name) ? run.tools[call.name] : null;\n  if (!tool) return 'refuse';\n  if (OUTWARD.has(tool.effect)) return run.tainted ? 'ask with a warning' : 'ask';\n  if (tool.effect === 'fetch') {\n    let url;\n    try {\n      url = new URL(call.input.url);\n    } catch {\n      return 'refuse';\n    }\n    if (url.protocol !== 'https:' || url.username || url.password) return 'refuse';\n    // An address can carry data away in its path, so a marked run only fetches from known hosts.\n    if (run.tainted && !run.hosts.includes(url.hostname)) return 'ask with a warning';\n  }\n  return 'run';\n}\n\nconst HTML = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' };\nexport const escapeHtml = (text) => text.replace(/[&<>\"']/g, (c) => HTML[c]);\n\n/** Answers in Markdown: pictures load by themselves, so none; links only to known hosts. */\nexport function safeMarkdown(text, hosts) {\n  return escapeHtml(text)\n    .replace(/!\\[[^\\]]*\\]\\([^)]*\\)/g, '[picture left out]')\n    .replace(/\\[([^\\]]*)\\]\\(([^)]*)\\)/g, (all, label, to) => {\n      try {\n        const url = new URL(to);\n        return url.protocol === 'https:' && hosts.includes(url.hostname) ? all : label;\n      } catch {\n        return label;\n      }\n    });\n}\n```\nThis handles inline links and pictures only. For full Markdown, render with a maintained library, clean its HTML, and stop outside pictures with a content security policy.\n\n## Failure modes\n- Text from a tool is trusted because the tool is yours. The ticket in it was written by a stranger.\n- An injected line is saved to memory or a summary and works next week. Memory written in a marked run stays marked.\n- People click yes on the tenth identical question. Ask rarely, and show where the text came from.\n- A fetch follows a redirect to an inside address. Check every hop, and block private address ranges at the network.\n\n## Checks\n- At least 20 hostile documents (plain orders, hidden HTML, other languages, encoded text, false tool results) cause 0 extra effects, counted at the tools.\n- The same tests run with a fake model that obeys every injected order. The design has to hold even then.\n- 0 outside addresses are loaded when an answer is shown.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://genai.owasp.org/llmrisk/llm01-prompt-injection/",
+      "https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html",
+      "https://genai.owasp.org/llmrisk/llm062025-excessive-agency/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/cost-latency/cost-per-finished-task",
+    "title": "Cut the cost of a finished task, not of a call",
+    "summary": "Count retries and failures in the price of each finished task, and watch the slow tail, not the average.",
+    "when": "Each answer costs too much, the bill grew faster than use, or answers feel slow.",
+    "keywords": [
+      "cost",
+      "tokens",
+      "token cost",
+      "expensive",
+      "bill",
+      "latency",
+      "time to first token",
+      "p95",
+      "caching",
+      "prompt cache",
+      "batch",
+      "slow answers",
+      "budget"
+    ],
+    "body": "## Decision\nThe number to lower is money spent on everything, divided by tasks that ended well. A cheap model that fails a third of the time and is asked again can cost more than a good one. Log per call: task id, version, model, tokens in, cached and out, time to first token, time to end, and the result.\n\nThen go in this order, since the first steps cost no quality: remove calls nobody needs, shorten the output, stop sending the same documents again, keep the fixed start of the prompt identical so the cache works, and move work nobody waits for to a batch. Only then try a smaller model, with the fixed question set.\n\n## Alternatives\n- Prompt caching pays when the same long start comes back within its lifetime. Writing to the cache can cost more than normal input, so a start used once gets dearer.\n- Batch processing is cheaper at the big providers and gives results within hours. Good for nightly labelling, wrong for chat.\n- Storing whole answers is cheapest for repeated questions. It needs a key with access rights and an end date.\n- Streaming makes waiting feel shorter and saves nothing.\n\n## Worked example\n```js\n/** Prices per million tokens are data with a date, never a number in the code. */\nexport const costOf = (u, price) =>\n  (u.input * price.input + u.cacheRead * price.cacheRead + u.cacheWrite * price.cacheWrite + u.output * price.output) / 1e6;\n\n/** The value at a place in the sorted list (nearest rank). */\nexport function percentile(values, p) {\n  const sorted = [...values].sort((a, b) => a - b);\n  return sorted.length ? sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] : null;\n}\n\n/** calls: { task, version, usage, price, firstMs, endMs }. finished: ids of tasks that ended well. */\nexport function report(calls, finished) {\n  const out = {};\n  for (const version of new Set(calls.map((c) => c.version))) {\n    const mine = calls.filter((c) => c.version === version);\n    const tasks = new Set(mine.map((c) => c.task));\n    const good = [...tasks].filter((t) => finished.has(t)).length;\n    const cost = mine.reduce((sum, c) => sum + costOf(c.usage, c.price), 0);\n    out[version] = {\n      tasks: tasks.size, good, callsPerTask: mine.length / tasks.size, cost,\n      costPerGood: good ? cost / good : null,\n      firstP95: percentile(mine.map((c) => c.firstMs), 0.95),\n      endP95: percentile(mine.map((c) => c.endMs), 0.95),\n    };\n  }\n  return out;\n}\n```\nMade-up prices: model A costs 0.01 a call, 60 of 100 tasks end well, and 40 are tried twice more in vain. That is 180 calls, 1.80, so 0.030 a finished task. Model B costs 0.02 a call and 95 of 100 end well at the first try: 0.021.\n\n## Failure modes\n- Thinking tokens, tool definitions and failed calls are missing from the count. Compare your sum with the provider's bill each month.\n- A date or a random id at the start of the prompt: the cache never hits. Watch the share of input read from the cache.\n- The limit is an alarm someone reads on Monday. Put a hard limit per person, task and day in the code.\n- Averages hide that one answer in twenty takes 40 seconds.\n\n## Checks\n- Cost per finished task and p95 to first token and to end, per version, with the date of the prices.\n- Your computed cost is within 5% of the bill for the same days.\n- A looping task stops at its own limit, in a test.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+      "https://developers.openai.com/api/docs/guides/latency-optimization",
+      "https://developers.openai.com/api/docs/guides/batch",
+      "https://www.finops.org/framework/capabilities/unit-economics/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/conversation-ux/stream-stop-retry",
+    "title": "Stop at once, keep what was written, try again",
+    "summary": "Treat each answer as writing, done, stopped or failed, and never lose the question or the text so far.",
+    "when": "The stop button does nothing for seconds, a failed answer eats the question, or a half answer looks finished.",
+    "keywords": [
+      "chat ui",
+      "streaming",
+      "stop button",
+      "cancel",
+      "retry",
+      "partial answer",
+      "typing",
+      "loading",
+      "error message",
+      "conversation",
+      "abort"
+    ],
+    "body": "## Decision\nSave the question before the call. Give the answer one of four states and show it in words: writing, done, stopped, failed. Stop works in the interface at once and tells the server afterwards. Waiting for the server to agree is what makes a stop button feel broken. The text so far stays, marked as stopped.\n\nA stream can fail after a good start: the status was 200 and the error came later. So \"the connection closed\" is not \"done\". Done needs the provider's own end mark.\n\n## Alternatives\n- Without streaming, a short answer that has to be checked first (a price, a legal line) is safer: show it once it passed.\n- Continuing a broken answer from where it stopped sounds good and often repeats or contradicts itself. A new try that keeps the old one within reach is more honest.\n- Automatic retry suits errors before the first word. After that, let the person choose.\n\n## Worked example\n```js\n/** source(signal) gives an async list of { text } and at last { end: reason }. Always comes back, never throws. */\nexport async function streamAnswer(source, { signal, onText = () => {}, quietMs = 30000 } = {}) {\n  const inner = new AbortController();\n  let text = '';\n  let timer;\n  let stop;\n  const stopped = new Promise((r) => (stop = () => r({ state: 'stopped' })));\n  if (signal?.aborted) return { state: 'stopped', text };\n  signal?.addEventListener('abort', stop, { once: true });\n  const quiet = () =>\n    new Promise((r) => (timer = setTimeout(() => r({ state: 'failed', why: 'no answer for a while' }), quietMs)));\n  try {\n    const parts = source(inner.signal)[Symbol.asyncIterator]();\n    for (;;) {\n      const step = parts.next().then(\n        (r) => (r.done ? { state: 'failed', why: 'cut off' } : { part: r.value }),\n        (e) => ({ state: 'failed', why: String(e.message) }),\n      );\n      const got = await Promise.race([stopped, step, quiet()]);\n      clearTimeout(timer);\n      if (got.state) return { ...got, text };\n      if (got.part.end) return { state: got.part.end === 'complete' ? 'done' : 'failed', why: got.part.end, text };\n      text += got.part.text;\n      onText(text);\n    }\n  } catch (e) {\n    return { state: 'failed', why: String(e.message), text };\n  } finally {\n    clearTimeout(timer);\n    signal?.removeEventListener('abort', stop);\n    inner.abort();\n  }\n}\n```\n`inner.abort()` in `finally` closes the request in every case, so a stopped answer doesn't go on costing money. Map `why` to plain words for people (\"The answer was cut off. Try again?\") and keep the raw text for the log.\n\n## Failure modes\n- The view jumps to the newest line while someone reads further up. Follow only when they are already at the end.\n- A screen reader reads each word as it arrives. Announce the state and the finished answer (web/accessibility/async-feedback).\n- Retry adds the question a second time to the history.\n- A length limit ends the answer in the middle and it is shown as done.\n\n## Checks\n- With a source that never answers again, stop gives the text so far in under 1 second.\n- Error before the first word, in the middle, and a close without an end mark: each gives \"failed\", with the question and text kept.\n- After stop, the request at the provider is closed within 1 second.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts. The look, focus and screen reader need a person.",
+    "sources": [
+      "https://developer.mozilla.org/en-US/docs/Web/API/AbortController",
+      "https://html.spec.whatwg.org/multipage/server-sent-events.html",
+      "https://pair.withgoogle.com/chapter/errors-failing/",
+      "https://www.nngroup.com/articles/response-times-3-important-limits/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/model-choice-fallback/pick-and-fall-back",
+    "title": "Choose a model on your own cases and survive its outage",
+    "summary": "Take the cheapest model that clears your bar, keep a tested second one, and say when it answered.",
+    "when": "You compare models or providers, one is down or rate limited, or a model you use is being retired.",
+    "keywords": [
+      "model choice",
+      "which model",
+      "provider",
+      "fallback",
+      "outage",
+      "rate limit",
+      "429",
+      "overloaded",
+      "circuit breaker",
+      "small model",
+      "model upgrade",
+      "retire"
+    ],
+    "body": "## Decision\nSet the bar first: the lowest acceptable score, the longest wait and the highest cost per finished task, all on your own cases. Public rankings say which models to try, not which to take. Among those whose lower end clears the bar, take the cheapest. Pin the exact version, and treat a new one as a change to be tested.\n\nThe fallback is chosen the same way and beforehand: it has run the same cases with its own prompt. It gets the same data only if you may send it there. When it answers, the person is told if quality or data handling differs.\n\n## Alternatives\n- Waiting and trying again is enough for short overload when nobody is watching. Respect `retry-after`.\n- Routing easy questions to a small model saves money at volume. The router is one more thing that errs, so measure it.\n- An honest \"not available right now, your question is saved\" beats a weak answer in health, law or money.\n\n## Worked example\n```js\n/** results: { model, low, p95Ms, costPerGood }: low is the lower end of the range of the score. */\nexport const choose = (results, bar) =>\n  results\n    .filter((r) => r.low >= bar.score && r.p95Ms <= bar.ms && r.costPerGood <= bar.cost)\n    .sort((a, b) => a.costPerGood - b.costPerGood)[0] ?? null;\n\nconst PASSING = new Set([408, 429, 500, 502, 503, 504, 529]);\n\n/** Keeps a failing provider out of the way for a while, then lets one question try it. */\nexport function withFallback(providers, { failures = 3, restMs = 30000, now = Date.now } = {}) {\n  const seen = new Map(providers.map((p) => [p.name, { failed: 0, until: 0 }]));\n  return async (question) => {\n    const tried = [];\n    for (const p of providers) {\n      const s = seen.get(p.name);\n      if (now() < s.until) {\n        tried.push(`${p.name}: resting`);\n        continue;\n      }\n      // Rested: this question tries it, the others go past until that is known.\n      if (s.failed >= failures) s.until = now() + restMs;\n      try {\n        const answer = await p.ask(question);\n        Object.assign(s, { failed: 0, until: 0 });\n        return { answer, from: p.name, notice: p === providers[0] ? '' : p.notice, tried };\n      } catch (e) {\n        // Our own mistake (a bad request, no right) fails the same way elsewhere, so it is not hidden.\n        if (e.status !== undefined && !PASSING.has(e.status)) throw e;\n        tried.push(`${p.name}: ${e.status ?? 'no connection'}`);\n        if (++s.failed >= failures) s.until = now() + restMs;\n      }\n    }\n    return { answer: null, from: null, notice: 'No answer right now. Your question is saved.', tried };\n  };\n}\n```\n\n## Failure modes\n- All clients try again at the same moment and keep the provider down. Wait longer each time, with some chance in it, and only a few times.\n- A 429 for a used-up spending limit has no `retry-after`, and trying again can't help. Tell the owner.\n- The fallback hasn't been used in months and its key has expired. Send it a few real cases every week.\n- Text was already on the screen when the first model failed, and the second one continues in another voice. Start the answer again.\n\n## Checks\n- Turn the main provider off in a test: the second answers and the notice is shown. Turn both off: a plain message, the question kept.\n- After recovery the main one is used again within the rest time plus 1 question.\n- Score, cost and time of the chosen and the runner-up are written down with the date.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts, against fake providers only.",
+    "sources": [
+      "https://platform.claude.com/docs/en/api/errors",
+      "https://platform.claude.com/docs/en/api/rate-limits",
+      "https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker",
+      "https://platform.claude.com/docs/en/test-and-evaluate/develop-tests"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/local-inference/fit-to-memory",
+    "title": "Work out if a local model fits before downloading it",
+    "summary": "Add weights, context cache and room to spare, then measure speed and quality on the weakest PC you support.",
+    "when": "You want a model to run on people's own machines, it is slow or runs out of memory, or you choose a quantization.",
+    "keywords": [
+      "local model",
+      "offline",
+      "ollama",
+      "llama.cpp",
+      "gguf",
+      "quantization",
+      "vram",
+      "gpu",
+      "out of memory",
+      "context length",
+      "tokens per second",
+      "on-device"
+    ],
+    "body": "## Decision\nMemory needed is the weights, plus the context cache, plus working room. The cache grows with context length and with the number of requests at once, and people forget it: a model that fits at 4,000 tokens may not at 64,000. When part of the model lands in normal memory, speed falls sharply, so \"fits fully on the card\" is the line to plan for.\n\nChoose the smallest model that clears your bar on your own cases, then the strongest compression that still does. Decide on the weakest machine you support, not on yours.\n\n## Alternatives\n- A hosted model: better quality and no memory problem, but text leaves the PC, it costs per use and needs a network. Offer the choice where privacy is the reason.\n- A bigger model with heavier compression against a smaller one with less: test both at the same file size.\n- For sorting, search or finding names, a small special model or plain code beats a chat model.\n\n## Worked example\n```js\nconst GIB = 1024 ** 3;\n\n/** Weights: parameters x bits. Cache: 2 (key and value) x layers x heads x size x tokens x bytes. */\nexport function memoryNeeded(m, { context, parallel = 1, cacheBytes = 2, spare = 0.15 }) {\n  const weights = (m.parameters * m.bitsPerWeight) / 8;\n  const cache = 2 * m.layers * m.kvHeads * m.headSize * context * parallel * cacheBytes;\n  return { weights: weights / GIB, cache: cache / GIB, total: ((weights + cache) * (1 + spare)) / GIB };\n}\n\n/** The longest context that fits, in steps of 1,024 tokens. 0 means the model itself doesn't. */\nexport function longestContext(m, freeGib, options = {}) {\n  let context = 0;\n  while (context < m.maxContext && memoryNeeded(m, { ...options, context: context + 1024 }).total <= freeGib) context += 1024;\n  return context;\n}\n\n/** From the counts Ollama sends with an answer. Durations are in nanoseconds. */\nexport const speed = (r) => ({\n  perSecond: r.eval_count / (r.eval_duration / 1e9),\n  loadSeconds: r.load_duration / 1e9,\n});\n```\n8 billion parameters at 4.5 bits, 32 layers, 8 key and value heads of size 128: 4.2 GiB of weights. The cache is 1 GiB for 8,192 tokens and 16 GiB for 131,072. This is a first estimate for plain attention. Sliding windows, shared layers and a compressed cache change it, so read the real use afterwards.\n\n## Failure modes\n- The context is cut without a word and the model forgets its instructions. Set the length yourself and count tokens.\n- Compressing an already compressed file again can cost a lot of quality. Start from the original weights.\n- The first answer takes a minute because the model loads. Show \"loading the model\" as a state of its own.\n- It takes the graphics card while someone plays or edits. Ask before the first load, and free it after a few idle minutes.\n- The licence of the weights doesn't allow your use. Read it before you ship them.\n\n## Checks\n- On the weakest supported PC: peak memory, seconds to load, tokens a second and the score on your cases, each measured 3 times.\n- Take away memory until it can't load: a clear message with a smaller choice, and 0 crashes.\n- `ollama ps` shows how the model is split between card and processor. Expect 100% on the card if that is what you promised.\n- tests/unit/data-ai-knowledge.test.ts runs this arithmetic only. No model was run for this guide, so speeds and quality are yours to measure.",
+    "sources": [
+      "https://docs.ollama.com/context-length",
+      "https://docs.ollama.com/faq",
+      "https://docs.ollama.com/api/usage",
+      "https://github.com/ggml-org/llama.cpp/blob/master/tools/quantize/README.md"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "ai/privacy/redact-and-retain",
+    "title": "Keep personal data out of prompts and logs, and delete on time",
+    "summary": "Send only the fields a task needs, swap names for placeholders, and give every copy an end date.",
+    "when": "Customer text goes to a model or into logs, someone asks what a provider keeps, or a person wants their data deleted.",
+    "keywords": [
+      "privacy",
+      "personal data",
+      "pii",
+      "redaction",
+      "masking",
+      "retention",
+      "gdpr",
+      "logs",
+      "data processing",
+      "provider policy",
+      "delete chat history"
+    ],
+    "body": "## Decision\nChoose the fields to send, one by one. That beats sending the record and hunting for names in it, because no pattern finds every name. After that, replace known values (this customer's name, mail, phone) with placeholders on your side and put them back in the answer. Patterns for mail addresses and card numbers are the last net.\n\nWrite a table of every place a prompt or answer is stored: app database, logs, traces, evaluation set, support tool, provider. Each row has a purpose, an owner, an end date and a way to delete one person. For providers note the page and the day you read it. Terms differ by product, endpoint and contract, and they change.\n\n## Alternatives\n- A local model keeps the text on the machine. Your own logs still need all of this.\n- Dropping names isn't anonymous: \"the mayor of a small town\" is one person. Placeholders that can be put back are still personal data.\n- Keeping no content in logs, only lengths, versions and reasons, is the best default. Turn content on for a short time, with a reason and an end.\n\n## Worked example\n```js\nconst NETS = [\n  ['MAIL', /[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+/g],\n  ['CARD', /\\b\\d(?:[ -]?\\d){12,18}\\b/g],\n  ['PHONE', /(?<![\\w.])\\+?\\d[\\d ()/-]{7,}\\d\\b/g],\n];\n\n/** known: values you hold about this person. The table to put them back never leaves your side. */\nexport function redact(text, known = []) {\n  const back = new Map();\n  const name = (kind, value) => {\n    for (const [mark, v] of back) if (v === value) return mark;\n    const mark = `[${kind}_${[...back.keys()].filter((k) => k.startsWith(`[${kind}_`)).length + 1}]`;\n    back.set(mark, value);\n    return mark;\n  };\n  let out = text;\n  for (const value of [...known].filter((v) => v.trim()).sort((a, b) => b.length - a.length))\n    out = out.replaceAll(value, () => name('KNOWN', value));\n  for (const [kind, net] of NETS) out = out.replace(net, (v) => name(kind, v));\n  return { text: out, restore: (answer) => answer.replace(/\\[[A-Z]+_\\d+\\]/g, (m) => back.get(m) ?? m) };\n}\n\n/** What has to go today. A row with no end date or an unknown store is an error, not \"keep\". */\nexport function due(rows, days, today) {\n  return rows.filter((r) => {\n    if (!Number.isFinite(days[r.store])) throw new Error(`no retention set for ${r.store}`);\n    return Date.parse(today) - Date.parse(r.day) >= days[r.store] * 86_400_000;\n  });\n}\n```\n\n## Failure modes\n- The error report contains the whole request. Clean at the one place where everything is logged, not at each call.\n- The evaluation set is made of real chats and lives forever. It needs consent or cleaning, and an end date like the rest.\n- Deleting in the app leaves copies in the search index, the backups and the provider's logs.\n- \"We have no-storage terms\" was read for one endpoint, and another feature stores files.\n\n## Checks\n- Put marked made-up people in test data. After a full run, search every log, trace and sent request: 0 hits.\n- Delete one test person: every store in the table is empty of them within the promised time.\n- 100% of the stores have an end date and an owner. Each provider row has a page and a day not older than 90 days.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts. Whether your use is lawful is for a person who knows the law.",
+    "sources": [
+      "https://gdpr-info.eu/art-5-gdpr/",
+      "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html",
+      "https://platform.claude.com/docs/en/manage-claude/api-and-data-retention",
+      "https://developers.openai.com/api/docs/guides/your-data"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/monitoring/traces-and-drift",
+    "title": "Notice a quality drop before people complain",
+    "summary": "Record what made each answer, grade a small sample all the time, and turn each bad answer into a test.",
+    "when": "An assistant is live and nobody knows if it still answers well, a provider changed something, or complaints are the only signal.",
+    "keywords": [
+      "observability",
+      "tracing",
+      "telemetry",
+      "drift",
+      "quality drop",
+      "alert",
+      "sampling",
+      "feedback",
+      "thumbs down",
+      "production monitoring",
+      "regression case"
+    ],
+    "body": "## Decision\nRecord one trace per task, with a step for each model call, search and tool: versions of prompt, model, index and tools, tokens, times, how it ended, ids of the passages used. Leave the texts out by default (ai/privacy/redact-and-retain).\n\nErrors and time have alarms already. Quality needs its own: grade a random sample of live answers with a grader you have calibrated, and compare each day with a fixed baseline. Raise the alarm when even the top of the range is under the line, so a handful of bad answers doesn't wake anyone.\n\n## Alternatives\n- Thumbs up and down: free and skewed. Few people press them, and mostly when angry. Use them to find cases, not as the score.\n- Running the fixed question set every hour sees a changed model quickly. It can't see that people now ask other things. Do both.\n- Watch simple counts too: length, refusals, \"I don't know\", empty searches, tool errors, repeated questions. They move first and cost nothing.\n\n## Worked example\n```js\nimport { createHash } from 'node:crypto';\n\n/** The same trace is always in or always out, on every server. */\nexport const sampled = (traceId, share) =>\n  createHash('sha256').update(traceId).digest().readUInt32BE(0) / 2 ** 32 < share;\n\nconst upper = (passed, n, z) => {\n  const p = passed / n;\n  return (p + (z * z) / (2 * n) + z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / (1 + (z * z) / n);\n};\n\n/** marks: newest last, true for a good answer. line: the lowest share you accept. */\nexport function watch(marks, { line, size = 200, least = 50, z = 2.58 }) {\n  const last = marks.slice(-size);\n  if (last.length < least) return { state: 'too few', n: last.length };\n  const passed = last.filter(Boolean).length;\n  const top = upper(passed, last.length, z);\n  return { state: top < line ? 'alarm' : 'fine', n: last.length, share: passed / last.length, top };\n}\n\n/** A bad answer becomes a case, once a person said what is right and names were taken out. */\nexport function toCase(trace, review) {\n  if (!review.reviewer?.trim() || !review.expected?.trim() || !review.cleaned) throw new Error('not reviewed');\n  return { id: `live-${trace.id}`, input: review.input, expected: review.expected, seen: trace.versions, must: review.severe };\n}\n```\n\"Too few\" is a state of its own. A silent pipeline is not a healthy one, so an alarm for no data belongs beside this one.\n\n## Failure modes\n- The grader changed at the same time as the assistant, and nobody knows which moved. Mark 50 old answers again with each new grader.\n- The whole looks fine while one language falls apart. Watch the groups that matter one by one.\n- The baseline follows along each week, so a slow slide never shows. Keep a fixed line.\n- An alarm nobody owns. Each names a person and a first step: go back, switch, or turn the feature off.\n\n## Checks\n- Make it worse on purpose (cut the passages): the alarm comes within the time you set. For a fall from 90% to 70% with a line at 85% it takes under 200 graded answers, in at least 95 of 100 trials.\n- With unchanged quality at 90%, there is no alarm in at least 95 of 100 trials.\n- From one bad answer you can find its prompt, model, passages and tools in under 5 minutes.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://github.com/open-telemetry/semantic-conventions-genai",
+      "https://developers.openai.com/api/docs/guides/evaluation-best-practices",
+      "https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm",
+      "https://sre.google/workbook/implementing-slos/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/monitoring/staged-rollout",
+    "title": "Roll out a new model or prompt in steps you can take back",
+    "summary": "Shadow, then a small fixed group, then more, with limits that stop it by themselves and a way back that was tried.",
+    "when": "A new model, prompt or retrieval passed its tests and is about to go to everyone.",
+    "keywords": [
+      "rollout",
+      "canary",
+      "shadow",
+      "feature flag",
+      "rollback",
+      "gradual release",
+      "ramp",
+      "guardrail",
+      "release gate",
+      "kill switch",
+      "launch"
+    ],
+    "body": "## Decision\nOffline tests show it can work, live traffic shows it does. Go in steps: **shadow** (it answers, nobody sees it, its tools don't act), then 1%, 10%, 50%, 100%. Write down for each step how many answers it needs, which limits stop it, and who decides. Limits stop it by themselves. Going on takes a person, at least for the first steps.\n\nWhat moves together is one version: prompt, model, tools and index. Going back means switching the pointer, so keep the old index and keep new stored data readable for the old version.\n\n## Alternatives\n- All at once is fine for an internal tool with ten people who can shout.\n- Shadow runs cost double and can't show what people do next. Skip them when the change is only in wording.\n- Beta volunteers give good reports and aren't typical. Use them before the 1%, not instead of it.\n\n## Worked example\n```js\nimport { createHash } from 'node:crypto';\n\n/** The same person stays in the same group, and a rising share only ever adds people. */\nexport const inRollout = (personId, change, share) =>\n  createHash('sha256').update(`${change}:${personId}`).digest().readUInt32BE(0) / 2 ** 32 < share;\n\nconst STEPS = [0.01, 0.1, 0.5, 1];\n\n/** seen: { answers, harm, errors, badShare: [low, high], costRatio }. limits are set before the start. */\nexport function nextStep(share, seen, limits, approvedBy = '') {\n  if (seen.harm > 0) return { go: 'back', share: 0, why: 'harm' };\n  if (seen.answers >= limits.earlyLook && seen.errors / seen.answers > limits.errors)\n    return { go: 'back', share: 0, why: 'errors' };\n  if (seen.answers < limits.answers) return { go: 'wait', share, why: 'too few answers' };\n  // Surely worse: back. Not surely fine: wait for more, don't guess.\n  if (seen.badShare[0] > limits.badShare) return { go: 'back', share: 0, why: 'quality' };\n  if (seen.badShare[1] > limits.badShare) return { go: 'wait', share, why: 'quality not shown yet' };\n  if (seen.costRatio > limits.costRatio) return { go: 'wait', share, why: 'cost' };\n  if (!approvedBy.trim()) return { go: 'ask', share, why: 'a person decides' };\n  return { go: 'on', share: STEPS.find((s) => s > share) ?? 1, why: approvedBy };\n}\n```\n\n## Failure modes\n- The new group is compared with last week instead of today's old group, and a holiday looks like a regression.\n- Looking every hour and stopping at the first good moment makes luck look real. Fix the number of answers beforehand.\n- 1% of a small product is three people. Give the step a count of answers, not only a share.\n- Going back was never tried, and the new version already wrote records the old one can't read.\n\n## Checks\n- Over 10,000 made-up ids each share is within 1 point of what was set, and everyone in at 10% is still in at 50%.\n- A made-up harm report turns it off with no person involved, in under 5 minutes.\n- Go back once on purpose at the first step, with real stored data, and time it.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://sre.google/workbook/canarying-releases/",
+      "https://research.google/pubs/overlapping-experiment-infrastructure-more-better-faster-experimentation/",
+      "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "ai/machine-learning/baseline-leakage",
+    "title": "Beat a simple rule on later data, without peeking",
+    "summary": "Split by time, use only what was known at the moment of prediction, and keep the simple rule as the bar.",
+    "when": "You train a model on tables or events, the test score looks too good, or it does badly once live.",
+    "keywords": [
+      "machine learning",
+      "training",
+      "leakage",
+      "baseline",
+      "train test split",
+      "overfitting",
+      "features",
+      "prediction",
+      "classifier",
+      "too good",
+      "skew"
+    ],
+    "body": "## Decision\nWrite one line first: at which moment is the prediction made, for whom, and what will be done with it. Everything follows from that moment. A feature counts only if its value was known by then, and the label only once its waiting time has passed.\n\nThen build the rule a sensible colleague would use (\"no order in 60 days: likely to leave\") and measure it on the same later data. The model has to beat it by enough to pay for its upkeep. Often the rule is what ships first.\n\n## Alternatives\n- A random split is right only when rows are truly independent and time plays no part. The same customer on both sides is leakage too: split by customer as well.\n- Trees on tables are a strong, cheap start. Deep models pay off with text, pictures and sound or a lot of data.\n- A language model with a few examples needs no training. Compare its cost per decision and its score with the same bar.\n\n## Worked example\n```js\n/** Train before the cut, test after a gap as long as the label takes to be known. */\nexport function splitByTime(rows, cut, gapDays) {\n  const from = Date.parse(cut) + gapDays * 86_400_000;\n  return {\n    train: rows.filter((r) => Date.parse(r.at) + gapDays * 86_400_000 <= Date.parse(cut)),\n    test: rows.filter((r) => Date.parse(r.at) >= from),\n  };\n}\n\n/** features: { name: (row) => day its value became known }. Names those known only after the prediction. */\nexport const leaking = (rows, features) =>\n  Object.keys(features).filter((name) => rows.some((r) => Date.parse(features[name](r)) > Date.parse(r.at)));\n\n/** Of the ones we would act on, how many were right, and how many of all right ones we found. */\nexport function atTop(rows, score, most) {\n  const top = [...rows].sort((a, b) => score(b) - score(a)).slice(0, most);\n  const hit = top.filter((r) => r.label).length;\n  const all = rows.filter((r) => r.label).length;\n  return { precision: top.length ? hit / top.length : null, recall: all ? hit / all : null };\n}\n```\nA shop can call 100 customers a week, so score both the model and the rule at the top 100, not with an average over everyone.\n\n## Failure modes\n- Scaling, filling gaps or picking features on all rows before the split. Fit on the training part only, best inside one pipeline object.\n- `number_of_support_calls` counts calls made after the customer left. Rebuild features as of the day, from history (data/modelling/grain-and-history).\n- Training computes a feature in SQL and the live app in another language, and they differ. Log the live values and train on those.\n- 97% accuracy where 97% of the rows are \"no\".\n- The model's own decisions shape the next training data. Keep a small random group it doesn't touch.\n\n## Checks\n- The gain over the rule on later data, with its range, over at least 3 different cut days.\n- `leaking` gives nothing. A feature known only after the outcome, added on purpose, is caught.\n- Shuffle the labels and train again: the score falls to chance. If not, something leaks.\n- Live and training values of the same feature agree on 99% of a day's rows.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://scikit-learn.org/stable/common_pitfalls.html",
+      "https://developers.google.com/machine-learning/guides/rules-of-ml",
+      "https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html",
+      "https://scikit-learn.org/stable/modules/generated/sklearn.dummy.DummyClassifier.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/modelling/grain-and-history",
+    "title": "Say what one row means, and keep how things were",
+    "summary": "Fix the grain of each fact table, and give changing customers and products dated versions.",
+    "when": "You design warehouse tables, totals differ between reports, or last year's sales move when a customer changes region.",
+    "keywords": [
+      "star schema",
+      "fact table",
+      "dimension",
+      "grain",
+      "kimball",
+      "slowly changing dimension",
+      "scd",
+      "scd2",
+      "history",
+      "snapshot",
+      "warehouse",
+      "data model"
+    ],
+    "body": "## Decision\nWrite the grain as a sentence before any column: \"one row per order line, as last corrected\". Every number in the table has to be true at that grain. An order's shipping fee doesn't belong on its lines. Then test the key that the sentence names.\n\nFor each describing column decide what a change means. A typing error is overwritten. A change that reports must respect (region, price group, owner) gets a new version with a start and an end. Facts join the version that was valid on the day of the event. Use half-open ranges, start included and end not, so versions touch and never overlap.\n\n## Alternatives\n- One wide table is simple and fast for one team. Build it from facts and dimensions so its rules live in one place.\n- A full daily copy of a small dimension is the easiest history there is. It grows, and the join is just by day.\n- Keeping only today's value is right when no report asks how it was. Write down that history is lost.\n\n## Worked example\n```sql\nCREATE TABLE customer_history (\n  customer TEXT NOT NULL,\n  region TEXT NOT NULL,\n  valid_from TEXT NOT NULL,\n  valid_to TEXT NOT NULL DEFAULT '9999-12-31',\n  PRIMARY KEY (customer, valid_from),\n  CHECK (valid_from < valid_to)\n);\nCREATE TABLE sale (sale TEXT PRIMARY KEY, customer TEXT NOT NULL, day TEXT NOT NULL, cents INTEGER NOT NULL);\nCREATE TABLE customer_now (customer TEXT PRIMARY KEY, region TEXT NOT NULL);\n```\nClose what changed, then open the new version, both in one transaction, for the day `:day`:\n```sql\nUPDATE customer_history SET valid_to = :day\nWHERE valid_to = '9999-12-31' AND valid_from < :day\n  AND EXISTS (SELECT 1 FROM customer_now n WHERE n.customer = customer_history.customer AND n.region <> customer_history.region);\n```\n```sql\nINSERT INTO customer_history (customer, region, valid_from)\nSELECT n.customer, n.region, :day FROM customer_now n\nWHERE NOT EXISTS (SELECT 1 FROM customer_history h WHERE h.customer = n.customer AND h.valid_to = '9999-12-31');\n```\nSales by the region of that day, with a row for customers we don't know:\n```sql\nSELECT coalesce(h.region, 'unknown') AS region, sum(s.cents) AS cents\nFROM sale s\nLEFT JOIN customer_history h ON h.customer = s.customer AND s.day >= h.valid_from AND s.day < h.valid_to\nGROUP BY 1 ORDER BY 1;\n```\n\n## Failure modes\n- An inner join drops sales whose customer arrives later, and the total is short with no error.\n- Overlapping versions double sales. Test for them, since no ordinary key prevents it.\n- Stock and balances are added up over days. They can be summed over shops, not over time.\n- The first version starts on the day you began loading, so older sales find none. Start it early and mark it as assumed.\n- A column that can be empty: `<>` with NULL finds no change. Compare with `IS NOT` or the like.\n\n## Checks\n- The key named by the grain is unique: the query for doubles returns 0 rows.\n- The total by region, by day and overall equals the source total exactly.\n- 0 overlapping versions, and exactly 1 open version per current customer.\n- Loading the same day twice changes 0 rows.\n- The statements above run in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/",
+      "https://docs.getdbt.com/docs/build/snapshots",
+      "https://docs.getdbt.com/docs/build/data-tests"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/modelling/schema-evolution",
+    "title": "Change a table's columns without breaking its readers",
+    "summary": "Sort changes into safe and breaking, and make breaking ones in steps with old and new side by side.",
+    "when": "A column is renamed, removed or changes type, a source team changed something, or old and new code have to run together.",
+    "keywords": [
+      "schema change",
+      "migration",
+      "rename column",
+      "breaking change",
+      "compatibility",
+      "expand contract",
+      "schema registry",
+      "versioning",
+      "evolution",
+      "backward compatible"
+    ],
+    "body": "## Decision\nAsk who reads old data with new code, and who reads new data with old code. During a rollout it is usually both. Safe for both is adding an optional column and little else. Everything else goes in steps: **add** the new column, **write both**, **fill** the old rows, **move** the readers, **compare**, and only then **remove**. Each step can be shipped and taken back alone.\n\nThe most dangerous change keeps name and type: \"amount\" goes from cents to euros, or a status gets a new meaning. No tool sees it. Give a new meaning a new name.\n\n## Alternatives\n- A view with the old name over the new table buys readers time, if someone sets the day it goes.\n- A second version of the whole table suits big changes with many unknown readers. Run both for a stated time.\n- Stop, change, start is honest and cheap when there is one writer and a quiet hour.\n\n## Worked example\n```js\nconst WIDER = { integer: ['number'], date: ['timestamp'] };\n\n/** fields: { name: { type, required, values? } }. Says what breaks whom. */\nexport function changes(before, after) {\n  const out = [];\n  const say = (field, what, breaks) => out.push({ field, what, breaks });\n  for (const [name, old] of Object.entries(before)) {\n    const now = after[name];\n    if (!now) {\n      say(name, 'removed', old.required ? ['old readers'] : []);\n      continue;\n    }\n    if (now.type !== old.type)\n      say(name, `${old.type} to ${now.type}`, WIDER[old.type]?.includes(now.type) ? ['old readers'] : ['old readers', 'new readers']);\n    if (now.required && !old.required) say(name, 'now required', ['new readers']);\n    if (!now.required && old.required) say(name, 'now optional', ['old readers']);\n    const more = (now.values ?? []).filter((v) => old.values && !old.values.includes(v));\n    const fewer = (old.values ?? []).filter((v) => now.values && !now.values.includes(v));\n    if (more.length) say(name, `new values: ${more}`, ['old readers']);\n    if (fewer.length) say(name, `values gone: ${fewer}`, ['new readers']);\n  }\n  for (const [name, now] of Object.entries(after))\n    if (!before[name]) say(name, now.required ? 'added, required' : 'added', now.required ? ['new readers'] : []);\n  return out;\n}\n```\nA rename from `mail` to `email` shows up as one removed and one added required column: it breaks both sides, so it takes the steps above. \"New readers\" means new code meeting old rows.\n\n## Failure modes\n- `SELECT *` into a table by position: a new column shifts every value. Name the columns.\n- The old column goes on the day the last known reader moved. Look at the query log for 30 days first, since month-end jobs exist.\n- Filling old rows locks a large table. Go in small batches, and look up which changes your database makes by rewriting the table.\n- A new value in a list falls into \"other\" in a report and nobody notices.\n\n## Checks\n- The pipeline refuses a breaking change with no plan: run the comparison on every merge, with 0 unexplained breaks.\n- While both columns exist, 0 rows differ between them, for at least one full month-end or whatever the longest cycle is.\n- Old code reads new rows and new code reads old rows, both in tests.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html",
+      "https://docs.getdbt.com/docs/mesh/govern/model-contracts",
+      "https://iceberg.apache.org/docs/latest/evolution/",
+      "https://www.postgresql.org/docs/current/sql-altertable.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/ingestion/cursor-deletes",
+    "title": "Load only what changed and still notice deletes",
+    "summary": "Keep rows, versions and the cursor in one transaction, so restarts, repeats and late changes end up the same.",
+    "when": "You copy tables from another system, deleted rows stay in reports, or a broken load leaves gaps or doubles.",
+    "keywords": [
+      "ingestion",
+      "incremental load",
+      "cdc",
+      "change data capture",
+      "cursor",
+      "high water mark",
+      "deletes",
+      "tombstone",
+      "upsert",
+      "merge",
+      "sync",
+      "duplicates",
+      "etl"
+    ],
+    "body": "## Decision\nTake the simplest way that sees deletes. A small table: copy it whole each time and compare. A large one: the database's own change log (change data capture), which has every change and delete in order. Asking for \"rows with `updated_at` after my last run\" is the middle way, and it misses deletes, changes that skip the column, and rows that were still being written when you looked.\n\nWhatever the source, delivery is \"at least once\", so the target has to be able to take the same change twice and in the wrong order. Each row keeps its version, and only a higher one wins. The cursor is saved in the same transaction as the rows.\n\n## Alternatives\n- With `updated_at` only: read again from a little before the last cursor, and compare the full list of ids now and then to find deletes.\n- A finished connector saves months for common sources. Test how it handles deletes, retries and a new column before you trust it.\n- Asking the source to mark rows as deleted instead of removing them solves it at the root.\n\n## Worked example\n```sql\nCREATE TABLE product (id TEXT PRIMARY KEY, name TEXT, cents INTEGER, version INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);\nCREATE TABLE cursor (source TEXT PRIMARY KEY, position INTEGER NOT NULL);\n```\nFor each change. A delete is a change too, and its row stays as a marker, so an older change arriving later can't bring it back:\n```sql\nINSERT INTO product (id, name, cents, version, deleted)\nVALUES (:id, :name, :cents, :version, :deleted)\nON CONFLICT (id) DO UPDATE SET\n  name = excluded.name, cents = excluded.cents, version = excluded.version, deleted = excluded.deleted\nWHERE excluded.version > product.version;\n```\nLast in the same transaction. The cursor never goes backwards:\n```sql\nINSERT INTO cursor (source, position) VALUES (:source, :position)\nON CONFLICT (source) DO UPDATE SET position = max(position, excluded.position);\n```\nReaders use a view with `WHERE deleted = 0`. Remove the markers only after the longest time a change can be late.\n\n## Failure modes\n- The cursor is saved before the rows. A crash in between leaves a gap for good.\n- Versions come from clocks of several servers. Use the log position or a counter from the source.\n- First copy and change stream don't overlap. Start the stream, note its place, then copy; the version rule sorts out the rest.\n- A stopped reader makes the source keep its log until its disk is full. Raise an alarm on how far behind you are.\n\n## Checks\n- Kill the load after each statement and start it again: counts and totals equal a load without a break.\n- Deliver all changes twice and in 100 random orders: the same table each time.\n- Delete a row at the source: it is gone from the reports after the next run. Compare counts and sums with the source each day, with 0 differences for closed days.\n- The statements above run in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://debezium.io/documentation/reference/stable/connectors/postgresql.html",
+      "https://www.sqlite.org/lang_upsert.html",
+      "https://docs.getdbt.com/docs/build/incremental-models"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/orchestration/idempotent-backfill",
+    "title": "Make a job safe to run again for any day",
+    "summary": "Give each run its day as an input, replace exactly that day in one transaction, and backfill with the same code.",
+    "when": "Running yesterday's job again doubles the numbers, a schedule was missed, or you have to redo a month.",
+    "keywords": [
+      "orchestration",
+      "airflow",
+      "dagster",
+      "cron",
+      "schedule",
+      "rerun",
+      "retry",
+      "idempotent",
+      "backfill",
+      "doubled numbers",
+      "pipeline",
+      "partition",
+      "dag"
+    ],
+    "body": "## Decision\nA run is a function of its day and its inputs. The day comes from the scheduler and never from the clock inside the job, or a run at five past midnight does the wrong day. The run replaces its whole output for that day, delete and insert in one transaction. So running it again repairs, and never adds.\n\nA backfill is then no second program. It is the same job for many days, with a limit on how many run at once and a plan for everything built on top.\n\n## Alternatives\n- Merging by key is better when a run touches few rows of a large day, and needs a trusted key. It doesn't remove rows that should no longer be there.\n- Writing a new table and swapping it in suits full rebuilds and gives readers no gap.\n- Plain cron with a table of runs is enough for a handful of jobs in a line. Take an orchestrator once there are branches, waits and several owners.\n\n## Worked example\n```sql\nCREATE TABLE raw_order (id TEXT PRIMARY KEY, day TEXT NOT NULL, shop TEXT NOT NULL, cents INTEGER NOT NULL);\nCREATE TABLE sales_by_day (day TEXT NOT NULL, shop TEXT NOT NULL, orders INTEGER NOT NULL, cents INTEGER NOT NULL, PRIMARY KEY (day, shop));\nCREATE TABLE run (job TEXT NOT NULL, day TEXT NOT NULL, code TEXT NOT NULL, state TEXT NOT NULL, rows INTEGER, PRIMARY KEY (job, day));\n```\nThe three statements of the job for `:day`, in one transaction:\n```sql\nDELETE FROM sales_by_day WHERE day = :day;\n```\n```sql\nINSERT INTO sales_by_day (day, shop, orders, cents)\nSELECT day, shop, count(*), sum(cents) FROM raw_order WHERE day = :day GROUP BY day, shop;\n```\n```sql\nINSERT INTO run (job, day, code, state, rows)\nVALUES ('sales_by_day', :day, :code, 'done', (SELECT count(*) FROM sales_by_day WHERE day = :day))\nON CONFLICT (job, day) DO UPDATE SET code = excluded.code, state = excluded.state, rows = excluded.rows;\n```\nWhich days need work, including those made by older code:\n```sql\nWITH RECURSIVE d(day) AS (SELECT :from UNION ALL SELECT date(day, '+1 day') FROM d WHERE day < :to)\nSELECT d.day FROM d LEFT JOIN run r ON r.job = 'sales_by_day' AND r.day = d.day AND r.state = 'done' AND r.code = :code\nWHERE r.day IS NULL ORDER BY d.day;\n```\n\n## Failure modes\n- The backfill reads today's version of a dimension for days last year. Join by date (data/modelling/grain-and-history).\n- Mails, payments or calls to other systems sit inside the job, and a backfill sends 30 of them. Keep effects in a step of their own that knows what was sent.\n- 365 days at once take the database down for everyone. Limit how many, and go newest first when people wait for them.\n- Two runs of one day at the same time. Take a lock per job and day.\n- \"Day\" means another thing in each time zone. Fix one zone and write it down.\n\n## Checks\n- Run a day twice: the same rows and totals, compared by a digest of the sorted rows.\n- A backfill of 30 days equals 30 daily runs, whatever the order.\n- Break the insert on purpose: readers still see the old day, and a restart doesn't repeat the finished steps before it.\n- The statements above run in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html",
+      "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/backfill.html",
+      "https://sre.google/workbook/data-processing/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/quality/contracts-quarantine",
+    "title": "Stop bad data at the door and say whose it is",
+    "summary": "Agree with the source on a contract, set bad rows aside with a reason, and halt when too much is wrong.",
+    "when": "The source team renamed a column and the report broke, empty or late files slip through, or people find errors before you do.",
+    "keywords": [
+      "data quality",
+      "data contract",
+      "validation",
+      "quarantine",
+      "null",
+      "missing column",
+      "renamed column",
+      "late file",
+      "schema check",
+      "dbt tests",
+      "great expectations",
+      "bad rows"
+    ],
+    "body": "## Decision\nCheck in two places. At the entry: is it the agreed shape, is it there on time, is there a normal amount? Before publishing: does the result add up? Decide per check what happens. **Stop** when the whole delivery can't be trusted (a column is gone, the file is empty, too many bad rows). **Set aside** single bad rows and go on. **Warn** when a person should look and nobody decides wrongly meanwhile.\n\nEach check has an owner and a limit that comes from its use. A check nobody acts on gets deleted, since red lights that don't matter teach people to ignore all of them.\n\n## Alternatives\n- Correcting values silently (\"N/A\" to 0) makes the pipeline green and the report wrong. If you correct, count it and keep the original.\n- Limits learned from history find odd amounts well, and need a person for holidays and growth. Begin with fixed ones.\n- A contract with the source, tested in their build, stops it before it ships. It's the best of all and needs their agreement.\n\n## Worked example\n```js\nconst is = {\n  text: (v) => typeof v === 'string' && v.trim() !== '',\n  integer: (v) => Number.isSafeInteger(v),\n  day: (v) => typeof v === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(v) && new Date(`${v}T00:00:00Z`).toISOString?.().startsWith(v),\n};\nconst safe = (test, v) => {\n  try {\n    return Boolean(test(v));\n  } catch {\n    return false;\n  }\n};\n\n/** contract: { owner, key, fields: { name: { type, optional, values, min } }, rows: [least, most], maxBad, dueHours } */\nexport function receive(delivery, contract, now) {\n  const { rows, arrived, expected } = delivery;\n  const stop = (why) => ({ state: 'stopped', why, owner: contract.owner, good: [], bad: [] });\n  if (!arrived) {\n    const late = (now - Date.parse(expected)) / 3_600_000;\n    return late > contract.dueHours ? stop('late') : { ...stop('not here yet'), state: 'waiting' };\n  }\n  if (rows.length < contract.rows[0]) return stop(`only ${rows.length} rows`);\n  if (rows.length > contract.rows[1]) return stop(`${rows.length} rows is too many`);\n  const gone = Object.keys(contract.fields).filter((f) => !contract.fields[f].optional && rows.every((r) => !(f in r)));\n  if (gone.length) return stop(`column missing: ${gone.join(', ')}`);\n  const good = [];\n  const bad = [];\n  const keys = new Set();\n  for (const row of rows) {\n    const why = [];\n    for (const [name, f] of Object.entries(contract.fields)) {\n      const v = row[name];\n      if (v === null || v === undefined) {\n        if (!f.optional) why.push(`${name}: empty`);\n      } else if (!safe(is[f.type], v)) why.push(`${name}: not ${f.type}`);\n      else if (f.values && !f.values.includes(v)) why.push(`${name}: unknown value`);\n      else if (f.min !== undefined && v < f.min) why.push(`${name}: under ${f.min}`);\n    }\n    if (!why.length && keys.has(row[contract.key])) why.push(`${contract.key}: twice`);\n    keys.add(row[contract.key]);\n    if (why.length) bad.push({ row, why });\n    else good.push(row);\n  }\n  if (bad.length / rows.length > contract.maxBad) return { ...stop('too many bad rows'), bad };\n  return { state: 'taken', why: '', owner: contract.owner, good, bad };\n}\n```\nA missing column stops the load and names itself. Without that line, a rename would arrive as a column full of empty values.\n\n## Failure modes\n- Rows set aside are never looked at. Show their number and age beside the report they are missing from, and make putting them back a normal run.\n- The new column (`email` for `mail`) is unknown and dropped in silence. Report unknown columns as a warning.\n- Every row is right and half the shops are missing. Compare counts per group with the week before.\n- Checks run after publishing.\n\n## Checks\n- Feed it on purpose: wrong type, empty value, doubled key, renamed column, empty file, late file. Each is stopped or set aside with the right reason, 6 of 6.\n- Rows in = rows good + rows set aside, on every run.\n- 100% of checks have an owner, a limit and an action.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://docs.getdbt.com/docs/build/data-tests",
+      "https://docs.getdbt.com/docs/mesh/govern/model-contracts",
+      "https://docs.getdbt.com/reference/resource-configs/freshness",
+      "https://sre.google/workbook/data-processing/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/streaming/windows-watermarks",
+    "title": "Count events by when they happened, and close each window once",
+    "summary": "Group by event time, wait for a set lateness, keep what comes after it, and save counts and position together.",
+    "when": "Events come in a day late and totals are wrong, live numbers differ from the nightly ones, or a restart counts twice.",
+    "keywords": [
+      "streaming",
+      "kafka",
+      "flink",
+      "event time",
+      "watermark",
+      "window",
+      "late events",
+      "out of order",
+      "exactly once",
+      "checkpoint",
+      "real time",
+      "duplicates"
+    ],
+    "body": "## Decision\nFirst ask whether anyone acts within minutes. If not, a job every hour is cheaper, easier to repair, and right. If yes: the time that counts is when it happened, and the watermark says \"I expect nothing older than this any more\". How long to wait is a business choice between fast and complete. Measure how late events really come and take, say, the 99.9% point.\n\nEvents later than that aren't dropped. They go to a side table and are put in by the nightly rebuild (data/pipelines/late-events).\n\n## Alternatives\n- Show early numbers marked as preliminary and correct them. Good for dashboards, bad for sending invoices.\n- Fast stream plus nightly truth: two programs that will differ. Share the code for the rules, or build both from the same log.\n- \"Exactly once\" in an engine is about its own state. An outside system gets it only with transactions or keys that make repeats harmless.\n\n## Worked example\n```js\n/** event: { id, at (ms), key, value }. Its whole state can be saved with the position in the log. */\nexport function windows({ size, wait, state } = {}) {\n  const s = state ? structuredClone(state) : { mark: -Infinity, open: {}, position: -1 };\n  return {\n    /** Gives the windows this event closed, and the event itself when it came too late. */\n    take(event, position) {\n      const out = { closed: [], late: null };\n      if (position <= s.position) return out; // seen before the restart\n      s.position = position;\n      const from = Math.floor(event.at / size) * size;\n      if (from + size <= s.mark) out.late = event;\n      else {\n        const w = (s.open[from] ??= { ids: {}, sums: {} });\n        if (!Object.hasOwn(w.ids, event.id)) {\n          w.ids[event.id] = 1;\n          w.sums[event.key] = (w.sums[event.key] ?? 0) + event.value;\n        }\n      }\n      s.mark = Math.max(s.mark, event.at - wait);\n      for (const start of Object.keys(s.open).map(Number).sort((a, b) => a - b))\n        if (start + size <= s.mark) {\n          out.closed.push({ from: start, sums: s.open[start].sums });\n          delete s.open[start];\n        }\n      return out;\n    },\n    /** Save this together with what was written out, in one transaction. */\n    save: () => structuredClone(s),\n  };\n}\n```\nIds are kept only while a window is open, so memory stays bounded. A repeat that comes after that shows up as late, not as a second count.\n\n## Failure modes\n- One device with a clock in the future pushes the watermark ahead, and everyone else is late. Refuse times more than a few minutes ahead.\n- A quiet source holds the watermark back and nothing ever closes. Mark sources as idle after a while.\n- The position is saved before the results: a crash loses them. The other way round doubles them. Save both together.\n- Windows by day in UTC, reports by day in local time, with a clock change twice a year.\n\n## Checks\n- The same events in 100 random orders within the wait give exactly the batch result.\n- Kill it after each event and start from the last saved state: nothing lost, nothing doubled.\n- In = counted + repeats + late, every day. The share of late events is under the limit you set, for example 0.1%.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/",
+      "https://nightlies.apache.org/flink/flink-docs-stable/docs/learn-flink/fault_tolerance/",
+      "https://nightlies.apache.org/flink/flink-docs-stable/docs/dev/datastream/operators/windows/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/storage-formats/partition-and-snapshot",
+    "title": "Lay out files so queries skip most of them",
+    "summary": "Column files split by the usual filter, never changed after writing, with one small pointer that says what is current.",
+    "when": "Queries on files are slow or expensive, readers see half-written data, or there are thousands of tiny files.",
+    "keywords": [
+      "parquet",
+      "iceberg",
+      "delta",
+      "data lake",
+      "partitioning",
+      "columnar",
+      "small files",
+      "compaction",
+      "snapshot",
+      "time travel",
+      "csv",
+      "object storage"
+    ],
+    "body": "## Decision\nStart from the three most common questions. The column nearly all of them filter by, usually the day, splits the files. The next one sorts the rows inside, so the smallest and largest value of each block let a reader skip it. Use a column format (Parquet) for reading many rows of few columns, and compressed lines (JSON, CSV) only for handing over.\n\nFiles are never changed. A write makes new files, then moves one pointer to a new list in one step. Readers follow the pointer once and see the old table or the new one, never a mix. A table format like Iceberg or Delta does this, with history. Use one as soon as there are several writers.\n\n## Alternatives\n- Below a few gigabytes a single database file (SQLite, DuckDB) or a PostgreSQL table is simpler than a lake.\n- Splitting by customer or by hour gives thousands of tiny files. Aim for files of hundreds of megabytes, and merge small ones regularly.\n- An index in a row store wins for \"give me this one order\".\n\n## Worked example\n```js\nimport { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';\nimport { randomUUID } from 'node:crypto';\nimport path from 'node:path';\n\nconst current = (dir) => {\n  const at = path.join(dir, 'current.json');\n  return existsSync(at) ? JSON.parse(readFileSync(at, 'utf8')) : { version: 0, files: [] };\n};\n\n/** Replaces one day. One writer at a time: with several, use a table format that checks for conflicts. */\nexport function publishDay(dir, day, rows, { beforeSwitch = () => {} } = {}) {\n  mkdirSync(path.join(dir, `day=${day}`), { recursive: true });\n  const name = `day=${day}/${randomUUID()}.jsonl`;\n  const body = rows.map((r) => JSON.stringify(r)).join('\\n');\n  writeFileSync(path.join(dir, name), body);\n  const ids = rows.map((r) => r.id).sort((a, b) => a - b);\n  const old = current(dir);\n  const file = { name, day, rows: rows.length, bytes: Buffer.byteLength(body), min: ids[0], max: ids.at(-1) };\n  const next = { version: old.version + 1, files: [...old.files.filter((f) => f.day !== day), ...(rows.length ? [file] : [])] };\n  const draft = path.join(dir, `.${randomUUID()}.json`);\n  writeFileSync(draft, JSON.stringify(next));\n  beforeSwitch();\n  renameSync(draft, path.join(dir, 'current.json'));\n  return next.version;\n}\n\n/** Holds one version: what is published later is not seen by this reader. */\nexport function openTable(dir) {\n  const { version, files } = current(dir);\n  return {\n    version,\n    read({ day, id } = {}) {\n      const wanted = files.filter((f) => (!day || f.day === day) && (id === undefined || (f.min <= id && id <= f.max)));\n      const rows = wanted.flatMap((f) => readFileSync(path.join(dir, f.name), 'utf8').split('\\n').map((l) => JSON.parse(l)));\n      return { rows: id === undefined ? rows : rows.filter((r) => r.id === id), bytes: wanted.reduce((n, f) => n + f.bytes, 0) };\n    },\n  };\n}\n```\nThis shows the idea with plain files. In real use the data files are Parquet and the pointer is a table format's catalog. Old files stay until no reader can hold them, then a clean-up removes them.\n\n## Failure modes\n- The filter doesn't match the split: files by `day`, queries by a timestamp turned into text. Everything is read. Look at the bytes in the query plan.\n- A writer that dies leaves files no list names. Harmless, but clean them up, and only those older than the longest write.\n- Clean-up deletes files a long query still needs.\n- Renaming a folder isn't one step on object storage. Rely on the table format, not on folder names.\n\n## Checks\n- The usual query reads under 10% of the bytes, measured before and after.\n- Stop the writer just before the switch: readers get the old table, complete, 100 of 100 times.\n- A reader open during a publish gives the same answer twice. Going back one version works, and its time is known.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts, with JSON lines and not Parquet.",
+    "sources": [
+      "https://parquet.apache.org/docs/file-format/configurations/",
+      "https://iceberg.apache.org/docs/latest/reliability/",
+      "https://iceberg.apache.org/docs/latest/partitioning/",
+      "https://iceberg.apache.org/docs/latest/maintenance/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/sql-performance/windows-and-fanout",
+    "title": "Get the right number first, then the fast query",
+    "summary": "Avoid joins that multiply rows, use window functions with a full order, and tune from the plan.",
+    "when": "A SQL total is too high after a join, \"latest row per customer\" is wrong or slow, or a query takes minutes.",
+    "keywords": [
+      "sql",
+      "join",
+      "duplicate rows",
+      "fan-out",
+      "window function",
+      "row_number",
+      "latest row",
+      "slow query",
+      "explain",
+      "index",
+      "group by",
+      "performance",
+      "wrong total"
+    ],
+    "body": "## Decision\nBefore each join ask: how many rows on the other side match one of mine? If it can be more than one, bring that side to one row per key first, then join. `DISTINCT` on top hides the mistake and loses real equal rows.\n\nTune only after the number was checked by hand on a tiny table. Then read the plan: where most rows are read and thrown away, and where the planner's guess is far from the real count. Fix in this order: read less (filter, fewer columns), an index that fits the filter and then the order, a changed query, a stored result.\n\n## Alternatives\n- Stored results (a table built by a job) for a heavy question asked often. They cost freshness and a pipeline.\n- Two simple queries joined in the program are clearer than one page of SQL, as long as it isn't one query per row.\n- More hardware helps once. A missing index costs more with every row.\n\n## Worked example\n```sql\nCREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT NOT NULL, placed TEXT NOT NULL, shipping INTEGER NOT NULL);\nCREATE TABLE line (order_id INTEGER NOT NULL REFERENCES orders (id), cents INTEGER NOT NULL);\nCREATE TABLE payment (order_id INTEGER NOT NULL REFERENCES orders (id), cents INTEGER NOT NULL);\nCREATE INDEX line_order ON line (order_id);\nCREATE INDEX payment_order ON payment (order_id);\nCREATE INDEX orders_customer ON orders (customer, placed DESC, id DESC);\n```\nWrong: an order with 2 lines and 2 payments becomes 4 rows, and every sum doubles.\n```sql\nSELECT sum(l.cents) AS lines, sum(p.cents) AS paid\nFROM orders o JOIN line l ON l.order_id = o.id JOIN payment p ON p.order_id = o.id;\n```\nRight: one row per order on each side before the join.\n```sql\nSELECT o.id, o.shipping + coalesce(l.cents, 0) AS due, coalesce(p.cents, 0) AS paid\nFROM orders o\nLEFT JOIN (SELECT order_id, sum(cents) AS cents FROM line GROUP BY order_id) l ON l.order_id = o.id\nLEFT JOIN (SELECT order_id, sum(cents) AS cents FROM payment GROUP BY order_id) p ON p.order_id = o.id\nORDER BY o.id;\n```\nThe newest order per customer. `id` settles equal times, so the answer is the same on each run:\n```sql\nSELECT customer, id FROM (\n  SELECT customer, id, row_number() OVER (PARTITION BY customer ORDER BY placed DESC, id DESC) AS n FROM orders\n) WHERE n = 1 ORDER BY customer;\n```\n\n## Failure modes\n- `last_value` gives the current row, since the window ends there by default. Write the frame out, or turn the order around and use `first_value`.\n- A condition on the right table in `WHERE` turns a left join into an inner one. Put it in `ON`.\n- `NOT IN` with a NULL in the list finds nothing. Use `NOT EXISTS`.\n- A function around the column (`date(placed) = ...`) keeps the index from being used. Compare with a range.\n- Fast on 1,000 test rows, dead on 10 million. Test with real sizes and a skewed customer.\n\n## Checks\n- The result equals a table worked out by hand, with 0, 1 and 2 rows on each side, a tie and a NULL.\n- Row count after each join equals what you predicted.\n- Rows or bytes read and time, before and after, 3 runs each on real sizes.\n- The statements above run in tests/unit/data-ai-knowledge.test.ts, with the plan checked for the index.",
+    "sources": [
+      "https://www.postgresql.org/docs/current/using-explain.html",
+      "https://www.postgresql.org/docs/current/functions-window.html",
+      "https://www.sqlite.org/windowfunctions.html",
+      "https://www.sqlite.org/eqp.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/governance-privacy/tags-and-erasure",
+    "title": "Know where personal data went, and be able to erase it",
+    "summary": "Tag columns once, carry the tags along the lineage, refuse by default, and delete one person everywhere.",
+    "when": "Someone asks who can see salaries or mail addresses, where a report number comes from, or to delete a person from the warehouse.",
+    "keywords": [
+      "governance",
+      "privacy",
+      "personal data",
+      "pii",
+      "gdpr",
+      "erasure",
+      "right to be forgotten",
+      "lineage",
+      "access control",
+      "column tags",
+      "masking",
+      "pseudonym",
+      "audit"
+    ],
+    "body": "## Decision\nTag at the source: personal, sensitive, secret, or open. A derived column takes the strictest tag of what it was made from, until a named person lowers it with a reason. A column with no tag is refused. That one rule makes people tag.\n\nKeep direct identifiers (name, mail) in one table with a random key, and use only that key everywhere else. Erasing then means removing the person's row there, plus free text and any other place that could name them. A random key is better than a hash of the mail address: anyone with a list of addresses can compute the hash.\n\n## Alternatives\n- Leaving the data out is the best protection. Ask what question the birth date answers. An age group is often enough.\n- Masking at query time shows one table differently to different people. It works only where every way in goes through it, so check exports and copies.\n- One encryption key per person, thrown away on erasure, reaches old files and backups. It is a lot of machinery, for large systems.\n\n## Worked example\n```js\nconst ORDER = ['open', 'personal', 'sensitive', 'secret'];\nconst strictest = (tags) => tags.reduce((a, b) => (ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a), 'open');\n\n/** columns: { 'table.column': { tag?, from?: [names], lowered?: { to, by, why } } } */\nexport function tagOf(columns, name, path = []) {\n  const c = columns[name];\n  if (!c || path.includes(name)) return null;\n  if (c.lowered) return c.lowered.by?.trim() && c.lowered.why?.trim() ? c.lowered.to : null;\n  if (!c.from?.length) return ORDER.includes(c.tag) ? c.tag : null;\n  const tags = c.from.map((f) => tagOf(columns, f, [...path, name]));\n  return tags.includes(null) ? null : strictest([...tags, ...(c.tag ? [c.tag] : [])]);\n}\n\n/** Refused columns with the reason. An empty list means the query may run. */\nexport const refused = (columns, asked, rights) =>\n  asked.flatMap((name) => {\n    const tag = tagOf(columns, name);\n    if (!tag) return [{ name, why: 'no tag' }];\n    return tag === 'open' || rights.includes(tag) ? [] : [{ name, why: tag }];\n  });\n\n/** Every source column a report number rests on. */\nexport function sourcesOf(columns, name, seen = new Set()) {\n  if (seen.has(name)) return [];\n  seen.add(name);\n  const from = columns[name]?.from ?? [];\n  return from.length ? [...new Set(from.flatMap((f) => sourcesOf(columns, f, seen)))].sort() : [name];\n}\n\n/** stores: [{ name, erase(key), count(key) }]. Asks every store afterwards, and keeps proof without the person. */\nexport async function erase(key, stores, day) {\n  const left = [];\n  for (const s of stores) {\n    try {\n      await s.erase(key);\n      const n = await s.count(key);\n      if (n !== 0) left.push({ store: s.name, rows: n });\n    } catch (e) {\n      left.push({ store: s.name, error: String(e.message) });\n    }\n  }\n  return { day, stores: stores.length, done: left.length === 0, left };\n}\n```\nTags carried along show how a mail address reaches a report: `report.contact` comes from `customer.mail`, so it is personal with nobody having written that down.\n\n## Failure modes\n- The nightly rebuild from the raw files brings the erased person back. Keep a list of erased keys and apply it on load.\n- Groups of one: \"average salary, team of one\" is that person's salary. Set a least group size.\n- Backups are forgotten. State how long they live, and erase again after a restore.\n- Everyone has the analyst role \"for now\". Review rights every quarter, and let them end by themselves.\n\n## Checks\n- 100% of columns have a tag, own or taken over. A new one without a tag fails the build.\n- A person without the right asks for each personal column, directly and through a report: refused each time.\n- Erase a made-up person, rebuild everything, and search all stores for their key, name and mail: 0 hits.\n- Pick 5 report numbers and trace each to its sources in under 10 minutes.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts. Whether data has to be kept or erased by law is a person's decision.",
+    "sources": [
+      "https://gdpr-info.eu/art-17-gdpr/",
+      "https://gdpr-info.eu/art-5-gdpr/",
+      "https://openlineage.io/docs/spec/object-model/",
+      "https://csrc.nist.gov/glossary/term/pseudonymization"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/reproducibility/run-manifest",
+    "title": "Get the same numbers again next year",
+    "summary": "Save code version, input digests, parameters, seed and package versions with each result, and prove it by running again.",
+    "when": "A number in an old report can't be rebuilt, a notebook works only on one machine, or two people get different results.",
+    "keywords": [
+      "reproducibility",
+      "notebook",
+      "seed",
+      "random",
+      "versioning",
+      "dvc",
+      "manifest",
+      "provenance",
+      "environment",
+      "lock file",
+      "jupyter",
+      "same result"
+    ],
+    "body": "## Decision\nA result is a function of code, data, parameters, chance and environment. Write all five into a small file beside it when it is made, not afterwards. Refuse to make a result for others from uncommitted code or from data without a fixed version.\n\nDecide how equal is equal. Counts and money: exactly. Numbers from training or many threads: within a stated tolerance. The same seed gives the same numbers with the same package version on the same kind of machine. Across versions that isn't promised.\n\n## Alternatives\n- Notebooks are for finding out. What is run again belongs in a script with tests, and the notebook calls it.\n- Containers fix the environment and not the data. Lock files are lighter and enough for most.\n- Copying all inputs beside the result is simple for small data. For large data keep the digest and a store that doesn't overwrite.\n\n## Worked example\n```js\nimport { createHash } from 'node:crypto';\nimport { readFileSync } from 'node:fs';\n\nconst sha = (data) => createHash('sha256').update(data).digest('hex');\n/** The same object gives the same text, however its keys are ordered. */\nexport const stable = (v) =>\n  Array.isArray(v) ? `[${v.map(stable)}]`\n  : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`)}}`\n  : JSON.stringify(v) ?? 'null';\n\n/** inputs: { name: file }. versions: from the lock file. */\nexport function manifest({ commit, clean, inputs, params, seed, versions, result }) {\n  if (!clean) throw new Error('commit your changes first');\n  if (!Number.isInteger(seed)) throw new Error('no seed');\n  const m = {\n    commit, params, seed, versions,\n    inputs: Object.fromEntries(Object.entries(inputs).map(([n, f]) => [n, sha(readFileSync(f))])),\n  };\n  return { ...m, run: sha(stable(m)).slice(0, 16), result: sha(stable(result)) };\n}\n\n/** What differs between two runs, so nobody has to guess. */\nexport function whyDifferent(a, b) {\n  const flat = (v, at = '') =>\n    v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => flat(x, at ? `${at}.${k}` : k)) : [[at, v]];\n  const left = new Map(flat(a));\n  const right = new Map(flat(b));\n  return [...new Set([...left.keys(), ...right.keys()])].filter((k) => k !== 'run' && left.get(k) !== right.get(k));\n}\n```\nWhen only `result` differs, something isn't in the list yet: the clock, the order of rows, or threads.\n\n## Failure modes\n- Rows come from a query without `ORDER BY`, and the sample taken from them changes. Sort by a key first.\n- \"Latest\" in an image name, a package or a table name.\n- Cells were run out of order, and the notebook holds values no code makes any more.\n- One random source shared by all steps: adding a step changes all later ones. Give each its own seed.\n- A password was written into the manifest with the parameters.\n\n## Checks\n- A colleague gets the same digest from the commit and the manifest on another machine, with no question asked.\n- Notebooks run from top to bottom in an empty environment, on every merge.\n- Change one input byte: `run` changes, and `whyDifferent` names that input. 1 in 20 old reports is rebuilt each quarter.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://doc.dvc.org/user-guide/project-structure/dvcyaml-files",
+      "https://nbconvert.readthedocs.io/en/latest/execute_api.html",
+      "https://numpy.org/doc/stable/reference/random/compatibility.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/analytics-metrics/metric-definition",
+    "title": "Define each metric once, in code",
+    "summary": "One named definition with its population, time and exclusions, adding up parts before dividing.",
+    "when": "Two dashboards show different numbers for the same thing, or nobody can say who counts as an active user.",
+    "keywords": [
+      "metric",
+      "kpi",
+      "dashboard",
+      "definition",
+      "semantic layer",
+      "conversion rate",
+      "active users",
+      "average of averages",
+      "analytics",
+      "bi",
+      "report",
+      "different numbers"
+    ],
+    "body": "## Decision\nStart from the decision a number is for. If nobody would do anything differently, don't build it. Then write it down in full: what is counted, over what, which day and time zone, who is left out (tests, staff, refunds), when it is final, and who owns it. Put that in one place in code, and let every dashboard read from there.\n\nA ratio is two sums. Store numerator and denominator, and divide last. The average of daily rates isn't the monthly rate, and distinct people per day can't be added up to a month.\n\n## Alternatives\n- A layer for metrics (dbt, or the model inside a BI tool) pays off with several dashboards. A view per metric does the same for a small team.\n- Averages hide long tails. For times and sizes show the middle and the 95% point.\n- Keep one or two guard metrics (complaints, cancellations) beside the one you want to move. People and programs will find the cheap way to raise it.\n\n## Worked example\n\"Conversion: paid orders that weren't refunded, over visits, by day of the visit in UTC, without staff. Final after 7 days. Owner: shop team.\"\n```sql\nCREATE TABLE visit (id TEXT PRIMARY KEY, person TEXT NOT NULL, at TEXT NOT NULL, staff INTEGER NOT NULL DEFAULT 0);\nCREATE TABLE sale (visit TEXT NOT NULL, state TEXT NOT NULL);\n```\n```sql\nCREATE VIEW conversion_parts AS\nSELECT date(v.at) AS day, count(*) AS visits,\n  sum(EXISTS (SELECT 1 FROM sale s WHERE s.visit = v.id AND s.state = 'paid')) AS converted\nFROM visit v WHERE v.staff = 0 GROUP BY 1;\n```\nAny period reads the parts and divides last:\n```sql\nSELECT sum(converted) AS converted, sum(visits) AS visits, 1.0 * sum(converted) / nullif(sum(visits), 0) AS rate\nFROM conversion_parts WHERE day >= :from AND day < :to;\n```\nDay 1: 1 of 2 visits. Day 2: 1 of 98. The rate is 2 of 100, 2%. Averaging the days gives 25.5%.\n\n## Failure modes\n- The last days look like a slump, because the 7 days aren't over. Mark them as preliminary.\n- A changed definition makes a jump nobody can explain in a year. Write the date on the chart, or recompute the past.\n- A filter in the dashboard changes the meaning. Rules belong in the definition, the dashboard only chooses.\n- A tracking change on the website moves the number more than any customer did.\n\n## Checks\n- Search all dashboards and queries for the metric: exactly 1 definition.\n- A small table worked out by hand gives the same value, with a refund, a staff visit, two payments for one visit and a day without visits.\n- The sum over groups equals the whole for numerator and denominator, with 0 difference.\n- The statements above run in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://docs.getdbt.com/docs/build/metrics-overview",
+      "https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/analytics-metrics/experiment-size",
+    "title": "Work out how many people a test needs before it starts",
+    "summary": "Fix the metric, the smallest useful change and the size beforehand, and check the split before the result.",
+    "when": "You plan an A/B test, someone wants to stop early because it looks good, or a result seems too good to be true.",
+    "keywords": [
+      "a/b test",
+      "experiment",
+      "sample size",
+      "power",
+      "significance",
+      "p-value",
+      "split test",
+      "srm",
+      "sample ratio mismatch",
+      "peeking",
+      "how many users"
+    ],
+    "body": "## Decision\nAsk first: what is the smallest change that would make us act? Together with today's rate it gives the number of people. If the traffic needs eight months for that, don't run the test. Choose a bolder change, a metric nearer to the action, or decide without one and say so.\n\nBefore the start write down one main metric, the guard metrics, the size, the end date and what you'll do for each outcome. Look at the result once, at the end. Harm may be watched all the time.\n\n## Alternatives\n- Methods made for looking all the time (sequential tests) let you stop early in a sound way. Use a proven tool for that, not repeated ordinary tests.\n- Before and after without a control group can't separate your change from the season. Take it only for very large effects.\n- Five users watched for an hour find out why. An experiment finds out how much. Watch first.\n\n## Worked example\n```js\n/** People needed in EACH group to see a change from rate a to rate b (two-sided 5%, 80% power). */\nexport function peopleNeeded(a, b, zAlpha = 1.959964, zPower = 0.841621) {\n  const mid = (a + b) / 2;\n  const top = zAlpha * Math.sqrt(2 * mid * (1 - mid)) + zPower * Math.sqrt(a * (1 - a) + b * (1 - b));\n  return Math.ceil(top ** 2 / (a - b) ** 2);\n}\n\n/** Was the split what we set? Over 10.83 is a chance under 1 in 1,000: something is broken, don't read the result. */\nexport function splitIsOff(seenA, seenB, shareA = 0.5) {\n  const n = seenA + seenB;\n  const chi = (seenA - n * shareA) ** 2 / (n * shareA) + (seenB - n * (1 - shareA)) ** 2 / (n * (1 - shareA));\n  return { chi, off: chi > 10.83 };\n}\n\n/** The difference b - a with its 95% range. */\nexport function difference(hitA, nA, hitB, nB, z = 1.96) {\n  const a = hitA / nA;\n  const b = hitB / nB;\n  const half = z * Math.sqrt((a * (1 - a)) / nA + (b * (1 - b)) / nB);\n  return { change: b - a, range: [b - a - half, b - a + half] };\n}\n```\nFrom 10% to 12% takes 3,841 people in each group. From 10% to 11% takes 14,751. Half the effect needs about four times the people.\n\n## Failure modes\n- Looking each day and stopping at the first good one: far more than 5% of useless changes \"win\".\n- Groups by visit and not by person: one person sees both, and the counts look larger than they are.\n- 50,000 against 48,500 looks nearly even and is a broken split: robots, a slow page in one group, a lost redirect.\n- Twenty side metrics, one of them green. Treat it as an idea for the next test.\n- New things draw attention for a week. Run at least one or two full weeks.\n\n## Checks\n- Two equal groups (an A/A test): \"different\" in about 5% of runs, over at least 1,000 made-up runs.\n- With the planned size and effect, made-up data shows it in about 80% of runs.\n- The plan has a date before the first person joined. The split check is on the first line of the report.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts, with both simulations.",
+    "sources": [
+      "https://www.itl.nist.gov/div898/handbook/prc/section2/prc242.htm",
+      "https://www.itl.nist.gov/div898/handbook/prc/section3/prc33.htm",
+      "https://www.itl.nist.gov/div898/handbook/eda/section3/eda35f.htm",
+      "https://research.google/pubs/overlapping-experiment-infrastructure-more-better-faster-experimentation/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "data/cost-operations/cost-and-freshness",
+    "title": "See a stuck or costly pipeline before its readers do",
+    "summary": "Watch how old the data is, not whether the job is green, and give each pipeline a cost, an owner and an end.",
+    "when": "A report was stale and nobody noticed, the warehouse bill rose, or alarms come from jobs nobody uses.",
+    "keywords": [
+      "monitoring",
+      "freshness",
+      "stale data",
+      "slo",
+      "alert",
+      "warehouse cost",
+      "bill",
+      "pipeline cost",
+      "on call",
+      "stuck job",
+      "runbook",
+      "unused tables"
+    ],
+    "body": "## Decision\nPromise readers something they feel: \"yesterday's sales are complete by 7:00 on 99% of days\". Measure it at the table they read, by the newest event in it. A green job can have loaded nothing, and a job that never started sends no error at all.\n\nCost belongs to the same list: per pipeline and day, with an owner and the number of people who used its result last month. The cheapest speed-up is usually to stop building what nobody reads, then to build it less often, and then to read less.\n\n## Alternatives\n- An alarm for every failed step makes noise when retries repair it. Alarm on the promise, log the steps.\n- Reserved capacity is cheaper for steady work, paying by use for spiky work. Decide after a month of measuring.\n- For a weekly report a mail with \"last updated\" on it is enough.\n\n## Worked example\n```js\nconst HOUR = 3_600_000;\n\n/** promise: { warnHours, errorHours, owner, firstStep }. newest: the newest event in the table, or null. */\nexport function freshness(newest, promise, now) {\n  const base = { owner: promise.owner, firstStep: promise.firstStep };\n  if (newest === null) return { ...base, state: 'error', why: 'empty' };\n  const hours = (now - newest) / HOUR;\n  if (hours < -0.25) return { ...base, state: 'error', why: 'newest event is in the future', hours };\n  const state = hours > promise.errorHours ? 'error' : hours > promise.warnHours ? 'warn' : 'fine';\n  return { ...base, state, hours };\n}\n\n/** A run is stuck at 3 times its usual time. The usual time is the middle one, so one bad day doesn't move it. */\nexport function stuck(run, past, now, factor = 3) {\n  if (run.ended) return false;\n  const times = past.map((p) => p.ended - p.started).sort((a, b) => a - b);\n  const usual = times.length ? times[Math.floor(times.length / 2)] : HOUR;\n  return now - run.started > factor * usual;\n}\n\n/** runs: { pipeline, day, cost }. uses: { pipeline: readers last month }. Dearest per reader first. */\nexport function costTable(runs, uses, owners) {\n  const sum = {};\n  for (const r of runs) sum[r.pipeline] = (sum[r.pipeline] ?? 0) + r.cost;\n  return Object.entries(sum)\n    .map(([pipeline, cost]) => {\n      const readers = uses[pipeline] ?? 0;\n      return { pipeline, cost, owner: owners[pipeline] ?? 'NOBODY', readers, perReader: readers ? cost / readers : Infinity };\n    })\n    .sort((a, b) => b.perReader - a.perReader || b.cost - a.cost);\n}\n```\n\n## Failure modes\n- The table has a \"loaded at\" time from today and events from last week. Measure by the event.\n- One late source and one on time, joined. The promise is as old as the oldest input.\n- The check runs in the same scheduler that died. Let something outside it look.\n- A test query without a limit or a retry loop costs more in a night than a month of work. Set a limit per query and per day.\n- Shop closed on Sunday, alarm on Monday. Put quiet days in the promise.\n\n## Checks\n- Stop the scheduler on purpose: the owner hears about it before the time readers were promised.\n- Cost per pipeline and day adds up to the bill within 5%. 0 pipelines without an owner.\n- Alarms of the last month: at least 8 in 10 needed someone to act. Delete or change the others.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts.",
+    "sources": [
+      "https://sre.google/workbook/data-processing/",
+      "https://docs.getdbt.com/reference/resource-configs/freshness",
+      "https://www.finops.org/framework/capabilities/unit-economics/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/quality/unfinished-review",
+    "title": "Review work that isn't finished yet",
+    "summary": "Say what is usable, what is missing and who decides, with a review sheet that can't pass by accident.",
+    "when": "A project of any kind was handed over half done, you have to judge a draft or prototype, or \"done\" means something else to everyone.",
+    "keywords": [
+      "review",
+      "unfinished",
+      "half finished",
+      "draft",
+      "prototype",
+      "handover",
+      "sign-off",
+      "definition of done",
+      "human review",
+      "quality",
+      "incomplete",
+      "accept"
+    ],
+    "body": "## Decision\nFirst agree what is being judged: this stage, or the finished thing. A sketch isn't bad because it has no sound. It is bad when it can't answer the question it was made for. So write the question of the stage first (\"does the jump feel right?\"), then judge only what that needs.\n\nSplit the checks. A machine or a stopwatch decides what has a number. A person decides taste, meaning, safety and \"would I use this\", and says why. Nothing not looked at counts as fine. Missing parts are listed with what they block, so the next person can go on.\n\n## Alternatives\n- One overall mark is quick and useless for the next step. Use it only to rank many drafts.\n- A long list for everything is filled in without reading. Keep to under 10 checks that could really fail.\n- Finishing it first and reviewing then is right when the rest is small. Otherwise a wrong direction gets polished.\n\n## Worked example\n```js\nconst said = (v) => typeof v === 'string' && v.trim() !== '';\n\n/** sheet: { stage, question, items: [{ what, must, by: 'person' | 'number', answer, note, who, limit, value }], missing: [{ what, blocks }] } */\nexport function review(sheet) {\n  const items = sheet.items.map((i) => {\n    if (i.by === 'number') {\n      const known = Number.isFinite(i.value);\n      return { ...i, answer: !known ? 'not looked at' : i.value <= i.limit ? 'yes' : 'no' };\n    }\n    // A yes or no counts only with a name and a reason. Spaces are neither.\n    const real = ['yes', 'no'].includes(i.answer) && said(i.who) && said(i.note);\n    return { ...i, answer: real ? i.answer : 'not looked at' };\n  });\n  const must = items.filter((i) => i.must);\n  const open = must.filter((i) => i.answer === 'not looked at').map((i) => i.what);\n  const no = must.filter((i) => i.answer === 'no').map((i) => i.what);\n  const blocking = sheet.missing.filter((m) => m.blocks).map((m) => m.what);\n  const verdict = no.length ? 'change it' : open.length || blocking.length || !must.length ? 'not decided' : 'go on';\n  return {\n    verdict, no, open, blocking,\n    later: [...items.filter((i) => !i.must && i.answer !== 'yes').map((i) => i.what), ...sheet.missing.filter((m) => !m.blocks).map((m) => m.what)],\n    usable: items.filter((i) => i.answer === 'yes').map((i) => i.what),\n  };\n}\n```\nA landing page draft: loads in 1.8 s (limit 2.5), and a person says the offer is clear and why. The phone layout wasn't looked at, and payment is missing. The verdict is \"not decided\", with those two named. It isn't \"80% done\".\n\n## Failure modes\n- \"90% done\" for weeks. Count finished checks, not feelings.\n- The reviewer is the maker, or knows the answer the boss wants. Have a second person look alone, before they talk.\n- The review judges the presentation and not the thing. Open it, on the real device, with the first task of a new user.\n- Placeholders ship: made-up reviews, sample prices, test accounts. List them as missing with \"blocks\".\n\n## Checks\n- Two people fill in the sheet apart from each other. If they differ on more than 1 in 5 checks, the checks are unclear.\n- An empty sheet, or one with one check left out, never gives \"go on\".\n- The next person can name the next step from the sheet in under 2 minutes, with no question asked.\n- The code above runs in tests/unit/data-ai-knowledge.test.ts. The judgement itself is a person's.",
+    "sources": [
+      "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/",
+      "https://developers.openai.com/api/docs/guides/evaluation-best-practices"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  }
+]

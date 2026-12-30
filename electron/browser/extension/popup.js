@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 // This page is read from disk each time it opens, so after an update it can be newer than the
 // extension the browser still runs: then it offers to reload it. In step with manifest.json (a test
 // checks).
-const VERSION = '1.7.2';
+const VERSION = '1.7.4';
 
 // After Pair: when it started, so only a state written after it counts as its answer.
 let pairingSince = 0;

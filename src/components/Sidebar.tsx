@@ -240,6 +240,12 @@ function nextWords(s: Schedule): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+/** The two ways to list the work, as the switch over the list names them. */
+const LIST_VIEWS = [
+  { id: 'projects', label: 'Projects', title: 'One row for each project, opened through the chat that leads it' },
+  { id: 'folders', label: 'Folders', title: 'Your own folders, with every chat in them' },
+] as const;
+
 const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: string; testId: string }> = {
   home: {
     icon: 'home',
@@ -627,7 +633,8 @@ function HuddleRow({
   onOpen(): void;
   onDelete?(): void;
 }) {
-  const label = h.topic.replace(/\s+/g, ' ').trim();
+  const r = useRedactor();
+  const label = r.name(h.topic.replace(/\s+/g, ' ').trim());
   const time = new Date(h.startedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const state =
     h.status === 'running'
@@ -1094,6 +1101,7 @@ function ProjectGroup({
   huddles,
   selectedHuddleId,
   menu,
+  onUpgrade,
   renaming,
   onRenamed,
   onToggle,
@@ -1115,6 +1123,8 @@ function ProjectGroup({
   huddles: HuddleSummary[];
   selectedHuddleId: number | null;
   menu: MenuItem[];
+  /** Its workspace has an upgrade: opens the review. */
+  onUpgrade?(): void;
   renaming: boolean;
   onRenamed(name: string | null): void;
   onToggle(): void;
@@ -1230,6 +1240,9 @@ function ProjectGroup({
             ) : null}
           </button>
         )}
+        <span className="row-action">
+          <Menu label={`More for ${name}`} testId={`project-menu-${project.id}`} items={menu} />
+        </span>
         {waiting.length > 0 && (
           <button
             type="button"
@@ -1241,9 +1254,6 @@ function ProjectGroup({
             Needs you{waiting.length > 1 ? ` (${waiting.length})` : ''}
           </button>
         )}
-        <span className="row-action">
-          <Menu label={`More for ${name}`} testId={`project-menu-${project.id}`} items={menu} />
-        </span>
         {!forced && (
           <button
             type="button"
@@ -1286,6 +1296,19 @@ function ProjectGroup({
               />
             </li>
           ))}
+          {open && !forced && onUpgrade && (
+            <li>
+              <button
+                type="button"
+                className="row-main project-go"
+                onClick={onUpgrade}
+                data-testid={`project-upgrade-${project.id}`}
+              >
+                <Icon name="sparkle" size={14} />
+                <span className="label">Upgrade workspace</span>
+              </button>
+            </li>
+          )}
           {open && !forced && (
             <li>
               <button
@@ -1424,6 +1447,7 @@ function ScopedBody({
   const r = useRedactor();
   const { profileById } = useProfilesStore();
   const huddleFolder = huddleFolderOf(chats, folders);
+  const setup = menuLabelForProject(scope.studioStatus);
   const pages: { key: string; icon: IconName; label: string; testId: string; count?: number; run(): void }[] = [
     { key: 'home', icon: 'home', label: 'Overview', testId: 'home-button', run: () => onOpenPage('home') },
     { key: 'crew', icon: 'users', label: 'Crew', testId: 'crew-button', count: chats.length, run: onOpenCrew },
@@ -1468,12 +1492,11 @@ function ScopedBody({
           className="scope-card"
           onContextMenu={(e) => {
             if (!onOpenGameStudio) return;
-            const m = menuLabelForProject(scope.studioStatus);
             rows.openMenu(e, `More for ${r.name(scope.project.name)}`, [
               {
                 id: 'scope-game-studio',
-                label: m.label,
-                hint: m.hint,
+                label: setup.label,
+                hint: setup.hint,
                 icon: 'sparkle',
                 testId: 'scope-menu-game-studio',
                 run: onOpenGameStudio,
@@ -1495,17 +1518,7 @@ function ScopedBody({
             <span className="scope-name" title={r.name(scope.project.name)} data-testid="scope-name">
               {r.name(scope.project.name)}
             </span>
-            {scope.studioStatus?.state === 'upgrade' && onOpenGameStudio ? (
-              <button
-                type="button"
-                className="scope-pill"
-                onClick={onOpenGameStudio}
-                title="Workspace upgrade available"
-                data-testid="scope-studio-upgrade"
-              >
-                Upgrade
-              </button>
-            ) : scope.profileTitle ? (
+            {scope.profileTitle ? (
               <span className="scope-pill" data-testid="scope-profile">
                 {scope.profileTitle}
               </span>
@@ -1517,56 +1530,53 @@ function ScopedBody({
               .join(' · ')}
           </span>
         </div>
-        {pages.map((pg) => {
-          const active = current === pg.key;
-          return (
+        <div className="sidebar-pages">
+          {pages.map((pg) => {
+            const active = current === pg.key;
+            return (
+              <button
+                key={pg.key}
+                type="button"
+                className={`nav-item ${active ? 'active' : ''}`}
+                aria-current={active ? 'page' : undefined}
+                onClick={pg.run}
+                data-testid={pg.testId}
+              >
+                <Icon name={pg.icon} />
+                {pg.label}
+                {pg.count ? (
+                  // How many chats there are is no news: only what needs a look has the warning's color.
+                  <span
+                    className={`nav-count ${pg.key === 'crew' ? 'is-plain' : ''}`}
+                    data-testid={`${pg.testId}-count`}
+                  >
+                    {pg.count}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+          {onOpenGameStudio && (
             <button
-              key={pg.key}
               type="button"
-              className={`nav-item ${active ? 'active' : ''}`}
-              aria-current={active ? 'page' : undefined}
-              onClick={pg.run}
-              data-testid={pg.testId}
+              className={`nav-item is-wide ${scope.studioStatus?.state === 'upgrade' ? 'has-upgrade' : ''}`}
+              title={setup.hint}
+              aria-haspopup="dialog"
+              onClick={onOpenGameStudio}
+              data-testid="scope-workspace"
             >
-              <Icon name={pg.icon} />
-              {pg.label}
-              {pg.count ? (
-                <span className="nav-count" data-testid={`${pg.testId}-count`}>
-                  {pg.count}
-                </span>
-              ) : null}
+              <Icon name="sparkle" />
+              {setup.label}
             </button>
-          );
-        })}
+          )}
+        </div>
       </div>
       <div className="sidebar-scroll">
         <section className="sidebar-section scoped-agents" data-testid="scoped-chats">
           <div className="section-title">
             <h2>Specialist agents</h2>
           </div>
-          <ul className="tree chat-list">
-            {chats.map((c) => (
-              <li key={c.id}>
-                <ChatRow
-                  chat={c}
-                  selected={selectedChatId === c.id}
-                  activity={activity[c.id]}
-                  onOpen={() => onOpenChat(c.id)}
-                  rows={rows}
-                  words
-                  tag={c.id === leadId && !/^lead$/i.test(c.teamRoleName ?? '') ? 'Lead' : undefined}
-                  label={
-                    agentLabel(
-                      c,
-                      [scope.project.name, ...folders.map((f) => f.name)],
-                      c.provider === 'api' && c.profileId ? profileById.get(c.profileId)?.name : null,
-                    ).text
-                  }
-                />
-              </li>
-            ))}
-            {chats.length === 0 && <li className="hint">No agents in this project yet. Add agent starts one.</li>}
-          </ul>
+          {/* Over the list: under a long one they were out of sight. */}
           <div className="scope-actions">
             <button
               type="button"
@@ -1600,6 +1610,29 @@ function ScopedBody({
               </Menu>
             )}
           </div>
+          <ul className="tree chat-list">
+            {chats.map((c) => (
+              <li key={c.id}>
+                <ChatRow
+                  chat={c}
+                  selected={selectedChatId === c.id}
+                  activity={activity[c.id]}
+                  onOpen={() => onOpenChat(c.id)}
+                  rows={rows}
+                  words
+                  tag={c.id === leadId && !/^lead$/i.test(c.teamRoleName ?? '') ? 'Lead' : undefined}
+                  label={
+                    agentLabel(
+                      c,
+                      [scope.project.name, ...folders.map((f) => f.name)],
+                      c.provider === 'api' && c.profileId ? profileById.get(c.profileId)?.name : null,
+                    ).text
+                  }
+                />
+              </li>
+            ))}
+            {chats.length === 0 && <li className="hint">No agents in this project yet. Add agent starts one.</li>}
+          </ul>
         </section>
       </div>
     </>
@@ -2142,47 +2175,49 @@ export function Sidebar(props: Props) {
                 </Menu>
               )}
             </div>
-            {(() => {
-              const navPages = props.pages.some((p) => p.page === 'skills')
-                ? props.pages
-                : (() => {
-                    const idx = props.pages.findIndex((p) => p.page === 'city');
-                    const next = [...props.pages];
-                    next.splice(idx >= 0 ? idx + 1 : next.length, 0, { page: 'skills' });
-                    return next;
-                  })();
-              return navPages.map(({ page, count, pressed }) => {
-                const info = PAGE_INFO[page];
-                const active =
-                  pressed ?? (props.current === page || (page === 'handoffs' && props.current === 'handoff'));
-                return (
-                  <button
-                    key={page}
-                    type="button"
-                    className={`nav-item ${active ? 'active' : ''}`}
-                    aria-current={pressed === undefined && active ? 'page' : undefined}
-                    aria-pressed={pressed}
-                    title={page === 'search' ? `${info.title} (${keys.searchAll})` : info.title}
-                    onClick={() => props.onOpenPage(page)}
-                    data-testid={info.testId}
-                  >
-                    <Icon name={info.icon} />
-                    {info.label}
-                    {count ? (
-                      <>
-                        <span
-                          className={`nav-count ${page === 'tasks' ? 'is-info' : ''}`}
-                          data-testid={`${info.testId}-count`}
-                        >
-                          {count}
-                        </span>
-                        <span className="visually-hidden">{page === 'tasks' ? ' running' : ' waiting'}</span>
-                      </>
-                    ) : null}
-                  </button>
-                );
-              });
-            })()}
+            <div className="sidebar-pages">
+              {(() => {
+                const navPages = props.pages.some((p) => p.page === 'skills')
+                  ? props.pages
+                  : (() => {
+                      const idx = props.pages.findIndex((p) => p.page === 'city');
+                      const next = [...props.pages];
+                      next.splice(idx >= 0 ? idx + 1 : next.length, 0, { page: 'skills' });
+                      return next;
+                    })();
+                return navPages.map(({ page, count, pressed }) => {
+                  const info = PAGE_INFO[page];
+                  const active =
+                    pressed ?? (props.current === page || (page === 'handoffs' && props.current === 'handoff'));
+                  return (
+                    <button
+                      key={page}
+                      type="button"
+                      className={`nav-item ${active ? 'active' : ''}`}
+                      aria-current={pressed === undefined && active ? 'page' : undefined}
+                      aria-pressed={pressed}
+                      title={page === 'search' ? `${info.title} (${keys.searchAll})` : info.title}
+                      onClick={() => props.onOpenPage(page)}
+                      data-testid={info.testId}
+                    >
+                      <Icon name={info.icon} />
+                      {info.label}
+                      {count ? (
+                        <>
+                          <span
+                            className={`nav-count ${page === 'tasks' ? 'is-info' : ''}`}
+                            data-testid={`${info.testId}-count`}
+                          >
+                            {count}
+                          </span>
+                          <span className="visually-hidden">{page === 'tasks' ? ' running' : ' waiting'}</span>
+                        </>
+                      ) : null}
+                    </button>
+                  );
+                });
+              })()}
+            </div>
           </div>
 
           <div className="sidebar-scroll">
@@ -2221,22 +2256,6 @@ export function Sidebar(props: Props) {
               over={outDrop.over}
               action={
                 <span className="section-actions">
-                  {everyRow.length > 0 && (
-                    <button
-                      type="button"
-                      className="ghost small icon-only"
-                      onClick={() => setView(byProject ? 'folders' : 'projects')}
-                      aria-label={byProject ? 'Show my folders and every chat' : 'Show one row for each project'}
-                      title={
-                        byProject
-                          ? 'Show your folders and every chat in them'
-                          : 'Show one row for each project, opened through the chat that leads it'
-                      }
-                      data-testid="sidebar-view"
-                    >
-                      <Icon name={byProject ? 'list' : 'users'} size={15} />
-                    </button>
-                  )}
                   {props.onNewSchedule && (
                     <button
                       type="button"
@@ -2262,6 +2281,26 @@ export function Sidebar(props: Props) {
                 </span>
               }
             >
+              {everyRow.length > 0 && (
+                <div className="sidebar-views" role="group" aria-label="List by">
+                  {LIST_VIEWS.map((v) => {
+                    const on = (byProject ? 'projects' : 'folders') === v.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        aria-pressed={on}
+                        title={v.title}
+                        onClick={() => setView(v.id)}
+                        // The one that switches the list carries the switch's own test id.
+                        data-testid={on ? 'sidebar-view-on' : 'sidebar-view'}
+                      >
+                        {v.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {(folders.length > 0 || all.length > 7 || filtering) && (
                 <div className="sidebar-filter">
                   <input
@@ -2329,6 +2368,11 @@ export function Sidebar(props: Props) {
                       huddles={huddlesOf(row)}
                       selectedHuddleId={props.selectedHuddleId ?? null}
                       menu={projectMenu(row)}
+                      onUpgrade={
+                        props.onOpenGameStudio && props.studioStatuses?.[row.project.id]?.state === 'upgrade'
+                          ? () => props.onOpenGameStudio?.(row.project.id)
+                          : undefined
+                      }
                       renaming={renamingProject === row.project.id}
                       onRenamed={(name) => {
                         setRenamingProject(null);

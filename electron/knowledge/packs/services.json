@@ -1,0 +1,44 @@
+[
+  {
+    "id": "saas/tenancy/tenant-bound-resources",
+    "title": "Keep customer data separate across requests and jobs",
+    "summary": "Carry verified tenant scope through storage, cache lookups and background work.",
+    "when": "Customers share a service and local document numbers repeat between companies.",
+    "keywords": ["tenant", "isolation", "scoped", "namespace", "row", "level", "security", "cache", "jobs"],
+    "body": "## Decision\nChoose separate databases when backup isolation or a contract demands it. In a shared database, derive tenant scope from an authenticated membership, authorize the action and use composite tenant and record keys. A client-selected workspace alone is insufficient. Apply row policies as a second check. PostgreSQL table owners normally bypass row policies, so test with the runtime role.\n\n## Worked example\nThe same invoice ID can occur in two organizations. Use a structured cache key and require a validated scope for every resource. Queue the organization and actor, then recheck membership when consuming the job. The example only builds keys. It cannot establish authorization.\n\n```js\nfunction invoiceKey(tenant, invoice) {\n  const ids = [tenant, invoice];\n  if (!ids.every(id => typeof id === 'string' && id.trim().length > 0)) throw Error('missing scope');\n  return JSON.stringify(['invoice', tenant, invoice]);\n}\n```\n\n## Failure checks\nCreate two synthetic companies with invoice 7. Test read, edit, export, search and asynchronous notifications. Require a refusal on every mismatched membership and no cross-company cache hits. Revoke membership before executing a queued job. Reset tenant state before returning a connection to the pool.\n\n## Evidence\nThe JavaScript example runs in tests/unit/client-services-knowledge.test.ts. The platform and deployment checks above are a test plan.",
+    "sources": [
+      "https://www.postgresql.org/docs/current/ddl-rowsecurity.html",
+      "https://learn.microsoft.com/en-us/azure/architecture/guide/multitenant/approaches/storage-data"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "backend/migrations/rolling-schema",
+    "title": "Ship a schema change while two application versions run",
+    "summary": "Expand the schema, move data in small batches, verify it, then retire the old column.",
+    "when": "A rolling deployment must rename a field without breaking older workers or blocking writes.",
+    "keywords": ["postgresql", "migration", "locks", "backfill", "compatibility", "rolling", "deploy"],
+    "body": "## Decision\nFor a busy database add a nullable replacement column first. Keep the old column authoritative while older binaries still write to it. Deploy transactional dual writes, drain old writers, backfill using stable key ranges and compare values. A maintenance window is simpler for a small offline store. PostgreSQL NOT VALID and separate validation reduce impact for supported constraints, not arbitrary DDL.\n\n## Worked example\nMove display_name to label. Check both values with IS DISTINCT FROM so nulls count. Read the replacement only after the comparison passes. Keep dual writes through rollback. Remove old readers and writers in a later release. Require explicit counts from a fresh snapshot before dropping anything.\n\n```js\nfunction phase(s) {\n  if (s.oldWriters !== 0 || !s.dualWrite) return 'expand';\n  if (s.remaining !== 0 || s.mismatches !== 0) return 'backfill';\n  if (s.oldReaders !== 0 || s.rollbackClosed !== true) return 'keep both';\n  return 'review retirement';\n}\n```\n\n## Failure checks\nRun both versions against the expanded schema. Race a backfill with an edit and stop after the first batch. Resume twice and require zero differences. Set a trial lock timeout of 1 second on a representative copy, hold a conflicting lock and verify a clean retry. Check rollback before retirement.\n\n## Evidence\nThe JavaScript example runs in tests/unit/client-services-knowledge.test.ts. The platform and deployment checks above are a test plan.",
+    "sources": [
+      "https://www.postgresql.org/docs/current/sql-altertable.html",
+      "https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  },
+  {
+    "id": "backend/jobs-queues/durable-receipts",
+    "title": "Handle a job delivered twice",
+    "summary": "Commit a unique receipt with the business change before acknowledging the delivery.",
+    "when": "A worker restarts after saving a result and the same job runs again.",
+    "keywords": ["queue", "redelivery", "retries", "worker", "idempotent", "receipt", "acknowledgement"],
+    "body": "## Decision\nAssume duplicates unless your entire path guarantees otherwise. Use a producer-assigned logical ID that survives retries. Store a unique receipt and a database effect in one transaction, acknowledge after commit and retry transient failures with bounded delay. For external calls use a transactional outbox and a destination that recognizes the operation ID. A receipt alone cannot make a remote call atomic.\n\n## Worked example\nModel adding credits with immutable snapshots. In production serialize concurrent handlers with a unique constraint inside the same database transaction. Store and compare the original payload. A reused ID with another amount needs review. A timeout after commit should result in another acknowledgement, never another credit.\n\n```js\nfunction credit(state, id, amount) {\n  if (typeof id !== 'string' || !id.trim() || !Number.isSafeInteger(amount) || amount <= 0) throw Error('invalid');\n  if (state.done.has(id)) {\n    if (state.done.get(id) !== amount) throw Error('conflict');\n    return state;\n  }\n  const total = state.total + amount;\n  if (!Number.isSafeInteger(total)) throw Error('overflow');\n  return { total, done: new Map(state.done).set(id, amount) };\n}\n```\n\n## Failure checks\nSend 100 copies of one job. Kill a worker after durable commit but before acknowledgement and restart it. Expect a single credit and a drained queue. Quarantine a conflicting amount. Verify that receipt retention exceeds the longest replay window, including manual redrive.\n\n## Evidence\nThe JavaScript example runs in tests/unit/client-services-knowledge.test.ts. The platform and deployment checks above are a test plan.",
+    "sources": [
+      "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html",
+      "https://docs.cloud.google.com/pubsub/docs/subscription-overview"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "tested"
+  }
+]

@@ -5,8 +5,14 @@ import { confirmDialog } from './ConfirmDialog';
 import { LoadFailed } from './LoadFailed';
 import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { isRemote } from '../remote/bridge';
+import { useRedactor } from '../recording';
 import { useLoadingPhase } from './loadingPhase';
 import { Select } from './Select';
+
+/** Stand-ins for this PC's addresses while recording mode is on (documentation addresses, one each). */
+const standInHost = (i: number) => `192.0.2.${10 + i}`;
+const STAND_IN_PROXY = 'https://nightport.example.com';
+const FIRST_PHONE_NAME = 'My phone';
 
 const when = (t: number) =>
   new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -23,9 +29,15 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
   const [again, setAgain] = useState(0);
   const statusPhase = useLoadingPhase(status === null && !failed);
   const [pairing, setPairing] = useState<RemotePairing | null>(null);
-  const [name, setName] = useState('My phone');
+  const [name, setName] = useState(FIRST_PHONE_NAME);
   /** The https address being typed (null: not edited, show the saved one). */
   const [proxyText, setProxyText] = useState<string | null>(null);
+  const r = useRedactor();
+  // Shown only: the values picked, typed and saved stay the real ones.
+  const host = (address: string) =>
+    r.on ? standInHost(status?.addresses.findIndex((a) => a.address === address) ?? 0) : address;
+  /** A sentence with the PC's own addresses in it ("http://10.0.0.5:8790"). */
+  const hostText = (text: string) => (r.on ? text.replace(/\d{1,3}(?:\.\d{1,3}){3}/g, host) : text);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
 
   useEffect(() => {
@@ -69,7 +81,7 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
 
   const remove = async (d: RemoteStatus['devices'][number]) => {
     const ok = await confirmDialog({
-      title: `Remove "${d.name}"?`,
+      title: `Remove "${r.name(d.name)}"?`,
       body: 'It is cut off at once. To use it again, pair it again with a new code.',
       confirm: 'Remove phone',
       danger: true,
@@ -111,15 +123,17 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
                 <span data-testid="remote-address">
                   {status.address ? (
                     <>
-                      Listening on <span className="mono">{status.address}</span>
+                      Listening on <span className="mono">{hostText(status.address)}</span>
                       {status.proxy && (
                         <>
-                          , phone opens <span className="mono">{status.proxy}</span>
+                          , phone opens <span className="mono">{r.on ? STAND_IN_PROXY : status.proxy}</span>
                         </>
                       )}
                     </>
+                  ) : status.problem === null ? (
+                    'Starting...'
                   ) : (
-                    (status.problem ?? 'Starting...')
+                    hostText(status.problem)
                   )}
                 </span>
               }
@@ -136,11 +150,11 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
               >
                 <option value="">This PC's Tailscale address</option>
                 {status.listen && !status.addresses.some((a) => a.address === status.listen) && (
-                  <option value={status.listen}>{status.listen} (gone)</option>
+                  <option value={status.listen}>{host(status.listen)} (gone)</option>
                 )}
                 {status.addresses.map((a) => (
                   <option key={a.address} value={a.address}>
-                    {a.address} ({a.name})
+                    {host(a.address)} ({r.name(a.name)})
                   </option>
                 ))}
               </Select>
@@ -154,9 +168,9 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
             >
               <input
                 id="remote-proxy"
-                className="text-input"
+                className={`text-input${(proxyText ?? status.proxy) ? ' recording-cover' : ''}`}
                 value={proxyText ?? status.proxy ?? ''}
-                placeholder="https://nightport.example.com"
+                placeholder={STAND_IN_PROXY}
                 maxLength={300}
                 onChange={(e) => setProxyText(e.target.value)}
                 onKeyDown={(e) => {
@@ -191,7 +205,7 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
               {status.devices.map((d) => (
                 <div key={d.id} data-testid={`remote-device-${d.id}`}>
                   <SettingRow
-                    label={d.name}
+                    label={r.name(d.name)}
                     hint={
                       <span className="set-status">
                         <span
@@ -224,7 +238,7 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
             <SettingRow label="Pair a phone" htmlFor="remote-phone-name" hint="Give it a name, then scan the code.">
               <input
                 id="remote-phone-name"
-                className="text-input"
+                className={`text-input${name && name !== FIRST_PHONE_NAME ? ' recording-cover' : ''}`}
                 value={name}
                 maxLength={60}
                 onChange={(e) => setName(e.target.value)}
@@ -255,9 +269,13 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
                 alt="Pairing code for the phone"
                 width={220}
                 height={220}
+                className="recording-cover"
               />
               <div>
-                <p>Scan this with {pairing.device.name}'s camera, with Tailscale on. It works once, for 10 minutes.</p>
+                <p>
+                  Scan this with {r.name(pairing.device.name)}'s camera, with Tailscale on. It works once, for 10
+                  minutes.
+                </p>
                 <p className="muted small-label">
                   Then in Chrome, choose Add to Home screen to open Nightport like an app. The code holds the phone's
                   key, so don't share a screenshot of it.

@@ -189,6 +189,7 @@ describe('stdio MCP server', () => {
       'brain_get_index',
       'brain_search',
       'brain_read_cards',
+      'dev_knowledge',
     ]);
     const found = call({
       id: 3,

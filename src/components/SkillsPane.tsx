@@ -4,6 +4,7 @@
 // shown against the skill as it is, line by line, and nothing is saved until I keep it.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRedactor } from '../recording';
+import { isRemote } from '../remote/bridge';
 import type {
   ClaudeSkill,
   Project,
@@ -144,6 +145,8 @@ function useSkillDraft(onError: (m: string) => void) {
 function useWriterName(): string {
   const [name, setName] = useState('');
   useEffect(() => {
+    // A phone's page has no drafting, and the PC doesn't tell it this.
+    if (isRemote) return;
     let live = true;
     void unwrap(api.assistant.get())
       .then((s) => live && setName(s.modelName))
@@ -434,7 +437,9 @@ export function SkillsPane({ projects, onOpenChat, onError }: Props) {
   return (
     <section className="settings skills-frame" data-testid="skills-pane">
       <div className="page skills-page">
-        {pick?.kind === 'new' ? (
+        {pick?.kind === 'new' && isRemote ? (
+          <NewSkillOnPc onBack={back} />
+        ) : pick?.kind === 'new' ? (
           <NewSkill
             onMade={(path, folder) => {
               setMade(path);
@@ -561,7 +566,7 @@ function SkillReader({
           </p>
         </div>
         <div className="skill-work-actions">
-          {card.source === 'nightport' && (
+          {card.source === 'nightport' && !isRemote && (
             <button
               type="button"
               className="secondary"
@@ -580,6 +585,11 @@ function SkillReader({
           <ModeSelect skill={card} onMode={onMode} />
         </div>
       </header>
+      {isRemote && card.source === 'nightport' && (
+        <OnPcNote>
+          To change this skill, open Nightport on your PC. Here you can read it and choose when it runs.
+        </OnPcNote>
+      )}
       <dl className="skill-facts">
         <div>
           <dt>What it does</dt>
@@ -596,7 +606,7 @@ function SkillReader({
           <dd>
             {card.asks.length > 0 && <>Say {card.asks.map((a) => `"${a}"`).join(', ')}, or type </>}
             {card.asks.length === 0 && 'Type '}
-            <span className="mono">/{card.name}</span> in any chat.
+            <span className="mono">/{card.name}</span> {card.projects ? 'in a chat of that project' : 'in any chat'}.
           </dd>
         </div>
       </dl>
@@ -604,6 +614,42 @@ function SkillReader({
         <Markdown text={text ?? ''} />
       </div>
     </article>
+  );
+}
+
+// ---------- In a phone's browser: skills are written on the PC ----------
+
+/** The save bar is what ends the card on the PC: without it, the card needs its own room below. */
+const NO_SAVE_BAR = { paddingBottom: 24 };
+
+function OnPcNote({ children }: { children: ReactNode }) {
+  return (
+    <p className="skills-source" role="note" data-testid="skill-on-pc">
+      {children}
+    </p>
+  );
+}
+
+/** In place of the New skill form: nothing is asked of the PC, so no half-made skill is left there. */
+function NewSkillOnPc({ onBack }: { onBack(): void }) {
+  return (
+    <div className="skills-detail">
+      <button type="button" className="ghost skills-back" onClick={onBack} data-testid="skills-back">
+        <Icon name="chevronLeft" size={14} />
+        All skills
+      </button>
+      <article className="skill-work" style={NO_SAVE_BAR} data-testid="new-skill-on-pc">
+        <header className="skill-work-head">
+          <div className="skill-work-title">
+            <h2>New skill</h2>
+          </div>
+        </header>
+        <OnPcNote>
+          Skills are made on the PC. Open Skills in Nightport there to write one or have a model draft it. This phone
+          can use it as soon as it is saved.
+        </OnPcNote>
+      </article>
+    </div>
   );
 }
 
@@ -632,9 +678,11 @@ function SkillWorkspace({
 }) {
   const path = `${skill.folder}/SKILL.md`;
   const [saved, setSaved] = useState<string | null>(null);
-  const [editable, setEditable] = useState(true);
+  const [mayEdit, setEditable] = useState(true);
+  /** A phone reads a skill; it is changed on the PC. */
+  const editable = mayEdit && !isRemote;
   const [doc, setDocState] = useState<SkillDoc | null>(unsaved);
-  const [view, setView] = useState<'edit' | 'preview'>('edit');
+  const [view, setView] = useState<'edit' | 'preview'>(isRemote ? 'preview' : 'edit');
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
   const writerName = useWriterName();
@@ -666,7 +714,7 @@ function SkillWorkspace({
   };
 
   const save = async () => {
-    if (!doc || !dirty) return;
+    if (!doc || !dirty || !editable) return;
     setSaving(true);
     try {
       const text = serializeSkill(doc);
@@ -692,6 +740,7 @@ function SkillWorkspace({
   return (
     <article
       className="skill-work"
+      style={isRemote ? NO_SAVE_BAR : undefined}
       data-testid="skill-workspace"
       onKeyDown={(e) => {
         if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey)) {
@@ -718,13 +767,20 @@ function SkillWorkspace({
           </p>
         </div>
         <div className="skill-work-actions">
-          <button type="button" className="ghost" onClick={() => void unwrap(api.vault.reveal({ path })).catch(fail)}>
-            <Icon name="folder" size={13} />
-            Show in folder
-          </button>
+          {!isRemote && (
+            <button type="button" className="ghost" onClick={() => void unwrap(api.vault.reveal({ path })).catch(fail)}>
+              <Icon name="folder" size={13} />
+              Show in folder
+            </button>
+          )}
           {mode}
         </div>
       </header>
+      {isRemote && (
+        <OnPcNote>
+          To change this skill, open Nightport on your PC. Here you can read it and choose when it runs.
+        </OnPcNote>
+      )}
 
       {editable && (
         <DraftPanel
@@ -764,24 +820,26 @@ function SkillWorkspace({
             Instructions
           </span>
           <span className="spacer" />
-          <div className="segmented" role="group" aria-label="Instructions view">
-            <button
-              type="button"
-              aria-pressed={view === 'edit'}
-              onClick={() => setView('edit')}
-              data-testid="skill-view-edit"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              aria-pressed={view === 'preview'}
-              onClick={() => setView('preview')}
-              data-testid="skill-view-preview"
-            >
-              Preview
-            </button>
-          </div>
+          {!isRemote && (
+            <div className="segmented" role="group" aria-label="Instructions view">
+              <button
+                type="button"
+                aria-pressed={view === 'edit'}
+                onClick={() => setView('edit')}
+                data-testid="skill-view-edit"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === 'preview'}
+                onClick={() => setView('preview')}
+                data-testid="skill-view-preview"
+              >
+                Preview
+              </button>
+            </div>
+          )}
         </div>
         {view === 'edit' ? (
           <textarea
@@ -802,32 +860,34 @@ function SkillWorkspace({
         )}
       </div>
 
-      <footer className={`skill-save-bar ${dirty ? 'dirty' : ''}`} data-testid="skill-save-bar">
-        <span className="skill-save-state" role="status">
-          {dirty
-            ? 'Changed, not saved yet'
-            : savedNote
-              ? 'Saved. The version before is kept in .history.'
-              : editable
-                ? 'Every save keeps the version before it in .history.'
-                : 'Read-only here.'}
-        </span>
-        <span className="spacer" />
-        {dirty && (
-          <button type="button" className="secondary" onClick={revert} data-testid="skill-revert">
-            Discard changes
+      {!isRemote && (
+        <footer className={`skill-save-bar ${dirty ? 'dirty' : ''}`} data-testid="skill-save-bar">
+          <span className="skill-save-state" role="status">
+            {dirty
+              ? 'Changed, not saved yet'
+              : savedNote
+                ? 'Saved. The version before is kept in .history.'
+                : editable
+                  ? 'Every save keeps the version before it in .history.'
+                  : 'Read-only here.'}
+          </span>
+          <span className="spacer" />
+          {dirty && (
+            <button type="button" className="secondary" onClick={revert} data-testid="skill-revert">
+              Discard changes
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!dirty || saving}
+            onClick={() => void save()}
+            title="Save (Ctrl+S)"
+            data-testid="skill-save"
+          >
+            {saving ? 'Saving' : 'Save skill'}
           </button>
-        )}
-        <button
-          type="button"
-          disabled={!dirty || saving}
-          onClick={() => void save()}
-          title="Save (Ctrl+S)"
-          data-testid="skill-save"
-        >
-          {saving ? 'Saving' : 'Save skill'}
-        </button>
-      </footer>
+        </footer>
+      )}
     </article>
   );
 }

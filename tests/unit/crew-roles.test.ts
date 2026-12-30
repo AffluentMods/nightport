@@ -209,8 +209,8 @@ describe('crew roles and saved teams', () => {
     });
     mgr.send(chat.id, 'Hello');
     expect(captured).not.toBeNull();
-    expect(captured!.teamRoleNote).toContain('Your role on this team: Lead.');
-    expect(captured!.teamRoleNote).toContain('Coordinate the team.');
+    expect(captured!.teamRoleNote!({ tools: true, chats: true })).toContain('Your role on this team: Lead.');
+    expect(captured!.teamRoleNote!({ tools: true, chats: true })).toContain('Coordinate the team.');
     expect(captured!.permissionMode).toBe('default');
   });
 });

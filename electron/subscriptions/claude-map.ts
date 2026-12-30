@@ -36,6 +36,13 @@ export const CLAUDE_STOPPED = 'Claude stopped before it answered. Retry, or tell
 export const stoppedAfterNo = (tool: string) =>
   `Claude stopped after you said no to ${tool.replace(/^mcp__.+?__/, '')}. Tell it what to do instead.`;
 
+/**
+ * What Claude Code answers a Read, Edit or Write that a path-scoped deny rule refused, at the start of
+ * the step's result. Such a refusal gets no permission_denied event, so this is all that names the rule.
+ */
+const REFUSED_BY_RULE =
+  /^\s*(?:<tool_use_error>\s*)?File is in a directory that is denied by your permission settings\./;
+
 /** Flattens a tool_result content value to text for display and storage. */
 export function toolResultText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -116,6 +123,8 @@ export class ClaudeMapper {
   private context: { used: number; max: number } | null = null;
   /** Tool calls already reported denied this turn (by a permission_denied event). */
   private denied = new Set<string>();
+  /** Tool calls this turn whose own result says a deny rule refused them. */
+  private refusedByRule = new Set<string>();
 
   /** The latest commands it ran, by tool call: a shell task names the call that started it. */
   private commands = new Map<string, string>();
@@ -310,12 +319,11 @@ export class ClaudeMapper {
     const out: ChatEvent[] = [];
     for (const block of msg.content) {
       if (isObj(block) && block.type === 'tool_result') {
-        out.push({
-          kind: 'tool-end',
-          toolUseId: str(block.tool_use_id) ?? '',
-          ok: block.is_error !== true,
-          output: toolResultText(block.content),
-        });
+        const toolUseId = str(block.tool_use_id) ?? '';
+        const ok = block.is_error !== true;
+        const output = toolResultText(block.content);
+        if (!ok && REFUSED_BY_RULE.test(output)) this.refusedByRule.add(toolUseId);
+        out.push({ kind: 'tool-end', toolUseId, ok, output });
       }
     }
     return out;
@@ -392,22 +400,27 @@ export class ClaudeMapper {
     }
     // The result's permission_denials is the full record. Read, Edit and Write calls refused by a
     // path-scoped deny rule (a .env, say) and hook denials never get a permission_denied event, so
-    // they'd look like ordinary failures and go uncounted.
+    // they'd look like ordinary failures and go uncounted. The record doesn't say who refused: it's
+    // called a rule only when the step's own result did.
     if (Array.isArray(m.permission_denials))
       for (const d of m.permission_denials) {
         if (!isObj(d)) continue;
         const id = str(d.tool_use_id);
         if (!id || this.denied.has(id)) continue;
+        const byRule = this.refusedByRule.has(id);
         out.push({
           kind: 'denied',
-          toolUseId: id,
+          toolUseId: this.markDenied(id),
           tool: str(d.tool_name) ?? 'tool',
-          reason: 'Blocked by a deny rule in the permission settings.',
-          byRule: true,
+          reason: byRule
+            ? 'Blocked by a deny rule in the permission settings.'
+            : "Refused before it ran. Claude Code didn't say what refused it.",
+          byRule,
           onlyIfUndecided: true,
         });
       }
     this.denied.clear();
+    this.refusedByRule.clear();
     out.push({
       kind: 'done',
       reason: aborted ? 'interrupted' : (str(m.terminal_reason) ?? str(m.subtype) ?? 'done'),

@@ -16,8 +16,10 @@ import { useRedactor } from '../recording';
 import { activityWords, formatDuration, toolWords } from '../words';
 import { confirmDialog } from './ConfirmDialog';
 import { ChatMark, useModelName } from './ChatMark';
+import { ProofEvidence, useProofsOf } from './GameProofs';
 import { Icon, type IconName } from './Icon';
 import { PermissionCard } from './PermissionCard';
+import { evidenceWords, proofsOfChat } from './proofMatch';
 import { useCardGuard } from './useCardGuard';
 import { stopsOf, tasksLede, toolCount, troubled, waitWords, workingChats } from './tasksView';
 import './tasks.css';
@@ -157,6 +159,9 @@ export function TasksPane({ snapshot, chats, projects, onOpenChat, onChanged, on
 
   const chatIds = workingChats(snapshot);
   const errors = troubled(snapshot);
+  const proofs = useProofsOf(chatIds.flatMap((id) => chatOf(id)?.projectId ?? []));
+  /** The chat whose evidence is open. */
+  const [evidence, setEvidence] = useState<number | null>(null);
   const settling = useCardGuard(
     chatIds.flatMap((id) => cards.find((c) => c.chatId === id)?.pending.map((p) => p.requestId) ?? []),
   );
@@ -166,7 +171,12 @@ export function TasksPane({ snapshot, chats, projects, onOpenChat, onChanged, on
   const name = (id: number, className = 'task-title') => {
     const chat = chatOf(id);
     return chat ? (
-      <button type="button" className={`${className} link-button`} onClick={() => onOpenChat(chat)}>
+      <button
+        type="button"
+        className={`${className} link-button`}
+        title={r.name(chat.title)}
+        onClick={() => onOpenChat(chat)}
+      >
         {r.name(chat.title)}
       </button>
     ) : (
@@ -241,6 +251,7 @@ export function TasksPane({ snapshot, chats, projects, onOpenChat, onChanged, on
     const asks = cards.find((c) => c.chatId === id);
     const waits = turn?.activity.kind === 'waiting';
     const provider = turn?.provider ?? chatOf(id)?.provider ?? 'claude';
+    const shows = proofsOfChat(proofs, id);
     return (
       <li key={id} className={`tasks-card ${waits ? 'is-waiting' : ''}`} data-testid={`running-chat-${id}`}>
         <div className="tasks-card-head" data-testid={turn ? `running-turn-${id}` : undefined}>
@@ -253,6 +264,17 @@ export function TasksPane({ snapshot, chats, projects, onOpenChat, onChanged, on
             </div>
           </div>
           <div className="tasks-card-actions">
+            {shows.length > 0 && (
+              <button
+                type="button"
+                className="ghost small"
+                aria-expanded={evidence === id}
+                onClick={() => setEvidence(evidence === id ? null : id)}
+                data-testid={`tasks-evidence-${id}`}
+              >
+                {shows.length === 1 ? evidenceWords(shows[0]!) : `Evidence for ${shows.length} tasks`}
+              </button>
+            )}
             {openButton(id)}
             {turn && stopButton(`turn-${id}`, titleOf(id), `stop-turn-${id}`, id)}
           </div>
@@ -271,6 +293,16 @@ export function TasksPane({ snapshot, chats, projects, onOpenChat, onChanged, on
           </fieldset>
         )}
         {tasks.length > 0 && <ul className="task-list tasks-sub">{tasks.map(taskRow)}</ul>}
+        {evidence === id &&
+          shows.map((v) => (
+            <div key={v.id} className="tasks-evidence">
+              <strong>
+                {v.task === null ? '' : `Task ${v.task}: `}
+                {r.text(v.title)}
+              </strong>
+              <ProofEvidence v={v} onError={onError} />
+            </div>
+          ))}
       </li>
     );
   };

@@ -6,6 +6,8 @@
 // `version` by one. No Electron imports.
 import { ENGINE_NAMES, type GameEngine } from '../shared/game';
 import { STUDIO_ROLES, type StudioRoleId } from '../shared/game-studio';
+import type { WorkspaceId } from '../shared/workspace';
+import { VR_STUDIO_PACKS, type VrSource } from './studio-vr';
 
 export interface StudioPack {
   id: string;
@@ -14,6 +16,14 @@ export interface StudioPack {
   engine: GameEngine | null;
   /** Only for the chats with this job; null: for all of them. */
   role: StudioRoleId | null;
+  /** Only for projects matching this workspace (or already opted in); omitted/null: any workspace. */
+  workspace?: WorkspaceId | null;
+  /** Optional role allowlist for shared domain packs so unrelated roles pay zero prompt cost. */
+  roles?: readonly StudioRoleId[];
+  /** Opt-in: unticked on initial offer; once adopted, later versions default to ticked. */
+  optIn?: boolean;
+  /** Official documentation sources and version limits for on-demand retrieval. */
+  sources?: readonly VrSource[];
   version: number;
   /** What the newest version brought, one line. */
   news: string;
@@ -103,9 +113,9 @@ const WRITTEN: Record<PackId, [version: number, news: string, body: string]> = {
     'Record the build, platform and starting fixture. Exercise first use, failure and recovery, then repeat with upgraded data. Assert the saved result after restart. Distinguish measured success, skipped checks and human review.',
   ],
   'role:xr': [
-    1,
-    'Headset interaction',
-    'Use the vr-interactions and headset-speed skills when relevant. Measure reach, menu input, grip release and frame pacing on the target controllers. Distinguish simulated logic from human comfort and access checks.',
+    2,
+    'OpenXR pose, stereo overlays and warm-headset checks',
+    'Reuse vr-interactions and headset-speed. Verify tracked HMD pose, centered comfort vignette, stereo overlays, grip hysteresis, aim/grip pitch, bounded haptics, HMD-yaw holsters and warm standalone frame/thermal budgets on real hardware. Mark untested feel awaiting headset review.',
   ],
   'role:mobile-game': [
     1,
@@ -204,7 +214,10 @@ const WRITTEN: Record<PackId, [version: number, news: string, body: string]> = {
   ],
 };
 
-export const STUDIO_PACKS: readonly StudioPack[] = RESERVED.map((pack) => {
-  const [version, news, body] = WRITTEN[pack.id as PackId];
-  return { ...pack, version, news, body };
-});
+export const STUDIO_PACKS: readonly StudioPack[] = [
+  ...RESERVED.map((pack) => {
+    const [version, news, body] = WRITTEN[pack.id as PackId];
+    return { ...pack, version, news, body };
+  }),
+  ...VR_STUDIO_PACKS,
+];

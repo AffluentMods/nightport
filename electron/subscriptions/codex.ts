@@ -23,6 +23,7 @@ import type {
   StartOptions,
 } from '../providers/types';
 import type { MemoryService } from '../memory/service';
+import { Asides } from '../knowledge/chat';
 import { ChatSeat, type PipeAccess } from '../chat/seat';
 import { artifactsOf, chatFolderNote, isInlineImage, listFolderNote, withAttachments } from '../providers/attachments';
 import { sharedMediaNote } from '../chat/shared-media';
@@ -260,6 +261,12 @@ export class CodexSession implements ProviderSession {
   /** Codex's own id for this chat: a thread made again (another model or effort) carries on from it. */
   private threadId: string | null;
   private notesSent: boolean;
+  private readonly asides: Asides;
+  /**
+   * The hint for a conversation that began before it existed: it goes with the next message, once.
+   * With no tool server (Node isn't there) each message brings the entry that fits it instead.
+   */
+  private hintDue: boolean;
   /**
    * Its seat on Nightport's pipe, in a chat (not a one-off answer): the other chats, and the MCP
    * servers from Settings. Cards for what needs my OK come from it.
@@ -279,14 +286,12 @@ export class CodexSession implements ProviderSession {
     this.mode = opts.permissionMode;
     this.threadId = opts.resume ?? null;
     this.notesSent = Boolean(opts.resume);
+    this.asides = new Asides(opts.knowledge);
+    this.hintDue = opts.knowledge?.unheard ?? false;
     this.seat =
       pipe && opts.scope.chatId !== undefined
         ? new ChatSeat(pipe, opts.scope.chatId, (e) => opts.onEvent(e), opts.scope.projectId)
         : null;
-  }
-
-  private get crewOn(): boolean {
-    return this.seat !== null;
   }
 
   get alive(): boolean {
@@ -352,22 +357,33 @@ export class CodexSession implements ProviderSession {
     let done = false;
     try {
       this.thread ??= await this.makeThread();
+      const server = this.memory?.serverCommand(this.opts.scope, 'codex');
+      const tools = Boolean(server);
+      // The other chats are reached through that server too: without Node there is no way to them.
+      const chats = tools && this.seat !== null;
+      const hint = tools ? (this.opts.knowledge?.hint ?? '') : '';
       const preamble = this.notesSent
-        ? ''
+        ? this.hintDue
+          ? hint
+          : ''
         : [
             this.opts.preamble,
-            this.opts.skills?.note,
+            this.opts.toolNote?.({ tools, chats, askLocal: server?.args.includes('--ask-local') }),
+            hint,
+            tools ? this.opts.skills?.note : '',
             chatFolderNote(this.opts.chatFolder, !this.opts.readOnly, !this.opts.readOnly),
             sharedMediaNote(this.opts.sharedMedia, !this.opts.readOnly),
-            listFolderNote(this.opts.listFolder, this.crewOn),
-            this.crewOn ? goAheadNote(this.opts.goAheadCode) : '',
-            this.opts.teamRoleNote ?? '',
+            listFolderNote(this.opts.listFolder, chats),
+            chats ? goAheadNote(this.opts.goAheadCode) : '',
+            this.opts.teamRoleNote?.({ tools, chats }) ?? '',
             this.opts.recap,
           ]
             .filter(Boolean)
             .join('\n\n');
       this.notesSent = true;
-      const body = withAttachments(text, attachments);
+      this.hintDue = false;
+      const own = withAttachments(text, attachments);
+      const body = tools ? own : this.asides.before(own, text);
       const prompt = preamble ? `${preamble}\n\n${body}` : body;
       const images = attachments.filter(isInlineImage);
       const input = images.length

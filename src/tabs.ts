@@ -27,6 +27,27 @@ export function tabAfterClosing(ids: readonly number[], id: number, live: Live):
   return shown[at + 1] ?? shown[at - 1] ?? null;
 }
 
+/** Split view: the chat that is open (or was last, while another page is up) and the one beside it. */
+export interface ChatPair {
+  main: number | null;
+  beside: number | null;
+}
+
+/** Opening the chat that is beside swaps the two, so both stay in view, unless the other one is gone. */
+export function pairAfterOpening(pair: ChatPair, id: number, live: Live): ChatPair {
+  if (id === pair.main) return pair;
+  if (id !== pair.beside) return { main: id, beside: pair.beside };
+  return { main: id, beside: pair.main !== null && live.has(pair.main) ? pair.main : null };
+}
+
+/** Chats closed, archived or deleted: with either of the two gone, the one that is left stands alone. */
+export function pairAfterLeaving(pair: ChatPair, gone: Live): ChatPair {
+  const without = (id: number | null) => (id !== null && gone.has(id) ? null : id);
+  const main = without(pair.main);
+  const beside = without(pair.beside);
+  return main === pair.main && beside === pair.beside ? pair : { main, beside: null };
+}
+
 /** Takes the last closed tab whose chat is still there and isn't open; the others are dropped on the way. */
 export function takeClosed(closed: readonly number[], open: readonly number[], live: Live): [number | null, number[]] {
   const at = closed.findIndex((id) => live.has(id) && !open.includes(id));

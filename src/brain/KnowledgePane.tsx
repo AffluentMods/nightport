@@ -1,0 +1,367 @@
+// Knowledge: the development guides that come with Nightport, to read and search. Kinds of work on the
+// left, each with its topics; on the right a topic's guides, what a search found, or the guide itself.
+// The main process works out from the project what it may see (the Roblox guides only while Roblox
+// support is on for the game that is there now), so this page asks again whenever that may have changed
+// and closes what is no longer there. All of it is on this computer.
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { KnowledgeMap, MapWorkspace, TopicCount } from '../../electron/knowledge/catalog';
+import type { Project } from '../../electron/shared/types';
+import type { WorkspaceId } from '../../electron/shared/workspace';
+import { api, unwrap } from '../api';
+import { Icon } from '../components/Icon';
+import { useRedactor } from '../recording';
+import { isTyping } from './keys';
+import { Guide, Results, Topic, typeTitle, wordsOf, type Place } from './KnowledgeGuides';
+import { guides, topicTitle } from './knowledge-words';
+import './knowledge.css';
+
+export function KnowledgePane({
+  project,
+  onClose,
+  onSetUp,
+}: {
+  project: Project | null;
+  onClose(): void;
+  /** Opens the project's workspace setup, where its kinds of work are chosen. */
+  onSetUp?(): void;
+}) {
+  const r = useRedactor();
+  const projectId = project?.id ?? null;
+  const [map, setMap] = useState<KnowledgeMap | null>(null);
+  const [failed, setFailed] = useState('');
+  /** Counts the times what may be seen could have changed: what is on screen is asked for again. */
+  const [again, setAgain] = useState(0);
+  const [open, setOpen] = useState<ReadonlySet<WorkspaceId> | null>(null);
+  const [place, setPlace] = useState<Place | null>(null);
+  const [query, setQuery] = useState('');
+  const [guide, setGuide] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
+  /** The guide I came back from: its row gets the focus again. */
+  const cameFrom = useRef<string | null>(null);
+
+  useEffect(() => {
+    const more = () => setAgain((n) => n + 1);
+    const mine = (id: number) => {
+      if (id === projectId) more();
+    };
+    window.addEventListener('focus', more);
+    const offs = [api.games.onChanged(mine), api.gameStudio.onChanged(mine)];
+    return () => {
+      window.removeEventListener('focus', more);
+      offs.forEach((off) => off());
+    };
+  }, [projectId]);
+
+  useEffect(() => {
+    let alive = true;
+    unwrap(api.knowledge.map({ projectId }))
+      .then((m) => {
+        if (!alive) return;
+        const has = (id: string) => m.workspaces.some((w) => w.id === id);
+        setFailed('');
+        setMap(m);
+        // The project's own kinds of work start open; what I opened or closed stays that way.
+        setOpen((cur) => cur ?? new Set(m.workspaces.filter((w) => w.own).map((w) => w.id)));
+        setPlace((cur) => (cur && has(cur.workspace) ? cur : null));
+        setGuide((cur) => (cur && has(cur.split('/')[0]!) ? cur : null));
+      })
+      .catch((e: unknown) => alive && setFailed(wordsOf(e)));
+    return () => {
+      alive = false;
+    };
+  }, [projectId, again]);
+
+  // The Brain's own keys for its search.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('dialog:modal')) return;
+      const slash = e.key === '/' && !isTyping(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (!slash && !(e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey))) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const pick = (next: Place) => {
+    cameFrom.current = null;
+    setQuery('');
+    setGuide(null);
+    setPlace(next);
+    setOpen((cur) => new Set([...(cur ?? []), next.workspace]));
+  };
+  const read = (id: string) => {
+    cameFrom.current = id;
+    setGuide(id);
+  };
+  const ask = (text: string) => {
+    cameFrom.current = null;
+    setGuide(null);
+    setQuery(text);
+  };
+  const leaveGuide = useCallback(() => setGuide(null), []);
+  const settled = useCallback(() => {
+    const id = cameFrom.current;
+    cameFrom.current = null;
+    if (id) mainRef.current?.querySelector<HTMLElement>(`[data-guide="${CSS.escape(id)}"]`)?.focus();
+    // In a narrow window a topic's guides are under the list it was picked from.
+    else mainRef.current?.querySelector('[data-guide]')?.scrollIntoView({ block: 'nearest' });
+  }, []);
+  const toggle = (id: WorkspaceId) =>
+    setOpen((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  const own = map?.workspaces.filter((w) => w.own) ?? [];
+  const others = map?.workspaces.filter((w) => !w.own) ?? [];
+  const asked = query.trim();
+
+  const list = (all: MapWorkspace[]) => (
+    <ul className="kn-types">
+      {all.map((w) => (
+        <TypeRow
+          key={w.id}
+          type={w}
+          projectId={projectId}
+          open={open?.has(w.id) ?? false}
+          onToggle={() => toggle(w.id)}
+          at={!asked && place?.workspace === w.id ? place.topic : null}
+          onPick={(topic) => pick({ workspace: w.id, topic })}
+        />
+      ))}
+    </ul>
+  );
+
+  return (
+    <section className="kn-pane" data-testid="knowledge-pane" aria-label="Knowledge">
+      <div className="kn-page">
+        <header className="kn-head">
+          <div className="kn-head-row">
+            <button type="button" className="secondary small" onClick={onClose} data-testid="knowledge-close">
+              <Icon name="chevronLeft" size={14} />
+              Back to the Brain
+            </button>
+            <h1>Knowledge</h1>
+            <div className="kn-search">
+              <Icon name="search" size={14} />
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                maxLength={500}
+                placeholder="Search every kind of work"
+                aria-label="Search the guides"
+                data-testid="knowledge-search"
+                onChange={(e) => ask(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    mainRef.current?.querySelector<HTMLElement>('[data-guide]')?.focus();
+                  } else if (e.key === 'Escape' && query) {
+                    e.preventDefault();
+                    ask('');
+                  }
+                }}
+              />
+            </div>
+          </div>
+          <p className="kn-lead" data-testid="knowledge-lead">
+            {map ? `${guides(map.entries)} on building software` : 'Guides on building software'}, kept on this
+            computer. Your searches stay here too.
+          </p>
+        </header>
+
+        {failed && (
+          <div className="kn-failed" role="alert">
+            <p>The guides couldn't be read. {r.text(failed)}</p>
+            <button type="button" className="secondary small" onClick={() => setAgain((n) => n + 1)}>
+              Try again
+            </button>
+          </div>
+        )}
+
+        <div className={`kn-body${guide || asked ? ' is-reading' : ''}`}>
+          <nav
+            className="kn-nav"
+            aria-label="Kinds of work and topics"
+            data-testid="knowledge-nav"
+            aria-busy={!map && !failed}
+          >
+            {project && own.length > 0 && (
+              <>
+                <div className="kn-nav-head">
+                  <h2 data-testid="knowledge-own">{r.name(project.name)}</h2>
+                  {onSetUp && (
+                    <button
+                      type="button"
+                      className="ghost small"
+                      onClick={onSetUp}
+                      title="Choose what kinds of work this project is"
+                      data-testid="knowledge-set-up"
+                    >
+                      Change
+                    </button>
+                  )}
+                </div>
+                {list(own)}
+              </>
+            )}
+            {others.length > 0 && (
+              <>
+                <div className="kn-nav-head">
+                  <h2>{own.length > 0 ? 'Other kinds of work' : 'Kinds of work'}</h2>
+                </div>
+                {list(others)}
+              </>
+            )}
+            {map && map.empty.length > 0 && (
+              <p className="kn-none-yet" data-testid="knowledge-empty-types">
+                No guides yet for {map.empty.map(typeTitle).join(', ')}.
+              </p>
+            )}
+          </nav>
+
+          <div className="kn-main" ref={mainRef} data-testid="knowledge-main">
+            {guide ? (
+              <Guide
+                key={guide}
+                id={guide}
+                projectId={projectId}
+                back={asked ? 'Back to the results' : place ? `Back to ${topicTitle(place.topic)}` : 'Back'}
+                onBack={leaveGuide}
+              />
+            ) : asked ? (
+              <Results
+                projectId={projectId}
+                query={asked}
+                again={again}
+                onRead={read}
+                onPick={pick}
+                onShown={settled}
+              />
+            ) : place ? (
+              <Topic
+                key={`${place.workspace}/${place.topic}`}
+                projectId={projectId}
+                place={place}
+                again={again}
+                onRead={read}
+                onShown={settled}
+              />
+            ) : (
+              map && <Start />
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Nothing picked yet: how to go about it, and what the marks on a guide mean. */
+function Start() {
+  return (
+    <div className="kn-start" data-testid="knowledge-start">
+      <h2>Pick a topic, or search</h2>
+      <p>Each guide helps you decide, shows a worked example and says how to check the result.</p>
+      <dl>
+        <dt>Tested</dt>
+        <dd>It was run, and the result is on record.</dd>
+        <dt>From its sources, not run</dt>
+        <dd>It was checked against the pages it names, but not tried out.</dd>
+        <dt>Draft, not checked</dt>
+        <dd>Look it up before you rely on it.</dd>
+      </dl>
+    </div>
+  );
+}
+
+function TypeRow({
+  type,
+  projectId,
+  open,
+  onToggle,
+  at,
+  onPick,
+}: {
+  type: MapWorkspace;
+  projectId: number | null;
+  open: boolean;
+  onToggle(): void;
+  /** The topic that is shown now, when it is one of these. */
+  at: string | null;
+  onPick(topic: string): void;
+}) {
+  const id = useId();
+  /** All of its topics, once asked for: the map has room for the first ones only. */
+  const [all, setAll] = useState<TopicCount[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const more = async () => {
+    setFailed(false);
+    try {
+      const got: TopicCount[] = [];
+      for (let offset: number | null = 0; offset !== null; ) {
+        const page: { topics: TopicCount[]; next: number | null } = await unwrap(
+          api.knowledge.topics({ projectId, workspace: type.id, offset }),
+        );
+        got.push(...page.topics);
+        offset = page.next;
+      }
+      setAll(got);
+    } catch {
+      setFailed(true);
+    }
+  };
+  return (
+    <li>
+      <button
+        type="button"
+        className="kn-type"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={onToggle}
+        data-testid={`knowledge-type-${type.id}`}
+      >
+        <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
+        <span className="kn-type-name">{type.title}</span>
+        <Count n={type.entries} />
+      </button>
+      <ul id={id} className="kn-topics" hidden={!open}>
+        {(all ?? type.topics).map((t) => (
+          <li key={t.topic}>
+            <button
+              type="button"
+              className="kn-topic"
+              aria-current={at === t.topic ? 'true' : undefined}
+              onClick={() => onPick(t.topic)}
+              data-testid={`knowledge-topic-${type.id}-${t.topic}`}
+            >
+              <span className="kn-type-name">{topicTitle(t.topic)}</span>
+              <Count n={t.entries} />
+            </button>
+          </li>
+        ))}
+        {!all && type.moreTopics > 0 && (
+          <li>
+            <button type="button" className="kn-topic is-more" onClick={() => void more()}>
+              {failed ? "Couldn't read them. Try again" : `Show ${type.moreTopics} more topics`}
+            </button>
+          </li>
+        )}
+      </ul>
+    </li>
+  );
+}
+
+/** A number on its own says little when it is read out. */
+const Count = ({ n }: { n: number }) => (
+  <span className="kn-count">
+    {n}
+    <span className="kn-said"> {n === 1 ? 'guide' : 'guides'}</span>
+  </span>
+);

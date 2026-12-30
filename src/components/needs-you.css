@@ -2,8 +2,36 @@
 .needs-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  margin-top: 16px;
+  gap: 24px;
+}
+
+/* What to show, and in a narrow window how to go through it: always over what is open. */
+.needs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
   margin-top: 12px;
-  gap: 20px;
+}
+
+.needs-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.needs-pager-at {
+  min-width: 46px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.needs-pager [aria-disabled='true'] {
+  opacity: 0.45;
 }
 
 .needs-side {
@@ -58,6 +86,11 @@
   box-shadow: inset 2px 0 0 var(--color-brand);
 }
 
+.needs-row:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -2px;
+}
+
 .needs-row-title {
   overflow: hidden;
   font-size: var(--text-base);
@@ -81,6 +114,10 @@
   font-size: 13px;
 }
 
+.needs-row-sub > .model-tag {
+  flex: none;
+}
+
 .needs-row-who {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -94,7 +131,15 @@
 
 .needs-open-item {
   min-width: 0;
+  border-radius: var(--radius-md);
   outline: none;
+  scroll-margin-top: 16px;
+}
+
+/* The keyboard comes here once a request is answered, or picked in one column. */
+.needs-open-item:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 6px;
 }
 
 .needs-open-item > fieldset {
@@ -132,17 +177,15 @@
   overflow: auto;
 }
 
-@container settings (min-width: 860px) {
-  .needs-split {
-    grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
-    gap: 32px;
-    align-items: start;
-  }
+.needs-split.is-wide {
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
 
-  .needs-side {
-    position: sticky;
-    top: 0;
-    max-height: calc(100vh - 120px);
-    overflow-y: auto;
-  }
+.needs-split.is-wide > .needs-side {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
 }

@@ -1,5 +1,7 @@
+import type { SessionHas } from '../projects-note';
 import type { Tier2ToolDeps } from './tier2';
 import type { ApiTarget } from './api-chat';
+import type { SessionKnowledge } from '../knowledge/chat';
 import type {
   Author,
   ChatPermissionMode,
@@ -141,8 +143,15 @@ export interface StartOptions {
    * I approved for the project. Empty when there is nothing.
    */
   preamble: string;
+  /**
+   * How to use Nightport's tools (the vault, the graph, the other chats). The session says which it really
+   * got, and is told of no other.
+   */
+  toolNote?(has: SessionHas): string;
   /** The vault's skills: Claude loads `plugin`; the others are told about them (`note`) and read them. */
   skills?: SessionSkills;
+  /** The built-in development knowledge: the hint that it is there, and the ways to it. */
+  knowledge?: SessionKnowledge;
   /** My about-me and rules, absolute: a change to one always asks, in every mode (memory-guard.ts). */
   memoryFiles?: string[];
   /** The vault's chats folder, absolute: a step touching a chat folder's records asks (chat-folder-guard.ts). */
@@ -158,8 +167,11 @@ export interface StartOptions {
   listFolder?: ListFolderInfo;
   /** This chat's code for the user's go-ahead in messages from other chats (go-ahead.ts). */
   goAheadCode?: string;
-  /** This chat's remembered team role instruction, delivered on its first turn (never grants permissions). */
-  teamRoleNote?: string;
+  /**
+   * This chat's role, team and job, delivered on its first turn (never grants permissions). The session says what it
+   * got, as with toolNote: without the other chats the note names none of their tools and says so.
+   */
+  teamRoleNote?(has: SessionHas): string;
   /** Shared inside Assets: media for every project (chat/shared-media.ts). */
   sharedMedia?: string;
   /** My other projects' folders: readable without asking, so "check skylark" works from any chat. */

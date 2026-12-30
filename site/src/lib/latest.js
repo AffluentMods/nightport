@@ -16,6 +16,7 @@ export const LATEST_VERSION = list[0]?.version ?? '';
  * @type {Record<string, string>}
  */
 const HEADLINES = {
+	'1.6.0': 'Development guides, Roblox checks and offline dictation',
 	'1.5.0': 'One row per project, chat tabs, and a setup for any kind of work',
 	'1.4.0': 'A new design on every page, and a terminal under every chat',
 	'1.2.99': 'Help for everything, a short tour, and pull requests',

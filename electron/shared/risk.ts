@@ -14,6 +14,7 @@ const DATA: Risk = { label: 'Deletes data', once: true };
 const REWRITES: Risk = { label: 'Overwrites shared history', once: true };
 const DISCARDS: Risk = { label: 'Throws away changes', once: true };
 const REMOTE_SCRIPT: Risk = { label: 'Runs a script from the internet', once: true };
+const ENCODED: Risk = { label: 'Runs an encoded command', once: true };
 const SYSTEM: Risk = { label: 'Changes this PC', once: true };
 const TOO_LONG: Risk = { label: 'Too long to check', once: true };
 const PUBLISHES: Risk = { label: 'Publishes or uploads', once: false };
@@ -93,6 +94,7 @@ const WORST: readonly Risk[] = [
   REWRITES,
   DISCARDS,
   REMOTE_SCRIPT,
+  ENCODED,
   SYSTEM,
   TOO_LONG,
   PUBLISHES,
@@ -489,24 +491,61 @@ function programRisk(name: string, args: readonly string[]): Risk | null {
   }
 }
 
+/** Where the first word that is neither a flag nor a flag's value stands; past the end when there is none. */
+function afterFlags(args: readonly string[], takesValue: RegExp, from = 0): number {
+  let i = from;
+  while (i < args.length && args[i]!.startsWith('-') && args[i] !== '--') i += takesValue.test(args[i]!) ? 2 : 1;
+  return i;
+}
+
+/** ssh's flags that take a value, also at the end of a group: -i key, -tp 22. */
+const SSH_VALUES = /^-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOopQRSWw]$/;
+const EXEC_VALUES =
+  /^(?:-[dit]*[euwcn]|--(?:env|env-file|user|workdir|detach-keys|index|preserve-fds|container|namespace|context|cluster|kubeconfig|filename|pod-running-timeout|request-timeout))$/;
+const WSL_VALUES = /^(?:-[du]|--(?:distribution|distribution-id|user|cd|shell-type))$/;
+const POWERSHELL_VALUES =
+  /^-(?:ex\w*|ep|w|wi\w*|wd|wo\w*|version|inputformat|outputformat|configurationname|custompipename|settingsfile|psconsolefile)$/i;
+const isPowerShell = (name: string) => name === 'powershell' || name === 'pwsh';
+
+/** PowerShell's -EncodedCommand, however short it is written (-e, -enc, -ec): nobody can read what it runs. */
+const isEncoded = (args: readonly string[]) => {
+  // What comes after -Command or -File is the command's or the script's own.
+  const own = args.findIndex((a) => /^[-/](?:c|command|commandwithargs|f|file)$/i.test(a));
+  return (own < 0 ? args : args.slice(0, own)).some((a) => {
+    const flag = /^[-/](\w+)$/.exec(a)?.[1]?.toLowerCase();
+    return flag !== undefined && (flag === 'ec' || 'encodedcommand'.startsWith(flag));
+  });
+};
+
 /** The command a program is handed to run, in words: after -c, -exec, a host, a container. */
 function handedOn(name: string, args: readonly string[]): string | string[] | null {
   if (name === 'find' || name === 'fd') {
     const at = args.findIndex((a) => /^(?:-exec|-execdir|-ok|-okdir|-x|-X|--exec|--exec-batch)$/.test(a));
     return at < 0 ? null : args.slice(at + 1);
   }
-  if ((name === 'docker' || name === 'podman' || name === 'kubectl') && args.includes('exec')) {
+  if (/^(?:docker|podman|docker-compose|kubectl)$/.test(name) && args.includes('exec')) {
     const rest = args.slice(args.indexOf('exec') + 1);
-    const at = rest.findIndex((a) => !a.startsWith('-'));
-    return at < 0 ? null : rest.slice(at + 1).filter((a, i) => i > 0 || a !== '--');
+    // kubectl takes flags after the pod too, and its command stands after "--".
+    if (name === 'kubectl' && rest.includes('--')) return rest.slice(rest.indexOf('--') + 1);
+    return rest.slice(afterFlags(rest, EXEC_VALUES) + 1).filter((a, i) => i > 0 || a !== '--');
   }
   if (!SHELLS.has(name)) return null;
   if (name === 'eval') return args.join(' ');
-  if (name === 'ssh') return args.slice(args.findIndex((a) => !a.startsWith('-')) + 1).join(' ');
-  if (name === 'wsl') return args.filter((a) => !/^--?(?:e|exec)$/.test(a)).join(' ');
+  if (name === 'ssh') {
+    // ssh [flags] host [flags] command
+    let host = afterFlags(args, SSH_VALUES);
+    if (args[host] === '--') host++;
+    const at = afterFlags(args, SSH_VALUES, host + 1);
+    return args.slice(args[at] === '--' ? at + 1 : at).join(' ');
+  }
+  if (name === 'wsl') {
+    const rest = args.filter((a, i) => i > 0 || a !== '~');
+    const at = afterFlags(rest, WSL_VALUES);
+    return rest.slice(rest[at] === '--' ? at + 1 : at).join(' ');
+  }
   const at = args.findIndex((a) => (name === 'cmd' ? /^\/[ck]$/i : /^-(?:\w*c|command|commandwithargs)$/i).test(a));
   if (at >= 0) return args.slice(at + 1).join(' ');
-  return name === 'powershell' || name === 'pwsh' ? plain(args).join(' ') : null;
+  return isPowerShell(name) ? plain(args.slice(afterFlags(args, POWERSHELL_VALUES))).join(' ') : null;
 }
 
 /** Commands inside commands are followed this far. */
@@ -529,12 +568,15 @@ function risksIn(text: string, found: Set<Risk>, depth: number): void {
     if (p) {
       const risk = programRisk(p.name, p.args);
       if (risk) found.add(risk);
+      if (isPowerShell(p.name) && isEncoded(p.args)) found.add(ENCODED);
       if (DATABASES.has(p.name) && DATA_LOSS.test(text)) found.add(DATA);
       const on = handedOn(p.name, p.args);
       if (Array.isArray(on)) {
         const inner = program(on);
         const r = inner && programRisk(inner.name, inner.args);
         if (r) found.add(r);
+        if (inner && DATABASES.has(inner.name) && DATA_LOSS.test(text)) found.add(DATA);
+        if (inner && isPowerShell(inner.name) && isEncoded(inner.args)) found.add(ENCODED);
         const shell = inner && handedOn(inner.name, inner.args);
         if (typeof shell === 'string') deeper(shell);
       } else if (on) deeper(on);

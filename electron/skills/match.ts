@@ -140,11 +140,13 @@ const NEGATED = new Set(
  *  - One of its phrases, in one sentence, and not after "don't".
  *  - For skills without phrases (the vault's own): every word of a name of two or more words.
  *  `suits` leaves out skills that are for another kind of project; naming one with "/name" still works.
+ *  `near`: of two that fit equally well, the one with more of it is meant.
  */
 export function fittingSkill<T extends Findable>(
   index: SkillIndex<T>,
   message: string,
   suits: (skill: T) => boolean = () => true,
+  near: (skill: T) => number = () => 0,
 ): { skill: T; asked: boolean } | null {
   const slash = /^\s*\/([a-z0-9][a-z0-9-]*)(?=\s|$)/i.exec(message)?.[1]?.toLowerCase();
   if (slash) {
@@ -171,10 +173,11 @@ export function fittingSkill<T extends Findable>(
         score = Math.max(score, n + (words === sentences[0] ? 0.5 : 0));
       }
     if (!score) continue;
-    if (!best || score > best.score) {
+    const closer = best && score === best.score ? near(skill) - near(best.skill) : 0;
+    if (!best || score > best.score || closer > 0) {
       best = { skill, score, asked: false };
       tie = false;
-    } else if (score === best.score) tie = true;
+    } else if (score === best.score && closer === 0) tie = true;
   }
   // Two that fit equally well: say nothing, and leave it to the model.
   return best && !tie ? { skill: best.skill, asked: false } : null;

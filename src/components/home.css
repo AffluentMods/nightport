@@ -96,9 +96,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 30px;
+  min-height: 34px;
   padding: 0 8px 0 10px;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-button);
   border-radius: var(--radius-md);
   background: var(--color-page);
   color: var(--color-text-2);
@@ -106,8 +106,18 @@
 }
 
 .hm-picker:hover {
-  border-color: var(--color-border-button);
   color: var(--color-text);
+}
+
+/* The ring is on the whole picker: its menu's own button has no edge to draw it on. */
+.hm-picker:focus-within:has(:focus-visible) {
+  border-color: var(--color-brand);
+  outline: 2px solid var(--color-brand);
+  outline-offset: 1px;
+}
+
+.hm-picker select:focus-visible {
+  outline: none;
 }
 
 .hm-picker select {

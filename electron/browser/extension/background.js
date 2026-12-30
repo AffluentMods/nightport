@@ -174,6 +174,7 @@ let running = false;
 let again = false;
 // The request waiting on Nightport for the next step: Pause and Forget end it at once.
 let asking = null;
+let pairingGeneration = 0;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -252,17 +253,61 @@ async function ourTab(id) {
 
 /** One at a time: two chats opening a page at once share the one group. */
 const newTab = (url) => inLine('group', () => makeTab(url));
-async function makeTab(url) {
-  const tab = await chrome.tabs.create({ url, active: false });
-  let g = await groupId();
-  if (g === null) {
-    g = await chrome.tabs.group({ tabIds: [tab.id] });
-    await chrome.tabGroups.update(g, { title: 'Nightport', color: 'purple' });
-    await chrome.storage.session.set({ groupId: g });
-  } else {
-    await chrome.tabs.group({ groupId: g, tabIds: [tab.id] });
+// A group alone shares the active tab with the user's other tabs. Keep our group
+// in an unfocused window, including groups restored from older versions.
+async function groupWindow(g) {
+  if (g !== null) {
+    const { windowId } = await chrome.tabGroups.get(g);
+    const tabs = await chrome.tabs.query({ windowId });
+    if (tabs.length && tabs.every((t) => t.groupId === g)) return { windowId, group: g };
   }
-  return tab;
+  const win = await chrome.windows.create({ focused: false, url: 'about:blank', type: 'normal' });
+  const windowId = win.id;
+  const blank = win.tabs?.[0];
+  if (!blank || typeof windowId !== 'number') throw new Error('Could not open the Nightport window.');
+  const creating = g === null;
+  if (creating) {
+    g = await chrome.tabs.group({ createProperties: { windowId }, tabIds: [blank.id] });
+    await chrome.tabGroups.update(g, { title: 'Nightport', color: 'purple' });
+  } else {
+    const moved = await chrome.tabGroups.move(g, { windowId, index: -1 });
+    g = moved.id;
+  }
+  await chrome.storage.session.set({ groupId: g });
+  if (!creating) {
+    const current = await chrome.tabs.get(blank.id).catch(() => null);
+    if (
+      current?.windowId === windowId &&
+      current.groupId === -1 &&
+      current.url === 'about:blank' &&
+      !current.pendingUrl
+    )
+      await chrome.tabs.remove(blank.id);
+  }
+  return { windowId, group: g, first: blank.id };
+}
+
+async function makeTab(url) {
+  const g = await groupId();
+  const { windowId, group, first } = await groupWindow(g);
+  if (g === null) {
+    await ourTab(first);
+    return chrome.tabs.update(first, { url });
+  }
+  const tab = await chrome.tabs.create({ windowId, active: false, url: 'about:blank' });
+  await chrome.tabs.group({ groupId: group, tabIds: [tab.id] });
+  await ourTab(tab.id);
+  return chrome.tabs.update(tab.id, { url });
+}
+
+function isolatedTab(id) {
+  return inLine('group', async () => {
+    const tab = await ourTab(id);
+    const { windowId } = await groupWindow(tab.groupId);
+    const now = await ourTab(id);
+    if (now.windowId !== windowId) throw new Error('Nightport window changed. Try again.');
+    return now;
+  });
 }
 
 /** Waits for the tab's page. One that is there while something embedded in it goes on loading (an ad that
@@ -501,11 +546,21 @@ async function inOthers(tabId, frames, name, arg) {
 
 async function look(tab, a, base) {
   const frames = await numberedFrames(tab.id, false);
-  const p = await inFrame(tab.id, 0, 'read', Boolean(a.full), 0);
+  const offset = a.offset ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000 || (offset && !a.full))
+    throw new Error('Use full with a valid continuation offset.');
+  const p = await inFrame(tab.id, 0, 'read', Boolean(a.full), 0, offset);
+  const tail = !p.cut
+    ? ''
+    : !a.full
+      ? '\n(Visible text clipped. Read again with full=true.)'
+      : p.next
+        ? '\n[Nightport continuation: read this unchanged tab with full=true and offset=' + p.next + ']'
+        : '\n[Page limit reached. Text is incomplete. Use Copy contents or export.]';
   const { others, late } = await inOthers(tab.id, frames, 'read', Boolean(a.full));
   const text =
     `Title: ${p.title}\nAddress: ${p.url}\nScrolled: ${p.where}% of the page\n\n` +
-    `Text${a.full ? '' : ' on screen'}:\n${p.text || '(none)'}${p.cut ? '\n(The page goes on: this is where read stops.)' : ''}\n\n` +
+    `Text${a.full ? '' : ' on screen'}:\n${p.text || '(none)'}${tail}\n\n` +
     `Links, buttons and fields:\n${p.elements || '(none)'}${p.more ? '\n(There are more: scroll, or use find.)' : ''}` +
     (late ? '\n\n(Something embedded in the page is still loading: read again if you miss it.)' : '');
   return { ...base, url: p.url, title: p.title, doc: p.doc, refs: p.refs, frames: others, text };
@@ -536,9 +591,11 @@ async function findIn(tab, a, base) {
 
 /** Chrome only pictures the tab in front, so ours comes forward for the moment it takes, then the tab
  *  the user was on goes back in front: their view is never left on ours. */
-async function screenshot(tab, a, base) {
+async function screenshot(target, a, base) {
+  const tab = await isolatedTab(target.id);
   const front = async () => (await chrome.tabs.query({ active: true, windowId: tab.windowId }))[0];
   const was = await front();
+  if (was?.groupId !== tab.groupId) throw new Error('The Nightport window changed. Try again.');
   const borrowed = was && was.id !== tab.id ? was.id : null;
   if (borrowed !== null) {
     await chrome.tabs.update(tab.id, { active: true });
@@ -570,7 +627,11 @@ async function screenshot(tab, a, base) {
     };
   } finally {
     // Back to their tab, unless they picked another one meanwhile.
-    if (borrowed !== null && (await front())?.id === tab.id)
+    if (
+      borrowed !== null &&
+      (await front())?.id === tab.id &&
+      (await ourTab(borrowed).catch(() => null))?.windowId === tab.windowId
+    )
       await chrome.tabs.update(borrowed, { active: true }).catch(() => undefined);
   }
 }
@@ -694,15 +755,18 @@ async function step(action, a) {
     if (typeof a.tab === 'number' && (await groupId()) !== null) {
       try {
         tab = await ourTab(a.tab);
-        tab = await chrome.tabs.update(tab.id, { url: a.url });
       } catch {
         tab = await newTab(a.url);
+      }
+      if (tab.id === a.tab) {
+        await isolatedTab(a.tab);
+        tab = await chrome.tabs.update(tab.id, { url: a.url });
       }
     } else tab = await newTab(a.url);
     tab = await loaded(tab.id);
     return { tab: tab.id, url: tab.url, title: tab.title, text: `Opened ${describe(tab)}. Use read to see it.` };
   }
-  const tab = await ourTab(a.tab);
+  const tab = await isolatedTab(a.tab);
   const base = { tab: tab.id };
   if (action === 'read') return look(tab, a, base);
   if (action === 'find') return findIn(tab, a, base);
@@ -715,7 +779,7 @@ async function step(action, a) {
     if (new RegExp(GUARDED_PATHS_SOURCE, 'i').test(tab.url || '')) {
       throw new Error('Element picking is disabled on sign-in, mail, banking, and account pages.');
     }
-    await chrome.tabs.update(tab.id, { active: true }).catch(() => undefined);
+    await chrome.tabs.update(tab.id, { active: true });
     const r = await inFrame(tab.id, 0, 'pickElement');
     if (new RegExp(GUARDED_PATHS_SOURCE, 'i').test(r.url || tab.url || '')) {
       throw new Error('Element picking is disabled on sign-in, mail, banking, and account pages.');
@@ -802,7 +866,12 @@ async function loop() {
   const awake = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
   try {
     let saidHello = false;
+    let generation = pairingGeneration;
     for (;;) {
+      if (generation !== pairingGeneration) {
+        saidHello = false;
+        generation = pairingGeneration;
+      }
       const p = await pairing();
       if (!p) {
         await setState((await chrome.storage.local.get('paused')).paused ? 'Paused' : 'Not paired', false);
@@ -823,6 +892,7 @@ async function loop() {
               version: chrome.runtime.getManifest().version,
             }),
           });
+          if (generation !== pairingGeneration) continue;
           if (hello.status === 401) {
             await setState(
               'Nightport refused the pairing code. Pair again with the code from Settings, Browser.',
@@ -843,6 +913,7 @@ async function loop() {
         }
         const n = await signed(p.token, '/ext/next');
         nonce = n.nonce;
+        if (generation !== pairingGeneration) continue;
         asking = new AbortController();
         res = await fetch(`${url}/ext/next`, {
           method: 'POST',
@@ -860,6 +931,7 @@ async function loop() {
         await sleep(5000);
         continue;
       }
+      if (generation !== pairingGeneration) continue;
       if (res.status === 401) {
         await setState('Nightport refused the pairing code. Pair again with the code from Settings, Browser.', false);
         break;
@@ -886,7 +958,7 @@ async function loop() {
         continue;
       }
       // Not waited for: another chat's step in another tab goes on beside it (one tab's go in turn).
-      void work(p, url, cmd);
+      if (generation === pairingGeneration) void work(p, url, cmd);
     }
   } finally {
     clearInterval(awake);
@@ -917,6 +989,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return;
     }
     chrome.storage.local.set({ pairing: { port: Number(m[1]), token: m[2] }, paused: false }).then(() => {
+      pairingGeneration++;
+      asking?.abort();
       void loop();
       reply({ ok: true });
     });
@@ -934,6 +1008,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg && msg.type === 'forget') {
     chrome.storage.local.remove(['pairing']).then(async () => {
+      pairingGeneration++;
       asking?.abort();
       await setState('Not paired', false);
       reply({ ok: true });

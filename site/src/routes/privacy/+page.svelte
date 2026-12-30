@@ -106,6 +106,7 @@
 			<a href="/docs/security">privacy and security in the app</a>. In short: your keys stay on your
 			computer, encrypted, your chats go only to the providers you choose, and its logs stay on your
 			computer. Checking for updates downloads public files from this site and sends nothing about you.
+			Your voice never reaches us either: <a href="/docs/security#dictation">where it goes when you dictate</a>.
 		</p>
 
 		<h2 id="phone">The phone app</h2>
@@ -113,6 +114,9 @@
 			<li><strong>Chats on the phone</strong> go straight from it to the AI provider or server you set up, with your own key. The app tells you where before the first message. The chats stay on the phone, and your keys in its Keychain or Keystore.</li>
 			<li><strong>Paired with your computer,</strong> it talks to that computer alone, over your own network.</li>
 			<li><strong>The camera</strong> is used to scan the pairing code and for a photo you add to a chat. The app only gets the photos and files you pick.</li>
+			<li><strong>The microphone</strong> is optional, and on Android 12 and newer only. If your phone supports it, the app asks for permission when you first tap the microphone in a message box, unless it already has it, and never before that. It listens only until you stop talking, finish, cancel, leave the chat or leave the app. Android's own speech recognition on the phone turns your voice into text. Nightport asks for that kind alone: where a phone doesn't have it, dictation in the app isn't available, and your voice isn't sent to an online service instead. Nightport never stores or sends the sound, and ignores any of it that Android hands back with the text. You can take the permission back in Android's settings, and everything else goes on working.</li>
+			<li><strong>What you dictate</strong> goes into the message box for you to read, and is never sent by itself. From there it is like text you typed. Not sent yet, it stays on the phone: in a chat on the phone it is kept with that chat, and in a chat on your computer only until the app closes. Sent, it goes where that chat's messages go: to the AI provider you set up, or to your computer and the provider that chat uses.</li>
+			<li><strong>Your keyboard's microphone</strong> is not ours. It belongs to the keyboard app, on Android and iPhone alike, and what it does with your voice is up to that app and its privacy policy. Nightport gets only the text.</li>
 			<li><strong>Reporting an answer.</strong> If you report something an AI wrote, that answer, the model's and the provider's name, the app's version, the reason you pick and what you type reach us as an email. Not your question, not your key, and nothing that says who you are. We use it only to look into the report.</li>
 			<li><strong>Deleting the app</strong> deletes its chats and settings. Saved keys are cleared too, on iPhone the next time the app is installed and opened.</li>
 		</ul>

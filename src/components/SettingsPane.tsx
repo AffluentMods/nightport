@@ -1,7 +1,16 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import type { ModelProfile } from '../../electron/shared/profiles';
 import type { AppInfo } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { isRemote } from '../remote/bridge';
 import {
   SETTINGS_ANCHOR_TO_SECTION,
   SETTINGS_GROUP_LABELS,
@@ -10,12 +19,13 @@ import {
   type SettingsSectionId,
 } from '../public-ui/catalog';
 import { hasDesktopBridge, useProfilesStore } from '../public-ui/profilesStore';
-import { clearHighlight, filterSections } from '../settingsSearch';
+import { clearHighlight, filterSections, HIDDEN_ATTR, matchesAll, searchWords } from '../settingsSearch';
 import { ConnectionsSettings } from './ConnectionsSettings';
 import { ConnectAIsSection } from './ConnectAIsPanel';
 import { VoiceSettings } from './VoiceSettings';
 import { CrewEditor } from './CrewEditor';
 import { FirstRunOnboarding } from './FirstRunOnboarding';
+import { focusEdge, rowAfterKey } from './focus-moves';
 import { Icon } from './Icon';
 import { ProfileEditor } from './ProfileEditor';
 import { RecordingSettings } from './RecordingSettings';
@@ -28,6 +38,7 @@ import {
   BrowserSection,
   FolderSection,
   ImagesSection,
+  OnPcSection,
   PhoneSection,
   ProfileSection,
   QuickAskSection,
@@ -39,8 +50,68 @@ import {
 
 const headingId = (id: SettingsSectionId) => `settings-${id}`;
 
+/** Pages that read what only the PC tells as they open, and what is said in their place on a phone. */
+const ON_PC_ONLY: Partial<Record<SettingsSectionId, string>> = {
+  browser: 'The browser extension and its sites are set up',
+  voice: 'Dictation and quick ask are set up',
+  storage: 'Storage and backups are looked after',
+};
+
 /** The page Settings was on, so it opens there again (while the app runs). */
 let lastSection: SettingsSectionId = 'connections';
+
+interface PageLink {
+  /** The Settings page it stands under. */
+  after: SettingsSectionId;
+  page: 'notes' | 'skills' | 'orchestrator' | 'getStarted';
+  label: string;
+  icon: 'notes' | 'book' | 'gauge' | 'sparkle';
+  testId: string;
+  /** What else a search finds it by. */
+  words: string;
+}
+
+/** Pages of their own that sit under a Settings page: each opens its own screen. */
+const PAGE_LINKS: readonly PageLink[] = [
+  {
+    after: 'connections',
+    page: 'getStarted',
+    label: 'Get started',
+    icon: 'sparkle',
+    testId: 'settings-nav-get-started',
+    words: 'setup first run who does what',
+  },
+  {
+    after: 'profiles',
+    page: 'orchestrator',
+    label: 'Usage limits',
+    icon: 'gauge',
+    testId: 'settings-nav-limits',
+    words: 'plan tokens cost budget cap',
+  },
+  {
+    after: 'folder',
+    page: 'notes',
+    label: 'Notes',
+    icon: 'notes',
+    testId: 'settings-nav-notes',
+    words: 'memory remember approve',
+  },
+  {
+    after: 'folder',
+    page: 'skills',
+    label: 'Skills',
+    icon: 'book',
+    testId: 'settings-nav-skills',
+    words: 'slash commands instructions',
+  },
+];
+
+/** The pages of their own a search finds; none without one. */
+export function linksMatching(query: string): readonly PageLink[] {
+  const words = searchWords(query);
+  return words.length ? PAGE_LINKS.filter((l) => matchesAll(`${l.label} ${l.words}`, words)) : [];
+}
 
 export function SettingsPane({
   onError,
@@ -83,6 +154,7 @@ export function SettingsPane({
   const searchRef = useRef<HTMLInputElement>(null);
 
   const searching = query.trim().length > 0;
+  const foundLinks = onOpenPage ? linksMatching(query) : [];
 
   // Refresh live connections, profiles, and crews when Settings opens.
   useEffect(() => {
@@ -155,6 +227,8 @@ export function SettingsPane({
     if (!el) return;
     const apply = () => {
       const ids = filterSections(el, query);
+      // Without a search the one page isn't laid out as the search's list is: nothing in it stays hidden.
+      if (!query.trim()) for (const part of el.querySelectorAll(`[${HIDDEN_ATTR}]`)) part.removeAttribute(HIDDEN_ATTR);
       const next = query.trim() ? ids : null;
       setShown((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
     };
@@ -187,7 +261,28 @@ export function SettingsPane({
     if (at instanceof HTMLElement && dialogRef.current?.contains(at)) at.blur();
     onClose();
   }, [onClose]);
-  // Escape closes Settings, unless something on top of it or inside it used the key first.
+  /** What had the focus before Settings opened (its button, mostly): it goes back there. */
+  const [opener] = useState(() => document.activeElement);
+  useEffect(
+    () => () => {
+      // Only when nothing else took it: a page or a chat opened from here keeps its own.
+      const at = document.activeElement;
+      if (at && at !== document.body) return;
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    },
+    [opener],
+  );
+  // The page behind is dimmed and can't be used: whatever puts the focus there, it comes back.
+  useEffect(() => {
+    const onFocus = (e: FocusEvent) => {
+      const at = e.target;
+      if (at instanceof Element && at.closest('.layout') && !at.closest('dialog, [role="alert"]'))
+        dialogRef.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener('focusin', onFocus);
+    return () => document.removeEventListener('focusin', onFocus);
+  }, []);
+  // Escape clears a search first, wherever the focus is. Then it closes Settings, unless something on top of it or inside it used the key first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
@@ -199,11 +294,13 @@ export function SettingsPane({
       // An error over Settings takes Escape first (it dismisses the error, not Settings).
       if (document.querySelector('[data-testid="error-banner"]')) return;
       e.preventDefault();
-      close();
+      if (!searching) return close();
+      setQuery('');
+      searchRef.current?.focus();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [close]);
+  }, [close, searching]);
   // The dialog takes the focus as it opens, so Tab starts inside it.
   useEffect(() => {
     if (!dialogRef.current?.contains(document.activeElement)) dialogRef.current?.focus({ preventScroll: true });
@@ -223,9 +320,34 @@ export function SettingsPane({
     scrollerRef.current?.scrollTo({ top: 0 });
   };
 
+  // The open page's row shows in the list, however it was opened (a link, the last one I was on).
+  useEffect(() => {
+    dialogRef.current
+      ?.querySelector('.settings-nav-item.active')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeSection, searching]);
+
   const toFirstMatch = () => {
     const first = shown?.[0];
     if (first) document.getElementById(first)?.scrollIntoView({ block: 'start' });
+    else if (foundLinks[0]) onOpenPage?.(foundLinks[0].page);
+  };
+  /** The arrow keys go through the list, from the search box too. */
+  const onNavKeys = (e: ReactKeyboardEvent<HTMLElement>) => {
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('.settings-nav-item')];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    // In the box, only the way down is the list's: the rest are for the text.
+    if (at < 0 && e.key !== 'ArrowDown') return;
+    if (at === 0 && e.key === 'ArrowUp') {
+      e.preventDefault();
+      return searchRef.current?.focus();
+    }
+    const to = rowAfterKey(e.key, at, items.length);
+    if (to === null) return;
+    e.preventDefault();
+    // Focus alone can leave a name half out of the row it scrolls in (200% zoom). One that is all there stays put.
+    items[to]!.focus({ preventScroll: true });
+    items[to]!.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
 
   const openDataFolder = () => {
@@ -247,6 +369,8 @@ export function SettingsPane({
   };
 
   const renderSectionBody = (id: SettingsSectionId) => {
+    // A phone's browser: the PC answers none of what these ask as they open.
+    if (isRemote && ON_PC_ONLY[id]) return <OnPcSection what={ON_PC_ONLY[id]} />;
     switch (id) {
       case 'connections':
         // Plans I sign in to, then keys and model servers, then other AI apps that may use Nightport.
@@ -258,7 +382,7 @@ export function SettingsPane({
             <div id="settings-keys">
               <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />
             </div>
-            {hasDesktopBridge() && (
+            {hasDesktopBridge() && !isRemote && (
               <div id="settings-connect">
                 <ConnectAIsSection plain onError={onError} />
               </div>
@@ -332,7 +456,7 @@ export function SettingsPane({
         return (
           <div className="pub-stack">
             <div id="settings-updates">
-              <UpdatesSection info={info} />
+              {isRemote ? <OnPcSection what="Updates are installed" /> : <UpdatesSection info={info} />}
             </div>
             <AboutSection store={store} info={info} />
           </div>
@@ -353,6 +477,8 @@ export function SettingsPane({
         if (e.target === e.currentTarget && !dialogRef.current?.querySelector('.pub-editor')) close();
       }}
     >
+      {/* Tab past either end goes round, inside. */}
+      <span tabIndex={0} onFocus={() => focusEdge(dialogRef.current, 'last')} data-testid="settings-edge-start" />
       <div
         ref={dialogRef}
         className={`settings settings-dialog${onboarding ? ' settings-onboarding-host' : ''}`}
@@ -374,6 +500,7 @@ export function SettingsPane({
         </button>
         {body}
       </div>
+      <span tabIndex={0} onFocus={() => focusEdge(dialogRef.current, 'first')} data-testid="settings-edge-end" />
     </div>
   );
 
@@ -398,42 +525,23 @@ export function SettingsPane({
     );
   }
 
-  // Pages of their own that sit under a Settings page: each opens its own screen.
-  const linkAfter: Partial<
-    Record<
-      SettingsSectionId,
-      {
-        page: 'notes' | 'skills' | 'orchestrator' | 'getStarted';
-        label: string;
-        icon: 'notes' | 'book' | 'gauge' | 'sparkle';
-        testId: string;
-      }[]
+  const linkRow = (link: PageLink): ReactNode => (
+    <button
+      key={link.page}
+      type="button"
+      className="settings-nav-item settings-nav-sub"
+      onClick={() => onOpenPage?.(link.page)}
+      title={`${link.label}: opens its own page`}
+      data-testid={link.testId}
     >
-  > = {
-    connections: [{ page: 'getStarted', label: 'Get started', icon: 'sparkle', testId: 'settings-nav-get-started' }],
-    profiles: [{ page: 'orchestrator', label: 'Usage limits', icon: 'gauge', testId: 'settings-nav-limits' }],
-    folder: [
-      { page: 'notes', label: 'Notes', icon: 'notes', testId: 'settings-nav-notes' },
-      { page: 'skills', label: 'Skills', icon: 'book', testId: 'settings-nav-skills' },
-    ],
-  };
+      <Icon name={link.icon} size={16} className="settings-nav-icon" />
+      <span className="settings-nav-label">{link.label}</span>
+      <span className="visually-hidden">, opens its own page</span>
+      <Icon name="chevronRight" size={14} className="settings-nav-icon" />
+    </button>
+  );
   const linksFor = (id: SettingsSectionId): ReactNode[] =>
-    onOpenPage && !searching
-      ? (linkAfter[id] ?? []).map((link) => (
-          <button
-            key={link.page}
-            type="button"
-            className="settings-nav-item settings-nav-sub"
-            onClick={() => onOpenPage(link.page)}
-            title={`${link.label}: opens its own page`}
-            data-testid={link.testId}
-          >
-            <Icon name={link.icon} size={16} className="settings-nav-icon" />
-            <span className="settings-nav-label">{link.label}</span>
-            <Icon name="chevronRight" size={14} className="settings-nav-icon" />
-          </button>
-        ))
-      : [];
+    onOpenPage && !searching ? PAGE_LINKS.filter((l) => l.after === id).map(linkRow) : [];
 
   // The list, its pages under the names of their groups.
   const navItems: ReactNode[] = [];
@@ -466,9 +574,19 @@ export function SettingsPane({
     );
   }
 
+  if (searching && foundLinks.length)
+    navItems.unshift(
+      <div key="group-links" className="settings-nav-group" role="presentation">
+        Pages of their own
+      </div>,
+      ...foundLinks.map(linkRow),
+    );
+
+  const linkWords = `${foundLinks.map((l) => l.label).join(' and ')} ${foundLinks.length === 1 ? 'has its own page' : 'have their own pages'}`;
+
   return shell(
     <div className="settings-layout">
-      <nav className="settings-nav" aria-label="Settings sections" data-testid="settings-nav">
+      <nav className="settings-nav" aria-label="Settings sections" onKeyDown={onNavKeys} data-testid="settings-nav">
         <div className="settings-nav-title">
           <h1>Settings</h1>
           {info?.version && (
@@ -518,14 +636,18 @@ export function SettingsPane({
           )}
 
           {searching && shown && shown.length === 0 && (
-            <p className="muted" data-testid="settings-search-empty">
-              No settings match "{query.trim()}".
+            <p className="muted" role="status" data-testid="settings-search-empty">
+              No settings match "{query.trim()}".{' '}
+              {foundLinks.length > 0
+                ? `But ${linkWords} in the list.`
+                : 'Try one word, or press Escape to see every page again.'}
             </p>
           )}
 
           {searching && shown && shown.length > 0 && (
-            <p className="pub-search-summary">
-              {shown.length} {shown.length === 1 ? 'page matches' : 'pages match'}. Press Escape to clear.
+            <p className="pub-search-summary" role="status">
+              {shown.length} {shown.length === 1 ? 'page matches' : 'pages match'}
+              {foundLinks.length > 0 && `, and ${linkWords} in the list`}. Press Escape to clear.
             </p>
           )}
 

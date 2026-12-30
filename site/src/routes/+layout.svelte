@@ -1,7 +1,5 @@
 <script>
-	// The frame every page shares: the header (grouped nav, the current version, Download) and the
-	// footer. The site runs no script in the browser, so the Product menu and the small-screen menu
-	// are <details> elements: they open and close with a click or Enter, and work with no script.
+	// Native popovers provide Escape and outside-click dismissal without client JS.
 	import '../app.css';
 	import { page } from '$app/state';
 	import Mark from '$lib/components/Mark.svelte';
@@ -10,26 +8,16 @@
 
 	let { children } = $props();
 
-	/** "1.2.71" as numbers, for comparing. */
-	const parts = (/** @type {string} */ v) => v.split(/[.+-]/).slice(0, 3).map((n) => Number(n) || 0);
-	const newer = (/** @type {string} */ a, /** @type {string} */ b) => {
-		const [x, y] = [parts(a), parts(b)];
-		for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i] ? a : b;
-		return a;
-	};
-	// The badge follows the live release manifest on the pages that read it (home, download), so it
-	// never disagrees with the files offered there; elsewhere it is the version this site was built with.
-	const version = $derived.by(() => {
-		const live = page.data?.release?.version;
-		return typeof live === 'string' && live ? (LATEST_VERSION ? newer(live, LATEST_VERSION) : live) : LATEST_VERSION;
-	});
+	const version = $derived(page.data?.release?.version ?? LATEST_VERSION);
 
-	const product = [
+	const product = $derived([
+		{ href: '/start', label: 'Set up with AI', note: 'Copy a prompt and browse the help library' },
+		{ href: '/compare', label: 'Compare', note: 'Orca, T3 Code and other AI tools' },
 		{ href: '/features', label: 'Features', note: 'Everything it does, on one page' },
-		{ href: '/#tour', label: 'Tour', note: 'Five parts of the app, at work' },
+		{ href: '/#tour', label: 'Tour', note: 'Explore five real workflows' },
 		{ href: '/docs/security', label: 'Privacy and security', note: 'What leaves your computer, and what never does' },
 		{ href: '/download', label: 'Download', note: 'Windows and Linux, with checksums' }
-	];
+	].filter((item) => item.href !== '/#tour' || page.url.pathname !== '/'));
 
 	const nav = [
 		{ href: '/pricing', label: 'Pricing' },
@@ -42,6 +30,7 @@
 			title: 'Product',
 			links: [
 				{ href: '/features', label: 'Features' },
+				{ href: '/compare', label: 'Compare apps' },
 				{ href: '/pricing', label: 'Pricing' },
 				{ href: '/download', label: 'Download' },
 				{ href: '/changelog', label: 'Changelog' }
@@ -50,6 +39,7 @@
 		{
 			title: 'Resources',
 			links: [
+				{ href: '/start', label: 'Set up with AI' },
 				{ href: '/docs', label: 'Your first ten minutes' },
 				{ href: '/faq', label: 'Questions and answers' },
 				{ href: '/support', label: 'Support' },
@@ -84,19 +74,16 @@
 <header class="site-header">
 	<div class="container bar">
 		<a class="brand" href="/" aria-label="Nightport home">
-			<Mark size={26} />
+			<Mark size={33} />
 			<span>Nightport</span>
 		</a>
-		{#if version}
-			<a class="version" href="/changelog" title="What's new in version {version}">v{version}</a>
-		{/if}
 
 		<nav class="nav-wide" aria-label="Main">
 			<ul>
 				<li>
-					<details class="menu">
-						<summary>Product <span class="caret" aria-hidden="true"></span></summary>
-						<ul class="menu-panel">
+					<div class="menu">
+						<button popovertarget="products">Product <span class="caret" aria-hidden="true"></span></button>
+						<ul class="menu-panel" id="products" popover="auto">
 							{#each product as p (p.href)}
 								<li>
 									<a href={p.href}>
@@ -106,7 +93,7 @@
 								</li>
 							{/each}
 						</ul>
-					</details>
+					</div>
 				</li>
 				{#each nav as item (item.href)}
 					<li>
@@ -128,15 +115,15 @@
 
 		<a class="btn btn-small dl" href="/download">Download</a>
 
-		<details class="menu menu-small">
-			<summary aria-label="Menu">Menu</summary>
-			<ul class="menu-panel">
+		<div class="menu menu-small">
+			<button popovertarget="navigation">Menu</button>
+			<ul class="menu-panel" id="navigation" popover="auto">
 				{#each [...product, ...nav] as p (p.href)}
 					<li><a href={p.href}><span class="menu-label">{p.label}</span></a></li>
 				{/each}
 				<li><a href={REPO_URL} rel="noopener noreferrer"><span class="menu-label">GitHub</span></a></li>
 			</ul>
-		</details>
+		</div>
 	</div>
 </header>
 
@@ -152,7 +139,7 @@
 				<span>Nightport</span>
 			</a>
 			<p class="muted small">
-				One calm desktop app for the AI models you already pay for. Free and open source under the
+				One desktop for your AI team. Free and open source under the
 				GPL-3.0.
 			</p>
 			<p class="small"><a href={SPONSORS_URL} rel="noopener noreferrer">Sponsor Nightport on GitHub</a></p>
@@ -183,12 +170,12 @@
 		position: sticky;
 		top: 0;
 		z-index: 20;
-		background: rgb(11 12 16 / 0.92);
+		background: rgb(8 14 33 / 0.92);
 		border-bottom: 1px solid var(--color-border-subtle);
 	}
 	@supports (backdrop-filter: blur(1px)) {
 		.site-header {
-			background: rgb(11 12 16 / 0.78);
+			background: rgb(8 14 33 / 0.78);
 			backdrop-filter: blur(12px) saturate(140%);
 		}
 	}
@@ -196,33 +183,18 @@
 		display: flex;
 		align-items: center;
 		gap: 14px;
-		min-height: 64px;
+		min-height: 74px;
 	}
 	.brand {
+		min-height:44px;
 		display: inline-flex;
 		align-items: center;
 		gap: 10px;
 		color: var(--color-text);
 		text-decoration: none;
 		font-weight: 650;
-		font-size: 17px;
+		font-size: 21px;
 		letter-spacing: -0.01em;
-	}
-	.version {
-		display: inline-flex;
-		align-items: center;
-		min-height: 24px;
-		padding: 0 9px;
-		border: 1px solid var(--color-border);
-		border-radius: 999px;
-		color: var(--color-text-3);
-		font-size: 12.5px;
-		font-variant-numeric: tabular-nums;
-		text-decoration: none;
-	}
-	.version:hover {
-		color: var(--color-text);
-		border-color: var(--color-border-control);
 	}
 	.nav-wide {
 		margin-left: auto;
@@ -236,11 +208,11 @@
 		padding: 0;
 	}
 	.nav-wide a,
-	.menu > summary {
+	.menu > button {
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		min-height: 40px;
+		min-height: 44px;
 		padding: 0 12px;
 		border-radius: var(--radius-sm);
 		color: var(--color-text-2);
@@ -250,23 +222,15 @@
 		cursor: pointer;
 	}
 	.nav-wide a:hover,
-	.menu > summary:hover,
-	.menu[open] > summary {
+	.menu > button:hover,
+	.menu:has(:popover-open) > button {
 		color: var(--color-text);
 		background: var(--color-hover);
 	}
 	.nav-wide a[aria-current='page'] {
 		color: var(--color-text);
 	}
-	.menu {
-		position: relative;
-	}
-	.menu > summary {
-		list-style: none;
-	}
-	.menu > summary::-webkit-details-marker {
-		display: none;
-	}
+	.menu > button { background: transparent; border: 0; font-family: inherit; }
 	.caret {
 		width: 7px;
 		height: 7px;
@@ -275,17 +239,19 @@
 		transform: translateY(-2px) rotate(45deg);
 		transition: transform 160ms var(--ease);
 	}
-	.menu[open] .caret {
+	.menu:has(:popover-open) .caret {
 		transform: translateY(1px) rotate(225deg);
 	}
+	.nav-wide button { anchor-name: --product-button; }
+	.menu-panel:popover-open { display: grid; }
 	.menu-panel {
-		position: absolute;
-		top: calc(100% + 8px);
-		left: 0;
-		z-index: 30;
-		display: grid;
+		position: fixed;
+		inset: 68px auto auto 40%;
+		left: anchor(--product-button left, 40%);
 		gap: 2px;
 		width: 300px;
+		max-height: calc(100dvh - 84px);
+		overflow-y:auto;
 		margin: 0;
 		padding: 6px;
 		list-style: none;
@@ -326,7 +292,7 @@
 	}
 	.menu-small .menu-panel {
 		left: auto;
-		right: 0;
+		right: 14px;
 		width: min(300px, calc(100vw - 32px));
 	}
 
@@ -339,11 +305,6 @@
 		}
 		.menu-small {
 			display: block;
-		}
-	}
-	@media (max-width: 420px) {
-		.version {
-			display: none;
 		}
 	}
 
@@ -390,7 +351,7 @@
 	.foot-col a {
 		display: inline-flex;
 		align-items: center;
-		min-height: 30px;
+		min-height: 44px;
 		color: var(--color-text-3);
 		text-decoration: none;
 		font-size: 14.5px;
@@ -417,4 +378,11 @@
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 	}
+
+	.dl { min-height:44px; border-radius:10px; background:#202c49; color:#f1f5ff; border:1px solid #495573; font-weight:620; }
+	.dl:hover { background:#c6d5ff; color:#0b1430; }
+	@media(max-width:420px) { .bar { gap:8px; padding-inline:14px } .brand { font-size:18px; gap:6px } .dl { padding-inline:10px } }
+
+	main:has(:global(.harbor)) + .site-footer { margin-top:0 }
+	@media(max-width:360px) { .menu-small > button { padding-inline:4px } .bar { gap:5px } }
 </style>

@@ -276,10 +276,17 @@ export class BrowserService implements BrowserApi {
       };
     }
     const frame = seen && typeof i.ref === 'number' ? seen.frames[String(i.ref)] : undefined;
+    let discard: (() => void) | undefined;
     if (seen && tab !== null) {
       const key = this.actKey(tab, name, i);
       const list = this.approvedActs.get(key) ?? [];
-      list.push({ ...this.targetOf(seen, i), at: Date.now() });
+      const snapshot = { ...this.targetOf(seen, i), at: Date.now() };
+      list.push(snapshot);
+      discard = () => {
+        const index = list.indexOf(snapshot);
+        if (index >= 0) list.splice(index, 1);
+        if (!list.length && this.approvedActs.get(key) === list) this.approvedActs.delete(key);
+      };
       if (list.length > 8) list.shift();
       this.approvedActs.set(key, list);
     }
@@ -308,6 +315,7 @@ export class BrowserService implements BrowserApi {
       ...(clean ? { site: clean } : {}),
       guarded: strict,
       upload: isUpload,
+      discard,
       risky: i.dialog === 'accept' || (name === 'click' && clickAsks(named(i.ref))),
     };
   }
@@ -367,6 +375,8 @@ export class BrowserService implements BrowserApi {
     const bridge = this.bridge;
     const fail = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
     if (!bridge || !this.enabled()) return fail('the user turned the browser off.');
+    if (name === 'read' && args.offset && this.outdated())
+      return fail('Reload the Nightport browser extension before continuing a long page.');
     const tab = this.tabOf(args) ?? undefined;
     const seen = tab === undefined ? undefined : this.tabs.get(tab);
     const acting = (ACT_TOOLS as readonly string[]).includes(name);

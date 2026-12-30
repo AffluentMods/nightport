@@ -3,7 +3,8 @@
 import { assistantMayUse } from './assistant';
 import type { OwnedTurnHandle, OwnedTurnOutcome } from './broadcast';
 import { canEdit } from '../editors';
-import { formatTeamRole } from './roles';
+import type { SessionHas } from '../projects-note';
+import { formatTeamRole, NO_CHATS } from './roles';
 import type { SessionStart } from './project-lead';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -18,6 +19,7 @@ import type {
   SendAttachment,
   SessionSkills,
 } from '../providers/types';
+import type { SessionKnowledge } from '../knowledge/chat';
 import type { Tier2ToolDeps } from '../providers/tier2';
 import { fullAutoAsks, riskOf } from '../shared/risk';
 import { PROVIDER_NAMES, authorOf, isAutoMode, isReplyAuthor } from '../shared/types';
@@ -28,6 +30,7 @@ import type {
   ChatSnapshot,
   ChatWork,
   EffortLevel,
+  MustAsk,
   PermissionRequest,
   ProviderId,
   QueuedMessage,
@@ -151,11 +154,11 @@ export interface ManagerDeps {
   /** The assistant's scratch chat: it may use Nightport's own tools and nothing else. */
   isAssistant?(chatId: number): boolean;
   /** What a chat on a team is told when its session starts (teams.ts); '' for the rest. */
-  teamNote?(chatId: number): string;
+  teamNote?(chatId: number, chats: boolean): string;
   /** Its job in its project's game studio, if any. */
-  studioNote?(chatId: number): string;
+  studioNote?(chatId: number, chats: boolean): string;
   /** Whether it leads its project, or which chat does (project-lead.ts). */
-  leadNote?(chatId: number, start: SessionStart): string;
+  leadNote?(chatId: number, start: SessionStart): (chats: boolean) => string;
   /** A team's lead I allowed to open huddles for ideas on its own: that one tool needs no card there. */
   mayHuddle?(chatId: number): boolean;
   /** A guest of such a huddle: nobody said yes to it on a card, so it only reads (teams.ts). */
@@ -218,6 +221,7 @@ export interface ManagerDeps {
     guarded?: boolean;
     upload?: boolean;
     risky?: boolean;
+    discard?: () => void;
   } | null;
   /** Adds a non-guarded browser host to browserAllowedSites when the user clicks "Always allow <site>". */
   allowBrowserSite?(site: string): void;
@@ -242,6 +246,13 @@ export interface ManagerDeps {
   toolEvent?(entry: Record<string, unknown>): void;
   /** What every model is told at a chat's start: about me, my rules, approved notes, its tier's job. */
   preamble(projectId: number, provider: ProviderId): string;
+  /** What a model is told of the tools its session got ('' when it has none). Optional in tests. */
+  toolNote?(provider: ProviderId, has: SessionHas): string;
+  /**
+   * The built-in development knowledge for a chat (memory/service.ts). `unheard`: its conversation goes
+   * on from before the hint existed. Optional in tests.
+   */
+  knowledge?(scope: { projectId: number; chatId: number }, unheard: boolean): SessionKnowledge;
   /** My other projects' folders, which this chat's model may read. */
   projectFolders?(chat: Chat): string[];
   /** Shared inside Assets (shared-media.ts). */
@@ -300,6 +311,9 @@ export function recapOf(
   );
 }
 
+/** The Codex and Gemini chats that were told of the built-in knowledge ("12:codex"), the newest kept. */
+const KNOWLEDGE_TOLD = 'knowledgeTold';
+const KNOWLEDGE_TOLD_KEPT = 5000;
 /** How long an idle chat waits after its last background task for Claude to wake and read it. */
 const WAKE_GRACE_MS = 15_000;
 /** When a folder Windows wouldn't rename (something in it was open) is tried again, one after another. */
@@ -325,6 +339,8 @@ const ASK_BUDGET: Record<ProviderId, number> = {
 };
 
 export class ChatManager {
+  // Keep callbacks out of the card sent to the window and phone.
+  private readonly discardTarget = new WeakMap<PermissionRequest, () => void>();
   private readonly live = new Map<number, Live>();
   private readonly sessions = new Map<number, SessionInfo>();
   private readonly board: TaskBoard;
@@ -1140,6 +1156,14 @@ export class ChatManager {
       if (Date.now() - had.at < (this.deps.mcpOnceIdleMs ?? MCP_ONCE_IDLE_MS)) live.mcpOnce = had.mcpOnce;
       if (live.mcpOnce.size) this.expireMcpOnce(live);
     }
+    const tier2 = this.deps.tier2Tools?.(chat);
+    const knowledge = this.knowledgeFor(chat, Boolean(resume));
+    // Codex and Gemini get these only when a conversation begins.
+    const leads = this.deps.leadNote?.(
+      chatId,
+      !resume ? 'new' : chat.provider === 'codex' || chat.provider === 'gemini' ? 'unheard' : 'on',
+    );
+    const roleNote = { reaching: this.roleNote(chat, true, leads), alone: this.roleNote(chat, false, leads) };
     this.live.set(chatId, live);
     if (!this.restTimer) {
       this.restTimer = setInterval(() => this.restIdle(), Math.min(5 * 60_000, this.deps.restAfterMs ?? REST_AFTER_MS));
@@ -1175,34 +1199,19 @@ export class ChatManager {
         // Who may change files is settled per AI (`editors` in the settings).
         readOnly: !canEdit(this.deps.store, chat.provider) || (this.deps.onlyReads?.(chatId) ?? false),
         lookOnly: this.deps.onlyReads?.(chatId) ?? false,
-        tier2: this.deps.tier2Tools?.(chat),
+        tier2: tier2 && knowledge ? { ...tier2, knowledge: (args) => knowledge.call(args) } : tier2,
+        knowledge,
         history,
         chatFolder,
         // Read after ensure(): a new chat's folder is made inside its sidebar folder's directory.
         listFolder: this.deps.folders?.listFolderOf(this.deps.store.getChat(chatId)) ?? undefined,
         goAheadCode: this.deps.goAheadCode?.(chatId),
-        teamRoleNote:
-          // On a team a role of its own counts; a bare name ("Builder 2", or the job its lead gave it) is in the team's note.
-          [
-            ...(this.deps.teamNote?.(chatId)
-              ? [
-                  chat.teamRolePrompt?.trim() ? formatTeamRole(chat.teamRoleName, chat.teamRolePrompt) : '',
-                  this.deps.teamNote(chatId),
-                ]
-              : [formatTeamRole(chat.teamRoleName, chat.teamRolePrompt)]),
-            this.deps.studioNote?.(chatId) ?? '',
-            // Codex and Gemini get these only when a conversation begins.
-            this.deps.leadNote?.(
-              chatId,
-              !resume ? 'new' : chat.provider === 'codex' || chat.provider === 'gemini' ? 'unheard' : 'on',
-            ) ?? '',
-          ]
-            .filter(Boolean)
-            .join('\n\n') || undefined,
+        teamRoleNote: (has) => (has.tools && has.chats ? roleNote.reaching : roleNote.alone),
         sharedMedia: this.deps.sharedMedia?.(),
         projectFolders: this.deps.projectFolders?.(chat),
         scope: { projectId: chat.projectId, chatId },
         preamble,
+        toolNote: (has) => this.deps.toolNote?.(chat.provider, has) ?? '',
         skills: this.deps.skills?.(chat.provider),
         memoryFiles: this.deps.memoryFiles?.() ?? [],
         chatsDir: this.deps.chatsDir?.(),
@@ -1228,6 +1237,46 @@ export class ChatManager {
       preambleChars: preamble.length,
     });
     return live;
+  }
+
+  /**
+   * Its role, its team, its job in the studio and who leads. [chats]: whether its session can reach the other chats;
+   * an assignment outlives them (no Node, no pipe, another model), and is then told without their tools.
+   */
+  private roleNote(chat: Chat, chats: boolean, leads?: (chats: boolean) => string): string {
+    const team = this.deps.teamNote?.(chat.id, chats) ?? '';
+    const said = [
+      // On a team a role of its own counts; a bare name ("Builder 2", or the job its lead gave it) is in the team's note.
+      !team || chat.teamRolePrompt?.trim() ? formatTeamRole(chat.teamRoleName, chat.teamRolePrompt) : '',
+      team,
+      this.deps.studioNote?.(chat.id, chats) ?? '',
+      leads?.(chats) ?? '',
+    ].filter(Boolean);
+    return (said.length && !chats ? [...said, NO_CHATS] : said).join('\n\n');
+  }
+
+  /**
+   * The knowledge for a session. Codex and Gemini hear the hint only as a conversation begins, so one
+   * from before it is told once, with my next message; which ones were told is kept.
+   */
+  private knowledgeFor(chat: Chat, resumed: boolean): SessionKnowledge | undefined {
+    if (!this.deps.knowledge) return undefined;
+    try {
+      const told = this.deps.store.getSetting<string[]>(KNOWLEDGE_TOLD, []);
+      const key = `${chat.id}:${chat.provider}`;
+      const once = chat.provider === 'codex' || chat.provider === 'gemini';
+      const knowledge = this.deps.knowledge(
+        { projectId: chat.projectId, chatId: chat.id },
+        once && resumed && !told.includes(key),
+      );
+      if (once && knowledge.hint && !told.includes(key))
+        this.deps.store.setSetting(KNOWLEDGE_TOLD, [...told, key].slice(-KNOWLEDGE_TOLD_KEPT));
+      return knowledge;
+    } catch (e) {
+      // A chat never fails to start over this.
+      this.deps.log.warn('knowledge_failed', { chatId: chat.id, error: String(e) });
+      return undefined;
+    }
   }
 
   /**
@@ -1575,6 +1624,7 @@ export class ChatManager {
     const phone = live?.androidAsks.get(requestId);
     const mcpServer = live?.mcpAsks.get(requestId);
     if (!live || !live.session.answerPermission(requestId, answer)) {
+      if (asked) this.discardTarget.get(asked)?.();
       if (studioDecide && answer.allow) studioDecide(false);
       // Its session ended or started again (a stop, new settings): the card goes, whatever happens.
       if (live) live.pending.delete(requestId);
@@ -1584,6 +1634,7 @@ export class ChatManager {
       );
     }
     // A provider that never says it was answered still loses its card.
+    if (asked && !answer.allow) this.discardTarget.get(asked)?.();
     if (live.pending.delete(requestId))
       this.deps.emit(chatId, {
         kind: 'permission-resolved',
@@ -1695,7 +1746,7 @@ export class ChatManager {
       const before = this.deps.store.getChat(chatId);
       if (before.provider !== 'gemini') {
         throw new UserError(
-          'Only Gemini chats have an editing switch. Claude and Codex go by the mode under the message box; Tier 1 never acts.',
+          'Only Gemini chats have an editing switch. Claude and Codex go by the mode in the message box; Tier 1 never acts.',
           'sb_never_edits',
         );
       }
@@ -2061,6 +2112,7 @@ export class ChatManager {
     // Its cards go with it: nothing can answer them now.
     for (const [requestId, asked] of live.pending)
       this.deps.emit(chatId, { kind: 'permission-resolved', requestId, toolUseId: asked.toolUseId, allowed: false });
+    for (const card of live.pending.values()) this.discardTarget.get(card)?.();
     live.pending.clear();
     live.session.close();
     this.live.delete(chatId);
@@ -2280,9 +2332,12 @@ export class ChatManager {
         // A change to my about-me or rules always waits for me: in every mode, with no "Always
         // allow" and no "Allow for this chat" (memory-guard.ts).
         const memory = touchesMemory(e.request.tool, e.request.input, this.deps.memoryFiles?.() ?? [], cwd);
+        // What waits for me in every mode, Auto and Full auto included: memory, which is read here from the
+        // step itself as well, and what the provider says a person has to answer.
+        const must: MustAsk | null = memory ? 'memory' : (e.request.mustAsk ?? null);
         // A team's lead asks other models for ideas: I allowed that for the team when I set it up, up
         // to a few a day (teams.ts). Nothing else is let through by it.
-        if (e.request.tool === CREW_TOOLS.huddle && this.deps.mayHuddle?.(chatId)) {
+        if (!must && e.request.tool === CREW_TOOLS.huddle && this.deps.mayHuddle?.(chatId)) {
           this.deps.log.info('permission_auto_allowed', { chatId, tool: e.request.tool, why: 'team' });
           queueMicrotask(() => live.session.answerPermission(e.request.requestId, { allow: true }));
           return;
@@ -2311,7 +2366,7 @@ export class ChatManager {
                 const onAuto = isAutoMode(this.deps.store.getChat(chatId).permissionMode);
                 const { phone } = g;
                 if (!onAuto) live.androidPhones.clear();
-                if (onAuto && (!phone || live.androidPhones.has(phone))) {
+                if (!must && onAuto && (!phone || live.androidPhones.has(phone))) {
                   g.decide?.(true);
                   this.deps.log.info('permission_auto_allowed', {
                     chatId,
@@ -2322,7 +2377,7 @@ export class ChatManager {
                   return;
                 }
                 const description =
-                  onAuto && phone
+                  onAuto && phone && !must
                     ? g.description.replace(
                         'A phone on USB asks at every step, looking included, unless the chat is on Auto.',
                         "This chat is on Auto: say yes and it won't ask again for this phone until the chat closes.",
@@ -2331,12 +2386,26 @@ export class ChatManager {
                 const request = { ...e.request, canRemember: false, description };
                 live.pending.set(request.requestId, request);
                 if (g.decide) live.studioDecide.set(request.requestId, g.decide);
-                if (onAuto && phone) live.androidAsks.set(request.requestId, phone);
+                if (onAuto && phone && !must) live.androidAsks.set(request.requestId, phone);
                 this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
                 emit({ kind: 'permission', request });
                 this.deps.notify(
                   'Nightport needs your OK',
                   `${chat.title}: ${PROVIDER_NAMES[provider]} wants to act on your Android device.`,
+                  chatId,
+                );
+                return;
+              }
+              // It only looks, which goes without a card, but the provider wants a person's answer.
+              if (must && g.kind === 'read') {
+                const request = { ...e.request, canRemember: false };
+                live.pending.set(request.requestId, request);
+                this.deps.log.info('permission_asked', { chatId, tool: request.tool });
+                this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
+                emit({ kind: 'permission', request });
+                this.deps.notify(
+                  'Nightport needs your OK',
+                  `${chat.title}: ${PROVIDER_NAMES[provider]} wants to look at your Android device.`,
                   chatId,
                 );
                 return;
@@ -2368,7 +2437,7 @@ export class ChatManager {
         // until the job is done, Always allow for good; leaving Auto closes an Allow once.
         if (!auto) live.mcpOnce.clear();
         const server =
-          !memory && !huddle && !browser && untrusted && auto && !fullAuto ? mcpServerOf(e.request.tool) : null;
+          !must && !huddle && !browser && untrusted && auto && !fullAuto ? mcpServerOf(e.request.tool) : null;
         const key = server ? serverKey(server, this.deps.toolServer?.(server)) : null;
         // What may be impossible to take back is asked each time: no "for this chat", and no yes I gave a
         // whole tool server or a file covers it. Full auto also asks on destructive or publishing commands.
@@ -2380,11 +2449,11 @@ export class ChatManager {
         );
         // An untrusted server's tool never rides on a file I said "Always allow" for.
         const file =
-          memory || huddle || untrusted || browser ? undefined : (requestFile(e.request.input, cwd) ?? undefined);
+          must || huddle || untrusted || browser ? undefined : (requestFile(e.request.input, cwd) ?? undefined);
         // Full auto skips browser (non-guarded, non-upload), MCP and normal tool cards, while still
         // stopping on destructive/publishing commands, memory changes, huddles, guarded pages and uploads.
         const why =
-          memory || huddle
+          must || huddle
             ? null
             : browser
               ? browser.allowed && !browser.risky
@@ -2400,7 +2469,8 @@ export class ChatManager {
                   : untrusted
                     ? 'full-auto-mcp'
                     : 'full-auto'
-                : chat.permissionMode === 'auto' && !untrusted
+                : // Auto answers what it asks, but not a step that can't be taken back: that yes is mine, each time.
+                  chat.permissionMode === 'auto' && !untrusted && !once
                   ? 'auto'
                   : serverOpen && !once
                     ? 'server'
@@ -2413,7 +2483,7 @@ export class ChatManager {
           return;
         }
         const browserSite =
-          browser && !browser.guarded && !browser.upload && !browser.risky && !once ? browser.site : undefined;
+          browser && !must && !browser.guarded && !browser.upload && !browser.risky && !once ? browser.site : undefined;
         const asks = memory
           ? {
               ...e.request,
@@ -2428,8 +2498,9 @@ export class ChatManager {
                   ...e.request,
                   canRemember: false,
                   ...(browserSite ? { browserSite } : {}),
-                  description:
-                    auto && !fullAuto
+                  description: must
+                    ? browser.description
+                    : auto && !fullAuto
                       ? `${browser.description} This chat is on Auto: say yes and it won't ask again for your browser, on any page, files it sends there included, until the chat closes. Close Nightport's tab group to stop it.`
                       : fullAuto
                         ? `${browser.description} Full auto still asks on mail, money and sign-in pages, before it sends a file, and before a click that buys, pays, deletes or publishes.`
@@ -2440,12 +2511,17 @@ export class ChatManager {
                 : // A step that may only be allowed once carries no file: a yes to that file would answer it too.
                   file && !once
                   ? { ...e.request, file }
-                  : fullAuto && dangerous
+                  : must || (fullAuto && dangerous)
                     ? { ...e.request, canRemember: false }
                     : e.request;
         const request: PermissionRequest = risk ? { ...asks, risk, canRemember: asks.canRemember && !once } : asks;
         live.pending.set(request.requestId, request);
-        if (browser && auto && !fullAuto) live.browserAsks.add(request.requestId);
+        const discard = browser?.discard;
+        if (discard)
+          this.discardTarget.set(request, () => {
+            if (this.discardTarget.delete(request)) discard();
+          });
+        if (browser && auto && !fullAuto && !must) live.browserAsks.add(request.requestId);
         if (key && !once) live.mcpAsks.set(request.requestId, key);
         this.deps.log.info('permission_asked', { chatId, tool: request.tool });
         this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
@@ -2466,6 +2542,7 @@ export class ChatManager {
           toolUseId: e.toolUseId,
         });
         const asked = live.pending.get(e.requestId);
+        if (asked && !e.allowed) this.discardTarget.get(asked)?.();
         live.pending.delete(e.requestId);
         live.browserAsks.delete(e.requestId);
         live.androidAsks.delete(e.requestId);

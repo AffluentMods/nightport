@@ -6,13 +6,13 @@
 		{
 			id: 'huddles',
 			title: 'Huddles and crews',
-			line: "Several models answer in rounds and see each other's answers until they agree.",
+			line: "Ask several models the same question. Let them read each other’s answers and see where they disagree.",
 			alt: 'A huddle in Nightport: Claude, GPT and Gemini each agree in round 2, with a button to end it and write the final handoff.'
 		},
 		{
 			id: 'brain',
 			title: 'The 3D Brain',
-			line: 'Every project and chat on one map, lighting up as your models work.',
+			line: 'Find a project on the map and follow its connections to chats and notes.',
 			alt: "Nightport's Brain: a 3D map of eleven demo projects and their chats, with the project list beside it."
 		},
 		{
@@ -24,13 +24,13 @@
 		{
 			id: 'access',
 			title: 'Project access',
-			line: 'For chats on a model profile (an API key or Ollama): off until you allow it, read-only, and secret files stay blocked.',
+			line: 'Choose which project files a profile chat can read. File access starts off.',
 			alt: 'Nightport asking whether a chat may read the project folder, saying it cannot change files and secret files stay blocked.'
 		},
 		{
 			id: 'local',
 			title: 'Local models',
-			line: 'Ollama on your own computer answers like any other model, with nothing sent out.',
+			line: 'Ask a model running on your own computer to summarize a change or draft release notes.',
 			alt: 'A chat in Nightport answered by Llama 3.1 running locally through Ollama.'
 		}
 	];

@@ -1,5 +1,27 @@
 [
   {
+    "version": "1.6.0",
+    "date": "2026-12-30",
+    "items": [
+      "Open Knowledge in the Brain to browse development guides, search by question and check sources. Chats can look up individual sections as they work.",
+      "Turn on Roblox checks per project after reviewing the game identity. Add the optional knowledge pack separately, keeping your edited notes.",
+      "Preview Markdown, JSON and videos in Files. Recording mode covers pictures and replaces more names and paths.",
+      "Browser tasks use a separate window. Long browser reads can continue past the first excerpt.",
+      "Windows Snap fits smaller layouts when moving between displays with different scaling.",
+      "Dictation works without a key. In Settings, Voice and Quick Ask, download the voice model (about 200 MB, once), then press the microphone in the message box. Your voice stays on your computer, and it works offline. Windows and Linux. If Windows is missing something it needs, Nightport says what to install.",
+      "Your words go to the chat you spoke in, even when you have moved to another one. Ctrl+Shift+Space starts and stops it, and you can stop or try again without losing your recording.",
+      "A chat opens where you stopped reading, for as long as Nightport stays open. Scrolled up, New messages shows when something came in, and takes you to it.",
+      "Right-click a tab to close the tabs to its left or to its right.",
+      "Workspace setup is three clear steps: what you are building, who does what, and a review of every change before you apply it.",
+      "Chats are calmer to read: the steps an AI took are one line you can open, and a failed step stands out. The model, permissions and usage are now inside the message box.",
+      "The sidebar has a plain switch between Projects and Folders. Settings, Assets, Skills and Tasks are tidier, and Settings works well with the arrow keys and large text.",
+      "A huddle starts with one chat of each kind of AI, and shows only the ones you invited.",
+      "When a team waits for you to read its plan, nothing is built until you press Start building. A team can have up to 20 builders, with eight at work at the same time.",
+      "Games: a builder waits for its checks and goes on with the result, and nobody is woken for work that is over or was handed on. Checks can run only the tests a piece of work needs.",
+      "VR games can add guidance for headsets in Workspace setup."
+    ]
+  },
+  {
     "version": "1.5.0",
     "date": "2026-12-28",
     "items": [
@@ -431,9 +453,7 @@
   {
     "version": "1.2.66",
     "date": "2026-12-12",
-    "items": [
-      "The message box grows again as you type more lines, instead of scrolling inside one line."
-    ]
+    "items": ["The message box grows again as you type more lines, instead of scrolling inside one line."]
   },
   {
     "version": "1.2.65",

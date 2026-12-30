@@ -431,8 +431,8 @@ describe('Desktop link phone gaps (#3, #6, #9, #10, #14)', () => {
     const { port, key } = await startAndPair();
     const list1 = await request('GET', port, key, '/api/v1/projects');
     expect(list1.data).toEqual([
-      { id: '1', name: 'Atlas', pinned: true },
-      { id: '2', name: 'Lantern', pinned: false },
+      { id: '1', name: 'Atlas', pinned: true, leadChatId: null },
+      { id: '2', name: 'Lantern', pinned: false, leadChatId: null },
     ]);
     const pin = await request('POST', port, key, '/api/v1/projects/2/pin', { pinned: true });
     expect(pin.ok).toBe(true);

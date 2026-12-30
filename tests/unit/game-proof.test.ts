@@ -14,19 +14,23 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Answer } from '../../electron/chat/answers';
 import { TEAM_GAME_DEF, teamArgs, teamZodShape } from '../../electron/chat/team-tool';
 import { teamNote } from '../../electron/chat/team-words';
 import { Teams } from '../../electron/chat/teams';
 import { oneColor } from '../../electron/games/picture';
 import { GameProofs } from '../../electron/games/proof';
-import { GAME_PROOF_DEF, gameProofShape, proofArgs } from '../../electron/games/proof-tool';
+import { GAME_PROOF_DEF, gameProofShape, proofArgs, proofAsks } from '../../electron/games/proof-tool';
+import { readCheck, unmatched } from '../../electron/games/read';
 import { GameChecks } from '../../electron/games/runner';
 import { runText } from '../../electron/games/tools';
 import { runGit } from '../../electron/git';
 import type { GameCheckId } from '../../electron/shared/game';
 import { MAX_ROUNDS, type ProofState, proofVerdict, proofWords } from '../../electron/shared/proof';
+import { proofOfTask } from '../../src/components/proofMatch';
 import { openDatabase } from '../../electron/store/db';
 import { Store } from '../../electron/store/repo';
 
@@ -105,7 +109,7 @@ const makeProofs = (now: () => number = Date.now) =>
           ? { state: t.state, chatId: t.chatId, files: t.files, leadChatId: team!.leadChatId }
           : null;
       },
-      building: (teamId) => teams.store.get(teamId).tasks.some((t) => t.state === 'doing'),
+      building: (id) => teams.store.all().some((t) => t.projectId === id && t.tasks.some((x) => x.state === 'doing')),
       giveBack: (...a) => teams.giveBack(...a),
       stuck: (...a) => teams.stuck(...a),
       send: (to, text) => void sent.push({ to, text }),
@@ -250,6 +254,238 @@ describe("a chat's own work", () => {
     expect(await point()).toMatchObject({ state: 'missing', why: expect.stringContaining('All of them have to run') });
     await check(['tests']);
     expect(await point()).toMatchObject({ state: 'holds' });
+  });
+
+  describe('with only some tests, named up front', () => {
+    const SUITE = ['Probe.Tidy.Stacks', 'Probe.Tidy.Sorts', 'Probe.World.Loads', 'Probe.Combat.Hits'];
+    const suite = (states: Record<string, string> = {}) =>
+      put(`${AT}/Source/Probe/SUITE`, SUITE.map((t) => `${t} ${states[t] ?? 'Success'}\n`).join(''));
+    const SCOPE = { what: 'Tidying keeps the world', by: 'run', checks: ['tests'], tests: 'Tidy+World' };
+    const run = (tests?: string) => check(['tests'], tests ? { tests } : {});
+
+    it('takes just that run, and says so wherever it stands', async () => {
+      suite({ 'Probe.Combat.Hits': 'Fail' });
+      expect(await ask(SCOPE)).toContain('checks (tests, only the tests Tidy+World)');
+      expect(await point()).toMatchObject({ state: 'missing', why: expect.stringContaining('with only Tidy+World') });
+      // The whole suite has another test that fails, and is another question.
+      await run();
+      expect(await point()).toMatchObject({ state: 'missing', why: expect.stringContaining('was of all of them') });
+      const r = await run('Tidy+World');
+      expect(r.checks[0]!.ran).toEqual({ filter: 'Tidy+World', passed: 3, left: 0, unmatched: [] });
+      expect(await point()).toMatchObject({
+        state: 'holds',
+        says: 'measured',
+        tests: 'Tidy+World',
+        why: 'Tests: 3 tests passed, of Tidy+World only',
+      });
+      expect(proofWords(await only())).toContain('(some tests only)');
+      vi.stubGlobal('window', {});
+      const { ProofEvidence } = await import('../../src/components/GameProofs');
+      const page = renderToStaticMarkup(createElement(ProofEvidence, { v: await only(), onError: () => undefined }));
+      vi.unstubAllGlobals();
+      expect(page).toContain('Only the tests Tidy+World, not the whole suite');
+      expect(await use(builder, { action: 'list' })).toContain('only the tests Tidy+World');
+      // Another pick, or the whole suite, run later says nothing about this one.
+      await run('Combat');
+      await run();
+      expect((await point()).state).toBe('holds');
+      put(`${AT}/Source/Probe/Player.cpp`, 'changed after it');
+      expect((await point()).state).toBe('old');
+    });
+
+    it('takes no run of the whole suite, of a part, or of more', async () => {
+      suite();
+      await ask(SCOPE);
+      for (const tests of [undefined, 'Tidy', 'World', 'Tidy+World+Combat', 'Probe']) {
+        await run(tests);
+        expect((await point()).state, tests ?? 'all').toBe('missing');
+      }
+    });
+
+    it('takes no run from before it was named', async () => {
+      suite();
+      await run('Tidy+World');
+      await new Promise((r) => setTimeout(r, 5));
+      await ask(SCOPE);
+      expect((await point()).state).toBe('missing');
+    });
+
+    it('needs every test it picked to have run and passed', async () => {
+      await ask(SCOPE);
+      const after = async (states: Record<string, string>) => {
+        suite(states);
+        await run('Tidy+World');
+        return point();
+      };
+      expect(await after({ 'Probe.World.Loads': 'Fail' })).toMatchObject({ state: 'fails' });
+      expect(await after({ 'Probe.World.Loads': 'NotRun' })).toMatchObject({ state: 'fails' });
+      expect(await after({ 'Probe.Tidy.Sorts': 'Skipped' })).toMatchObject({
+        state: 'missing',
+        why: expect.stringContaining("1 of them didn't run"),
+      });
+      put(`${AT}/Source/Probe/SUITE`, 'Probe.Tidy.Stacks Success\n');
+      await run('Tidy+World');
+      expect(await point()).toMatchObject({ state: 'missing', why: expect.stringContaining('Nothing ran for World') });
+      put(`${AT}/Source/Probe/SUITE`, 'Probe.Combat.Hits Success\n');
+      await run('Tidy+World');
+      expect(await point()).toMatchObject({ state: 'fails', why: expect.stringContaining('No test matched') });
+      expect((await after({})).state).toBe('holds');
+    });
+
+    it("counts no result from before Nightport kept what ran, and none it can't tie to a version", async () => {
+      suite();
+      await ask(SCOPE);
+      const r = await run('Tidy+World');
+      expect((await point()).state).toBe('holds');
+      const old = r.checks.map((c) => ({ ...c, ran: undefined }));
+      db.prepare('UPDATE game_runs SET checks = ? WHERE id = ?').run(JSON.stringify(old), r.id);
+      expect((await point()).state).toBe('missing');
+      db.prepare('UPDATE game_runs SET checks = ?, standing = NULL WHERE id = ?').run(JSON.stringify(r.checks), r.id);
+      expect(await point()).toMatchObject({ state: 'missing', why: expect.stringContaining('Without git') });
+    });
+
+    it('leaves a proof of the whole suite, and a build beside it, as they were', async () => {
+      suite();
+      await ask(
+        { ...SCOPE, checks: ['compile', 'tests'] },
+        { what: 'All its tests pass', by: 'run', checks: ['tests'] },
+        { what: 'It packages', by: 'run', checks: ['package'] },
+      );
+      await run('Tidy+World');
+      expect(await point(1)).toMatchObject({ state: 'missing', why: expect.stringContaining("Compile hasn't run") });
+      expect(await point(2)).toMatchObject({ state: 'missing', why: expect.stringContaining('All of them') });
+      await check(['compile']);
+      await run();
+      expect((await point(1)).state).toBe('holds');
+      expect((await point(2)).state).toBe('holds');
+      expect((await point(3)).state).not.toBe('holds');
+    });
+
+    const ALL = { what: 'All its tests pass', by: 'run', checks: ['tests'] };
+
+    it('keeps a full pass while only some of its tests run and pass after it', async () => {
+      suite();
+      await ask(ALL);
+      await run();
+      await run('Tidy+World');
+      await run('Combat');
+      expect(await point()).toMatchObject({ state: 'holds', why: 'Tests: 4 tests passed' });
+      // It is as old as that full pass, not as the later ones.
+      put(`${AT}/Source/Probe/Player.cpp`, 'changed after it');
+      await run('Tidy+World');
+      expect(await point()).toMatchObject({ state: 'old', why: expect.stringContaining('Player.cpp') });
+    });
+
+    it('takes no full pass from before it was asked, whatever passed since', async () => {
+      suite();
+      await run();
+      await new Promise((r) => setTimeout(r, 5));
+      await ask(ALL);
+      await run('Tidy+World');
+      expect(await point()).toMatchObject({
+        state: 'missing',
+        why: expect.stringContaining('All of them have to run'),
+      });
+    });
+
+    it('never goes back to a full pass over a failure since, until those tests or all of them pass', async () => {
+      // Kept out of git's sight, so that only the runs speak here and no change does.
+      put(`${AT}/.gitignore`, 'SUITE\n', LONG_AGO);
+      suite();
+      await ask(ALL);
+      await run();
+      suite({ 'Probe.Combat.Hits': 'Fail' });
+      await run('Combat');
+      expect((await point()).state).toBe('fails');
+      await run('Tidy+World');
+      expect(await point()).toMatchObject({ state: 'fails', why: expect.stringContaining("haven't all passed since") });
+      suite({ 'Probe.Combat.Hits': 'Skipped' });
+      await run('Combat');
+      expect((await point()).state).toBe('fails');
+      suite();
+      await run('Combat');
+      expect((await point()).state).toBe('holds');
+      suite({ 'Probe.Combat.Hits': 'Fail' });
+      await run();
+      suite();
+      await run('Combat');
+      await run('Tidy+World');
+      expect((await point()).state).toBe('fails');
+      await run();
+      expect((await point()).state).toBe('holds');
+    });
+
+    it("reads what Unity's report says ran, too", () => {
+      const said = readCheck({
+        engine: 'unity',
+        check: 'playtests',
+        dir: 'C:/Game',
+        code: 0,
+        log: '',
+        report:
+          '<test-run total="3" passed="2" failed="0" inconclusive="0" skipped="1">' +
+          '<test-case fullname="Game.Tidy.Stacks" result="Passed" />' +
+          '<test-case fullname="Game.World.Loads" result="Passed"><output>ok</output></test-case>' +
+          '<test-case fullname="Game.World.Saves" result="Skipped"><reason>later</reason></test-case></test-run>',
+      });
+      expect(said).toMatchObject({
+        state: 'passed',
+        tests: { passed: ['Game.Tidy.Stacks', 'Game.World.Loads'], left: 1 },
+      });
+      expect(unmatched('Tidy+World+Combat+tidy', said.tests!.passed, 'unity')).toEqual(['Combat', 'tidy']);
+      expect(unmatched('StartsWith:Game.Tidy+StartsWith:Tidy', said.tests!.passed, 'unity')).toEqual([
+        'StartsWith:Tidy',
+      ]);
+    });
+
+    it.each(['tests', 'playtests'] as const)('takes just those from Unity too: %s', async (id) => {
+      rmSync(path.join(repo, AT, 'Probe.uproject'));
+      put(`${AT}/ProjectSettings/ProjectVersion.txt`, 'm_EditorVersion: 6000.6.9f1\n', LONG_AGO);
+      put(`${AT}/Assets/a.cs`, '', LONG_AGO);
+      put(`${AT}/Packages/manifest.json`, '{"dependencies":{"com.unity.test-framework":"1.8.0"}}', LONG_AGO);
+      suite({ 'Probe.Combat.Hits': 'Fail' });
+      checks.lookAgain();
+      await ask({ ...SCOPE, checks: [id] });
+      const go = async (tests?: string) => (await check([id], tests ? { tests } : {})).checks[0]!;
+      expect((await go()).state).toBe('failed');
+      expect((await point()).state).toBe('missing');
+      await go('Tidy');
+      expect((await point()).state).toBe('missing');
+      // Combat fails, so this passes only when Unity hears two names.
+      expect(await go('Tidy+World')).toMatchObject({
+        state: 'passed',
+        ran: { filter: 'Tidy+World', passed: 3, left: 0, unmatched: [] },
+      });
+      expect(await point()).toMatchObject({ state: 'holds', tests: 'Tidy+World' });
+      suite({ 'Probe.World.Loads': 'Skipped' });
+      await go('Tidy+World');
+      expect(await point()).toMatchObject({ state: 'missing', why: expect.stringContaining('Nothing ran for World') });
+      expect(await go('Group:Smoke')).toMatchObject({ state: 'blocked', summary: expect.stringContaining('Group:') });
+    });
+
+    it('refuses a scope nobody could check', () => {
+      const tests = (v: unknown, more = {}) => proofAsks([{ ...SCOPE, tests: v, ...more }])[0]!.tests;
+      expect(tests(' Tidy+World ')).toBe('Tidy+World');
+      expect(tests('StartsWith:Probe.Tidy')).toBe('StartsWith:Probe.Tidy');
+      for (const bad of [
+        '',
+        '  ',
+        '+',
+        'Tidy+',
+        'Tidy++World',
+        'Tidy;Quit',
+        'Group:Smoke',
+        'StartsWith:',
+        '.',
+        7,
+        null,
+      ])
+        expect(() => tests(bad), String(bad)).toThrow('tests');
+      expect(() => tests('x'.repeat(201))).toThrow('tests');
+      for (const more of [{ checks: undefined }, { checks: ['compile', 'package'] }, { by: 'picture' }])
+        expect(() => tests('Tidy', more)).toThrow('tests goes with');
+      expect(proofAsks([{ what: 'All', by: 'run', checks: ['tests'] }])[0]).not.toHaveProperty('tests');
+    });
   });
 
   it("names what can't run here, and never counts it", async () => {
@@ -456,6 +692,27 @@ describe("a team's task", () => {
     teams.finished(items.get(from)!, answer);
   };
 
+  it('delivers proof added after hand_out but before explicit plan approval', () => {
+    teams.store.end(id);
+    id = teams.store.create({
+      projectId,
+      folderId: null,
+      leadChatId: lead,
+      builders: [builder, other],
+      ideas: false,
+      planFirst: true,
+    }).id;
+    run({ action: 'hand_out', tasks: [task('Sprint', undefined, player), task('Door', [BUILDS], door)] });
+    teams.look();
+    run({ action: 'change', task: 1, proof: [PICTURE] });
+    teams.look();
+    expect(sent).toHaveLength(0);
+    teams.setPaused(id, false, true);
+    expect(sent).toHaveLength(2);
+    expect(sent.find((s) => s.to === builder)?.text).toContain('The stamina bar empties');
+    expect(sent.find((s) => s.to === other)?.text).toContain('It builds');
+  });
+
   it('tells its builder what to show, and its lead what is missing', async () => {
     expect(run({ action: 'hand_out', tasks: [task('Sprint', [BUILDS, PICTURE], player)] })).not.toContain(
       'has to show',
@@ -500,6 +757,25 @@ describe("a team's task", () => {
     expect(after[0]).toMatchObject({ verdict: 'fails' });
     expect(after[0]!.points[2]).toMatchObject({ state: 'fails', says: 'me', why: 'Too slow' });
     expect(sent.at(-1)).toMatchObject({ to: lead, text: expect.stringContaining('Too slow') });
+  });
+
+  it("never lends an ended team's proof to the same task on the next team's list", async () => {
+    run({ action: 'hand_out', tasks: [task('Smoke test', [BUILDS], player)] });
+    put(`${AT}/Source/Probe/Player.cpp`, 'smoke');
+    await check(['compile']);
+    report(builder);
+    await proofs.gate(id, 1);
+    run({ action: 'accept', task: 1 });
+    await proofs.accepted(id, 1, lead);
+    const first = teams.get(id);
+    teams.end(id);
+    const next = teams.store.create({ projectId, folderId: null, leadChatId: lead, builders: [builder], ideas: false });
+    run({ action: 'hand_out', tasks: [task('Smoke test', undefined, player)] });
+    const all = await proofs.views(projectId);
+    expect(all).toMatchObject([{ teamId: first.id, task: 1, title: 'Smoke test', verdict: 'holds' }]);
+    expect(proofOfTask(all, first, 1)?.id).toBe(all[0]!.id);
+    expect(teams.get(next.id).tasks).toMatchObject([{ n: 1, title: 'Smoke test' }]);
+    expect(proofOfTask(all, next, 1)).toBeNull();
   });
 
   it('goes back by itself to the one whose files the errors are in', async () => {
@@ -552,6 +828,230 @@ describe("a team's task", () => {
     report(builder, 'STUCK: how fast?');
     run({ action: 'send_back', task: 1, note: 'Six meters a second' });
     expect((await only()).rounds).toBe(0);
+  });
+
+  it('is accepted on just the tests it named, whatever else ran, and hears only of failures that are its own', async () => {
+    const suite = (combat: string) =>
+      put(
+        `${AT}/Source/Probe/SUITE`,
+        `Probe.Tidy.Stacks Success\nProbe.World.Loads Success\nProbe.Combat.Hits ${combat}\n`,
+      );
+    suite('Fail');
+    const SCOPE = { what: 'Tidying keeps the world', by: 'run', checks: ['tests'], tests: 'Tidy+World' };
+    // It names no files, so a failure anywhere could be taken for its own.
+    const said = run({ action: 'hand_out', tasks: [task('Tidy', [SCOPE], { to: builder })] });
+    expect(said).toContain('says nothing about the rest');
+    expect(sent[0]!.text).toContain('checks (tests, only the tests Tidy+World)');
+    expect(sent[0]!.text).toContain('run exactly those');
+    report(builder);
+    await check(['tests']);
+    expect(went.told).toEqual([]);
+    await expect(proofs.gate(id, 1)).rejects.toThrow('with only Tidy+World');
+    await check(['tests'], { tests: 'Tidy+World' });
+    // Another task's pick in between takes nothing from it.
+    await check(['tests'], { tests: 'Combat' });
+    await proofs.gate(id, 1);
+    // The same tests asked for again: that run still counts. Others need a run of their own.
+    proofs.handedOut({ id, projectId }, 1, 'Tidy', proofAsks([SCOPE]));
+    await proofs.gate(id, 1);
+    suite('Success');
+    await check(['tests'], { tests: 'Combat' });
+    await new Promise((r) => setTimeout(r, 5));
+    proofs.handedOut({ id, projectId }, 1, 'Tidy', proofAsks([{ ...SCOPE, tests: 'Combat' }]));
+    await expect(proofs.gate(id, 1)).rejects.toThrow('with only Combat');
+    suite('Fail');
+    await check(['tests'], { tests: 'Combat' });
+    expect(went.told).toEqual([builder]);
+  });
+
+  it('waits for the tests it names in a game Nightport finds none in', async () => {
+    put(`${AT}/Source/Probe/ProbeTests.cpp`, 'nothing yet', LONG_AGO);
+    put(`${AT}/Source/Probe/SUITE`, 'Probe.Map.Opens Success\n');
+    const MAP = { what: 'The map opens', by: 'run', checks: ['tests'], tests: 'Map' };
+    run({ action: 'hand_out', tasks: [task('Map', [MAP], player)] });
+    expect((await checks.info(repo))!.checks.find((c) => c.id === 'tests')!.blocked).toContain('no automation tests');
+    report(builder);
+    await expect(proofs.gate(id, 1)).rejects.toThrow('with only Map');
+    await check(['tests'], { tests: 'Map' });
+    await proofs.gate(id, 1);
+    // Without a name there is nothing to run, as before.
+    proofs.handedOut({ id, projectId }, 1, 'Map', proofAsks([{ what: 'Tests', by: 'run', checks: ['tests'] }]));
+    db.prepare('DELETE FROM game_runs').run();
+    expect(await point()).toMatchObject({ state: 'skipped', why: expect.stringContaining('no automation tests') });
+  });
+
+  describe('when a failure names no file', () => {
+    const scoped = (tests: string) => ({ what: `${tests} works`, by: 'run', checks: ['tests'], tests });
+    const suite = (states: Record<string, string>) =>
+      put(
+        `${AT}/Source/Probe/SUITE`,
+        ['Tidy', 'Combat'].map((t) => `Probe.${t}.Works ${states[t] ?? 'Success'}\n`).join(''),
+      );
+    const two = () => {
+      run({
+        action: 'hand_out',
+        tasks: [
+          task('Tidy', [scoped('Tidy')], { to: builder, files: ['Tidy'] }),
+          task('Combat', [scoped('Combat')], { to: other, files: ['Combat'] }),
+        ],
+      });
+      suite({ Tidy: 'Fail', Combat: 'Fail' });
+    };
+    const states = () => [state(1).state, state(2).state];
+    const rounds = async () => (await proofs.views(projectId)).map((v) => v.rounds);
+    const by = async (chatId: number, tests: string) => {
+      const r = await checks.start({ projectId, chatId, dir: repo, copy: false, asked: 'chat', ids: ['tests'], tests });
+      await checks.wait(r.id, 30_000);
+    };
+
+    it('goes back to the one task those tests are for, though another waits too', async () => {
+      two();
+      report(builder);
+      report(other);
+      await check(['tests'], { tests: 'Combat' });
+      expect(went.told).toEqual([other]);
+      expect(states()).toEqual(['check', 'doing']);
+      expect((await rounds()).toSorted()).toEqual([0, 1]);
+    });
+
+    it('costs nobody a round when the tests are of no task that waits', async () => {
+      two();
+      report(builder);
+      report(other);
+      await check(['tests'], { tests: 'Probe' });
+      expect(went).toEqual({ told: [], lines: [expect.stringContaining("can't be told from their files")] });
+      expect(states()).toEqual(['check', 'check']);
+      expect(await rounds()).toEqual([0, 0]);
+    });
+
+    it('goes to nobody while somebody builds, or when two tasks have the same tests', async () => {
+      two();
+      report(other);
+      await check(['tests'], { tests: 'Combat' });
+      expect(states()).toEqual(['doing', 'check']);
+      report(builder);
+      proofs.handedOut({ id, projectId }, 1, 'Tidy', proofAsks([scoped('Combat')]));
+      await check(['tests'], { tests: 'Combat' });
+      expect(states()).toEqual(['check', 'check']);
+      expect(await rounds()).toEqual([0, 0]);
+    });
+
+    it('goes to nobody while another team builds, or when a chat of no team or another one ran it', async () => {
+      two();
+      report(builder);
+      report(other);
+      const lead2 = store.createChat(projectId, 'Second lead', 'claude').id;
+      const b3 = store.createChat(projectId, 'Second builder', 'claude').id;
+      const solo = store.createChat(projectId, 'Solo', 'claude').id;
+      const second = teams.store.create({ projectId, folderId: null, leadChatId: lead2, builders: [b3], ideas: false });
+      await by(solo, 'Combat');
+      await by(lead2, 'Combat');
+      expect(states()).toEqual(['check', 'check']);
+      teams.run(lead2, teamArgs({ action: 'hand_out', tasks: [task('Menu', [scoped('Menu')], { to: b3 })] }));
+      expect(teams.get(second.id).tasks[0]!.state).toBe('doing');
+      await check(['tests'], { tests: 'Combat' });
+      expect(states()).toEqual(['check', 'check']);
+      expect(await rounds()).toEqual([0, 0, 0]);
+      report(b3);
+      // Its own lead may ask, and nobody builds any more.
+      await by(lead, 'Combat');
+      expect(states()).toEqual(['check', 'doing']);
+    });
+
+    it("costs no round while another team builds something that has nothing to show, and goes back once it's done", async () => {
+      two();
+      report(builder);
+      report(other);
+      const lead2 = store.createChat(projectId, 'Second lead', 'claude').id;
+      const b3 = store.createChat(projectId, 'Second builder', 'claude').id;
+      const second = teams.store.create({ projectId, folderId: null, leadChatId: lead2, builders: [b3], ideas: false });
+      teams.run(lead2, teamArgs({ action: 'hand_out', tasks: [task('Menu', undefined, { to: b3 })] }));
+      expect(teams.get(second.id).tasks[0]!.state).toBe('doing');
+      await by(lead, 'Combat');
+      await check(['tests'], { tests: 'Combat' });
+      expect(went).toEqual({ told: [], lines: [expect.stringContaining("can't be told from their files")] });
+      expect(states()).toEqual(['check', 'check']);
+      expect(await rounds()).toEqual([0, 0]);
+      report(b3);
+      await by(lead, 'Combat');
+      expect(went.told).toEqual([other]);
+      expect(states()).toEqual(['check', 'doing']);
+    });
+
+    it('keeps to its own project, and to the files of an error whoever builds', async () => {
+      const far = store.addProject(path.join(root, 'Elsewhere'), 'Elsewhere').id;
+      const lead2 = store.createChat(far, 'Far lead', 'claude').id;
+      const b3 = store.createChat(far, 'Far builder', 'claude').id;
+      teams.store.create({ projectId: far, folderId: null, leadChatId: lead2, builders: [b3], ideas: false });
+      teams.run(lead2, teamArgs({ action: 'hand_out', tasks: [task('Menu', undefined, { to: b3 })] }));
+      two();
+      report(builder);
+      report(other);
+      await check(['tests'], { tests: 'Combat' });
+      expect(states()).toEqual(['check', 'doing']);
+      // The second one builds now, and this error is in a file of a task that waits.
+      run({ action: 'hand_out', tasks: [task('Sprint', [BUILDS], player)] });
+      expect(state(3).state).toBe('doing');
+      report(builder);
+      put(`${AT}/Source/Probe/BROKEN`);
+      await check(['compile']);
+      expect(went.told).toEqual([builder]);
+      expect(state(3).state).toBe('doing');
+    });
+
+    it("still goes by the files first: another's tests that fail in a task's own file are its errors", async () => {
+      run({ action: 'hand_out', tasks: [task('Sprint', [scoped('Math')], player)] });
+      report(builder);
+      put(`${AT}/Source/Probe/FAILING`);
+      await check(['tests'], { tests: 'Player' });
+      expect(went.told).toEqual([builder]);
+      expect(state().state).toBe('doing');
+    });
+
+    it('costs no round for a build error in a file of no task', async () => {
+      run({ action: 'hand_out', tasks: [task('Door', [BUILDS], door)] });
+      report(other);
+      put(`${AT}/Source/Probe/BROKEN`);
+      await check(['compile']);
+      expect(went).toEqual({ told: [], lines: [expect.stringContaining("can't be told from their files")] });
+      expect(state().state).toBe('check');
+    });
+
+    it('sorts a run with several failures check by check', async () => {
+      const PLAY = { what: 'It plays', by: 'run', checks: ['playtests'] };
+      run({
+        action: 'hand_out',
+        tasks: [
+          task('Sprint', [scoped('Tidy')], player),
+          task('Combat', [scoped('Combat')], { to: other, files: ['Combat'] }),
+          task('Play', [PLAY], { to: builder, files: ['Play'], after: [] }),
+        ],
+      });
+      report(builder);
+      report(builder);
+      report(other);
+      expect([1, 2, 3].map((n) => state(n).state)).toEqual(['check', 'check', 'check']);
+      const failed = (id: GameCheckId, file: string | null) => ({
+        id,
+        title: id,
+        state: 'failed' as const,
+        startedAt: Date.now(),
+        ms: 1,
+        summary: '1 failed',
+        problems: [{ kind: 'error' as const, text: 'Wrong', file, line: null }],
+        more: 0,
+        ran: { filter: 'Combat', passed: 0, left: 0, unmatched: [] },
+      });
+      const base = await check(['compile']);
+      const said = proofs.ended(
+        { ...base, checks: [failed('tests', 'Source/Probe/Player.cpp'), failed('playtests', null)] } as never,
+        'Wrong',
+      );
+      // The first by its file, the third by its check. The tests' error has its place, so the second hears nothing.
+      expect([...said.told]).toEqual([builder]);
+      expect(said.lines.map((l) => l.slice(0, 6))).toEqual(['Task 1', 'Task 3']);
+      expect(state(2).state).toBe('check');
+    });
   });
 
   it('has to show it again when it is sent back after it was accepted', async () => {

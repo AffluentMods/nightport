@@ -14,6 +14,7 @@ import { type SavedResearch, saveResearch } from '../vault/research';
 import { saveSkill, updateMemory } from '../vault/editing';
 import { listSkills } from '../vault/skills';
 import { BUILTIN_SKILLS } from '../skills/builtin';
+import { ROBLOX_SKILLS } from '../skills/roblox';
 
 export { ftsQuery };
 
@@ -226,8 +227,15 @@ const WEB_NOTE =
 /** Keeps a note's text from closing the tag it is wrapped in. */
 const fence = (s: string) => s.replace(/<\/(vault_note|history_result|message)/gi, '<\\/$1');
 
+/** Which of the other tools the asking model has too: an answer doesn't send it to one it hasn't. */
+export interface AlsoHas {
+  readNote?: boolean;
+  /** search_history and get_chat. */
+  chats?: boolean;
+}
+
 /** search_vault, formatted for a model. Searches notes; chat messages are search_history's. */
-export function searchVaultTool(db: DatabaseSync, args: { query: string }): string {
+export function searchVaultTool(db: DatabaseSync, args: { query: string }, has: AlsoHas = {}): string {
   // Excluded folders (Journal, Private) and what my read rules cover never reach a model, and chats' working
   // files (attachments, artifacts) aren't offered to other chats (vault/layout.ts isWorkingKind).
   const kept = keptFromModels(db);
@@ -236,7 +244,7 @@ export function searchVaultTool(db: DatabaseSync, args: { query: string }): stri
     .slice(0, 15);
   const hits = atOnce(withSnippets(db, args.query, found));
   if (!hits.length)
-    return `No notes in the vault match "${args.query}". Messages in chats are searched with search_history.`;
+    return `No notes in the vault match "${args.query}".${has.chats === false ? '' : ' Messages in chats are searched with search_history.'}`;
   const body = hits
     .map(
       (h) =>
@@ -244,17 +252,20 @@ export function searchVaultTool(db: DatabaseSync, args: { query: string }): stri
     )
     .join('\n');
   const web = hits.some((h) => WEB_KINDS.has(h.kind)) ? ` ${WEB_NOTE}` : '';
-  return `${VAULT_DATA_NOTE}${web}\n${body}\nRead a whole note with read_note and its path.`;
+  return `${VAULT_DATA_NOTE}${web}\n${body}${has.readNote === false ? '' : '\nRead a whole note with read_note and its path.'}`;
 }
 
 const READ_CHUNK = 40_000;
 
 /** read_note, formatted for a model. Only notes in the index, so never .obsidian or anything unindexed. */
-export function readNoteTool(db: DatabaseSync, args: { path: string; offset?: number }): string {
+export function readNoteTool(db: DatabaseSync, args: { path: string; offset?: number }, has: AlsoHas = {}): string {
   const rel = cleanRel(args.path);
   if (!rel || isHiddenRel(rel) || keptFromModels(db).note(rel))
     return `"${args.path}" isn't a note you can read. Use a path from search_vault, like library/notes.md.`;
-  if (isTranscriptRel(rel)) return 'Chat transcripts are read with get_chat and the chat_id, not read_note.';
+  if (isTranscriptRel(rel))
+    return has.chats === false
+      ? "Chat transcripts can't be read with read_note."
+      : 'Chat transcripts are read with get_chat and the chat_id, not read_note.';
   const note = indexedNote(db, rel);
   if (!note) return `There is no note at ${rel} in the vault index. Use search_vault to find notes.`;
   const from = Math.min(Math.max(0, args.offset ?? 0), note.text.length);
@@ -490,7 +501,7 @@ export function memoryEditTool(vaultRoot: string, name: string, args: Record<str
     if (name === 'save_skill') {
       // This tool never asks first, so it can't put a chat's text in the place of a skill that came with
       // Nightport. Once I made that one mine on the Skills page, it is changed like any of mine.
-      const own = BUILTIN_SKILLS.find((b) => b.name === str('name'));
+      const own = [...BUILTIN_SKILLS, ...ROBLOX_SKILLS].find((b) => b.name === str('name'));
       if (own && !listSkills(vaultRoot).some((s) => s.folder.endsWith(`/${own.name}`)))
         return `Not saved: "${own.name}" came with Nightport. Give yours another name, or ask the user to open ${own.title} on the Skills page and press Change it first.`;
       const rel = saveSkill(vaultRoot, str('name'), str('description'), str('instructions'));

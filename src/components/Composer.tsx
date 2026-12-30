@@ -87,20 +87,21 @@ function PendingChip({
   onRemove(): void;
 }) {
   const thumb = useThumb(chatId, file);
+  const shown = useRedactor().path(file.name);
   const body = (
     <>
-      {thumb ? <img src={thumb} alt="" /> : <Icon name="file" size={14} />}
-      <span className="label">{file.name}</span>
+      {thumb ? <img className="recording-cover" src={thumb} alt="" /> : <Icon name="file" size={14} />}
+      <span className="label">{shown}</span>
       <span className="file-size">{fileSize(file.size)}</span>
     </>
   );
   return (
-    <li className="attach-chip" title={`${file.name}, ${fileSize(file.size)}`}>
+    <li className="attach-chip" title={`${shown}, ${fileSize(file.size)}`}>
       {thumb ? (
         <button
           type="button"
           className="attach-chip-main"
-          title={`Preview ${file.name}`}
+          title={`Preview ${shown}`}
           onClick={() => onPreview(file, thumb)}
           data-testid={`pending-preview-${file.id}`}
         >
@@ -109,7 +110,7 @@ function PendingChip({
       ) : (
         body
       )}
-      <button type="button" className="ghost icon-only" aria-label={`Remove ${file.name}`} onClick={onRemove}>
+      <button type="button" className="ghost icon-only" aria-label={`Remove ${shown}`} onClick={onRemove}>
         <Icon name="x" size={12} />
       </button>
     </li>
@@ -125,9 +126,9 @@ interface Props {
   /** The chat has messages: the box asks for a reply, as Claude's does. */
   started?: boolean;
   providerName: string;
-  /** The chat's model, effort and permission pickers, shown under the message box. */
+  /** The chat's model, effort and permission pickers, in the row under the text. */
   controls?: ReactNode;
-  /** The context ring, at the end of the controls under the box. */
+  /** The context ring, after the pickers. */
   meter?: ReactNode;
   /** Text to put in the box, below what I'd typed, with a counter so the same text can come again. */
   fill?: { text: string; n: number } | null;
@@ -268,16 +269,23 @@ export const Composer = memo(function Composer({
   // Speech to text: the words go in where the caret was when they arrive.
   const textRef = useRef(text);
   textRef.current = text;
-  const dictation = useDictation((words) => {
-    const box = ref.current;
-    const caret = box && document.activeElement === box ? box.selectionStart : textRef.current.length;
-    const next = insertDictation(textRef.current, caret, words);
-    setText(next.text);
-    requestAnimationFrame(() => {
-      ref.current?.focus();
-      ref.current?.setSelectionRange(next.caret, next.caret);
-    });
-  }, onError);
+  const dictation = useDictation(
+    (words) => {
+      const box = ref.current;
+      const caret = box && document.activeElement === box ? box.selectionStart : textRef.current.length;
+      const next = insertDictation(textRef.current, caret, words);
+      setText(next.text);
+      requestAnimationFrame(() => {
+        ref.current?.focus();
+        ref.current?.setSelectionRange(next.caret, next.caret);
+      });
+    },
+    onError,
+    chatId,
+  );
+  // A press on the mic's buttons, or its keys: the box has the focus after it, so I can type on while it
+  // records and the same keys stop it. Its caret stays where it was.
+  const backToBox = () => ref.current?.focus();
   useEffect(() => {
     if (!fill) return;
     const typed = textRef.current.trimEnd();
@@ -674,7 +682,7 @@ export const Composer = memo(function Composer({
                       }}
                     >
                       <Icon name="file" size={13} />
-                      <span className="label">{f}</span>
+                      <span className="label">{rec.path(f)}</span>
                     </button>
                   </li>
                 );
@@ -683,7 +691,22 @@ export const Composer = memo(function Composer({
           )}
         </ul>
       )}
-      <div className={`composer-box ${dragging ? 'dragging' : ''}`}>
+      <div
+        className={`composer-box ${dragging ? 'dragging' : ''}`}
+        onKeyDown={(e) => {
+          if (e.key !== ' ' || !e.ctrlKey || !e.shiftKey) return;
+          // From anywhere in this box, not from a menu or a picture opened over it.
+          const from = e.target as Element;
+          if (!e.currentTarget.contains(from) || from.closest('[role="dialog"], [role="menu"], [role="listbox"]'))
+            return;
+          // On a button, it would press that one too.
+          e.preventDefault();
+          // Held down it comes again and again: only the first one counts.
+          if (e.repeat) return;
+          dictation.toggle();
+          backToBox();
+        }}
+      >
         {attachingNow > 0 && (
           <p className="attach-busy" role="status" data-testid="attaching">
             Adding your file...
@@ -704,7 +727,7 @@ export const Composer = memo(function Composer({
         )}
         {previewing && (
           <FullView
-            name={previewing.file.name}
+            name={rec.path(previewing.file.name)}
             size={fileSize(previewing.file.size)}
             preview={{ kind: 'image', dataUrl: previewing.dataUrl, size: previewing.file.size }}
             onError={onError}
@@ -748,11 +771,6 @@ export const Composer = memo(function Composer({
               void attach(files);
             }}
             onKeyDown={(e) => {
-              if (e.key === ' ' && e.ctrlKey && e.shiftKey) {
-                e.preventDefault();
-                dictation.toggle();
-                return;
-              }
               if (commandOpen && commandMatches.length > 0) {
                 const n = commandMatches.length;
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -811,7 +829,8 @@ export const Composer = memo(function Composer({
               }
             }}
           />
-          {/* Inside the box, under the text: + on the left, the microphone and send on the right. */}
+          {/* Inside the box, under the text: + and what answers on the left, the microphone and send on the
+              right. In a narrow pane the pickers get a line of their own. */}
           <div className="composer-tools">
             <button
               type="button"
@@ -823,9 +842,12 @@ export const Composer = memo(function Composer({
             >
               <Icon name="plus" size={18} />
             </button>
-            <span className="spacer" />
+            <div className="chat-controls">
+              {controls}
+              {meter}
+            </div>
             <div className="send-slot">
-              <DictateButton d={dictation} />
+              <DictateButton d={dictation} onUsed={backToBox} />
               {busy ? (
                 <>
                   <button
@@ -836,29 +858,31 @@ export const Composer = memo(function Composer({
                     title="Stop (Esc)"
                     data-testid="stop"
                   >
-                    <Icon name="stop" size={14} />
+                    <Icon name="stop" size={18} />
                   </button>
                   {(text.trim() || pending.length > 0) && (
                     <>
                       <button
                         type="button"
-                        className="secondary send-button"
+                        className="ghost send-button has-word send-now-button"
                         onClick={() => void send(true)}
                         aria-label="Send now"
                         title={`Stop ${providerName} and send this now (Ctrl+Enter)`}
                         data-testid="send-now"
                       >
                         <Icon name="bolt" size={14} />
+                        <span className="send-word">Send now</span>
                       </button>
                       <button
                         type="button"
-                        className="send-button"
+                        className="send-button has-word"
                         onClick={() => void send()}
                         aria-label="Queue"
                         title={`Queue it: sent when ${providerName} finishes (Enter)`}
                         data-testid="queue-send"
                       >
                         <Icon name="list" size={15} />
+                        <span className="send-word">Queue</span>
                       </button>
                     </>
                   )}
@@ -883,11 +907,6 @@ export const Composer = memo(function Composer({
             </div>
           </div>
         </div>
-      </div>
-      <div className="chat-controls">
-        <span className="spacer" />
-        {controls}
-        {meter}
       </div>
     </div>
   );

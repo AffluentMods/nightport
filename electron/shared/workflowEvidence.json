@@ -1,0 +1,142 @@
+[
+  {
+    "workflow": "3D assets",
+    "label": "Blender 4.5 LTS",
+    "url": "https://docs.blender.org/manual/en/4.5/addons/import_export/scene_gltf2.html",
+    "note": "glTF export triangulates faces and can split vertices at UV seams and flat edges. Compare the imported vertex count as well as the Blender mesh.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "3D assets",
+    "label": "Meshy API pricing",
+    "url": "https://docs.meshy.ai/en/api/pricing",
+    "note": "Meshy lists Pro or higher for API use. Requests use plan credits. Check the operation and options before submitting a job.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Windows software",
+    "label": "Microsoft WER",
+    "url": "https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps",
+    "note": "Local dump collection is off by default and enabling it requires administrator privileges. Ask for a single application and agree on retention first.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Windows software",
+    "label": "Microsoft WinDbg",
+    "url": "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/analyzing-a-user-mode-dump-file",
+    "note": "Load matching symbols before attributing a crash. Retain the dump locally and share only reviewed findings.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "VR and AR",
+    "label": "Unity XR graphics",
+    "url": "https://docs.unity3d.com/Manual/xr-graphics.html",
+    "note": "Stereo rendering increases the work per frame. Profile on the target headset at its actual refresh rate. A 90 Hz budget is an example.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Xbox",
+    "label": "ID@Xbox",
+    "url": "https://www.xbox.com/en-US/Developers/id",
+    "note": "Program participation involves an NDA and regional eligibility. Public documentation cannot establish a game has passed certification.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Sound effects",
+    "label": "ElevenLabs non-EEA terms",
+    "url": "https://elevenlabs.io/terms-of-use",
+    "note": "Free service use is restricted to noncommercial purposes under these terms. Check the applicable region and agreement separately for redistribution of raw audio.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Website and UI",
+    "label": "WCAG 2.2 Reflow",
+    "url": "https://www.w3.org/WAI/WCAG22/Understanding/reflow.html",
+    "note": "Test vertically scrolling content at 320 CSS pixels. Content that requires two dimensions for use or meaning has a specific exception.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Backend and SaaS",
+    "label": "PostgreSQL EXPLAIN",
+    "url": "https://www.postgresql.org/docs/current/sql-explain.html",
+    "note": "EXPLAIN ANALYZE runs the statement. Use a disposable database for writes and external effects. Ordinary EXPLAIN only plans.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Marketing",
+    "label": "Google Search Console",
+    "url": "https://developers.google.com/search/docs/monitor-debug/search-console-start",
+    "note": "Break search impressions and clicks down by page, query and country. Measure paid conversions separately.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Unreal",
+    "label": "Epic Interchange",
+    "url": "https://dev.epicgames.com/documentation/unreal-engine/importing-assets-using-interchange-in-unreal-engine",
+    "note": "Record the Interchange pipeline stack and import settings with the asset. Reimport a sample and compare scale, collision and material slots before batch import.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Godot",
+    "label": "Godot retargeting",
+    "url": "https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/retargeting_3d_skeletons.html",
+    "note": "For humanoid retargeting, configure a BoneMap with SkeletonProfileHumanoid. Check left and right limb mapping and replay a walk cycle on the target rig.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Roblox",
+    "label": "Creator Hub mesh limits",
+    "url": "https://create.roblox.com/docs/art/modeling/specifications",
+    "note": "General meshes have a 20,000 triangle limit per mesh. Avatar items have separate budgets. Check the imported mesh against its category before testing on device.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "3D assets",
+    "label": "Tripo API pricing",
+    "url": "https://developers.tripo3d.ai/en/pricing",
+    "note": "H3.5 image to 3D with standard texture was $0.40 per generation ($0.30 plus $0.10). Recheck options and total cost including retries before spending.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Website and UI",
+    "label": "Playwright CLI",
+    "url": "https://playwright.dev/docs/test-cli",
+    "note": "On supported versions, use --forbid-only and --fail-on-flaky-tests in release checks. Avoid --pass-with-no-tests. Compare executed tests with the expected list.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Mobile apps",
+    "label": "Android Espresso",
+    "url": "https://developer.android.com/training/testing/espresso/accessibility-checking",
+    "note": "For Android Views, enable AccessibilityChecks with setRunChecksFromRootView(true). Exercise each screen and confirm the check detects a deliberately missing button label.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Mobile apps",
+    "label": "Apple WWDC23 session 10035",
+    "url": "https://developer.apple.com/videos/play/wwdc2023/10035/",
+    "note": "Run performAccessibilityAudit on each target screen. Use continueAfterFailure to collect multiple issues. Confirm the main journey with VoiceOver.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Website and UI",
+    "label": "WCAG 2.2",
+    "url": "https://www.w3.org/TR/WCAG22/",
+    "note": "Use the agreed conformance level against the W3C Recommendation dated 12 December 2024. Include manual keyboard and assistive technology checks.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Godot",
+    "label": "Godot Foundation, 4 Dec 2026",
+    "url": "https://godotengine.org/article/godot-foundation-receives-donation-of-console-porting-technology-from-w4-games/",
+    "note": "Free console tooling for authorized developers was announced for 2027. Verify availability and platform approval before planning a PS5 or Xbox build.",
+    "checked": "2026-12-29"
+  },
+  {
+    "workflow": "Unreal",
+    "label": "Epic 5.9 release notes",
+    "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes",
+    "note": "UE 5.9 documents MCP Server settings. Confirm the project engine version, enabled server and available tools with a read-only check before relying on automation.",
+    "checked": "2026-12-29"
+  }
+]

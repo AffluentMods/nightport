@@ -13,7 +13,9 @@ import { isInlineImage } from './attachments';
 import { readGuard, type ReadGuard } from './read-guard';
 import os from 'node:os';
 import { WORKSPACE_TOOLS, runWorkspaceTool } from './workspace-tools';
-import { TransportError, discard, providerFetch, type Fetch } from './http-guard';
+import { Asides, KNOWLEDGE_TOOL, KNOWLEDGE_TOOL_DEF, type SessionKnowledge } from '../knowledge/chat';
+import { TransportError, discard, providerFetch, readCapped, type Fetch } from './http-guard';
+import { MAX_ERROR_BYTES, mayMeanNoTools, saysNoTools } from './no-tools';
 
 /** Where an API chat sends its turns: resolved from the chat's profile by the chat manager. */
 export interface ApiTarget {
@@ -50,10 +52,16 @@ export interface StepResult {
   cut?: boolean;
 }
 
+export interface ToolSpec {
+  name: string;
+  description: string;
+  schema: Record<string, unknown>;
+}
+
 export interface StepRequest {
   system: string;
   turns: Turn[];
-  tools: typeof WORKSPACE_TOOLS;
+  tools: ToolSpec[];
   signal: AbortSignal;
   onDelta(text: string): void;
 }
@@ -137,8 +145,30 @@ export async function* sse(
  * A failed request as one plain sentence of ours. The provider's own text is never shown, stored or
  * logged: a misconfigured proxy can echo the key in it.
  */
-function httpError(res: Response, label: string): Error {
-  discard(res);
+class HttpError extends Error {
+  constructor(
+    message: string,
+    /** The server clearly said that it takes no tools for this model. */
+    readonly noTools: boolean,
+  ) {
+    super(message);
+  }
+}
+
+/** How long a refusal's own words are waited for. */
+const ERROR_BODY_MS = 5000;
+
+/** Whether the refusal says tools aren't taken. Its words are judged and dropped. */
+async function refusesTools(res: Response): Promise<boolean> {
+  try {
+    return saysNoTools(res.status, await readCapped(res, MAX_ERROR_BYTES, ERROR_BODY_MS));
+  } catch {
+    return false;
+  }
+}
+
+async function httpError(res: Response, label: string, withTools: boolean): Promise<HttpError> {
+  const noTools = withTools && mayMeanNoTools(res.status) ? await refusesTools(res) : (discard(res), false);
   const why =
     res.status === 401 || res.status === 403
       ? `${label} refused the key`
@@ -147,7 +177,7 @@ function httpError(res: Response, label: string): Error {
         : res.status === 404
           ? `${label} doesn't know that model or address`
           : `${label} answered with error ${res.status}`;
-  return new Error(`${why}.`);
+  return new HttpError(`${why}.`, noTools);
 }
 
 /** An error the provider sent inside its stream, as our own sentence. */
@@ -216,7 +246,7 @@ export async function openAiStep(t: ApiTarget, req: StepRequest, fetchImpl: Fetc
     body: JSON.stringify(body),
     signal: req.signal,
   });
-  if (!res.ok || !res.body) throw httpError(res, t.label);
+  if (!res.ok || !res.body) throw await httpError(res, t.label, req.tools.length > 0);
   let text = '';
   const calls: { id: string; name: string; args: string }[] = [];
   let inputTokens = 0;
@@ -330,7 +360,7 @@ export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: F
     body: JSON.stringify(body),
     signal: req.signal,
   });
-  if (!res.ok || !res.body) throw httpError(res, t.label);
+  if (!res.ok || !res.body) throw await httpError(res, t.label, req.tools.length > 0);
   let text = '';
   const blocks = new Map<number, { id: string; name: string; json: string }>();
   let inputTokens = 0;
@@ -421,6 +451,12 @@ const WORKSPACE_NOTE =
   'to the project root). You cannot change files or run anything. Look at the files before answering ' +
   'questions about the code.';
 
+const KNOWLEDGE_SPEC: ToolSpec = {
+  name: KNOWLEDGE_TOOL,
+  description: KNOWLEDGE_TOOL_DEF.description,
+  schema: KNOWLEDGE_TOOL_DEF.inputSchema,
+};
+
 export interface ApiSessionDeps {
   target: ApiTarget;
   /** Read rules for the workspace tools. */
@@ -433,17 +469,32 @@ export interface ApiSessionDeps {
   fetch?: Fetch;
 }
 
+function runKnowledge(knowledge: SessionKnowledge, args: unknown): { ok: boolean; text: string } {
+  try {
+    return {
+      ok: true,
+      text: knowledge.call((args && typeof args === 'object' ? args : {}) as Record<string, unknown>),
+    };
+  } catch {
+    return { ok: false, text: "The built-in knowledge can't be read now." };
+  }
+}
+
 export class ApiSession implements ProviderSession {
   private readonly turns: Turn[];
   private abort: AbortController | null = null;
   private isAlive = true;
   private model: string;
+  /** Whether the model takes tools: not known until it used one, or was refused with them and not without. */
+  private takesTools: boolean | null = null;
+  private readonly asides: Asides;
 
   constructor(
     private readonly opts: StartOptions,
     private readonly deps: ApiSessionDeps,
   ) {
     this.model = opts.model ?? deps.target.model;
+    this.asides = new Asides(opts.knowledge);
     this.turns = (opts.history ?? []).map((h) =>
       h.role === 'user'
         ? { role: 'user' as const, text: h.content }
@@ -473,8 +524,21 @@ export class ApiSession implements ProviderSession {
     return this.deps.workspace?.() || null;
   }
 
+  /** What it is offered now: its project, if I've granted it, and the built-in knowledge. */
+  private tools(): ToolSpec[] {
+    if (this.takesTools === false) return [];
+    return [...(this.workspace ? WORKSPACE_TOOLS : []), ...(this.opts.knowledge ? [KNOWLEDGE_SPEC] : [])];
+  }
+
   private system(): string {
-    return [API_SYSTEM, this.workspace ? WORKSPACE_NOTE : '', this.opts.preamble ?? '', this.opts.teamRoleNote ?? '']
+    const tools = this.takesTools !== false;
+    return [
+      API_SYSTEM,
+      tools && this.workspace ? WORKSPACE_NOTE : '',
+      this.opts.preamble ?? '',
+      tools ? (this.opts.knowledge?.hint ?? '') : '',
+      this.opts.teamRoleNote?.({ tools: false }) ?? '',
+    ]
       .filter(Boolean)
       .join('\n\n');
   }
@@ -486,10 +550,10 @@ export class ApiSession implements ProviderSession {
     const others = attachments.filter((a) => !isInlineImage(a));
     const note = others.length ? `\n\nAttached: ${others.map((a) => a.name).join(', ')} (in this chat's files).` : '';
     this.turns.push({ role: 'user', text: text + note, ...(images.length ? { images } : {}) });
-    void this.turn();
+    void this.turn(text);
   }
 
-  private async turn(): Promise<void> {
+  private async turn(asked: string): Promise<void> {
     const abort = new AbortController();
     this.abort = abort;
     let timedOut = false;
@@ -508,13 +572,22 @@ export class ApiSession implements ProviderSession {
     let cacheWrite = 0;
     let callsLeft = MAX_TOOL_CALLS;
     let outputLeft = MAX_TOOL_OUTPUT;
+    const mine = this.turns.at(-1)!;
+    const plain = mine.role === 'user' ? mine.text : '';
+    /** A model without tools gets the entry that fits with the message itself. */
+    const withAside = () => {
+      if (mine.role === 'user') mine.text = this.asides.before(plain, asked);
+    };
+    /** Set while the first step is tried again without tools. */
+    let trying = false;
     this.emit({ kind: 'busy', busy: true });
     try {
+      if (this.takesTools === false) withAside();
       for (let i = 0; ; i++) {
         // Tools are offered only while I've granted the folder and the limits allow; what's offered
         // is all that runs.
-        const offered = this.workspace && i < MAX_TOOL_STEPS && callsLeft > 0 && outputLeft > 0 ? WORKSPACE_TOOLS : [];
-        const r = await step({
+        const offered = i < MAX_TOOL_STEPS && callsLeft > 0 && outputLeft > 0 ? this.tools() : [];
+        const ask = step({
           system: this.system(),
           turns: this.turns,
           tools: offered,
@@ -524,6 +597,24 @@ export class ApiSession implements ProviderSession {
             this.emit({ kind: 'text-delta', text: t });
           },
         });
+        const r = await ask.catch((e: unknown) => {
+          // Only when the server says so: any other bad request is shown as it is, and tools stay on.
+          if (!(e instanceof HttpError && e.noTools) || i > 0 || !offered.length || this.takesTools !== null) throw e;
+          return null;
+        });
+        if (!r) {
+          // Some models take no tools, and their servers refuse the whole request. Asked once more without.
+          trying = true;
+          this.takesTools = false;
+          withAside();
+          i = -1;
+          continue;
+        }
+        if (trying) {
+          trying = false;
+          if (this.workspace)
+            this.emit({ kind: 'notice', text: "This model can't use tools, so it can't look at the project's files." });
+        }
         input += r.inputTokens;
         output += r.outputTokens;
         cacheRead += r.cacheReadTokens ?? 0;
@@ -536,20 +627,25 @@ export class ApiSession implements ProviderSession {
           overran = r.calls.length > 0;
           break;
         }
+        this.takesTools = true;
         this.turns.push({ role: 'assistant', text: r.text, calls: r.calls });
         for (const c of r.calls) {
           const root = this.workspace;
-          const refused = !root
-            ? 'Not run: project access is off.'
-            : !offered.some((t) => t.name === c.name)
-              ? `Not run: there's no tool called ${c.name.slice(0, 60)}.`
-              : callsLeft <= 0 || outputLeft <= 0
-                ? 'Not run: this reply has used up its tool calls.'
-                : null;
-          const allowed = root !== null && refused === null;
+          const knows = c.name === KNOWLEDGE_TOOL ? this.opts.knowledge : undefined;
+          const refused =
+            !root && !knows
+              ? 'Not run: project access is off.'
+              : !offered.some((t) => t.name === c.name)
+                ? `Not run: there's no tool called ${c.name.slice(0, 60)}.`
+                : callsLeft <= 0 || outputLeft <= 0
+                  ? 'Not run: this reply has used up its tool calls.'
+                  : null;
+          const allowed = refused === null;
           this.emit({ kind: 'tool-start', toolUseId: c.id, tool: c.name, input: c.args });
           const res = allowed
-            ? await runWorkspaceTool(root, this.deps.guard, c.name, c.args)
+            ? knows
+              ? runKnowledge(knows, c.args)
+              : await runWorkspaceTool(root!, this.deps.guard, c.name, c.args)
             : { ok: false, text: refused! };
           if (allowed) {
             callsLeft--;
@@ -598,6 +694,11 @@ export class ApiSession implements ProviderSession {
         this.emit({ kind: 'done', reason: 'error', isError: true });
       } else this.emit({ kind: 'done', reason: 'end_turn', isError: false });
     } catch (e) {
+      if (trying) this.takesTools = null;
+      if (!shown) {
+        if (mine.role === 'user') mine.text = plain;
+        this.asides.failed();
+      }
       if (timedOut) {
         if (shown.trim())
           this.emit({
@@ -649,6 +750,7 @@ export class ApiSession implements ProviderSession {
 
   async setModel(model: string | null): Promise<void> {
     this.model = model ?? this.deps.target.model;
+    this.takesTools = null;
   }
 
   async setEffort(_effort: EffortLevel | null): Promise<void> {}

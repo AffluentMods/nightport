@@ -4,7 +4,7 @@
 'use strict';
 (() => {
   // Kept in step with manifest.json (a test checks): a page that still has an older one gets this one.
-  const VERSION = '1.7.2';
+  const VERSION = '1.7.4';
   if (globalThis.__nightport && globalThis.__nightport.v === VERSION) return;
 
   const MOST = 400;
@@ -360,14 +360,16 @@
   const pageUrl = () =>
     location.href.startsWith('about:') && self.origin !== 'null' ? `${self.origin}/` : location.href;
 
-  function pageText(full) {
+  function pageText(full, offset = 0) {
+    const ceiling = full ? 60000 : 6000;
+    const limit = offset + TEXT_MAX;
     const parts = [];
     let size = 0;
     let nodes = 0;
     const go = (root, depth) => {
       if (!root || depth > 10) return;
       const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-      for (let n = tw.nextNode(); n && size < TEXT_MAX && nodes < 6000; n = tw.nextNode()) {
+      for (let n = tw.nextNode(); n && size <= limit && nodes < ceiling; n = tw.nextNode()) {
         if (n.nodeType === Node.ELEMENT_NODE) {
           const inner = shadowOf(n);
           if (inner) go(inner, depth + 1);
@@ -384,7 +386,7 @@
         if (!full && s.display !== 'contents' && !inView(r)) continue;
         if (s.visibility === 'hidden' || s.display === 'none') continue;
         parts.push(s.display.startsWith('inline') ? t : `\n${t}`);
-        size += t.length + 1;
+        size += t.length;
       }
     };
     go(document.body || document.documentElement, 0);
@@ -393,10 +395,12 @@
       .replace(/ *\n */g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
-    return { text: text.slice(0, TEXT_MAX), cut: size >= TEXT_MAX || nodes >= 6000 };
+    const end = limit < text.length && /[\uD800-\uDBFF]/.test(text[limit - 1]) ? limit - 1 : limit;
+    const cut = end < text.length;
+    return { text: text.slice(offset, end), cut: cut || nodes >= ceiling, next: cut && end <= 1000000 ? end : null };
   }
 
-  function read(full, base) {
+  function read(full, base, offset = 0) {
     kept = { base, items: [] };
     const lines = [];
     const refs = {};
@@ -411,7 +415,7 @@
       lines.push(line(n, el));
       return false;
     });
-    const { text, cut } = pageText(full);
+    const { text, cut, next } = pageText(full, offset);
     const h = document.documentElement.scrollHeight;
     const where = h > innerHeight ? Math.round((scrollY / Math.max(1, h - innerHeight)) * 100) : 100;
     return {
@@ -420,6 +424,7 @@
       doc,
       text,
       cut,
+      next,
       refs,
       elements: lines.join('\n'),
       more,

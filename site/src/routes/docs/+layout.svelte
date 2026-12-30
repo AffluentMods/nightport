@@ -24,7 +24,7 @@
 
 <div class="container">
 	<div class="docs-top">
-		<p class="eyebrow">Docs</p>
+		<p class="docs-label">Documentation</p>
 		<form class="search" action="/search" method="get" role="search">
 			<label class="visually-hidden" for="docs-q">Search the docs</label>
 			<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
@@ -87,7 +87,7 @@
 		background: radial-gradient(45% 60% at 20% 30%, rgb(123 131 255 / 0.12), transparent 70%);
 		pointer-events: none;
 	}
-	.docs-top .eyebrow {
+	.docs-top .docs-label {
 		margin: 0;
 	}
 	.search {
@@ -96,6 +96,8 @@
 		align-items: center;
 		gap: 8px;
 		flex: 0 1 460px;
+		min-width:0;
+		max-width:100%;
 		padding: 4px 4px 4px 12px;
 		border: 1px solid var(--color-border-control);
 		border-radius: var(--radius-sm);
@@ -275,4 +277,10 @@
 			flex-basis: 100%;
 		}
 	}
+
+	.docs-label { font-size:1.25rem; font-weight:600; letter-spacing:-.03em }
+	.search { background:#080e2188; border-color:#627398 }
+	.search button { background:#283c6d; color:#f4f7ff }
+	.search button:hover { background:#354e87 }
+	.docs :global(.title) { letter-spacing:-.04em; line-height:1.1 }
 </style>

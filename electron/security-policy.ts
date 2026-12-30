@@ -14,6 +14,8 @@ export const PROD_CSP = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
+  // File previews use local audio and video data URLs.
+  "media-src 'self' data:",
   "font-src 'self'",
   "worker-src 'self' blob:",
   "connect-src 'self'",

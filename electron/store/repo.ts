@@ -710,7 +710,7 @@ export class Store {
     const chat = this.getChat(id);
     if (allow && chat.provider !== 'gemini') {
       throw new UserError(
-        'Only Gemini chats have an editing switch. Claude and Codex go by the mode under the message box.',
+        'Only Gemini chats have an editing switch. Claude and Codex go by the mode in the message box.',
         'sb_never_edits',
       );
     }

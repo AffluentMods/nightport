@@ -44,6 +44,8 @@ interface Props {
   /** The member whose menu is open (the Members column opens one too). */
   openId: number | null;
   setOpenId(id: number | null): void;
+  /** Once it runs: the chips fold into one line that says who is in, until I open it. */
+  folded?: boolean;
   /** Opened from the Members column: the menu is on its side. */
   atEnd?: boolean;
   /** A pick for a chat that hasn't joined yet. */
@@ -66,6 +68,7 @@ export function HuddleControls({
   members,
   openId,
   setOpenId,
+  folded = false,
   atEnd,
   onGuest,
   onNames,
@@ -78,6 +81,7 @@ export function HuddleControls({
   const [models, setModels] = useState<Partial<Record<ProviderId, ModelOption[]>>>({});
   const [plans, setPlans] = useState<Record<string, PlanUsage | null>>({});
   const root = useRef<HTMLDivElement>(null);
+  const [unfolded, setUnfolded] = useState(false);
   const report = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
 
   // Each non-API AI's models, once.
@@ -111,7 +115,16 @@ export function HuddleControls({
       // The Members column's model buttons toggle the menu themselves.
       if (!root.current?.contains(at) && !at.closest?.('.room-strip-model')) setOpenId(null);
     };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpenId(null);
+    // Escape closes only the menu, and the focus goes back to what opened it.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      const opener =
+        root.current?.querySelector<HTMLElement>('.room-member[aria-expanded="true"]') ??
+        document.querySelector<HTMLElement>('.room-strip-model[aria-expanded="true"]');
+      setOpenId(null);
+      opener?.focus();
+    };
     window.addEventListener('mousedown', away);
     window.addEventListener('keydown', esc);
     return () => {
@@ -178,9 +191,46 @@ export function HuddleControls({
   const efforts = current?.efforts ?? [];
   const mUsage = m ? usageOf(m) : null;
 
+  const chips = !folded || unfolded;
+  // The fullest plan among them is the one worth a word while the chips are away.
+  const fullest = folded
+    ? members
+        .map((c) => ({ c, pct: usageOf(c)?.pct ?? -1 }))
+        .reduce<{ c: HuddleSeat; pct: number } | null>((a, b) => (b.pct > (a?.pct ?? -1) ? b : a), null)
+    : null;
+
   return (
     <div className="room-controls" ref={root} data-testid="huddle-models">
-      {members.map((c) => {
+      {folded && members.length > 0 && (
+        <button
+          type="button"
+          className="ghost small room-members-line"
+          aria-expanded={unfolded}
+          title={unfolded ? 'Hide their models and plans' : 'Show their models and plans'}
+          onClick={() => {
+            setOpenId(null);
+            setUnfolded((v) => !v);
+          }}
+          data-testid="huddle-models-toggle"
+        >
+          <span className="room-members-faces" aria-hidden="true">
+            {members.map((c) => (
+              <span key={c.id}>{glyph(c, 12)}</span>
+            ))}
+          </span>
+          <span>
+            {members.length} {members.length === 1 ? 'model' : 'models'}
+          </span>
+          {fullest && (
+            <span className={fullest.pct >= 85 ? 'room-members-hot' : 'muted'}>
+              {profileOf(fullest.c)?.name ?? AI_NAMES[fullest.c.provider] ?? fullest.c.provider} plan {fullest.pct}%
+              used
+            </span>
+          )}
+          <Icon name="chevronDown" size={12} className={unfolded ? 'flip-y' : ''} />
+        </button>
+      )}
+      {(chips ? members : []).map((c) => {
         const u = usageOf(c);
         const on = openId === c.id;
         return (

@@ -64,6 +64,14 @@ describe('release/notes.json single source of truth', () => {
     expect(releaseNoteFor('1.2.56')?.items).toEqual(raw.find((r) => r.version === '1.2.56')?.items);
   });
 
+  it('the version is the same in package.json and both places of the lockfile, and it is the newest one with notes', () => {
+    const json = (f: string) => JSON.parse(readFileSync(path.join(ROOT, f), 'utf8'));
+    const { version } = json('package.json') as { version: string };
+    const lock = json('package-lock.json') as { version: string; packages: Record<string, { version: string }> };
+    expect([lock.version, lock.packages['']!.version]).toEqual([version, version]);
+    expect(RELEASE_NOTES[0]!.version).toBe(version);
+  });
+
   it('site build-time changelog loader reads release/notes.json and prerenders at build time', () => {
     const fromSite = loadChangelog(NOTES_FILE);
     expect(fromSite).toEqual(RELEASE_NOTES);

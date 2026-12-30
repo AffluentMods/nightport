@@ -1,0 +1,43 @@
+[
+  {
+    "id": "game/asset-pipeline/generated-mesh-handoff",
+    "title": "Take a generated mesh through Blender into a game",
+    "summary": "Choose between Tripo, Meshy and a manual blockout. Verify the imported asset and the rights to use it.",
+    "when": "An AI model looks good in the generator but arrives at the wrong scale, has too many vertices or costs more than expected.",
+    "keywords": ["Tripo3D", "Meshy", "Blender", "GLB", "generated model", "PBR", "retopology"],
+    "body": "## Decision\nKeep the existing toolchain. Start with a manual silhouette for a background prop. For an approved generation job, choose one service, confirm API access separately from the website and get a total cost limit. Do not upload reference art without permission. Save the generation settings and applicable license with the source. Check redistribution separately before including raw assets.\n\n## Worked example\nFor a two metre gate, put a reference cube beside the mesh. At the review date Tripo H3.5 standard textured image to 3D listed $0.30 plus $0.10 per attempt. Three attempts would be $1.20 before extra operations. Meshy API requires Pro or higher and uses plan credits. Recheck current terms. Keep the original, clean a copy in Blender, check normals, unwrap and bake. Export GLB, then load it into an empty target scene.\n\n## Failure checks\nMeasure height and hinge pivot against the blockout. Walk through the open gate and try the closed collider. Inspect normal maps under moving light. Compare imported triangle, vertex and memory counts with the project budget. UV seams and flat shading can split vertices. Reject missing textures even if the Blender viewport looks correct.",
+    "sources": [
+      "https://developers.tripo3d.ai/en/pricing",
+      "https://docs.meshy.ai/en/api/pricing",
+      "https://docs.blender.org/manual/en/4.5/addons/import_export/scene_gltf2.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "tools/testing/false-pass-controls",
+    "title": "Catch a test run that reports success without doing the work",
+    "summary": "Compare expected and observed tests, use good and broken controls and keep human review separate.",
+    "when": "A green build missed a regression, some workers disappeared or an agent says a screen is ready without showing evidence.",
+    "keywords": ["Playwright", "test inventory", "false pass", "flaky tests", "negative control", "CI"],
+    "body": "## Decision\nFreeze acceptance criteria, runner configuration and the expected test list before editing. Compare test IDs per project and shard, including skips and retries. A count alone misses substitutions. A changed inventory needs a reviewed explanation. Keep known-good and intentionally defective fixtures outside the submitted change.\n\n## Worked example\nFor a checkout dialog, run the same keyboard test on a working page and one where focus escapes. Require the second to fail at the focus assertion. A browser launch failure proves nothing. On a compatible Playwright version use npx playwright test --forbid-only --fail-on-flaky-tests with the installed runner. Leave --pass-with-no-tests off. Compare the report to the expected suite and store build ID, versions, traces and outcomes.\n\n## Failure checks\nIf both fixtures pass, fail the verifier and withhold approval. Mark a missing browser as blocked. Keep an observed regression failed if retries run out. Send subjective polish and assistive usability for human review. Pass only after all required evidence is present. Retain the last verified build until its replacement passes.",
+    "sources": ["https://playwright.dev/docs/test-cli", "https://playwright.dev/docs/accessibility-testing"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "game/release/engine-readiness",
+    "title": "Check platform access before promising a console build",
+    "summary": "Separate engine support, approval, tool availability, packaged builds and hardware evidence.",
+    "when": "Planning a console port or asking AI to automate an editor on a new workstation.",
+    "keywords": ["Godot", "Xbox", "PlayStation", "engine access", "console SDK", "Unreal MCP"],
+    "body": "## Decision\nChoose the engine against a playable slice on the weakest supported device. Keep a separate row for each target with engine version, developer program status, export tooling, hardware and test evidence. A desktop build cannot close the console row.\n\n## Worked example\nFor a Godot prototype targeting PS5 and Xbox Series, the Foundation announced donated tooling on 4 December 2026 with rollout planned for 2027 for authorized developers. Verify current availability and approval before scheduling delivery. For an Unreal project, 5.9 documents MCP Server settings. Discover enabled tools and confirm the open project read-only before requesting edits. With no bridge, use documented editor steps and have a person verify the result.\n\n## Failure checks\nRequire a clean packaged launch, controller navigation, suspend and resume, save recovery and a frame trace on each device. Mark unavailable targets blocked. Keep restricted SDK material in approved tools. Use the relevant program checklist for certification and record the actual outcome.",
+    "sources": [
+      "https://godotengine.org/article/godot-foundation-receives-donation-of-console-porting-technology-from-w4-games/",
+      "https://www.xbox.com/en-US/Developers/id",
+      "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  }
+]

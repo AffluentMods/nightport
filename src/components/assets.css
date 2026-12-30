@@ -7,9 +7,34 @@
   gap: 32px;
 }
 
-.asset-details {
+.assets-side {
   position: sticky;
   top: 24px;
+  min-width: 0;
+  scroll-margin-top: 16px;
+}
+
+.assets-side:focus {
+  outline: none;
+}
+
+/* Only where the details open over the files, below. */
+.assets-back {
+  display: none;
+}
+
+/* Where the files are from, and what this page never does to them. */
+.assets-page .assets-source {
+  max-width: 78ch;
+  margin: 32px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.asset-details {
   padding: 16px;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
@@ -160,13 +185,73 @@
   margin-bottom: 14px;
 }
 
-/* Not enough room for both: the details come first, side by side with their picture. */
+.assets-page .assets-job-row strong,
+.assets-page .assets-job-row small {
+  overflow-wrap: anywhere;
+}
+
+.assets-page .assets-job-row > button {
+  flex: none;
+}
+
+.media-preview-dialog {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+}
+
+.media-preview-dialog[open] {
+  display: grid;
+  place-items: center;
+}
+
+.media-preview-dialog::backdrop {
+  background: var(--color-scrim);
+}
+
+.media-preview-dialog .media-preview {
+  min-width: 0;
+  overflow: auto;
+}
+
+.media-preview-dialog .media-preview-head > button {
+  flex: none;
+}
+
+.media-preview-dialog .media-preview-model {
+  width: 100%;
+}
+
+/* Not enough room for both: the files have the page, and the one I choose opens over them. */
 @container assets (max-width: 860px) {
   .assets-split {
     grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
   }
 
-  .asset-details {
+  .assets-side {
     position: static;
+    order: -1;
+  }
+
+  .assets-side:not(.picked) {
+    display: none;
+  }
+
+  .assets-back {
+    display: inline-flex;
+    margin: 0 0 8px -8px;
+  }
+}
+
+@container assets (max-width: 480px) {
+  .assets-page .assets-job-row {
+    flex-wrap: wrap;
   }
 }

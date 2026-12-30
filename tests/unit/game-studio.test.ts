@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { TeamStore } from '../../electron/chat/teams';
+import { MAX_BUILDERS, TeamStore } from '../../electron/chat/teams';
 import { detectGame } from '../../electron/games/detect';
 import { GameStudio, type StudioCatalog, type StudioDeps } from '../../electron/games/studio';
 import { STUDIO_PACKS } from '../../electron/games/studio-packs';
@@ -255,6 +255,159 @@ describe('which job fits a chat', () => {
     expect(got.get(2)).toMatchObject({ roleId: 'world', sure: 'low' });
     expect(got.has(3)).toBe(false);
   });
+
+  it('prefers dominant touched folders (AI/* combat -> gameplay) over incidental audio mentions and stays cautious on weak/split edits', () => {
+    const got = jobs(
+      // Chat mostly editing AI/* combat files despite incidental audio mentions and one audio hook edit.
+      {
+        title: 'Enemy work',
+        files: [
+          'Source/Moor/AI/EnemyCombat.cpp',
+          'Source/Moor/AI/EnemyCombat.cpp',
+          'Source/Moor/AI/BossController.cpp',
+          'Source/Moor/AI/BTTask_Attack.cpp',
+          'Source/Moor/Audio/HitSfx.cpp',
+          'HANDOFF.md',
+        ],
+        asked: [
+          'hook up the hit sound effect',
+          'check footstep audio timing',
+          'the sound cue is a little loud',
+          'tighten patrol state transition',
+        ],
+      },
+      // Chat with a single incidental file edit and no other evidence -> cautious (no guess).
+      {
+        title: 'Quick check',
+        files: ['Source/Moor/Audio/HitSfx.cpp', 'README.md'],
+        asked: ['thanks'],
+      },
+      // Chat split evenly across unrelated folders -> cautious low confidence.
+      {
+        title: 'Misc fixes',
+        files: [
+          'Source/Moor/AI/Patrol.cpp',
+          'Source/Moor/AI/Guard.cpp',
+          'Source/Moor/UI/Hud.cpp',
+          'Source/Moor/UI/Menu.cpp',
+          'Source/Moor/Audio/Click.cpp',
+          'Source/Moor/Audio/Hum.cpp',
+        ],
+        asked: ['clean up a few things'],
+      },
+      // Explicit role name still wins over folder edits.
+      {
+        title: 'General helper',
+        called: ['World builder'],
+        files: ['Source/Moor/AI/EnemyCombat.cpp', 'Source/Moor/AI/BossController.cpp'],
+      },
+    );
+
+    expect(got.get(1)).toMatchObject({ roleId: 'gameplay', sure: 'medium' });
+    expect(got.get(1)!.reason).toContain('Source/Moor/AI');
+    expect(got.has(2)).toBe(false);
+    expect(got.get(3)?.sure).toBe('low');
+    expect(got.get(4)).toMatchObject({ roleId: 'world', sure: 'high' });
+
+    // Repeating edits on one single file cannot outweigh multiple distinct files in another folder,
+    // and LLM/RAG paths under ai/ map to model rather than gameplay.
+    const capped = jobs(
+      {
+        title: 'Combat pass',
+        files: [
+          ...Array.from({ length: 12 }, () => 'Source/Moor/Audio/HitSfx.cpp'),
+          'Source/Moor/AI/EnemyCombat.cpp',
+          'Source/Moor/AI/BossController.cpp',
+          'Source/Moor/AI/BTTask_Attack.cpp',
+        ],
+      },
+      {
+        title: 'Retrieval pipeline',
+        files: ['src/ai/llm/prompts.ts', 'src/ai/rag/embeddings.ts', 'src/ai/evals/score.ts'],
+      },
+    );
+    expect(capped.get(1)).toMatchObject({ roleId: 'gameplay', sure: 'medium' });
+    expect(capped.get(2)).toMatchObject({ roleId: 'model', sure: 'medium' });
+  });
+
+  it('reads bounded local folder evidence from tool_events and team_tasks in preview while respecting explicit assignments', async () => {
+    const combatChat = store.createChat(projectId, 'Sentry work', 'claude');
+    const taskOnlyChat = store.createChat(projectId, 'Fog pass', 'gemini');
+    const explicitChat = store.createChat(projectId, 'Sound lead', 'codex');
+
+    const recordTool = (chatId: number, tool: string, input: object, decision = 'auto', ok: number | null = 1) =>
+      void db
+        .prepare('INSERT INTO tool_events (chat_id, provider, tool, input, decision, ok) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(chatId, 'claude', tool, JSON.stringify(input), decision, ok);
+
+    recordTool(combatChat.id, 'Patch', { changes: ['old format', null] });
+    // Real edits inside project folder (AI/*) plus one incidental audio edit and an outside Desktop path.
+    recordTool(combatChat.id, 'Edit', { file_path: path.join(dir, 'Source', 'Moor', 'AI', 'EnemyCombat.cpp') });
+    recordTool(combatChat.id, 'Write', { file_path: path.join(dir, 'Source', 'Moor', 'AI', 'BossBehavior.cpp') });
+    recordTool(combatChat.id, 'Patch', {
+      changes: [
+        { path: path.join(dir, 'Source', 'Moor', 'AI', 'BTTask_Strike.cpp'), kind: 'update' },
+        { path: path.join(dir, 'Source', 'Moor', 'Audio', 'HitSfx.cpp'), kind: 'update' },
+        { path: path.join(dir, 'Source', 'Moor', 'Audio', 'Deleted.cpp'), kind: 'delete' },
+        { path: path.join(os.tmpdir(), 'Desktop', 'outside.ts'), kind: 'update' },
+      ],
+    });
+    // Denied tool call should never count as touched evidence.
+    recordTool(
+      combatChat.id,
+      'Write',
+      { file_path: path.join(dir, 'Source', 'Moor', 'Audio', 'Denied.cpp') },
+      'denied',
+    );
+    recordTool(
+      combatChat.id,
+      'Write',
+      { file_path: path.join(dir, 'Source', 'Moor', 'Audio', 'Denied2.cpp') },
+      'denied',
+    );
+    say(combatChat.id, 'trigger the hit sound on attack');
+    say(combatChat.id, 'adjust audio volume on footsteps');
+    say(combatChat.id, 'add ambient audio fade');
+
+    // Task file lists in team_tasks also contribute bounded relative folder evidence.
+    const team = teams.create({
+      projectId,
+      folderId: null,
+      leadChatId: explicitChat.id,
+      builders: [taskOnlyChat.id],
+      ideas: false,
+    });
+    teams.addTask(team.id, {
+      title: 'Update fog pass',
+      brief: 'Refine density and falloff.',
+      files: ['Content/VFX/Explosion.hlsl', 'Content/VFX/Fog.hlsl', 'Content/VFX/Sparks.hlsl'],
+      after: [],
+      to: taskOnlyChat.id,
+    });
+
+    // Explicit assignment already saved in game_studio_members must stay respected and not be overridden.
+    recordTool(explicitChat.id, 'Edit', { file_path: path.join(dir, 'Source', 'Moor', 'AI', 'One.cpp') });
+    recordTool(explicitChat.id, 'Edit', { file_path: path.join(dir, 'Source', 'Moor', 'AI', 'Two.cpp') });
+    const first = await studio.preview(projectId, {
+      assignments: [{ chatId: explicitChat.id, roleId: 'audio' }],
+    });
+    await apply(
+      first,
+      { assignments: [{ chatId: explicitChat.id, roleId: 'audio' }] },
+      first.changes.filter((c) => c.id === `assign:${explicitChat.id}`),
+    );
+
+    const p = await studio.preview(projectId);
+    const combatEntry = p.chats.find((c) => c.chatId === combatChat.id)!;
+    const taskEntry = p.chats.find((c) => c.chatId === taskOnlyChat.id)!;
+    const explicitEntry = p.chats.find((c) => c.chatId === explicitChat.id)!;
+    expect(combatEntry.suggestion).toMatchObject({ roleId: 'gameplay', sure: 'medium' });
+    expect(combatEntry.suggestion!.reason).toContain('Source/Moor/AI');
+    expect(taskEntry.suggestion).toMatchObject({ roleId: 'vfx', sure: 'medium' });
+    expect(taskEntry.suggestion!.reason).toContain('Content/VFX');
+    expect(explicitEntry.roleId).toBe('audio');
+    expect(explicitEntry.suggestion).toBeNull();
+  });
 });
 
 describe('the preview', () => {
@@ -419,6 +572,33 @@ describe('setting it up', () => {
     // Asked again, it is the same answer and nobody joins twice.
     await studio.apply({ projectId, requestId: done.runId!, changes: [] });
     expect(joins).toHaveLength(1);
+  });
+
+  it('can seat three previously assigned specialists on an existing eight-builder team', async () => {
+    studio = new GameStudio({ ...deps, catalog, maxBuilders: MAX_BUILDERS });
+    const chat = (title: string) => store.createChat(projectId, title, 'claude').id;
+    const leadChatId = chat('Lead');
+    const builders = Array.from({ length: 8 }, (_, i) => chat(`Hand ${i}`));
+    const team = teams.create({ projectId, folderId: null, leadChatId, builders, ideas: false, planFirst: true });
+    const assignments = (['animator', 'ui-ux', 'vfx'] as const).map((roleId) => ({ chatId: chat(roleId), roleId }));
+    const first = await studio.preview(projectId, { assignments });
+    await apply(
+      first,
+      { assignments },
+      all(first).filter((c) => c.id.startsWith('assign:')),
+    );
+    expect(teams.get(team.id).builders).toHaveLength(8);
+    expect(studio.note(leadChatId)).toContain('Team builders at briefing: ' + builders.join(', ') + '.');
+    const next = await studio.preview(projectId);
+    expect(next.changes.find((c) => c.id === 'team')?.to).toBe('11 builders');
+    const done = await apply(
+      next,
+      {},
+      all(next).filter((c) => c.id === 'team'),
+    );
+    expect(results(done).team).toBe('done');
+    expect(teams.get(team.id).builders.sort()).toEqual([...builders, ...assignments.map((a) => a.chatId)].sort());
+    expect(teams.get(team.id).paused).toBe('plan');
   });
 
   it('offers a team no more than it has room for', async () => {

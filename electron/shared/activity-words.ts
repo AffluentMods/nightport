@@ -32,6 +32,8 @@ const TOOL_WORDS: Record<string, string> = {
   mcp__switchboard__update_memory: 'Updating your memory',
   mcp__switchboard__save_skill: 'Saving a skill',
   mcp__switchboard__skills: 'Looking at the skills',
+  mcp__switchboard__dev_knowledge: 'Looking up development knowledge',
+  dev_knowledge: 'Looking up development knowledge',
   update_memory: 'Updating your memory',
   save_skill: 'Saving a skill',
   graph_find: 'Searching the map',

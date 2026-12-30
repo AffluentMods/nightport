@@ -224,7 +224,7 @@ function HandoffRow({
         <time className="handoff-when">{formatWhen(h.createdAt)}</time>
       </div>
       <div className="handoff-head">
-        <strong className="handoff-summary">{h.summary}</strong>
+        <strong className="handoff-summary">{rec.text(h.summary)}</strong>
         {/* A waiting one is under "waiting" already: only an earlier one says how it ended. */}
         {h.status !== 'draft' && <span className={`badge handoff-status ${h.status}`}>{STATUS[h.status]}</span>}
       </div>
@@ -323,7 +323,7 @@ export function HandoffReview({
   return (
     <section className="settings" data-testid="handoff-review">
       <div className="page">
-        <h1>{h.summary}</h1>
+        <h1>{rec.text(h.summary)}</h1>
         <p className="page-intro">
           <ModelTag provider={h.proposer} /> proposed this in "{rec.name(h.chatTitle)}",{' '}
           {formatWhen(h.createdAt).toLowerCase()}, for Tier {h.targetTier}
@@ -381,7 +381,7 @@ export function HandoffReview({
             {h.fromTier === 1 && data.question && (
               <div className="handoff-shortcut">
                 <div className="small-label">
-                  {MODEL_NAMES[h.proposer]}'s summary: <em>{h.summary}</em>
+                  {MODEL_NAMES[h.proposer]}'s summary: <em>{rec.text(h.summary)}</em>
                 </div>
                 <button
                   type="button"
@@ -414,6 +414,7 @@ export function HandoffReview({
 
 /** In the chat a draft came from: what's waiting, with a link to review it. */
 export function HandoffBanner({ chatId, onOpen }: { chatId: number; onOpen(id: number): void }) {
+  const rec = useRedactor();
   const [drafts, setDrafts] = useState<Handoff[]>([]);
   useEffect(() => {
     const load = () =>
@@ -432,7 +433,8 @@ export function HandoffBanner({ chatId, onOpen }: { chatId: number; onOpen(id: n
         <div key={h.id} className="handoff-banner-row">
           <Icon name="handoff" size={14} />
           <span>
-            <ModelTag provider={h.proposer} /> proposed a handoff to Tier {h.targetTier}: <strong>{h.summary}</strong>{' '}
+            <ModelTag provider={h.proposer} /> proposed a handoff to Tier {h.targetTier}:{' '}
+            <strong>{rec.text(h.summary)}</strong>{' '}
             <span className="muted">{formatWhen(h.createdAt).toLowerCase()}</span>
           </span>
           {h.sourceMessageId && (

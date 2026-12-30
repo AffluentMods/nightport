@@ -12,19 +12,20 @@
 
 <h1 class="title">Your first ten minutes</h1>
 <p class="lead">
-	From install to an AI doing real work in your own folder. You need one of these: a Claude, ChatGPT or
-	Gemini plan, an API key, or Ollama on your computer. Nightport itself is free and needs no account.
+	Connect one model, give it a task and review its work. You can start with a Claude, ChatGPT or Gemini plan, an API key, or a local model through Ollama.
 </p>
+
+<p>Prefer a walkthrough? <a href="/start">Copy a setup prompt for your AI</a>.</p>
 
 <h2 id="install">1. Install it</h2>
 <p>
-	Get the installer from the <a href="/download">downloads page</a>: Windows, or an AppImage or
+	On the <a href="/download">downloads page</a>, choose the Windows installer or an AppImage or
 	<code>.deb</code> package on Linux. macOS isn't out yet. The first time it opens, <strong>Take the
 	tour</strong> on Home shows where everything is in about a minute.
 </p>
 
 <h2 id="connection">2. Connect one AI</h2>
-<p>Pick the one you already have. One is enough to start.</p>
+<p>Choose the connection you already use.</p>
 <ul>
 	<li><strong>Claude:</strong> install Claude Code from <a href="https://claude.com/claude-code">claude.com/claude-code</a>.</li>
 	<li><strong>ChatGPT:</strong> run <code>npm install -g @openai/codex</code> in a terminal.</li>

@@ -1,7 +1,8 @@
 // The tab bar under a Settings page's title: one tab for each group on the page (their own titles),
 // so a long page is one click from any part. A tab scrolls to its group; the tab of the group in
 // view is the current one. Built from what the page shows, so it never lists a group that isn't there.
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { tabAfterKey } from './focus-moves';
 
 interface Tab {
   key: string;
@@ -23,6 +24,8 @@ export function SettingsTabs({
 }) {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [current, setCurrent] = useState(0);
+  /** The tab I picked and where that put the page: it stays the current one until the page moves on. */
+  const jumped = useRef<{ at: number; top: number } | null>(null);
 
   // The groups, read once the page has drawn and again whenever it changes (a group can appear late).
   useEffect(() => {
@@ -62,6 +65,8 @@ export function SettingsTabs({
     const sc = scroller.current;
     if (!sc || tabs.length < 2) return;
     const onScroll = () => {
+      if (jumped.current && Math.abs(jumped.current.top - sc.scrollTop) < 1) return setCurrent(jumped.current.at);
+      jumped.current = null;
       // Just below the sticky title, where a tab's jump puts its group (settings-layout.css).
       const head = sc.querySelector<HTMLElement>('.settings-page-head.sticky');
       const top = (head?.getBoundingClientRect().bottom ?? sc.getBoundingClientRect().top + 150) + 24;
@@ -79,19 +84,36 @@ export function SettingsTabs({
   }, [scroller, tabs]);
 
   if (tabs.length < 2) return null;
+  const jump = (i: number) => {
+    setCurrent(i);
+    tabs[i]!.el.scrollIntoView({ block: 'start', behavior: 'instant' });
+    if (scroller.current) jumped.current = { at: i, top: scroller.current.scrollTop };
+  };
   return (
-    <div className="settings-tabs" role="tablist" aria-label="Parts of this page" data-testid="settings-tabs">
+    <div
+      className="settings-tabs"
+      role="tablist"
+      aria-label="Parts of this page"
+      // One stop for Tab, and the arrow keys go through them.
+      onKeyDown={(e) => {
+        const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
+        const to = tabAfterKey(e.key, all.indexOf(document.activeElement as HTMLElement), all.length);
+        if (to === null) return;
+        e.preventDefault();
+        all[to]!.focus({ preventScroll: true });
+        jump(to);
+      }}
+      data-testid="settings-tabs"
+    >
       {tabs.map((t, i) => (
         <button
           key={t.key}
           type="button"
           role="tab"
           aria-selected={i === current}
+          tabIndex={i === current ? 0 : -1}
           className={i === current ? 'on' : ''}
-          onClick={() => {
-            setCurrent(i);
-            t.el.scrollIntoView({ block: 'start', behavior: 'instant' });
-          }}
+          onClick={() => jump(i)}
           data-testid={`settings-tab-${i}`}
         >
           {t.label}

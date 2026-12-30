@@ -27,6 +27,7 @@ import { labelWidth, placeLabels as placeLabels2D, type LabelItem } from './labe
 import { NeuralCore, type CoreLens, type CoreTopology } from './NeuralCore';
 import { FILE_KIND_WORD, FileCard, fileLine } from './FileCard';
 import { agoWords } from './ago';
+import { arrowPick, isTyping } from './keys';
 import { addToComposer, composerRoom } from '../components/Composer';
 import { isRemote } from '../remote/bridge';
 import { has3d } from '../has3d';
@@ -40,6 +41,8 @@ interface Props {
   onOpenNote(path: string): void;
   /** What my AIs remember: the page with the notes every new chat starts with. */
   onOpenNotes(): void;
+  /** The built-in development knowledge; left out where there is none (the phone's page). */
+  onOpenKnowledge?(): void;
   onError(message: string): void;
   /** The Brain's voice assistant docked below the core. */
   assistant?: ReactNode;
@@ -202,6 +205,7 @@ export function BrainView({
   onOpenChat,
   onOpenNote,
   onOpenNotes,
+  onOpenKnowledge,
   onError,
   assistant,
 }: Props) {
@@ -582,6 +586,25 @@ export function BrainView({
       }
     }
   }, []);
+
+  // Picked with the keyboard, its card has the focus next; closed again, what I picked it with has.
+  const card = useRef<HTMLElement>(null);
+  const toCard = useRef(false);
+  const cameFrom = useRef<HTMLElement | null>(null);
+  const byKey = (id: string, from: HTMLElement | null) => {
+    cameFrom.current = from;
+    if (id === selectedId) card.current?.focus({ preventScroll: true });
+    else toCard.current = true;
+  };
+  useEffect(() => {
+    if (selectedId && toCard.current) card.current?.focus({ preventScroll: true });
+    else if (!selectedId && cameFrom.current) {
+      // The card is gone, and its focus with it. Where I went myself meanwhile stays.
+      if (document.activeElement === document.body && cameFrom.current.isConnected) cameFrom.current.focus();
+      cameFrom.current = null;
+    }
+    toCard.current = false;
+  }, [selectedId]);
 
   const focusNode = useCallback((id: string | null) => {
     setActiveBridgeKey(null);
@@ -990,10 +1013,9 @@ export function BrainView({
   // depth, [ hides or shows the left panel.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing =
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        (e.target instanceof HTMLElement && e.target.isContentEditable);
+      // A window over the page has the keys to itself.
+      if (e.defaultPrevented || document.querySelector('dialog:modal')) return;
+      const typing = isTyping(e.target);
       if ((e.key === '/' && !typing) || (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey))) {
         e.preventDefault();
         searchRef.current?.focus();
@@ -1088,9 +1110,10 @@ export function BrainView({
       setSearchIdx((i) => Math.max(0, i - 1));
     } else if (e.key === 'Enter' && searchResults[searchIdx]) {
       const pick = searchResults[searchIdx]!;
+      searchRef.current?.blur();
+      byKey(pick.id, searchRef.current);
       selectNode(pick.id, true, false);
       setQuery('');
-      searchRef.current?.blur();
     } else if (e.key === 'Escape') {
       setQuery('');
       searchRef.current?.blur();
@@ -1229,15 +1252,27 @@ export function BrainView({
             onKeyDown={onSearchKey}
             placeholder="Find a project, chat or note"
             aria-label="Find in the Brain"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={query.trim() !== ''}
+            aria-controls="core-search-list"
+            aria-activedescendant={query.trim() && searchResults[searchIdx] ? `core-found-${searchIdx}` : undefined}
             data-testid="core-search"
           />
           <kbd>/</kbd>
           {query.trim() && (
-            <ul className="core-search-results" role="listbox" data-testid="core-search-results">
+            <ul
+              id="core-search-list"
+              className="core-search-results"
+              role="listbox"
+              aria-label="Found in the Brain"
+              data-testid="core-search-results"
+            >
               {searchResults.length === 0 && <li className="empty">Nothing here has that name</li>}
               {searchResults.map((n, i) => (
                 <li
                   key={n.id}
+                  id={`core-found-${i}`}
                   role="option"
                   aria-selected={i === searchIdx}
                   onMouseEnter={() => setSearchIdx(i)}
@@ -1335,6 +1370,19 @@ export function BrainView({
           </button>
         )}
 
+        {onOpenKnowledge && (
+          <button
+            type="button"
+            className="core-btn"
+            onClick={onOpenKnowledge}
+            title="Built-in guides for the kinds of software you build"
+            data-testid="core-knowledge"
+          >
+            <Icon name="book" size={13} />
+            <span className="core-btn-word">Knowledge</span>
+          </button>
+        )}
+
         <button
           type="button"
           className="core-btn"
@@ -1394,11 +1442,20 @@ export function BrainView({
                     if (rKey && !isHidden) setHoveredRegionKey(rKey);
                   }}
                   onMouseLeave={() => setHoveredRegionKey((cur) => (cur === rKey ? null : cur))}
+                  onFocus={() => {
+                    if (rKey && !isHidden) setHoveredRegionKey(rKey);
+                  }}
+                  onBlur={() => setHoveredRegionKey((cur) => (cur === rKey ? null : cur))}
                 >
                   <button
                     type="button"
                     className={`core-lobe-name ${isHidden ? 'off' : ''}`}
-                    onClick={() => selectNode(s.project.id, true, false)}
+                    aria-pressed={isSelected}
+                    onClick={(e) => {
+                      // A press of Enter or Space, not of the mouse.
+                      if (e.detail === 0) byKey(s.project.id, e.currentTarget);
+                      selectNode(s.project.id, true, false);
+                    }}
                     onDoubleClick={() => focusNode(s.project.id)}
                     title={`Go to ${s.project.label} (double-click to look closer)`}
                   >
@@ -1447,15 +1504,17 @@ export function BrainView({
           </div>
           <h4>Names</h4>
           <div className="core-names" role="radiogroup" aria-label="Names on the brain" data-testid="core-names">
-            {NAMES.map((m) => (
+            {NAMES.map((m, i) => (
               <button
                 key={m.id}
                 type="button"
                 role="radio"
                 aria-checked={names === m.id}
+                tabIndex={names === m.id ? 0 : -1}
                 className={names === m.id ? 'on' : ''}
                 title={m.title}
                 onClick={() => setNames(m.id)}
+                onKeyDown={(e) => arrowPick(e, i, NAMES, (x) => setNames(x.id))}
                 data-testid={`core-names-${m.id}`}
               >
                 {m.label}
@@ -1497,7 +1556,10 @@ export function BrainView({
                 if (el) projectTagsRef.current.set(s.project.id, el);
                 else projectTagsRef.current.delete(s.project.id);
               }}
-              onClick={() => selectNode(s.project.id, true, false)}
+              onClick={(e) => {
+                if (e.detail === 0) byKey(s.project.id, e.currentTarget);
+                selectNode(s.project.id, true, false);
+              }}
               onDoubleClick={() => focusNode(s.project.id)}
               data-testid={`core-card-${s.project.id}`}
             >
@@ -1554,6 +1616,8 @@ export function BrainView({
           {/* Universal Right Inspector: works for Projects AND Chats, Docs, Notes, Files, Memories, Tags, Folders */}
           {selNode && (
             <aside
+              ref={card}
+              tabIndex={-1}
               className="core-panel core-inspector"
               aria-label={`${selNode.label} inspector`}
               data-testid="core-inspector"
@@ -1608,6 +1672,7 @@ export function BrainView({
                   <div className="core-hops" role="group" aria-label="How far to follow the links">
                     <button
                       type="button"
+                      aria-pressed={hopDepth === 1}
                       className={hopDepth === 1 ? 'on' : ''}
                       onClick={() => setHopDepth(1)}
                       title="Only what is linked to it (1)"
@@ -1616,6 +1681,7 @@ export function BrainView({
                     </button>
                     <button
                       type="button"
+                      aria-pressed={hopDepth === 2}
                       className={hopDepth === 2 ? 'on' : ''}
                       onClick={() => setHopDepth(2)}
                       title="Also what those are linked to (2)"

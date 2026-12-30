@@ -49,8 +49,7 @@ import { NewChatSetup, StarterSkills } from './NewChatSetup';
 import { ChangesPane } from './ChangesPane';
 import { CopyBar } from './CopyBar';
 import './studio.css';
-import { huddlePromptOf } from './HuddleFold';
-import { relayedMessages } from '../relayed';
+import './chat-workspace.css';
 import { LoadFailed } from './LoadFailed';
 import { useSettled } from './useSettled';
 import { DevicePane } from './DevicePane';
@@ -81,7 +80,30 @@ import { TeamStrip } from './TeamBoard';
 import { progressWords } from './TasksPane';
 import { formatWhen } from '../format';
 import { formatDuration, toolWords } from '../words';
-import { useSmartScroll } from './useSmartScroll';
+import { REATTACH_GAP, useSmartScroll } from './useSmartScroll';
+import {
+  type AnchorKind,
+  type ChatReadingPosition,
+  type LatestSeen,
+  OWN_SEND_TOP_INSET,
+  type ScrollAnchor,
+  armOwnSendPosition,
+  cancelOwnSendPosition,
+  captureLatestSeen,
+  captureViewportAnchor,
+  clearReadingPosition,
+  computeRestoredScrollTop,
+  findAnchorElement,
+  getReadingPosition,
+  hasNewActivitySince,
+  initialReachForSavedPosition,
+  isOwnUserMessage,
+  lastOwnUserMessageId,
+  resolveOwnSendPosition,
+  saveReadingSpot,
+  shouldMarkNewOnRestore,
+  stepReadingRestore,
+} from './chatReadingPosition';
 import { RetryButton, SettledTranscript, StreamingDraft } from './ChatTranscript';
 import { Select } from './Select';
 
@@ -393,15 +415,23 @@ export function ChatPane({
   onCloseSplit,
 }: Props) {
   const keys = useKeybindings();
+  // Capture the saved session reading position once per mount; explicit Search/deep-link jumps win.
+  const initialSaved = useMemo(() => (focusMessageId ? null : getReadingPosition(chatId)), [chatId, focusMessageId]);
+  const initialReach = useMemo(
+    () => initialReachForSavedPosition(initialSaved, focusMessageId),
+    [initialSaved, focusMessageId],
+  );
   const {
     snap,
     replaceChat,
     loadMore,
     loadTo,
     loadingMore,
+    loadEpoch,
+    lastLoadFailed,
     failed,
     retry: loadAgain,
-  } = useChat(chatId, onError, focusMessageId ?? null);
+  } = useChat(chatId, onError, initialReach);
   // A second opinion on its way into this chat, on the review editor first.
   const [opinion, setOpinion] = useState<{ reviewer: ModelId; text: string } | null>(null);
   // Command cards for this chat, for as long as it's open. Never stored, never sent to a model.
@@ -628,17 +658,6 @@ export function ChatPane({
     },
     [chatId, copyMoved, report],
   );
-  const editMessage = useCallback(
-    (messageId: number, text: string) =>
-      unwrap(api.chats.editResend({ chatId, messageId, text })).then(
-        () => true,
-        (e: unknown) => {
-          report(e);
-          return false;
-        },
-      ),
-    [chatId, report],
-  );
   const retry = useCallback(() => void unwrap(api.chats.retry({ chatId })).catch(report), [chatId, report]);
   const openReviewOpinion = useCallback((op: { reviewer: ModelId; text: string }) => setOpinion(op), []);
 
@@ -721,10 +740,66 @@ export function ChatPane({
       .catch(() => undefined);
   }, [chatId, ownCopy, copyMoves, busy]);
   const focused = useRef<number | null>(null);
+  const pendingRestoreRef = useRef<ChatReadingPosition | null>(initialSaved);
+  const restoreLoadsRef = useRef(0);
+  const pinAnchorRef = useRef<{ kind: AnchorKind; id: number; offsetPx: number; until: number } | null>(null);
+  const armedSendRef = useRef<{ token: number; afterId: number | null; messageId: number | null } | null>(null);
+  const lastSpotRef = useRef<{ anchor: ScrollAnchor; scrollTop: number } | null>(null);
+  const captureFrameRef = useRef<number | null>(null);
+  const ordsRef = useRef<ReadonlyMap<string, number>>(new Map());
+  const itemsNow = useRef(snap?.items);
+  itemsNow.current = snap?.items;
+  const latestSeenNow = useRef<LatestSeen | null>(null);
+  if (snap) latestSeenNow.current = captureLatestSeen(snap.items, snap.pending.length, snap.draft.length);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const disarmOwnSend = useCallback(() => {
+    const armed = armedSendRef.current;
+    if (!armed) return;
+    armedSendRef.current = null;
+    cancelOwnSendPosition(chatId, armed.token);
+  }, [chatId]);
+
+  const scheduleSpotCapture = useCallback(() => {
+    if (captureFrameRef.current !== null || pendingRestoreRef.current !== null) return;
+    captureFrameRef.current = window.requestAnimationFrame(() => {
+      captureFrameRef.current = null;
+      const el = scrollContainerRef.current;
+      if (!el || scroll.followingRef.current || pendingRestoreRef.current !== null) return;
+      const anchor = captureViewportAnchor(el, ordsRef.current);
+      if (anchor) lastSpotRef.current = { anchor, scrollTop: el.scrollTop };
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onUserScrollInteract = useCallback(() => {
+    pinAnchorRef.current = null;
+    if (pendingRestoreRef.current !== null) pendingRestoreRef.current = null;
+    if (!scroll.followingRef.current) scheduleSpotCapture();
+  }, [scheduleSpotCapture]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onCatchUp = useCallback(() => {
+    pinAnchorRef.current = null;
+    pendingRestoreRef.current = null;
+    lastSpotRef.current = null;
+    disarmOwnSend();
+    clearReadingPosition(chatId);
+  }, [chatId, disarmOwnSend]);
+
+  const onDetach = useCallback(() => {
+    pinAnchorRef.current = null;
+    disarmOwnSend();
+    scheduleSpotCapture();
+  }, [disarmOwnSend, scheduleSpotCapture]);
 
   // Following the chat (Discord-style): stays at the bottom while you're near the bottom, keeps your
   // reading position once you scroll up a decent amount, and shows a "New messages" pill on replies.
-  const scroll = useSmartScroll();
+  const scroll = useSmartScroll({
+    initialFollowing: initialSaved === null,
+    onCatchUp,
+    onDetach,
+    onUserInteract: onUserScrollInteract,
+  });
+  scrollContainerRef.current = scroll.containerRef.current;
   const toLatest = scroll.toLatest;
   // A long chat mounts only its latest steps; older ones load as you scroll up (or all at once when
   // opened at a message from Search), so opening and typing stay quick.
@@ -756,7 +831,8 @@ export function ChatPane({
     if (!target || !root) return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting) && !scroll.followingRef.current) showEarlier();
+        if (entries.some((e) => e.isIntersecting) && !scroll.followingRef.current && pendingRestoreRef.current === null)
+          showEarlier();
       },
       { root, rootMargin: '600px 0px 0px 0px' },
     );
@@ -781,6 +857,189 @@ export function ChatPane({
     () => new Map<string, number>((snap?.items ?? []).map((i) => [`${i.type === 'tool' ? 't' : 'm'}:${i.id}`, i.ord])),
     [snap?.items],
   );
+  ordsRef.current = ords;
+
+  // Bind an armed own-send to its real message ID as soon as that message arrives in the transcript.
+  useEffect(() => {
+    const armed = armedSendRef.current;
+    if (!armed || armed.messageId !== null || !snap?.items.length) return;
+    for (let i = snap.items.length - 1; i >= 0; i--) {
+      const item = snap.items[i]!;
+      if (!isOwnUserMessage(item)) continue;
+      if (armed.afterId === null || item.id > armed.afterId) {
+        armed.messageId = item.id;
+        resolveOwnSendPosition(chatId, armed.token, item.id);
+      }
+      break;
+    }
+  }, [chatId, snap?.items]);
+
+  // Restore saved reading spot or last own-sent anchor once the transcript is mounted.
+  useLayoutEffect(() => {
+    if (focusMessageId) {
+      pendingRestoreRef.current = null;
+      return;
+    }
+    const saved = pendingRestoreRef.current;
+    const el = scroll.containerRef.current;
+    if (!saved || !snap || !el) return;
+    const attempt = { pending: saved, loadsIssued: restoreLoadsRef.current };
+    const target = stepReadingRestore(attempt, snap.items, {
+      hasEarlier: Boolean(snap.hasEarlier),
+      isLoading: loadingMore.current,
+      loadFailed: lastLoadFailed.current,
+      loadTo: (req) => loadTo.current(req),
+      loadMore,
+    });
+    restoreLoadsRef.current = attempt.loadsIssued;
+    if (!target || target.status === 'wait' || target.status === 'load-to' || target.status === 'load-more') return;
+    if (target.status === 'found') {
+      const anchorEl = findAnchorElement(el, target.kind, target.id);
+      if (!anchorEl) {
+        const at = snap.items.findIndex((i) => i.type === target.kind && i.id === target.id);
+        const need = at < 0 ? 0 : snap.items.length - at + 10;
+        if (need > shownRef.current) {
+          setShown(need);
+          return;
+        }
+        // Anchor item is inside a collapsed container or not renderable: finish cleanly at latest.
+        pendingRestoreRef.current = null;
+        clearReadingPosition(chatId);
+        scroll.toLatest(false);
+        return;
+      }
+      const top = computeRestoredScrollTop(el, anchorEl, target.offsetPx);
+      const gapAfter = el.scrollHeight - top - el.clientHeight;
+      const followAfter = saved.mode === 'own-send' && gapAfter <= REATTACH_GAP;
+      scroll.restoreScroll(top, followAfter);
+      if (!followAfter) {
+        if (
+          shouldMarkNewOnRestore(saved, {
+            items: snap.items,
+            draft: snap.draft,
+            pendingCount: snap.pending.length,
+            target: { kind: target.kind, id: target.id, exact: target.exact },
+            gapAfter,
+            reattachGap: REATTACH_GAP,
+          })
+        ) {
+          scroll.markNew();
+        }
+        pinAnchorRef.current = {
+          kind: target.kind,
+          id: target.id,
+          offsetPx: target.offsetPx,
+          until: performance.now() + 500,
+        };
+      }
+      pendingRestoreRef.current = null;
+      if (saved.mode === 'own-send') clearReadingPosition(chatId);
+      prevSeen.current = {
+        seen: captureLatestSeen(snap.items, snap.pending.length, snap.draft.length),
+        draft: snap.draft,
+      };
+      return;
+    }
+    if (target.status === 'fallback-scroll') {
+      scroll.restoreScroll(target.scrollTop, false);
+      const gapAfter = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (
+        shouldMarkNewOnRestore(saved, {
+          items: snap.items,
+          draft: snap.draft,
+          pendingCount: snap.pending.length,
+          gapAfter,
+          reattachGap: REATTACH_GAP,
+        })
+      ) {
+        scroll.markNew();
+      }
+      pendingRestoreRef.current = null;
+      prevSeen.current = {
+        seen: captureLatestSeen(snap.items, snap.pending.length, snap.draft.length),
+        draft: snap.draft,
+      };
+      return;
+    }
+    pendingRestoreRef.current = null;
+    clearReadingPosition(chatId);
+    scroll.toLatest(false);
+  }, [chatId, focusMessageId, lastLoadFailed, loadEpoch, loadMore, loadTo, loadingMore, scroll, shown, snap]);
+
+  // Brief post-restore layout guard: keeps the restored anchor steady if code blocks or images resize
+  // right after mount, and cancels immediately on any user interaction.
+  const transcriptEl = scroll.containerRef.current;
+  useEffect(() => {
+    if (!transcriptEl || typeof ResizeObserver === 'undefined') return;
+    const stabilize = () => {
+      const pin = pinAnchorRef.current;
+      if (!pin) return;
+      if (performance.now() > pin.until || scroll.followingRef.current) {
+        pinAnchorRef.current = null;
+        return;
+      }
+      const anchorEl = findAnchorElement(transcriptEl, pin.kind, pin.id);
+      if (!anchorEl) return;
+      const top = computeRestoredScrollTop(transcriptEl, anchorEl, pin.offsetPx);
+      if (Math.abs(transcriptEl.scrollTop - top) >= 1) scroll.restoreScroll(top, false);
+    };
+    const ro = new ResizeObserver(stabilize);
+    ro.observe(transcriptEl);
+    for (const child of Array.from(transcriptEl.children)) ro.observe(child);
+    return () => ro.disconnect();
+  }, [scroll, transcriptEl]);
+
+  // Persist reading spot (or keep armed own-send) in memory right before DOM teardown on chat switch.
+  useLayoutEffect(() => {
+    return () => {
+      if (captureFrameRef.current !== null) {
+        window.cancelAnimationFrame(captureFrameRef.current);
+        captureFrameRef.current = null;
+      }
+      pinAnchorRef.current = null;
+      // Switching away before a previous saved spot finished loading: preserve it untouched.
+      if (pendingRestoreRef.current !== null) return;
+      const armed = armedSendRef.current;
+      if (armed && scroll.followingRef.current) {
+        if (armed.messageId === null && itemsNow.current?.length) {
+          for (let i = itemsNow.current.length - 1; i >= 0; i--) {
+            const item = itemsNow.current[i]!;
+            if (!isOwnUserMessage(item)) continue;
+            if (armed.afterId === null || item.id > armed.afterId) {
+              armed.messageId = item.id;
+              resolveOwnSendPosition(chatId, armed.token, item.id);
+            }
+            break;
+          }
+        }
+        return;
+      }
+      if (!scroll.followingRef.current) {
+        const el = scrollContainerRef.current;
+        const live = el ? captureViewportAnchor(el, ordsRef.current) : null;
+        const anchor = live ?? lastSpotRef.current?.anchor ?? null;
+        if (anchor) {
+          saveReadingSpot(chatId, anchor, el?.scrollTop ?? lastSpotRef.current?.scrollTop ?? 0, {
+            seen: latestSeenNow.current,
+            hadUnread: scroll.hasNewRef.current,
+          });
+          return;
+        }
+      }
+      clearReadingPosition(chatId);
+    };
+  }, [chatId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const findFollow = useCallback(
+    (on: boolean) => {
+      if (!on) {
+        pendingRestoreRef.current = null;
+        pinAnchorRef.current = null;
+        disarmOwnSend();
+      }
+      scroll.follow(on);
+    },
+    [disarmOwnSend, scroll],
+  );
   const find = useFind({
     box: scroll.containerRef,
     selector: '[data-mid], [data-tid]',
@@ -800,41 +1059,49 @@ export function ChatPane({
       loadTo.current(target);
     },
     loading: () => loadingMore.current,
-    follow: scroll.follow,
+    follow: findFollow,
     version: `${ords.size}:${snap?.items.at(-1)?.id ?? 0}:${recordingVersion}`,
     onError: report,
   });
-  const prevSeen = useRef<{ last: string; draft: string; pending: number } | null>(null);
+  const prevSeen = useRef<{ seen: LatestSeen; draft: string } | null>(null);
+  const newestItem = snap?.items.at(-1);
+  const newestKey = newestItem ? `${newestItem.type}:${newestItem.id}:${newestItem.ord}` : '';
 
   useEffect(() => {
     if (!snap) return;
-    // The newest step: older ones that were loaded are nothing new.
-    const newest = snap.items.at(-1);
-    const last = newest ? `${newest.type}:${newest.id}` : '';
+    // The newest step: older ones that were loaded or rewound are nothing new.
+    const currentSeen = captureLatestSeen(snap.items, snap.pending.length, snap.draft.length);
     if (focusMessageId && focused.current !== focusMessageId) {
       const el = chatRef.current?.querySelector(`[data-mid="${focusMessageId}"]`);
       if (el) {
         focused.current = focusMessageId;
+        pendingRestoreRef.current = null;
+        pinAnchorRef.current = null;
         // Opened at a message (from Search): reading there, not following.
         scroll.follow(false);
         el.scrollIntoView({ block: 'center' });
         el.classList.add('focus');
         setTimeout(() => el.classList.remove('focus'), 2500);
-        prevSeen.current = { last, draft: snap.draft, pending: snap.pending.length };
+        prevSeen.current = { seen: currentSeen, draft: snap.draft };
         return;
       }
     }
+    if (pendingRestoreRef.current !== null) return;
     const prev = prevSeen.current;
-    prevSeen.current = { last, draft: snap.draft, pending: snap.pending.length };
+    prevSeen.current = { seen: currentSeen, draft: snap.draft };
     if (focused.current !== null && focused.current === focusMessageId) return;
     if (prev && !scroll.followingRef.current) {
-      const grew =
-        last !== prev.last || (Boolean(snap.draft) && snap.draft !== prev.draft) || snap.pending.length > prev.pending;
+      const grew = hasNewActivitySince(prev.seen, {
+        items: snap.items,
+        draft: snap.draft,
+        pendingCount: snap.pending.length,
+        prevDraft: prev.draft,
+      });
       if (grew) scroll.markNew();
       return;
     }
     scroll.syncScroll();
-  }, [snap?.items.length, snap?.draft, snap?.pending.length, focusMessageId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [newestKey, snap?.items.length, snap?.draft, snap?.pending.length, focusMessageId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { loaded: profilesLoaded, profiles, profileById } = useProfilesStore();
 
@@ -910,16 +1177,30 @@ export function ChatPane({
         return true;
       }
       // What I send, and the answer to it, come into view.
+      pendingRestoreRef.current = null;
+      pinAnchorRef.current = null;
       toLatest();
+      const afterId = lastOwnUserMessageId(itemsNow.current ?? []);
+      const token = armOwnSendPosition(chatId, afterId, OWN_SEND_TOP_INSET, latestSeenNow.current);
+      armedSendRef.current = { token, afterId, messageId: null };
       try {
         const r = await unwrap(
           api.chats.send({ chatId, text, attachmentIds: attachmentIds.length ? attachmentIds : undefined }),
         );
-        if (r.card) setCards((cur) => [...cur.slice(-4), r.card!]);
-        // A prefix sent it to another chat: go there.
-        else if (r.chatId !== chatId) onOpenChat(r.projectId, r.chatId);
+        if (r.card) {
+          cancelOwnSendPosition(chatId, token);
+          if (armedSendRef.current?.token === token) armedSendRef.current = null;
+          setCards((cur) => [...cur.slice(-4), r.card!]);
+        } else if (r.chatId !== chatId) {
+          // A prefix sent it to another chat: go there without leaving a stale anchor here.
+          cancelOwnSendPosition(chatId, token);
+          if (armedSendRef.current?.token === token) armedSendRef.current = null;
+          onOpenChat(r.projectId, r.chatId);
+        }
         return true;
       } catch (e) {
+        cancelOwnSendPosition(chatId, token);
+        if (armedSendRef.current?.token === token) armedSendRef.current = null;
         report(e);
         return false;
       }
@@ -930,15 +1211,29 @@ export function ChatPane({
   /** Stops the running turn and sends at once. */
   const sendNow = useCallback(
     async (text: string, attachmentIds: number[] = []) => {
+      pendingRestoreRef.current = null;
+      pinAnchorRef.current = null;
       toLatest();
+      const afterId = lastOwnUserMessageId(itemsNow.current ?? []);
+      const token = armOwnSendPosition(chatId, afterId, OWN_SEND_TOP_INSET, latestSeenNow.current);
+      armedSendRef.current = { token, afterId, messageId: null };
       try {
         const r = await unwrap(
           api.chats.sendNow({ chatId, text, attachmentIds: attachmentIds.length ? attachmentIds : undefined }),
         );
-        if (r.card) setCards((cur) => [...cur.slice(-4), r.card!]);
-        else if (r.chatId !== chatId) onOpenChat(r.projectId, r.chatId);
+        if (r.card) {
+          cancelOwnSendPosition(chatId, token);
+          if (armedSendRef.current?.token === token) armedSendRef.current = null;
+          setCards((cur) => [...cur.slice(-4), r.card!]);
+        } else if (r.chatId !== chatId) {
+          cancelOwnSendPosition(chatId, token);
+          if (armedSendRef.current?.token === token) armedSendRef.current = null;
+          onOpenChat(r.projectId, r.chatId);
+        }
         return true;
       } catch (e) {
+        cancelOwnSendPosition(chatId, token);
+        if (armedSendRef.current?.token === token) armedSendRef.current = null;
         report(e);
         return false;
       }
@@ -946,14 +1241,32 @@ export function ChatPane({
     [chatId, onOpenChat, report, toLatest],
   );
 
+  const editMessage = useCallback(
+    (messageId: number, text: string) => {
+      pendingRestoreRef.current = null;
+      pinAnchorRef.current = null;
+      toLatest();
+      const beforeEdited = (itemsNow.current ?? []).filter((i) => i.type !== 'message' || i.id < messageId);
+      const afterId = lastOwnUserMessageId(beforeEdited);
+      const token = armOwnSendPosition(chatId, afterId);
+      armedSendRef.current = { token, afterId, messageId: null };
+      return unwrap(api.chats.editResend({ chatId, messageId, text })).then(
+        () => true,
+        (e: unknown) => {
+          cancelOwnSendPosition(chatId, token);
+          if (armedSendRef.current?.token === token) armedSendRef.current = null;
+          report(e);
+          return false;
+        },
+      );
+    },
+    [chatId, report, toLatest],
+  );
+
   const interrupt = useCallback(() => void unwrap(api.chats.interrupt({ chatId })).catch(report), [chatId, report]);
-  const itemsNow = useRef(snap?.items);
-  itemsNow.current = snap?.items;
   /** What I wrote last here myself: not another chat's message, not a huddle's prompt. */
   const lastSent = useCallback(() => {
-    const mine = itemsNow.current?.findLast(
-      (i) => i.type === 'message' && i.author === 'affluent' && !huddlePromptOf(i) && !relayedMessages(i.text),
-    );
+    const mine = itemsNow.current?.findLast((i) => isOwnUserMessage(i));
     return mine?.type === 'message' ? mine.text : null;
   }, []);
 
@@ -985,13 +1298,55 @@ export function ChatPane({
     [chatProvider, chatUltra, model],
   );
 
+  // Who answers, once in the whole chat: its mark beside the model. The rest of it is in the tooltip
+  // and for screen readers; the account shows only when there are several to mix up.
+  const answersOn = chatProfile?.model ?? chatModel ?? snap?.session.model ?? null;
+  const signIn = credentialLabel(snap?.session.credential ?? null);
+  const claudeName = chatProvider === 'claude' ? accountName(accounts, chatClaudeAccount) : null;
+  const severalAccounts = claudeName !== null && accounts.length > 1;
+  const who = useMemo(
+    () => (
+      <span
+        className="chat-who"
+        title={`${providerName}${claudeName ? ` (${rec.name(claudeName)})` : ''}${answersOn ? `, ${answersOn}` : ''}. ${signIn}.`}
+        data-testid={secondary ? undefined : 'chat-who'}
+      >
+        {chatProfile ? (
+          <ProfileGlyph icon={chatProfile.icon} color={chatProfile.color} size={15} />
+        ) : (
+          <ModelIcon provider={chatProvider} account={chatClaudeAccount} size={15} />
+        )}
+        <span className="visually-hidden">{providerName}</span>
+        <span className="visually-hidden">(</span>
+        <span className={severalAccounts ? 'chat-who-account' : 'visually-hidden'}>
+          {chatProfile ? chatProfile.model : claudeName ? rec.name(claudeName) : MODEL_MAKERS[chatProvider]}
+        </span>
+        <span className="visually-hidden">)</span>
+      </span>
+    ),
+    [
+      answersOn,
+      chatClaudeAccount,
+      chatProfile,
+      chatProvider,
+      claudeName,
+      providerName,
+      rec,
+      // The masker is one object: its version says when names change.
+      recordingVersion,
+      secondary,
+      severalAccounts,
+      signIn,
+    ],
+  );
+
   const controls = useMemo(
     () => (
       <>
+        {who}
         {chatProvider === 'api' ? (
           profiles.length > 0 && (
             <label className="control chat-profile-picker" title="Switch model profile for this chat">
-              {chatProfile && <ProfileGlyph icon={chatProfile.icon} color={chatProfile.color} size={13} />}
               <Select
                 aria-label="Model profile"
                 value={chatProfileId ?? ''}
@@ -1082,6 +1437,7 @@ export function ChatPane({
       switchProfile,
       switchTo,
       ultra,
+      who,
     ],
   );
 
@@ -1259,9 +1615,23 @@ export function ChatPane({
         topSlot &&
         createPortal(
           <header className="chat-header">
-            <span className="chat-crumb" title={rec.path(project.path)}>
-              {rec.name(project.name)}
-            </span>
+            {onOpenProject ? (
+              <button
+                type="button"
+                className="ghost small chat-crew"
+                data-testid="chat-open-crew"
+                onClick={onOpenProject}
+                aria-label={`${rec.name(project.name)}: open its chats and crew`}
+                title={`Open ${rec.name(project.name)}: its chats and what they are doing\n${rec.path(project.path)}`}
+              >
+                <Icon name="users" size={14} />
+                <span className="chat-crumb">{rec.name(project.name)}</span>
+              </button>
+            ) : (
+              <span className="chat-crumb" title={rec.path(project.path)}>
+                {rec.name(project.name)}
+              </span>
+            )}
             <span className="chat-crumb-sep" aria-hidden="true">
               /
             </span>
@@ -1306,18 +1676,6 @@ export function ChatPane({
                 </span>
               )}
             </div>
-            {onOpenProject && (
-              <button
-                type="button"
-                className="ghost small chat-crew"
-                data-testid="chat-open-crew"
-                onClick={onOpenProject}
-                title={`Open ${rec.name(project.name)}: its chats and what they are doing`}
-              >
-                <Icon name="users" size={14} />
-                <span className="chat-crew-word">Crew</span>
-              </button>
-            )}
             {roomMates.length > 1 && (
               <span className="room-faces chat-room-faces" role="group" aria-label="This work on other models">
                 {roomMates.map((c) => {
@@ -1374,54 +1732,6 @@ export function ChatPane({
                 </span>
               )}
             </div>
-            <div className="chat-actions chat-who-block">
-              {/* Who I'm talking to, beside the title: profile name/color for API chats, else provider. */}
-              <span
-                className="chat-who"
-                title={`${providerName}${(chatProfile?.model ?? chat.model ?? snap.session.model) ? `, ${chatProfile?.model ?? chat.model ?? snap.session.model}` : ''}. ${credentialLabel(snap.session.credential)}.`}
-                data-testid="chat-who"
-              >
-                {chatProfile ? (
-                  <>
-                    <ProfileGlyph icon={chatProfile.icon} color={chatProfile.color} size={15} />
-                    <span style={{ color: chatProfile.color }}>{chatProfile.name}</span>
-                    <span className="chat-who-sub">({chatProfile.model})</span>
-                  </>
-                ) : (
-                  <>
-                    <ModelIcon provider={chat.provider} account={chat.claudeAccount} size={15} />
-                    {providerName}
-                    <span className="chat-who-sub">
-                      (
-                      {chat.provider === 'claude'
-                        ? (accountName(accounts, chat.claudeAccount) ?? MODEL_MAKERS.claude)
-                        : MODEL_MAKERS[chat.provider]}
-                      )
-                    </span>
-                  </>
-                )}
-              </span>
-              <button
-                type="button"
-                className={`ghost icon-only star-toggle ${chat.starred ? 'is-starred' : ''}`}
-                aria-pressed={chat.starred}
-                aria-label={chat.starred ? 'Starred: remove from Favorites' : 'Star: add to Favorites'}
-                title={
-                  chat.starred ? 'Starred. Click to remove it from Favorites' : 'Star this chat to keep it in Favorites'
-                }
-                onClick={() =>
-                  void unwrap(api.chats.setStarred({ id: chat.id, starred: !chat.starred }))
-                    .then((c) => {
-                      replaceChat(c);
-                      onStarred(c);
-                    })
-                    .catch(report)
-                }
-                data-testid="star-chat"
-              >
-                <Icon name="star" size={15} />
-              </button>
-            </div>
           </header>,
           topSlot,
         )}
@@ -1451,6 +1761,26 @@ export function ChatPane({
             >
               <Icon name="folder" size={14} />
               <span className="btn-label">Open folder</span>
+            </button>
+            <button
+              type="button"
+              className={`ghost icon-only star-toggle ${chat.starred ? 'is-starred' : ''}`}
+              aria-pressed={chat.starred}
+              aria-label={chat.starred ? 'Starred: remove from Favorites' : 'Star: add to Favorites'}
+              title={
+                chat.starred ? 'Starred. Click to remove it from Favorites' : 'Star this chat to keep it in Favorites'
+              }
+              onClick={() =>
+                void unwrap(api.chats.setStarred({ id: chat.id, starred: !chat.starred }))
+                  .then((c) => {
+                    replaceChat(c);
+                    onStarred(c);
+                  })
+                  .catch(report)
+              }
+              data-testid="star-chat"
+            >
+              <Icon name="star" size={15} />
             </button>
             <Menu
               label="More for this chat"
@@ -1547,7 +1877,7 @@ export function ChatPane({
       {exported && (
         <div className="header-note" role="status" data-testid="exported-note">
           <Icon name="check" size={14} />
-          <span className="spacer">Saved this chat to {exported}</span>
+          <span className="spacer">Saved this chat to {rec.path(exported)}</span>
           <button type="button" className="ghost small" onClick={() => setExported(null)}>
             Dismiss
           </button>
@@ -1649,19 +1979,21 @@ export function ChatPane({
                     )}
                     {snap.items.length === 0 && !snap.draft && (
                       <div className="transcript-empty">
-                        {chatProfile ? (
-                          <ProfileChip profile={chatProfile} />
-                        ) : (
-                          <ModelTag
-                            provider={chat.provider}
-                            account={chat.claudeAccount}
-                            model={chat.model ?? snap.session.model}
-                          />
-                        )}
                         {chat.worktreePath ? (
-                          <p>
-                            Works in <span className="mono">{rec.path(cwd)}</span>
-                          </p>
+                          <>
+                            {chatProfile ? (
+                              <ProfileChip profile={chatProfile} />
+                            ) : (
+                              <ModelTag
+                                provider={chat.provider}
+                                account={chat.claudeAccount}
+                                model={chat.model ?? snap.session.model}
+                              />
+                            )}
+                            <p>
+                              Works in <span className="mono">{rec.path(cwd)}</span>
+                            </p>
+                          </>
                         ) : (
                           <NewChatSetup
                             chat={chat}
@@ -1808,21 +2140,6 @@ export function ChatPane({
 
           <AgentsStrip tasks={tasks ?? []} onOpen={onOpenTasks} />
 
-          <QueueList
-            chatId={chatId}
-            queue={snap.queue}
-            busy={snap.busy}
-            providerName={providerName}
-            chats={allChats}
-            folderId={chat.listFolderId}
-            projectId={chat.projectId}
-            hereName={currentFolderName ?? project.name}
-            onOpenFile={openFile}
-            onOpenChat={onOpenChat}
-            onPicking={() => onChanged(chat)}
-            onError={onError}
-          />
-
           {huddle && (
             <div className="huddle-ending-chat">
               <HuddleEnding
@@ -1839,6 +2156,7 @@ export function ChatPane({
           )}
 
           <TeamStrip
+            busy={snap.busy}
             chatId={chatId}
             chats={chatsById}
             onOpenChat={(id) => onOpenChat(chat.projectId, id)}
@@ -1876,6 +2194,22 @@ export function ChatPane({
               ))}
             </div>
           )}
+
+          {/* Right on top of the message box: what I wrote and what goes out next, in one place. */}
+          <QueueList
+            chatId={chatId}
+            queue={snap.queue}
+            busy={snap.busy}
+            providerName={providerName}
+            chats={allChats}
+            folderId={chat.listFolderId}
+            projectId={chat.projectId}
+            hereName={currentFolderName ?? project.name}
+            onOpenFile={openFile}
+            onOpenChat={onOpenChat}
+            onPicking={() => onChanged(chat)}
+            onError={onError}
+          />
 
           <Composer
             chatId={chatId}

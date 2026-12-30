@@ -467,6 +467,117 @@ export function formatStudioVersion(from: number | null, to: number): string {
   return `Studio v${from} -> v${to}`;
 }
 
+export type SetupStepId = 'workspace' | 'team' | 'review';
+
+export const SETUP_STEPS: readonly { id: SetupStepId; num: number; title: string }[] = [
+  { id: 'workspace', num: 1, title: 'Project type & workflow' },
+  { id: 'team', num: 2, title: 'Team & chats' },
+  { id: 'review', num: 3, title: 'Review & apply' },
+];
+
+/**
+ * Picks the opening step: existing upgrades jump straight to Review & apply so upgrading is one
+ * click (with Steps 1 and 2 one click away in the stepper), while new setups start on Step 1.
+ */
+export function initialSetupStep(
+  status: Pick<StudioStatus, 'state'> | null | undefined,
+  requestedProfiles?: readonly WorkspaceId[],
+): SetupStepId {
+  if (status?.state === 'upgrade' && (!requestedProfiles || requestedProfiles.length === 0)) {
+    return 'review';
+  }
+  return 'workspace';
+}
+
+export interface ReviewBucketSummary {
+  id: PreviewBucketId;
+  title: string;
+  selectedCount: number;
+  totalCount: number;
+  previewLine: string;
+  note: string | null;
+}
+
+/** Concise one-line summaries per change bucket for Step 3 before expanding advanced details. */
+export function summarizeReviewBuckets(
+  buckets: readonly PreviewBucket[],
+  selectedIds: ReadonlySet<string>,
+): ReviewBucketSummary[] {
+  return buckets.map((bucket) => {
+    const picked = bucket.items.filter((i) => selectedIds.has(i.id));
+    const names = (picked.length > 0 ? picked : bucket.items).map((i) => i.label);
+    const previewLine =
+      names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+    const note =
+      bucket.id === 'knowledge'
+        ? 'Versioned separately from project migrations'
+        : bucket.id === 'roles'
+          ? 'Custom role instructions stay untouched'
+          : null;
+    return {
+      id: bucket.id,
+      title: bucket.title,
+      selectedCount: picked.length,
+      totalCount: bucket.items.length,
+      previewLine,
+      note,
+    };
+  });
+}
+
+/** The line under "What are you building?": still looking in the folder, or what came of it. */
+export function scanWords(scanning: boolean, detected: number | null): string {
+  if (scanning) return 'Looking through the folder to see what it is. You can choose already.';
+  if (detected === null) return 'Choose all that fit.';
+  if (detected === 0) return 'Nothing in the folder says what it is. Choose all that fit.';
+  return 'Choose all that fit. You can change the detected types.';
+}
+
+/** Short one-line subtitles for the three steps in the top stepper bar. */
+export function stepSubtitles(input: {
+  workspaces: readonly WorkspaceId[];
+  mode: StudioPreview['mode'];
+  chatCount: number;
+  mappedCount: number;
+  createCount: number;
+  selectedCount: number;
+  loading: boolean;
+  hasPreview: boolean;
+}): Record<SetupStepId, string> {
+  const ws = workspaceTitles(input.workspaces);
+  const wsLabel =
+    ws.length === 0 ? 'Choose project type' : ws.length <= 2 ? ws.join(' + ') : `${ws[0]} + ${ws.length - 1} more`;
+  const modeName = STUDIO_MODE_INFO[input.mode].name;
+
+  let teamLabel: string;
+  if (input.chatCount === 0 && input.createCount === 0) {
+    teamLabel = 'Optional specialists';
+  } else if (input.chatCount === 0) {
+    teamLabel = `${input.createCount} new ${input.createCount === 1 ? 'specialist' : 'specialists'}`;
+  } else if (input.createCount > 0) {
+    teamLabel = `${input.mappedCount} of ${input.chatCount} mapped, +${input.createCount} new`;
+  } else {
+    teamLabel = `${input.mappedCount} of ${input.chatCount} ${input.chatCount === 1 ? 'chat' : 'chats'} mapped`;
+  }
+
+  let reviewLabel: string;
+  if (input.loading && !input.hasPreview) {
+    reviewLabel = 'Scanning project...';
+  } else if (input.loading) {
+    reviewLabel = 'Updating preview...';
+  } else if (input.selectedCount === 0) {
+    reviewLabel = 'Nothing selected';
+  } else {
+    reviewLabel = `${input.selectedCount} ${input.selectedCount === 1 ? 'change' : 'changes'} ready`;
+  }
+
+  return {
+    workspace: `${wsLabel} · ${modeName}`,
+    team: teamLabel,
+    review: reviewLabel,
+  };
+}
+
 /** Canonical key of current preview inputs so Apply can verify preview matches live UI state. */
 export function previewInputsKey(
   mode: StudioPreview['mode'],

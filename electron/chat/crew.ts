@@ -607,12 +607,14 @@ export interface CrewLink {
   onGame?(chatId: number): boolean;
   /** The engine of that game, so a skill for another one isn't suggested. */
   gameEngine?(chatId: number): GameEngine | null;
-  /** What a chat on a team is told when its session starts; '' for the rest. */
-  teamNote?(chatId: number): string;
+  /** Whether a chat's session can reach the other chats, for what is said to one that is going. */
+  reaches?(chatId: number): boolean;
+  /** What a chat on a team is told when its session starts; '' for the rest. [chats]: that session can reach the others. */
+  teamNote?(chatId: number, chats: boolean): string;
   /** What a chat with a job in a game's studio is told when its session starts; '' for the rest. */
-  studioNote?(chatId: number): string;
+  studioNote?(chatId: number, chats: boolean): string;
   /** What a project's lead chat, or a chat it leads, is told when its session starts; '' for the rest. */
-  leadNote?(chatId: number, start: SessionStart): string;
+  leadNote?(chatId: number, start: SessionStart): (chats: boolean) => string;
   /**
    * For its next message: who leads the project, when that isn't what it was told last, and for the lead what
    * the others finished since. '' when there is neither.

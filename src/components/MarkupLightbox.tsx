@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { Icon } from './Icon';
 import { useSafeClose } from './useSafeClose';
+import { useRedactor } from '../recording';
 
 type Tool = 'Pin' | 'Box' | 'Arrow' | 'Pen';
 type Point = { x: number; y: number };
@@ -66,6 +67,7 @@ export function MarkupLightbox({
   approve(): Promise<void>;
   changes(note: string, png?: Uint8Array): Promise<void>;
 }) {
+  const r = useRedactor();
   const dialog = useRef<HTMLDialogElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [image, setImage] = useState<HTMLImageElement>();
@@ -104,6 +106,11 @@ export function MarkupLightbox({
     ctx.canvas.height = Math.max(1, Math.round(image.height * scale));
     paint(ctx, image, draft ? [...marks, draft] : marks);
   }, [image, marks, draft]);
+
+  // The picture is covered while recording: a mark still being drawn would go on unseen.
+  useEffect(() => {
+    if (r.on) setDraft(null);
+  }, [r.on]);
 
   function point(e: PointerEvent<HTMLCanvasElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -208,7 +215,7 @@ export function MarkupLightbox({
         <div className="markup-stage">
           <canvas
             ref={canvas}
-            className="markup-canvas"
+            className="markup-canvas recording-cover"
             aria-label="Image annotation surface"
             onPointerDown={(e) => {
               if (!image || !e.isPrimary || e.button !== 0 || sending || marks.length >= 80) return;
@@ -234,6 +241,12 @@ export function MarkupLightbox({
           />
         </div>
 
+        {r.on && (
+          <div className="small-label" data-testid="markup-recording">
+            Recording mode is on, so the picture is covered. Your answer is for the real one.
+          </div>
+        )}
+
         {marks.some((m) => m.tool === 'Pin') && (
           <div className="markup-pins">
             {marks
@@ -255,7 +268,7 @@ export function MarkupLightbox({
 
         {error && (
           <p className="create-job-error" role="alert">
-            {error}
+            {r.text(error)}
           </p>
         )}
 

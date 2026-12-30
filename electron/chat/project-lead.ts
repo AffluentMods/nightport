@@ -9,6 +9,7 @@ import { PROVIDER_NAMES, type Chat } from '../shared/types';
 import type { Store } from '../store/repo';
 import { answerReaches } from './crew-usage';
 import { spoil } from './go-ahead';
+import { NO_CHATS } from './roles';
 
 const KEY = 'leadNews';
 const SENT_KEY = 'leadNewsSent';
@@ -45,8 +46,11 @@ export function firstWords(text: string, max = MAX_WORDS): string {
   return `${cut.slice(0, at > max * 0.7 ? at : max)}...`;
 }
 
-/** What the lead's session starts with. [others]: the project's other chats, those of its own team left out. */
-export function leadNote(project: string, me: Pick<Chat, 'provider'>, others: readonly Chat[]): string {
+/**
+ * What the lead's session starts with. [others]: the project's other chats, those of its own team left out.
+ * [chats]: whether its session can reach them.
+ */
+export function leadNote(project: string, me: Pick<Chat, 'provider'>, others: readonly Chat[], chats = true): string {
   if (!others.length) return '';
   const more = others.length - MAX_NAMES;
   return [
@@ -54,19 +58,25 @@ export function leadNote(project: string, me: Pick<Chat, 'provider'>, others: re
       'stands. Keep the whole picture: the plan, what was decided and why, what is blocked, and what comes next.',
     `- Its other chats: ${others.slice(0, MAX_NAMES).map(nameOf).join(', ')}${more > 0 ? `, and ${more} more` : ''}.`,
     '- With the messages you get, Nightport tells you in a few lines what they finished since. ' +
-      (canAsk(me)
+      (chats && canAsk(me)
         ? 'For more, ask the chat that did it with message_chat; do not guess, and do not read its whole transcript.'
-        : 'For more, read that chat, or have the user ask it.'),
+        : chats
+          ? 'For more, read that chat, or have the user ask it.'
+          : 'For more, have the user ask it.'),
     "- Leading grants nothing: what the user's rules keep for them (publishing, spending, deleting) still needs them.",
   ].join('\n');
 }
 
 /** What the project's other chats start with, so what the lead hears is worth hearing. */
-export function ledNote(lead: Pick<Chat, 'id' | 'title' | 'provider'>, me: Pick<Chat, 'provider'>): string {
+export function ledNote(
+  lead: Pick<Chat, 'id' | 'title' | 'provider'>,
+  me: Pick<Chat, 'provider'>,
+  chats = true,
+): string {
   return (
     `${nameOf(lead).replace(/^c/, 'C')} leads this project and hears the first lines of each answer you give. So begin the ` +
     'answer that ends a piece of work with its outcome: what is done, what was decided, what is blocked. ' +
-    (canAsk(me) ? "Message it only about what can't wait." : '')
+    (chats && canAsk(me) ? "Message it only about what can't wait." : '')
   ).trim();
 }
 
@@ -94,7 +104,9 @@ export class LeadWord {
     private readonly store: Pick<Store, 'getSetting' | 'setSetting'>,
     private readonly standing: (chatId: number) => Standing,
     /** What it is told as it stands: leadNote or ledNote. '' for a lead with nobody to hear of. */
-    private readonly note: (chatId: number) => string,
+    private readonly note: (chatId: number, chats: boolean) => string,
+    /** Whether a chat that is going can reach the others. */
+    private readonly reaches: (chatId: number) => boolean = () => true,
   ) {}
 
   private told(chatId: number): Heard {
@@ -106,13 +118,13 @@ export class LeadWord {
     this.store.setSetting(TOLD_KEY, now.is === null && now.item === undefined ? rest : { ...rest, [chatId]: now });
   }
 
-  /** The note a session starts with. */
-  begin(chatId: number, start: SessionStart): string {
+  /** The note a session starts with, by whether that session can reach the other chats. Asked once per session. */
+  begin(chatId: number, start: SessionStart): (chats: boolean) => string {
     const at = this.standing(chatId);
-    const note = at ? this.note(chatId) : '';
+    const note = (chats: boolean) => (at ? this.note(chatId, chats) : '');
     if (start === 'unheard') return note;
     const was = this.told(chatId);
-    const now: Place = at && note ? (at.leads ? 'lead' : at.lead.id) : null;
+    const now: Place = at && note(true) ? (at.leads ? 'lead' : at.lead.id) : null;
     // A conversation that goes on may still say something else: then take() tells it what changed.
     if (start === 'new' ? was.is !== now : was.is === null && now !== null) this.keep(chatId, { is: now });
     return note;
@@ -121,7 +133,9 @@ export class LeadWord {
   /** What goes in front of its next message ([item]), once: '' while nothing changed for it. */
   take(chatId: number, item?: number): string {
     const at = this.standing(chatId);
-    const note = at ? this.note(chatId) : '';
+    const chats = this.reaches(chatId);
+    const said = at ? this.note(chatId, chats) : '';
+    const note = said && !chats ? `${said}\n${NO_CHATS}` : said;
     // It leads, with nobody to hear of now (the others are archived, or build in its own team): nothing to say.
     if (at?.leads && !note) return '';
     const now: Place = at ? (at.leads ? 'lead' : at.lead.id) : null;

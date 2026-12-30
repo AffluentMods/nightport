@@ -1,10 +1,9 @@
 // The Noise handshake for the phone link over a relay (design doc, section 5): the KK pattern for a
 // paired phone and PC, IK for first contact at pairing, suite 25519_ChaChaPoly_SHA256. Written to
-// the Noise specification (revision 34) on node:crypto, and checked against published test vectors
+// the Noise specification (revision 34) on node:crypto, with the cipher from relay-aead.ts (Electron's
+// node:crypto has none), and checked against published test vectors
 // (tests/fixtures/noise-vectors.json). The phone app has the same in Dart. Pure, no Electron.
 import {
-  createCipheriv,
-  createDecipheriv,
   createHash,
   createHmac,
   createPrivateKey,
@@ -13,10 +12,10 @@ import {
   generateKeyPairSync,
   type KeyObject,
 } from 'node:crypto';
+import { AEAD_TAG as TAGLEN, openAead, sealAead } from './relay-aead';
 
 export const DHLEN = 32;
 const HASHLEN = 32;
-const TAGLEN = 16;
 /** The largest Noise message (handshake or transport), tag included. */
 export const MAX_NOISE_MESSAGE = 65_535;
 /** A cipher's nonce may not reach 2^64 - 1 (reserved); a session rekeys long before (frame.ts). */
@@ -101,22 +100,14 @@ function nonceOf(n: bigint): Buffer {
 }
 
 export function encryptWith(k: Uint8Array, n: bigint, ad: Uint8Array, plaintext: Uint8Array): Uint8Array {
-  const c = createCipheriv('chacha20-poly1305', k, nonceOf(n), { authTagLength: TAGLEN });
-  c.setAAD(ad, { plaintextLength: plaintext.length });
-  const body = Buffer.concat([c.update(plaintext), c.final()]);
-  return new Uint8Array(Buffer.concat([body, c.getAuthTag()]));
+  return sealAead(k, nonceOf(n), ad, plaintext);
 }
 
 export function decryptWith(k: Uint8Array, n: bigint, ad: Uint8Array, ciphertext: Uint8Array): Uint8Array {
   if (ciphertext.length < TAGLEN) throw new NoiseError('A sealed message is too short.');
-  const d = createDecipheriv('chacha20-poly1305', k, nonceOf(n), { authTagLength: TAGLEN });
-  d.setAAD(ad, { plaintextLength: ciphertext.length - TAGLEN });
-  d.setAuthTag(ciphertext.subarray(ciphertext.length - TAGLEN));
-  try {
-    return new Uint8Array(Buffer.concat([d.update(ciphertext.subarray(0, ciphertext.length - TAGLEN)), d.final()]));
-  } catch {
-    throw new NoiseError('A sealed message did not open.');
-  }
+  const plain = openAead(k, nonceOf(n), ad, ciphertext);
+  if (!plain) throw new NoiseError('A sealed message did not open.');
+  return plain;
 }
 
 /** One direction's key and counter. The counter is the nonce: never random, never reused. */

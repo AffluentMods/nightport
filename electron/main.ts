@@ -40,7 +40,7 @@ import type { AskOptions } from './ipc/ask';
 import { GENERAL_PROJECT_KEY, registerIpc } from './ipc/handlers';
 import { closeQuestion } from './chat/busy-guard';
 import { spentThisMonth } from './brain/assistant';
-import { graphNote, otherProjectFolders, projectsNote } from './projects-note';
+import { otherProjectFolders, startText, toolNote } from './projects-note';
 import { SharedMediaNews, sharedMediaDir, sharedMediaNote } from './chat/shared-media';
 import { ChatManager } from './chat/manager';
 import { DraftCoalescer } from './chat/draft-coalescer';
@@ -68,10 +68,9 @@ import {
   wasPutOff,
 } from './update/installer';
 import { FakeProvider } from './providers/fake';
-import { OLLAMA_SYSTEM, OllamaProvider, ollamaClassifier } from './providers/ollama';
-import { ClaudeApiProvider, routerClassifier } from './providers/claude-api';
-import { TRUST_RULES, tierLine } from './providers/tier2';
-import { canEdit, isEditorProvider, roleLine } from './editors';
+import { OllamaProvider, ollamaClassifier } from './providers/ollama';
+import { ClaudeApiProvider, ollamaInstead, routerClassifier } from './providers/claude-api';
+import { canEdit } from './editors';
 import { ProfileStore } from './profile';
 import { Secrets } from './secrets';
 import { ArtworkVaultService } from './assets/vault';
@@ -114,6 +113,7 @@ import {
   pluginExtras,
   skillsNote,
 } from './skills/guide';
+import { hasRobloxSkills, robloxSkillProjects } from './skills/project';
 import { VAULT, absOf } from './vault/layout';
 import {
   PROVIDER_IDS,
@@ -168,10 +168,6 @@ import { QuickAskManager } from './quick-ask/manager';
 import { trustSystemCertificates } from './tls-trust';
 import { uncaughtHandler } from './uncaught';
 
-/** What every chat model can call on, whatever it may edit. */
-const CREW_LINE =
-  'Quick text jobs a small local model does well (summaries, rewording, sorting) can go to ask_local. You can work with the other chats in this project or sidebar folder: list_chats shows them and message_chat asks one and waits for its answer. When you need help from a chat on something else (how another app does it, say), list_chats with others true shows the rest. usage shows how much of each plan is used. remind_me wakes this chat later, rename_chat retitles it. submit_for_review hands finished work (a design doc, a build, an asset) in to the review feed; the verdict comes back here. To install or sign in to an MCP tool server, never run claude mcp add or login in a shell: call ask_assistant instead so the user can approve and finish browser sign-in in Ask Nightport.';
-
 const devServerUrl =
   !app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === 'string' && MAIN_WINDOW_VITE_DEV_SERVER_URL
     ? MAIN_WINDOW_VITE_DEV_SERVER_URL
@@ -197,7 +193,12 @@ const TITLE_BAR_HEIGHT = 44;
 const PASTED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** The main window's first size, and its smallest. */
-const WINDOW_SIZES = { initial: { width: 1280, height: 820 }, min: { width: 900, height: 600 } } as const;
+const WINDOW_SIZES = {
+  initial: { width: 1280, height: 820 },
+  // Snap may apply the source screen's minimum track size before changing DPI.
+  // Leave room for the frame when moving from 150% to a 1280 x 696 quarter at 100%.
+  min: process.platform === 'win32' ? { width: 800, height: 440 } : { width: 900, height: 600 },
+} as const;
 /** If the page never reports its first paint, the window is shown anyway after this long. */
 const SHOW_FALLBACK_MS = 4000;
 
@@ -417,14 +418,7 @@ function buildProviders(
       key: tier2.key,
       budget: tier2.budget,
       // Ollama answers in Claude's place, with the same tools and the same instructions.
-      fallback: (o) =>
-        ollama.complete({
-          messages: [{ role: 'system', content: `${OLLAMA_SYSTEM}\n\n${o.system}` }, ...o.history],
-          signal: o.signal,
-          onDelta: o.onDelta,
-          tools: o.tools ? { deps: o.tools, scope: o.scope, onStart: o.onToolStart, onEnd: o.onToolEnd } : undefined,
-          callsUsed: o.callsUsed,
-        }),
+      fallback: ollamaInstead(ollama),
     }),
   };
 }
@@ -641,7 +635,8 @@ function main(): void {
       store,
       history,
       log,
-      secretDirs,
+      // A Codex account's folder is closed whole, as it is to the models (fixedRules below).
+      secretDirs: [...secretDirs, codexAccounts.root],
       accountDirs: [claudeAccounts.root],
       files,
       attachments: new Attachments(db),
@@ -930,7 +925,16 @@ function main(): void {
       fetch: localFetch,
     });
     // Claude's crew tools (other chats, helpers): the IPC layer fills them in once chats exist.
-    const crew: CrewLink = { tools: null };
+    const crew: CrewLink = {
+      tools: null,
+      // As its session finds it when it starts: Codex and Gemini go through the tool server, which needs Node.
+      reaches: (chatId) => {
+        const { provider, projectId } = store.getChat(chatId);
+        if (provider === 'codex' || provider === 'gemini')
+          return memory.serverCommand({ projectId, chatId }, provider) !== null;
+        return provider === 'claude';
+      },
+    };
     const localAiTools: LocalAiTools = {
       ask: (prompt, chatId) => localAi.ask(prompt, chatId),
       makeImage: (o) =>
@@ -1110,7 +1114,8 @@ function main(): void {
     );
     // Skills: Nightport's own, the vault's, and Claude Code's (default ~/.claude and each Claude account's).
     const skillModes = () => asModes(store.getSetting<unknown>(SKILL_MODES_KEY, {}));
-    const skillsNow = () => {
+    // One chat's, or the Skills page's; without either, what every chat has.
+    const skillsNow = (where?: { chatId: number } | 'page') => {
       const dirs = [
         // Never this PC's own in a test.
         ...(fakeProviders ? [] : [path.join(os.homedir(), '.claude')]),
@@ -1122,9 +1127,16 @@ function main(): void {
       // The tool server that Codex and Gemini start reads these from the database.
       if (JSON.stringify(store.getSetting<unknown>(SKILL_DIRS_KEY, null)) !== JSON.stringify(dirs))
         store.setSetting(SKILL_DIRS_KEY, dirs);
-      return allSkills(root, skillModes(), claudeOwnSkills(dirs, root));
+      const roblox =
+        where === 'page'
+          ? robloxSkillProjects(database).length > 0
+          : where !== undefined && hasRobloxSkills(database, { projectId: 0, chatId: where.chatId });
+      return allSkills(root, skillModes(), claudeOwnSkills(dirs, root), roblox);
     };
-    const skillGuide = new SkillGuide(skillsNow, (chatId) => crew.gameEngine?.(chatId) ?? null);
+    const skillGuide = new SkillGuide(
+      (chatId) => skillsNow({ chatId }),
+      (chatId) => crew.gameEngine?.(chatId) ?? null,
+    );
     const resourceLocks = new ResourceLockManager();
     android = new AndroidService(
       {
@@ -1259,25 +1271,20 @@ function main(): void {
       workspaceRoot: (chat, cwd) => grantedWorkspace(store, profiles, chat, cwd),
       reviewDiff: (cwd, base) => git.reviewDiff(cwd, base),
       preamble: (projectId, provider) =>
-        [
-          theVault.preamble(projectId),
-          // The knowledge base, when the vault has one: where to start reading, in one paragraph.
-          theVault.knowledgeNote(),
-          // Where my other projects are, so "check skylark" works from any chat. Chats itself isn't one.
-          projectsNote(store.listProjects(), projectId, generalIds()),
-          // Claude, Gemini and Codex are told what I let them do, not a tier; local models keep Tier 1's.
-          isEditorProvider(provider)
-            ? `${TRUST_RULES}
-
-${roleLine(provider, canEdit(store, provider))}
-
-${CREW_LINE}`
-            : tierLine(tiers.get(provider)?.tier),
-          provider === 'claude' && lab ? layer.labPreamble : '',
-          graphNote(tiers.get(provider)?.tier),
-        ]
-          .filter(Boolean)
-          .join('\n\n'),
+        startText({
+          memory: theVault.preamble(projectId),
+          projects: store.listProjects(),
+          currentId: projectId,
+          skipIds: generalIds(),
+          provider,
+          editor: canEdit(store, provider),
+          tier: tiers.get(provider)?.tier,
+          lab: provider === 'claude' && lab ? layer.labPreamble : '',
+        }),
+      // The vault, the graph, the other chats and the local model, by the tools its session really has.
+      toolNote: (provider, has) =>
+        toolNote(provider, tiers.get(provider)?.tier, (how) => theVault.knowledgeNote(how), has),
+      knowledge: (scope, unheard) => memory.sessionKnowledge(scope, unheard),
       sharedMedia: () => sharedMediaDir(root),
       projectFolders: (chat) => otherProjectFolders(store.listProjects(), chat.projectId, generalIds()),
       // Tier 1 (Local) models get the three read-only tools, bound to the chat and the model.
@@ -1285,8 +1292,8 @@ ${CREW_LINE}`
         tiers.get(chat.provider)?.tier === 1
           ? {
               searchHistory: (scope, args) => memory.search(scope, args),
-              searchVault: (args) => memory.searchVault(args),
-              brief: (args) => memory.graph('project_brief', args),
+              searchVault: (args) => memory.searchVault(args, { readNote: false }),
+              brief: (args) => memory.brief(args),
               proposeHandoff: (args) => {
                 const h = propose({ chat, to: args.to, summary: args.summary, body: args.body });
                 return `Draft saved for the user to review (handoff ${h.id}, to Tier ${h.targetTier}). Nothing has been sent. Tell the user it is waiting on the Handoffs page.`;
@@ -1331,9 +1338,9 @@ ${CREW_LINE}`
       emit: emitChat,
       inHuddle: (chatId) => crew.inHuddle?.(chatId) ?? false,
       outside: (from, to) => crew.outside?.(from, to) ?? null,
-      teamNote: (chatId) => crew.teamNote?.(chatId) ?? '',
-      studioNote: (chatId) => crew.studioNote?.(chatId) ?? '',
-      leadNote: (chatId, start) => crew.leadNote?.(chatId, start) ?? '',
+      teamNote: (chatId, chats) => crew.teamNote?.(chatId, chats) ?? '',
+      studioNote: (chatId, chats) => crew.studioNote?.(chatId, chats) ?? '',
+      leadNote: (chatId, start) => crew.leadNote?.(chatId, start) ?? (() => ''),
       mayHuddle: (chatId) => crew.mayHuddle?.(chatId) ?? false,
       onlyReads: (chatId) => crew.onlyReads?.(chatId) ?? false,
       notify: (title, body, chatId) => {

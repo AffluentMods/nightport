@@ -17,6 +17,7 @@ import type {
   SavePoint,
   SkillCardUse,
 } from '../../electron/shared/types';
+import type { KnowledgeMap } from '../../electron/knowledge/catalog';
 import type { ProjectProfileId } from '../../electron/shared/project-profiles';
 import type { GameStatus } from '../../electron/shared/game';
 import { menuLabelForProject } from '../gameStudio/model';
@@ -65,6 +66,11 @@ const ago = (ms: number) => formatWhen(new Date(ms).toISOString().slice(0, 19)).
 const COPIES_READ = 12;
 const POINTS_SHOWN = 4;
 
+/** Idle chats shown before the rest are asked for. The ones at work or waiting always show. */
+const IDLE_SHOWN = 5;
+/** What an upgrade brings, at most this many lines: the review has all of it. */
+const NEWS_SHOWN = 3;
+
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 /** Projects whose offer of a workspace I put away. The button beside "Add agent" stays. */
@@ -93,6 +99,7 @@ export function ProjectOverviewPane({
   onOpenAssets,
   onOpenNeeds,
   onOpenSkills,
+  onOpenKnowledge,
   onNewChat,
   studioStatus,
   onOpenGameStudio,
@@ -115,6 +122,8 @@ export function ProjectOverviewPane({
   onOpenAssets(): void;
   onOpenNeeds(): void;
   onOpenSkills(): void;
+  /** The built-in development knowledge; left out on the phone's page. */
+  onOpenKnowledge?(): void;
   onNewChat(): void;
   studioStatus?: StudioStatus | null;
   onOpenGameStudio?(): void;
@@ -123,6 +132,8 @@ export function ProjectOverviewPane({
 }) {
   const r = useRedactor();
   const [nudgeOff, setNudgeOff] = useState(nudgesOff);
+  /** The project whose idle chats all show: another one starts short again. */
+  const [allIdleOf, setAllIdleOf] = useState<number | null>(null);
   const { profileById } = useProfilesStore();
   const [now, setNow] = useState(() => Date.now());
   const [turns, setTurns] = useState<RunningTurn[]>([]);
@@ -139,6 +150,8 @@ export function ProjectOverviewPane({
 
   const [points, setPoints] = useState<{ chat: Chat; point: SavePoint }[]>([]);
   const [skills, setSkills] = useState<SkillCardUse[]>([]);
+  /** What the built-in knowledge has for this project; null until it is read. */
+  const [knowledge, setKnowledge] = useState<KnowledgeMap | null>(null);
 
   const ids = useMemo(() => new Set(chats.map((c) => c.id)), [chats]);
   const names = useMemo(() => [project.name, ...folderNames], [project.name, folderNames]);
@@ -194,6 +207,7 @@ export function ProjectOverviewPane({
     setPicture(null);
     setCapture(null);
     setDiff(undefined);
+    setKnowledge(null);
     running.current = [];
   }, [project.id]);
 
@@ -265,6 +279,18 @@ export function ProjectOverviewPane({
       alive = false;
     };
   }, []);
+  // Its kinds of work can change in the setup, and Roblox support in Checks: read again with the rest.
+  const hasKnowledge = !!onOpenKnowledge;
+  useEffect(() => {
+    if (!hasKnowledge) return;
+    let alive = true;
+    void unwrap(api.knowledge.map({ projectId: project.id }))
+      .then((m) => alive && setKnowledge(m))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [hasKnowledge, project.id, studioStatus, again]);
   // What the files of chats on their own copy can go back to, one chat after the other.
   const copies = chats.filter((c) => c.worktreePath && c.branch).slice(0, COPIES_READ);
   const copyKey = copies.map((c) => c.id).join(',');
@@ -347,14 +373,36 @@ export function ProjectOverviewPane({
     const rank = (c: Chat) => (activity[c.id]?.waiting ? 0 : turnOf.has(c.id) || activity[c.id]?.busy ? 1 : 2);
     return rank(a) - rank(b);
   });
+  const idle = agents.filter((c) => !activity[c.id]?.waiting && !activity[c.id]?.busy && !turnOf.has(c.id));
+  // One more than fits is shown too: a button that brings a single row takes as much room as the row.
+  const short = allIdleOf !== project.id && idle.length > IDLE_SHOWN + 1;
+  const listed = short ? agents.slice(0, agents.length - idle.length + IDLE_SHOWN) : agents;
   const waitingChats = chats.filter((c) => activity[c.id]?.waiting);
   const ship = profile === 'mobile' || profile === 'game' ? shipProgress(project.id, profile) : null;
   const chatById = new Map(chats.map((c) => [c.id, c]));
   const talkedOut = huddlesOf(huddles, chats);
   const approvals = waitingChats.length + deliverables.length + handoffs.length + talkedOut.length;
-  const always = skills.filter((x) => x.mode === 'always');
-  const fits = skills.filter((x) => x.mode === 'fits').length;
+  const here = skills.filter((x) => !x.projects || x.projects.includes(project.id));
+  const always = here.filter((x) => x.mode === 'always');
+  const fits = here.filter((x) => x.mode === 'fits').length;
   const recentAssets = (assets ?? []).slice(0, 4);
+  const ownKnowledge = knowledge?.workspaces.filter((w) => w.own) ?? [];
+  const ownGuides = ownKnowledge.reduce((n, w) => n + w.entries, 0);
+  /** What the page offers about the workspace. While it does, the header doesn't say it a second time. */
+  const offer = !onOpenGameStudio
+    ? null
+    : studioStatus?.state === 'upgrade'
+      ? 'upgrade'
+      : (studioStatus?.version ?? null) === null && !nudgeOff.includes(project.id)
+        ? 'setup'
+        : null;
+  const news = studioStatus?.news ?? [];
+  const setup = menuLabelForProject(studioStatus);
+  const putOff = () => {
+    const off = [...nudgeOff, project.id];
+    setNudgeOff(off);
+    localStorage.setItem(NUDGE_OFF_KEY, JSON.stringify(off));
+  };
 
   return (
     <section className="ov-pane" data-testid="project-overview" aria-label={`${r.name(project.name)} overview`}>
@@ -370,11 +418,17 @@ export function ProjectOverviewPane({
             .
           </p>
         </div>
-        <div className="gs-ov-head-actions">
-          {onOpenGameStudio && (
-            <button type="button" className="secondary small" onClick={onOpenGameStudio} data-testid="ov-game-studio">
+        <div className="ov-head-actions">
+          {onOpenGameStudio && !offer && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={onOpenGameStudio}
+              title={setup.hint}
+              data-testid="ov-game-studio"
+            >
               <Icon name="sparkle" size={14} />
-              {menuLabelForProject(studioStatus).label}
+              {setup.label}
             </button>
           )}
           <button type="button" className="small" onClick={onNewChat} data-testid="ov-new-agent">
@@ -384,16 +438,25 @@ export function ProjectOverviewPane({
         </div>
       </header>
 
-      {studioStatus?.state === 'upgrade' && onOpenGameStudio && (
-        <div className="gs-ov-banner" role="status" data-testid="ov-studio-upgrade-banner">
-          <div className="gs-ov-banner-copy">
-            <strong>Workspace upgrade available</strong>
-            <span>
-              {studioStatus.news[0] ||
-                'New specialist playbooks or workspace upgrades are ready. Review changes before applying.'}
-            </span>
+      {offer === 'upgrade' && (
+        <section
+          className="ov-offer is-upgrade"
+          aria-labelledby="ov-offer-title"
+          data-testid="ov-studio-upgrade-banner"
+        >
+          <div className="ov-offer-main">
+            <h2 id="ov-offer-title">Workspace upgrade available</h2>
+            {news.length > 0 && (
+              <ul className="ov-offer-news">
+                {news.slice(0, NEWS_SHOWN).map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+                {news.length > NEWS_SHOWN && <li>{news.length - NEWS_SHOWN} more in the review</li>}
+              </ul>
+            )}
+            <p>You see every change first and pick the ones you want.</p>
           </div>
-          <div className="row-actions">
+          <div className="ov-offer-actions">
             {onDismissStudioUpgrade && (
               <button
                 type="button"
@@ -404,33 +467,29 @@ export function ProjectOverviewPane({
                 Later
               </button>
             )}
-            <button type="button" className="small" onClick={onOpenGameStudio} data-testid="ov-studio-upgrade-review">
+            <button
+              type="button"
+              className="secondary small"
+              onClick={onOpenGameStudio}
+              data-testid="ov-studio-upgrade-review"
+            >
               Review upgrade
             </button>
           </div>
-        </div>
+        </section>
       )}
 
-      {onOpenGameStudio && !nudgeOff.includes(project.id) && (!studioStatus || studioStatus.version === null) && (
-        <div className="gs-ov-nudge" data-testid="ov-workspace-setup-nudge">
-          <div className="gs-ov-banner-copy">
-            <strong>Set up a workspace for {r.name(project.name)}</strong>
-            <span>
-              Nightport sees what kind of work this is and suggests chats with the right jobs and knowledge. You read
-              every change first.
-            </span>
+      {offer === 'setup' && (
+        <section className="ov-offer" aria-labelledby="ov-offer-title" data-testid="ov-workspace-setup-nudge">
+          <div className="ov-offer-main">
+            <h2 id="ov-offer-title">Set up a workspace for {r.name(project.name)}</h2>
+            <p>
+              Nightport looks at what kind of work this is and suggests chats with the right jobs and knowledge. You see
+              every change first and pick the ones you want.
+            </p>
           </div>
-          <div className="row-actions">
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => {
-                const off = [...nudgeOff, project.id];
-                setNudgeOff(off);
-                localStorage.setItem(NUDGE_OFF_KEY, JSON.stringify(off));
-              }}
-              data-testid="ov-workspace-setup-later"
-            >
+          <div className="ov-offer-actions">
+            <button type="button" className="ghost small" onClick={putOff} data-testid="ov-workspace-setup-later">
               Not now
             </button>
             <button
@@ -442,7 +501,7 @@ export function ProjectOverviewPane({
               Set up workspace
             </button>
           </div>
-        </div>
+        </section>
       )}
 
       <div className="ov-strip">
@@ -467,7 +526,7 @@ export function ProjectOverviewPane({
                   : 'Nothing changed since the last commit'}
           </span>
         </div>
-        {game?.info && game.info.engine !== 'roblox' && (
+        {game?.info && (
           <button type="button" className="ov-stat" onClick={onOpenChecks} data-testid="ov-checks">
             <span className="ov-stat-name">Game checks</span>
             <span className={`ov-stat-words${checksWords(game).tone === 'bad' ? ' is-waiting' : ''}`}>
@@ -489,48 +548,7 @@ export function ProjectOverviewPane({
 
       <div className="ov-grid">
         <div className="ov-col">
-          <section className="ov-card" data-testid="ov-agents">
-            <div className="ov-card-head">
-              <h2>Agents right now</h2>
-            </div>
-            {agents.length === 0 ? (
-              <p className="ov-empty">No agents in this project yet. Add agent starts one.</p>
-            ) : (
-              <ul className="ov-rows">
-                {agents.map((c) => {
-                  const t = turnOf.get(c.id);
-                  const waiting = activity[c.id]?.waiting;
-                  const state = c.pausedAt ? 'Paused' : waiting ? 'Needs you' : t ? activityWords(t.activity) : 'Idle';
-                  return (
-                    <li key={c.id} className="ov-row" data-testid={`ov-agent-${c.id}`}>
-                      <ChatMark chat={c} />
-                      <span className="ov-row-main">
-                        <span className="ov-row-title">{r.name(labelOf(c))}</span>
-                        <span className={`ov-row-sub ${waiting ? 'is-waiting' : t ? 'is-working' : ''}`}>
-                          {state}
-                          {t && !waiting ? ` · ${elapsed(t.startedAt, now)}` : ''}
-                        </span>
-                      </span>
-                      {t && !c.pausedAt && (
-                        <button type="button" className="ghost small" onClick={() => setPaused(c.id, true)}>
-                          Pause
-                        </button>
-                      )}
-                      {c.pausedAt && (
-                        <button type="button" className="ghost small" onClick={() => setPaused(c.id, false)}>
-                          Resume
-                        </button>
-                      )}
-                      <button type="button" className="secondary small" onClick={() => onOpenChat(c.id)}>
-                        Open chat
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-
+          {/* What waits for me comes before what runs by itself. */}
           {approvals > 0 && (
             <section className="ov-card" data-testid="ov-approvals">
               <div className="ov-card-head">
@@ -585,6 +603,58 @@ export function ProjectOverviewPane({
             </section>
           )}
 
+          <section className="ov-card" data-testid="ov-agents">
+            <div className="ov-card-head">
+              <h2>Agents right now</h2>
+            </div>
+            {agents.length === 0 ? (
+              <p className="ov-empty">No agents in this project yet. Add agent starts one.</p>
+            ) : (
+              <ul className="ov-rows">
+                {listed.map((c) => {
+                  const t = turnOf.get(c.id);
+                  const waiting = activity[c.id]?.waiting;
+                  const state = c.pausedAt ? 'Paused' : waiting ? 'Needs you' : t ? activityWords(t.activity) : 'Idle';
+                  return (
+                    <li key={c.id} className="ov-row" data-testid={`ov-agent-${c.id}`}>
+                      <ChatMark chat={c} />
+                      <span className="ov-row-main">
+                        <span className="ov-row-title">{r.name(labelOf(c))}</span>
+                        <span className={`ov-row-sub ${waiting ? 'is-waiting' : t ? 'is-working' : ''}`}>
+                          {state}
+                          {t && !waiting ? ` · ${elapsed(t.startedAt, now)}` : ''}
+                        </span>
+                      </span>
+                      {t && !c.pausedAt && (
+                        <button type="button" className="ghost small" onClick={() => setPaused(c.id, true)}>
+                          Pause
+                        </button>
+                      )}
+                      {c.pausedAt && (
+                        <button type="button" className="ghost small" onClick={() => setPaused(c.id, false)}>
+                          Resume
+                        </button>
+                      )}
+                      <button type="button" className="ghost small" onClick={() => onOpenChat(c.id)}>
+                        Open chat
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {short && (
+              <button
+                type="button"
+                className="ghost small ov-more"
+                onClick={() => setAllIdleOf(project.id)}
+                data-testid="ov-agents-more"
+              >
+                Show {agents.length - listed.length} more idle agents
+              </button>
+            )}
+          </section>
+
           <section className="ov-card" data-testid="ov-changes">
             <div className="ov-card-head">
               <h2>Recent changes</h2>
@@ -630,7 +700,11 @@ export function ProjectOverviewPane({
         </div>
 
         <div className="ov-col">
-          <section className="ov-card ov-live" data-testid="ov-live">
+          {/* Its room is kept while a picture may still come; with none to show it takes only its line. */}
+          <section
+            className={`ov-card ov-live${profile !== 'mobile' && assets !== null && !newestImage ? ' is-empty' : ''}`}
+            data-testid="ov-live"
+          >
             <div className="ov-card-head">
               <h2>{profile === 'mobile' ? 'Live device' : 'Latest picture'}</h2>
               {profile === 'mobile' && device && (
@@ -695,9 +769,9 @@ export function ProjectOverviewPane({
             </div>
             <p className="ov-sub">
               {always.length > 0
-                ? `Always ready in new chats here${fits > 0 ? `. ${fits} more are read when what you ask fits them` : ''}.`
+                ? `Always ready in new chats here${fits > 0 ? `. ${fits} more ${fits === 1 ? 'is' : 'are'} read when what you ask fits` : ''}.`
                 : fits > 0
-                  ? `${fits} skills are read when what you ask fits them.`
+                  ? `${fits} ${fits === 1 ? 'skill is' : 'skills are'} read when what you ask fits.`
                   : 'No skill is on.'}
             </p>
             {always.length > 0 && (
@@ -710,6 +784,29 @@ export function ProjectOverviewPane({
               </ul>
             )}
           </section>
+
+          {onOpenKnowledge && knowledge && knowledge.entries > 0 && (
+            <section className="ov-card" data-testid="ov-knowledge">
+              <div className="ov-card-head">
+                <h2>Knowledge</h2>
+                <button type="button" className="ghost small" onClick={onOpenKnowledge} data-testid="ov-open-knowledge">
+                  Open Knowledge
+                </button>
+              </div>
+              <p className="ov-sub">
+                {ownGuides > 0
+                  ? `${ownGuides} built-in ${ownGuides === 1 ? 'guide fits' : 'guides fit'} this kind of project.`
+                  : `${knowledge.entries} built-in guides on building software.`}
+              </p>
+              {ownKnowledge.length > 0 && (
+                <ul className="ov-tags">
+                  {ownKnowledge.map((w) => (
+                    <li key={w.id}>{w.title}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
           {points.length > 0 && (
             <section className="ov-card" data-testid="ov-checkpoints">

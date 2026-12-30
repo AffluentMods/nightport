@@ -1,13 +1,35 @@
 // Typed contract, pure formatting helpers, and preload adapter for the Brain's Markdown card index.
 // When main wires window.switchboard.cards, defaultCardsApi delegates straight to real IPC.
 // Until wired, it returns clean empty results rather than showing invented data as real.
-import type { Result } from '../../electron/shared/types';
+import {
+  BRAIN_CARD_CREATABLE_TYPES,
+  BRAIN_CARD_STATUSES,
+  BRAIN_CARD_SYSTEM_TYPES,
+  BRAIN_CARD_TYPES,
+  type BrainCardCreatableType,
+  type BrainCardStatus,
+  type BrainCardSystemType,
+  type BrainCardType,
+  type Result,
+} from '../../electron/shared/types';
 
-export const CARD_TYPES = ['rule-card', 'sop', 'adr', 'project', 'asset', 'source', 'note'] as const;
-export type CardType = (typeof CARD_TYPES)[number];
+export const CARD_TYPES = BRAIN_CARD_TYPES;
+export type CardType = BrainCardType;
 
-export const CARD_STATUSES = ['draft', 'active', 'needs-review', 'superseded', 'archived', ''] as const;
-export type CardStatus = (typeof CARD_STATUSES)[number];
+export const CARD_SYSTEM_TYPES = BRAIN_CARD_SYSTEM_TYPES;
+export type CardSystemType = BrainCardSystemType;
+
+export const CARD_CREATABLE_TYPES = BRAIN_CARD_CREATABLE_TYPES;
+export type CardCreatableType = BrainCardCreatableType;
+
+export const CARD_STATUSES = BRAIN_CARD_STATUSES;
+export type CardStatus = BrainCardStatus;
+
+export const isSystemCardType = (type: CardType): type is CardSystemType =>
+  (CARD_SYSTEM_TYPES as readonly string[]).includes(type);
+
+export const isCreatableCardType = (type: CardType): type is CardCreatableType =>
+  (CARD_CREATABLE_TYPES as readonly string[]).includes(type);
 
 export type CardPreset = 'stale' | 'adrs' | 'assets';
 export type CardSort = 'title' | 'updated' | 'verified' | 'status';
@@ -81,6 +103,14 @@ export interface CardPropsInput {
   reviewCycleDays: number | null;
 }
 
+export interface CardCreatePropsInput {
+  type: CardCreatableType;
+  domain: string;
+  status: CardStatus;
+  lastVerified: string | null;
+  reviewCycleDays: number | null;
+}
+
 export interface CardSaveInput {
   id: string;
   props: CardPropsInput;
@@ -92,7 +122,7 @@ export interface CardCreateInput {
   /** Relative folder, like '50-Decisions'. */
   folder: string;
   title: string;
-  props: CardPropsInput;
+  props: CardCreatePropsInput;
   body: string;
 }
 
@@ -123,6 +153,12 @@ export interface CardsApi {
 
 export const CARD_TYPE_LABEL: Record<CardType, string> = {
   'rule-card': 'Rule card',
+  'pattern-card': 'Pattern',
+  'gotcha-card': 'Gotcha',
+  'blueprint-card': 'Blueprint',
+  'craft-card': 'Craft guide',
+  moc: 'Index',
+  manifest: 'Manifest',
   sop: 'Procedure',
   adr: 'Decision',
   project: 'Project',
@@ -134,6 +170,12 @@ export const CARD_TYPE_LABEL: Record<CardType, string> = {
 export const CARD_TYPE_TOOLTIP: Partial<Record<CardType, string>> = {
   adr: 'Architecture decision record (ADR)',
   sop: 'Standard operating procedure (SOP)',
+  moc: 'Map of content (index of related cards)',
+  manifest: 'Vault entry guide generated with a knowledge pack',
+  'pattern-card': 'Reusable code or architecture pattern',
+  'gotcha-card': 'Known pitfall, trap, or platform quirk to avoid',
+  'blueprint-card': 'Starting design and tuning blueprint for a genre or system',
+  'craft-card': 'Quality bar or craft practice guide',
 };
 
 export const CARD_STATUS_LABEL: Record<CardStatus, string> = {

@@ -185,8 +185,33 @@ function needsLead(tasks: readonly TeamTask[]): string {
   return ` For you: ${words.join(', ')}.`;
 }
 
-/** What a chat on a team is told when its session starts, next to its role. */
-export function teamNote(team: Team, me: Pick<Chat, 'id'>, chat: (id: number) => Chat | null, game: boolean): string {
+/**
+ * How a chat commits in a folder it shares. The names belong on the commit itself: a bare one takes what others
+ * staged along, and even with names a file two chats changed goes in whole. Whether a commit is let through is
+ * for the user, the project's rules and the provider's own check, so nothing here says that it will be.
+ */
+export const COMMIT_WORDS = [
+  "- Commit only when the user or this project's rules allow it: the lead can ask for a commit, not allow one. First " +
+    'look at git status --short and git diff HEAD -- <your files>. When a file of yours also holds changes that are not ' +
+    "yours, or you can't tell, stop: commit nothing, undo nothing, and ask whose they are.",
+  '- A commit is a step of its own, after the checks and the notes, with no other command in it: git add -- <your new files> ' +
+    'if there are any, then git commit -m "..." -- <your files>, each by name. Never a bare git commit, -a or add -A: they ' +
+    'take what others have staged. Leave that staged as it is.',
+  '- When a commit is refused, leave it there: no second try, no other way around it, no change to a permission or a ' +
+    'setting. Say in your report what was refused, the reason in its own words, and which files are not committed.',
+].join('\n');
+
+/**
+ * What a chat on a team is told when its session starts, next to its role. [chats]: whether that session can reach
+ * the others. Without them it hears the same of its place, its limits and the work, and of no tool it hasn't got.
+ */
+export function teamNote(
+  team: Team,
+  me: Pick<Chat, 'id'>,
+  chat: (id: number) => Chat | null,
+  game: boolean,
+  chats = true,
+): string {
   const name = (id: number) => {
     const c = chat(id);
     if (!c) return `chat ${id}`;
@@ -194,49 +219,72 @@ export function teamNote(team: Team, me: Pick<Chat, 'id'>, chat: (id: number) =>
   };
   const same =
     '- Everyone on the team works in this same folder at the same time. Change only the files that are yours for the task ' +
-    "at hand, commit only your own files, by name, and never run what touches the others' work: git checkout, switch, " +
-    'stash, reset or clean, or a formatter over the whole project.';
+    "at hand, and never run what touches the others' work: git checkout, switch, stash, reset or clean, or a formatter " +
+    `over the whole project.\n${COMMIT_WORDS}`;
   if (team.leadChatId === me.id)
     return [
       `You lead a team the user set up on this folder. ${team.builders.length === 1 ? 'Its builder is' : 'Its builders are'} ` +
         `${team.builders.map(name).join(', ') || 'nobody yet'}. You keep the plan and the design whole, hand out the work and check it.`,
       ...(team.tasks.length
         ? [
-            `- The work as you start here: ${tally(team.tasks)}.${needsLead(team.tasks)} It moves on ` +
-              `while you talk, so read the list (${TEAM_TOOL}, list) before you say how it stands.`,
+            `- The work as you start here: ${tally(team.tasks)}.${needsLead(team.tasks)} It moves on while you talk, so ` +
+              (chats
+                ? `read the list (${TEAM_TOOL}, list) before you say how it stands.`
+                : 'say that this is how it stood then.'),
           ]
         : []),
-      '- Keep the decisions, what is blocked, what was proved and what comes next in view. For more than a report says, ' +
-        'ask the chat that did the work with message_chat, not for its whole transcript.',
-      `- Put the work on the team's list with ${TEAM_TOOL} (hand_out): tasks one chat can finish and check by itself, each ` +
-        'with what to build, how to tell it works, and the files or folders it may change. Hand out all you know at once, ' +
-        'with after for the order: Nightport sends each task as soon as its chat is free and nobody else is in its files. ' +
-        'Split the work so that every builder has some.',
-      ...(team.paused === 'plan' ? [`- ${PAUSE_WORDS.plan}`] : []),
-      `- Decide who is best at what, by their model and what this project needs, and give each a standing job (${TEAM_TOOL}, job)` +
+      '- Keep the decisions, what is blocked, what was proved and what comes next in view.' +
+        (chats
+          ? ' For more than a report says, ask the chat that did the work with message_chat, not for its whole transcript.'
+          : ''),
+      chats
+        ? `- Put the work on the team's list with ${TEAM_TOOL} (hand_out): tasks one chat can finish and check by itself, each ` +
+          'with what to build, how to tell it works, and the files or folders it may change. Hand out all you know at once, ' +
+          'with after for the order: Nightport sends each task as soon as its chat is free and nobody else is in its files. ' +
+          'Split the work so that every builder has some.'
+        : '- Plan the work as tasks one chat can finish and check by itself, each with what to build, how to tell it works, ' +
+          'and the files or folders it may change. Split it so that every builder has some, and write it in your answer.',
+      ...(team.paused === 'plan'
+        ? [
+            chats
+              ? `- ${PAUSE_WORDS.plan}`
+              : '- the user wants to see the plan first: say in a few lines what the team will build and in what order, and ' +
+                'end your turn. Change no files yet.',
+          ]
+        : []),
+      `- Decide who is best at what, by their model and what this project needs${chats ? `, and give each a standing job (${TEAM_TOOL}, job)` : ''}` +
         `${Object.keys(team.jobs).length ? '. The ones who have one already keep it: the user chose those' : ''}.`,
-      '- Each report comes back to you as a message. Look at the work itself and run it before you accept it, and send it ' +
-        "back with what to fix when it isn't right. Leave the building to them: your own time goes to the plan, the parts " +
-        'that hold everything together, and the checking.',
+      '- Each report comes back to you as a message. Look at the work itself and run it before you accept it, and ' +
+        `${chats ? 'send it back with' : 'say'} what to fix when it isn't right. Leave the building to them: your own ` +
+        'time goes to the plan, the parts that hold everything together, and the checking.',
       ...(game
         ? [
             '- This is a game: get something playable early and keep it playable. Give one builder the playtests, and have ' +
               'every build that runs played before you accept it.',
             "- Levels, Blueprints, scenes, prefabs and models can't be merged: name them in the files of a task, one owner " +
               'each, and split the work so two tasks never need the same one.',
-            '- When you have run_game_checks, run it before you accept code or assets: the engine says whether it holds, ' +
+            (chats
+              ? '- When you have run_game_checks, run it before you accept code or assets: the engine says whether it holds, '
+              : '- Before code or assets are accepted, the engine says whether they hold, ') +
               'not the report. Only a person can say whether it is fun or comfortable, so put that to the user.',
-            `- Say with each task what it has to show (${TEAM_TOOL}, proof): checks that pass, a picture of the game running, ` +
-              'the speed it holds, a run on a real device, or a question only the user can answer. Nightport measures what it ' +
-              "can and sends back what fails, at most 3 times. Have pictures judged by a chat that didn't build it, and never " +
+            `- Say with each task what it has to show${chats ? ` (${TEAM_TOOL}, proof)` : ''}: checks that pass, a picture of the game running, ` +
+              'the speed it holds, a run on a real device, or a question only the user can answer. ' +
+              (chats ? 'Nightport measures what it can and sends back what fails, at most 3 times. ' : '') +
+              "Have pictures judged by a chat that didn't build it, and never " +
               'call something playable because it compiles.',
           ]
         : []),
-      '- For ideas or a second opinion, start_huddle with the other AIs: temporary chats that talk it over with you and ' +
-        `close.${team.ideas ? ' It needs no card, a few times a day, ends by itself, and leaves you to write down what you take from it.' : ''} ` +
-        'The building stays with your team.',
+      '- A builder whose commit was refused reports the files that are left. Tell the user the reason and those files, and ' +
+        "leave it to them: don't send it back to try again or another way, and don't commit them for it.",
+      ...(chats
+        ? [
+            '- For ideas or a second opinion, start_huddle with the other AIs: temporary chats that talk it over with you and ' +
+              `close.${team.ideas ? ' It needs no card, a few times a day, ends by itself, and leaves you to write down what you take from it.' : ''} ` +
+              'The building stays with your team.',
+          ]
+        : []),
       '- Tell the user in a few lines when something worth seeing works, and ask them, at the end of your turn, only what ' +
-        'they alone can decide. submit_for_review hands in a build or a design for them to look at.',
+        `they alone can decide.${chats ? ' submit_for_review hands in a build or a design for them to look at.' : ''}`,
       "- Leading grants nothing: what the user's rules keep for them (publishing, spending, deleting) still needs them, for " +
         'you and for the team.',
       same,
@@ -255,7 +303,9 @@ export function teamNote(team: Team, me: Pick<Chat, 'id'>, chat: (id: number) =>
     '- One task at a time. Check your work, then end your turn with a short report: what came of it first, then what you ' +
       'decided, how you know it works, what is blocked and what comes next. It goes to the lead by itself, so send no ' +
       'messages about progress.',
-    `- When you need something from the lead or another builder, message_chat them; ${TEAM_TOOL} (list) shows who has what.`,
+    chats
+      ? `- When you need something from the lead or another builder, message_chat them; ${TEAM_TOOL} (list) shows who has what.`
+      : '- What you need from the lead or another builder, put in that report.',
     same,
   ].join('\n');
 }

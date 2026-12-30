@@ -1,136 +1,95 @@
 // Speech to text in the message box: the mic button records (click again, or Ctrl+Shift+Space, to
-// stop; the x drops it), then the recording goes to Settings, Voice and Quick Ask's connection and the words land
-// in the box where the caret was. Nothing leaves the PC until I stop.
-import { useEffect, useRef, useState } from 'react';
-import type { VoiceProblem } from '../../electron/shared/types';
+// stop; the x drops it), then the recording is turned into words by what Settings, Voice and Quick Ask
+// has picked (this computer, or a connection) and they land in the box where the caret was. Nothing
+// leaves the PC until I stop, and nothing ever does when this computer is picked.
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { Result, VoiceProblem } from '../../electron/shared/types';
+import { WAV_RATE, encodeWav } from '../../electron/shared/voice';
 import { api, unwrap } from '../api';
 import { Icon } from './Icon';
+import { insertDictation } from './dictationText';
 import { useLoadingPhase } from './loadingPhase';
+import { changeDraft, chatDraftKey } from './useDraft';
+import { type Capture, type MicDeps, type MicState, QUIET, VoiceMic, VoiceSessions } from './voiceSession';
 
 export { insertDictation } from './dictationText';
 
 /** A recording stops by itself after this long. */
 export const MAX_RECORDING_MS = 15 * 60 * 1000;
 
-type State = 'idle' | 'recording' | 'working';
-
 const TYPES = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm'];
 
-export interface Dictation {
-  state: State;
-  seconds: number;
-  /** 0 to 1: how loud it is right now, for the dot. */
-  level: number;
-  /** Why it can't start (no connection, no key), found before anything is recorded. */
-  problem: VoiceProblem | null;
-  /** Why a recording couldn't be turned into words; it's kept until I try again or let it go. */
-  failed: string | null;
-  retry(): void;
-  dismiss(): void;
-  toggle(): void;
-  cancel(): void;
+/** The recording as the plain sound this computer's model takes. Decoding it also resamples it. */
+async function asWav(data: Uint8Array): Promise<Uint8Array> {
+  let sound: AudioBuffer;
+  try {
+    // A copy: decoding takes the bytes away, and the recording is kept in case this fails.
+    sound = await new OfflineAudioContext(1, 1, WAV_RATE).decodeAudioData(new Uint8Array(data).buffer);
+  } catch {
+    throw new Error("That recording couldn't be read.");
+  }
+  return encodeWav(sound.getChannelData(0));
 }
 
-export function useDictation(onText: (text: string) => void, onError: (message: string) => void): Dictation {
-  const [state, setState] = useState<State>('idle');
-  const [seconds, setSeconds] = useState(0);
-  const [level, setLevel] = useState(0);
-  const [problem, setProblem] = useState<VoiceProblem | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const kept = useRef<{ data: Uint8Array; mime: string } | null>(null);
-  /** Being checked or opening the microphone: a second click does nothing. */
-  const starting = useRef(false);
-  const gone = useRef(false);
-  const rec = useRef<{
-    recorder: MediaRecorder;
-    stream: MediaStream;
-    audio: AudioContext;
-    chunks: Blob[];
-    keep: boolean;
-    timers: number[];
-    frame: number;
-  } | null>(null);
-  const onTextRef = useRef(onText);
-  onTextRef.current = onText;
-  const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
-
-  const release = () => {
-    const r = rec.current;
-    if (!r) return;
-    for (const t of r.timers) window.clearInterval(t);
-    cancelAnimationFrame(r.frame);
-    for (const t of r.stream.getTracks()) t.stop();
-    void r.audio.close().catch(() => undefined);
+/** Leaves words that were ready after I left the chat at the end of that chat's own draft, once it is called. */
+async function wordsForLater(chatId: number): Promise<((words: string) => void) | null> {
+  // A chat deleted meanwhile stays deleted: nothing is written for it.
+  const there = await api.chats.snapshot({ chatId, tail: 1 }).catch(() => null);
+  if (!there?.ok) return null;
+  const empty = !there.data.items.length;
+  return (words) => {
+    changeDraft(chatDraftKey(chatId), (was) => insertDictation(was, was.length, words).text);
+    // Something is written in it now: a new chat isn't cleared away at the next start.
+    if (empty) void api.chats.setDraft({ id: chatId, draft: true }).catch(() => undefined);
   };
+}
 
-  useEffect(() => {
-    gone.current = false;
-    return () => {
-      gone.current = true;
-      // Leaving the chat mid-recording drops it.
-      if (rec.current) {
-        rec.current.keep = false;
-        if (rec.current.recorder.state !== 'inactive') rec.current.recorder.stop();
-        release();
-        rec.current = null;
-      }
-    };
-  }, []);
+const settings = () => unwrap(api.voice.get());
+const sessions = new VoiceSessions({
+  settings,
+  wav: asWav,
+  transcribe: (input) => unwrap(api.voice.transcribe(input)),
+  stop: (input) => {
+    const stopRun: (one: { runId: string }) => Promise<Result<null>> = api.voice.stop;
+    void stopRun(input).catch(() => undefined);
+  },
+  later: wordsForLater,
+  newId: () => crypto.randomUUID(),
+});
 
-  /** Turns a recording into words. One that fails (no connection, a refused key) is kept to try again. */
-  const toWords = async (recording: { data: Uint8Array; mime: string }) => {
-    setState('working');
-    setFailed(null);
-    try {
-      const text = await unwrap(api.voice.transcribe(recording));
-      kept.current = null;
-      if (gone.current) return;
-      if (text.trim()) onTextRef.current(text);
-      else onErrorRef.current('No words were heard in that recording.');
-    } catch (e) {
-      kept.current = recording;
-      setFailed(e instanceof Error ? e.message : String(e));
-    } finally {
-      setState('idle');
-    }
+/** Words are on their way into this chat, or a recording waits there to be tried again. */
+export const dictationWaits = (chatId: number): boolean => sessions.waits(chatId);
+
+/**
+ * Opens the microphone and records, until it is ended or dropped, or 15 minutes have passed. When any of it
+ * can't be set up, the microphone is let go again: it would stay on with nothing on screen that says so.
+ */
+const record: MicDeps['record'] = async (on) => {
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    });
+  } catch {
+    throw new Error("Couldn't use the microphone. Check that one is plugged in and that Windows lets apps use it.");
+  }
+  let audio: AudioContext | null = null;
+  let frame: number | null = null;
+  let timer: number | null = null;
+  const letGo = () => {
+    for (const t of stream.getTracks()) t.stop();
+    if (timer !== null) window.clearInterval(timer);
+    if (frame !== null) cancelAnimationFrame(frame);
+    void audio?.close().catch(() => undefined);
   };
-
-  const start = async () => {
-    // Somewhere to send it first: never a recording that can't be used.
-    try {
-      const { problem: why } = await unwrap(api.voice.get());
-      setProblem(why);
-      if (why) return;
-    } catch (e) {
-      onErrorRef.current(e instanceof Error ? e.message : String(e));
-      return;
-    }
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-      });
-    } catch {
-      onErrorRef.current(
-        "Couldn't use the microphone. Check that one is plugged in and that Windows lets apps use it.",
-      );
-      return;
-    }
-    if (gone.current) {
-      // I left the chat while the microphone was opening.
-      for (const t of stream.getTracks()) t.stop();
-      return;
-    }
+  try {
     const mimeType = TYPES.find((t) => MediaRecorder.isTypeSupported(t));
     const recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 64_000 });
-    const audio = new AudioContext();
+    audio = new AudioContext();
     const analyser = audio.createAnalyser();
     analyser.fftSize = 512;
     audio.createMediaStreamSource(stream).connect(analyser);
     const samples = new Uint8Array(analyser.fftSize);
-    const r = { recorder, stream, audio, chunks: [] as Blob[], keep: true, timers: [] as number[], frame: 0 };
-    rec.current = r;
     let last = 0;
     const meter = (t: number) => {
       if (t - last > 70) {
@@ -138,68 +97,117 @@ export function useDictation(onText: (text: string) => void, onError: (message: 
         analyser.getByteTimeDomainData(samples);
         let sum = 0;
         for (const s of samples) sum += ((s - 128) / 128) ** 2;
-        setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4));
+        on.level(Math.min(1, Math.sqrt(sum / samples.length) * 4));
       }
-      r.frame = requestAnimationFrame(meter);
+      frame = requestAnimationFrame(meter);
     };
-    r.frame = requestAnimationFrame(meter);
+    frame = requestAnimationFrame(meter);
     const began = Date.now();
-    setSeconds(0);
-    r.timers.push(
-      window.setInterval(() => {
-        const ms = Date.now() - began;
-        setSeconds(Math.floor(ms / 1000));
-        if (ms >= MAX_RECORDING_MS && recorder.state === 'recording') recorder.stop();
-      }, 250),
-    );
+    const stop = () => {
+      if (recorder.state !== 'inactive') recorder.stop();
+    };
+    timer = window.setInterval(() => {
+      const ms = Date.now() - began;
+      on.seconds(Math.floor(ms / 1000));
+      if (ms >= MAX_RECORDING_MS) stop();
+    }, 250);
+    const chunks: Blob[] = [];
     recorder.ondataavailable = (e) => {
-      if (e.data.size) r.chunks.push(e.data);
+      if (e.data.size) chunks.push(e.data);
     };
-    recorder.onstop = () => {
-      release();
-      rec.current = null;
-      setLevel(0);
-      if (!r.keep || !r.chunks.length) {
-        setState('idle');
-        return;
-      }
-      const type = (recorder.mimeType || 'audio/webm').split(';')[0]!;
-      const blob = new Blob(r.chunks, { type });
-      setState('working');
-      void blob.arrayBuffer().then((buf) => toWords({ data: new Uint8Array(buf), mime: type }));
-    };
+    const over = new Promise<void>((resolve) => {
+      recorder.onstop = () => {
+        letGo();
+        resolve();
+        on.ended();
+      };
+    });
     recorder.start(1000);
-    setState('recording');
-  };
+    const capture: Capture = {
+      end: async () => {
+        stop();
+        await over;
+        if (!chunks.length) return null;
+        const mime = (recorder.mimeType || 'audio/webm').split(';')[0]!;
+        return { data: new Uint8Array(await new Blob(chunks, { type: mime }).arrayBuffer()), mime };
+      },
+      drop: stop,
+    };
+    return capture;
+  } catch {
+    letGo();
+    throw new Error("The recording couldn't start. Press the microphone to try again.");
+  }
+};
+
+export interface Dictation extends Omit<MicState, 'recording'> {
+  state: 'idle' | 'recording' | 'working';
+  /** Turning it into words can be stopped (this computer does it, and a long one takes a while). */
+  stoppable: boolean;
+  /** Why a recording couldn't be turned into words; it's kept until I try again or let it go. */
+  failed: string | null;
+  retry(): void;
+  dismiss(): void;
+  toggle(): void;
+  cancel(): void;
+  /** Stops turning this chat's recording into words; the recording is kept. */
+  stop(): void;
+}
+
+/** chatId: the chat whose box this is. Words and recordings stay with it, also when I leave it. */
+export function useDictation(
+  onText: (text: string) => void,
+  onError: (message: string) => void,
+  chatId: number,
+): Dictation {
+  const { working, stoppable, failed } = useSyncExternalStore(
+    useCallback((l: () => void) => sessions.subscribe(chatId, l), [chatId]),
+    () => sessions.state(chatId),
+  );
+  const [shown, setShown] = useState<MicState & { chatId: number }>({ ...QUIET, chatId });
+  // The same box showing another chat: nothing of the last one's.
+  const { recording, seconds, level, problem } = shown.chatId === chatId ? shown : QUIET;
+  const mic = useRef<VoiceMic | null>(null);
+  const box = useRef({ onText, onError });
+  // Both before anything else can run after a change of chat: words that are ready that very moment
+  // would go into the box of the wrong one.
+  useLayoutEffect(() => {
+    box.current = { onText, onError };
+  });
+  useLayoutEffect(() => {
+    const error = (message: string) => box.current.onError(message);
+    const detach = sessions.attach(chatId, { words: (text) => box.current.onText(text), error });
+    const m = new VoiceMic({
+      chatId,
+      sessions,
+      settings,
+      record,
+      error,
+      show: (change) => setShown((cur) => ({ ...(cur.chatId === chatId ? cur : QUIET), ...change, chatId })),
+    });
+    mic.current = m;
+    return () => {
+      m.close();
+      detach();
+      if (mic.current === m) mic.current = null;
+    };
+  }, [chatId]);
 
   return {
-    state,
+    state: working ? 'working' : recording ? 'recording' : 'idle',
+    stoppable,
     seconds,
     level,
     problem,
     failed,
-    retry: () => {
-      if (kept.current && state === 'idle') void toWords(kept.current);
-    },
+    retry: () => sessions.retry(chatId),
     dismiss: () => {
-      setProblem(null);
-      setFailed(null);
-      kept.current = null;
+      mic.current?.forgetProblem();
+      sessions.dismiss(chatId);
     },
-    toggle: () => {
-      if (state === 'working' || starting.current) return;
-      if (rec.current) {
-        if (rec.current.recorder.state !== 'inactive') rec.current.recorder.stop();
-        return;
-      }
-      starting.current = true;
-      void start().finally(() => (starting.current = false));
-    },
-    cancel: () => {
-      if (!rec.current) return;
-      rec.current.keep = false;
-      if (rec.current.recorder.state !== 'inactive') rec.current.recorder.stop();
-    },
+    toggle: () => mic.current?.toggle(),
+    cancel: () => mic.current?.cancel(),
+    stop: () => sessions.stop(chatId),
   };
 }
 
@@ -250,8 +258,15 @@ export function DictationProblem({ d, onFix }: { d: Dictation; onFix(at: VoicePr
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
-/** The mic button, and while recording, the time, a dot that follows my voice, and Cancel. */
-export function DictateButton({ d }: { d: Dictation }) {
+/**
+ * The mic button, and while recording, the time, a dot that follows my voice, and Cancel. `onUsed`: one of them
+ * was pressed. It is gone then, with the focus on it, so the message box takes that back.
+ */
+export function DictateButton({ d, onUsed }: { d: Dictation; onUsed(): void }) {
+  const press = (what: () => void) => () => {
+    what();
+    onUsed();
+  };
   const workingPhase = useLoadingPhase(d.state === 'working');
   if (d.state === 'recording')
     return (
@@ -263,7 +278,7 @@ export function DictateButton({ d }: { d: Dictation }) {
         <button
           type="button"
           className="ghost small icon-only"
-          onClick={d.cancel}
+          onClick={press(d.cancel)}
           aria-label="Cancel recording"
           title="Cancel recording"
           data-testid="dictate-cancel"
@@ -273,7 +288,7 @@ export function DictateButton({ d }: { d: Dictation }) {
         <button
           type="button"
           className="secondary send-button dictate-stop"
-          onClick={d.toggle}
+          onClick={press(d.toggle)}
           aria-label="Stop and transcribe"
           title="Stop and put the words in the box (Ctrl+Shift+Space)"
           data-testid="dictate"
@@ -282,11 +297,28 @@ export function DictateButton({ d }: { d: Dictation }) {
         </button>
       </span>
     );
+  if (d.state === 'working' && d.stoppable)
+    return (
+      <span className="dictating" data-testid="dictate-working">
+        {workingPhase === 'loader' && <span className="dictate-spinner" aria-hidden="true" />}
+        <span role="status">Transcribing</span>
+        <button
+          type="button"
+          className="ghost small icon-only"
+          onClick={press(d.stop)}
+          aria-label="Stop transcribing"
+          title="Stop transcribing (your recording is kept)"
+          data-testid="dictate-stop"
+        >
+          <Icon name="x" size={14} />
+        </button>
+      </span>
+    );
   return (
     <button
       type="button"
       className="ghost send-button dictate-button"
-      onClick={d.toggle}
+      onClick={press(d.toggle)}
       disabled={d.state === 'working'}
       aria-busy={d.state === 'working' || undefined}
       aria-label={d.state === 'working' ? 'Transcribing' : 'Dictate'}

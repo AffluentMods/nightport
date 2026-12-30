@@ -1,0 +1,188 @@
+[
+  {
+    "name": "Blender",
+    "cost": "Free",
+    "url": "https://www.blender.org/download/",
+    "about": "Model, retopologize, bake and export. Use reviewed Python scripts on a copy, or a trusted Blender MCP bridge."
+  },
+  {
+    "name": "Tripo3D",
+    "cost": "Paid API",
+    "url": "https://platform.tripo3d.ai/",
+    "about": "Generate a draft mesh from a reference in Create Studio. Check credits before submitting."
+  },
+  {
+    "name": "Meshy",
+    "cost": "Paid API",
+    "url": "https://docs.meshy.ai/",
+    "about": "Generate or texture a second candidate in Create Studio. Compare silhouette and topology before another paid run."
+  },
+  {
+    "name": "Krita",
+    "cost": "Free",
+    "url": "https://krita.org/en/download/",
+    "about": "Paint masks, retouch renders and keep layered originals. Let AI prepare a shot list or palette."
+  },
+  {
+    "name": "Inkscape",
+    "cost": "Free",
+    "url": "https://inkscape.org/",
+    "about": "Edit vector masters. A local CLI can export multiple icon sizes."
+  },
+  {
+    "name": "FFmpeg",
+    "cost": "Free",
+    "url": "https://ffmpeg.org/download.html",
+    "about": "Inspect, trim and encode video and sound with reviewed CLI commands."
+  },
+  {
+    "name": "Resolve",
+    "cost": "Free + paid",
+    "url": "https://blackmagicdesign.com/products/davinciresolve",
+    "about": "Edit and grade a timeline. Use AI for the shot plan and captions, then check sync by hand."
+  },
+  {
+    "name": "Audacity",
+    "cost": "Free",
+    "url": "https://audacityteam.org/download/",
+    "about": "Trim takes, inspect clipping and export clean sound effects."
+  },
+  {
+    "name": "LMMS",
+    "cost": "Free",
+    "url": "https://lmms.io/download",
+    "about": "Arrange original MIDI and synth parts. Use AI for an arrangement brief, then render stems locally."
+  },
+  {
+    "name": "ElevenLabs",
+    "cost": "Paid API",
+    "url": "https://elevenlabs.io/docs/overview/capabilities/sound-effects",
+    "about": "Generate individual sound effects with a prompt and a duration. Check commercial terms."
+  },
+  {
+    "name": "Unity",
+    "cost": "Plan dependent",
+    "url": "https://unity.com/download",
+    "about": "Use Hub for the project editor version. Run Edit Mode and Play Mode tests before profiling."
+  },
+  {
+    "name": "Unreal Engine",
+    "cost": "Plan dependent",
+    "url": "https://www.unrealengine.com/en-US/download",
+    "about": "Run automation tests, capture Unreal Insights traces and compare packaged builds."
+  },
+  {
+    "name": "Godot",
+    "cost": "Free",
+    "url": "https://godotengine.org/download/",
+    "about": "Run scenes and headless checks, then verify the exported build separately."
+  },
+  {
+    "name": "Roblox Studio",
+    "cost": "Free",
+    "url": "https://create.roblox.com/docs/studio/setup",
+    "about": "Use a local copy for playtests. Check the selected place before using Studio tools."
+  },
+  {
+    "name": "OpenXR",
+    "cost": "Free standard",
+    "url": "https://khronos.org/openxr/",
+    "about": "Map actions in the engine and verify the target runtime on a headset."
+  },
+  {
+    "name": "Xbox",
+    "cost": "Partner access",
+    "url": "https://xbox.com/en-US/Developers/id",
+    "about": "Use the official program for console access, SDKs and certification."
+  },
+  {
+    "name": "PlayStation",
+    "cost": "Partner access",
+    "url": "https://partners.playstation.net/",
+    "about": "Request platform access and consult current partner requirements inside the authorized environment."
+  },
+  {
+    "name": "Playwright MCP",
+    "cost": "Free",
+    "url": "https://github.com/microsoft/playwright-mcp",
+    "about": "Give an AI browser controls in a dedicated test profile. Verify keyboard paths and screenshots."
+  },
+  {
+    "name": "Figma MCP",
+    "cost": "Plan dependent",
+    "url": "https://developers.figma.com/docs/figma-mcp-server/",
+    "about": "Bring selected frames and component context into a design task with a scoped connection."
+  },
+  {
+    "name": "Android Studio",
+    "cost": "Free",
+    "url": "https://developer.android.com/studio",
+    "about": "Build an emulator matrix, inspect crashes and profile on a real device."
+  },
+  {
+    "name": "Xcode",
+    "cost": "Free + paid",
+    "url": "https://developer.apple.com/xcode/",
+    "about": "Use macOS for simulators, Instruments and signed device builds. Distribution may require membership."
+  },
+  {
+    "name": "WinDbg",
+    "cost": "Free",
+    "url": "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/",
+    "about": "Inspect an approved crash dump locally with matching symbols. Share a redacted stack only."
+  },
+  {
+    "name": "PerfView",
+    "cost": "Free",
+    "url": "https://github.com/microsoft/perfview",
+    "about": "Capture CPU, allocation and pause traces on Windows with a bounded recording."
+  },
+  {
+    "name": "PostgreSQL",
+    "cost": "Free",
+    "url": "https://postgresql.org/download/",
+    "about": "Rehearse schema changes locally. Compare plans with EXPLAIN and test restore."
+  },
+  {
+    "name": "OpenTelemetry",
+    "cost": "Free",
+    "url": "https://opentelemetry.io/docs/",
+    "about": "Correlate traces and metrics. Exclude personal data from attributes."
+  },
+  {
+    "name": "Ollama",
+    "cost": "Local",
+    "url": "https://ollama.com/download",
+    "about": "Run a local model if it fits memory. Model licenses vary."
+  },
+  {
+    "name": "Search Console",
+    "cost": "Free",
+    "url": "https://search.google.com/search-console/about",
+    "about": "Use authorized site performance exports to find pages with many impressions but few clicks."
+  },
+  {
+    "name": "GitHub MCP",
+    "cost": "Plan dependent",
+    "url": "https://github.com/github/github-mcp-server",
+    "about": "Read issues and pull requests in selected repositories. Start read-only."
+  },
+  {
+    "name": "KiCad",
+    "cost": "Free",
+    "url": "https://kicad.org/download/",
+    "about": "Review schematics and run electrical and layout rules before prototyping."
+  },
+  {
+    "name": "Jupyter",
+    "cost": "Free",
+    "url": "https://jupyter.org/install",
+    "about": "Reproduce transformations with fixed inputs in an isolated kernel."
+  },
+  {
+    "name": "OBS Studio",
+    "cost": "Free",
+    "url": "https://obsproject.com/download",
+    "about": "Capture clean gameplay and demos. Rehearse with a private test scene first."
+  }
+]

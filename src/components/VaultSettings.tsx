@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Result, WorkingCleanupInfo } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { isRemote } from '../remote/bridge';
 import { useVaultInfo } from '../vault';
 import { useRedactor } from '../recording';
 import { Icon } from './Icon';
@@ -58,7 +59,8 @@ export function VaultSettings({
         </SettingRow>
       </SettingsGroup>
 
-      <WorkingCleanup onError={onError} />
+      {/* Kept on the PC, which doesn't tell a phone about it. */}
+      {!isRemote && <WorkingCleanup onError={onError} />}
 
       <SettingsGroup
         title="Memory every model reads"

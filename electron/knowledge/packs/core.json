@@ -1,0 +1,173 @@
+[
+  {
+    "id": "desktop/ui/dialog-focus",
+    "title": "Keep keyboard focus predictable",
+    "summary": "Design a modal that can be completed and dismissed without a pointer.",
+    "when": "A settings dialog loses focus or shortcuts reach the window behind it.",
+    "keywords": ["accessibility", "keyboard", "dialog", "focus", "keyboard-trap"],
+    "body": "## Decision\nPrefer a native modal with built-in background isolation. Use a modeless panel when people need to compare two windows. Record the opener and choose a fallback before opening.\n\n## Worked example\nFor Delete project, label the dialog from its heading, focus Cancel and make the affected project explicit. On success move focus to the next project because the original row has gone.\n\n## Failure checks\nTab and Shift+Tab must stay in the modal. Escape must return to the opener without deletion. Repeat at 200% zoom and verify that a screen reader announces the name and buttons.",
+    "sources": ["https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "desktop/installer/upgrade-recovery",
+    "title": "Ship a recoverable desktop update",
+    "summary": "Separate installer rollback from profile recovery.",
+    "when": "Changing an installer, database schema or update channel.",
+    "keywords": ["software", "installation", "windows", "update", "rollback", "migration", "signing"],
+    "body": "## Decision\nKeep mutable data outside the installation directory. For MSI major upgrades, retain the UpgradeCode for the product family and change the ProductCode. Verify detection across versions and languages. Require a verified package before shutdown. A binary rollback only works if the previous build can still read the data.\n\n## Worked example\nWhen replacing a preferences column, first add the new column, write both formats and migrate a copy. Delay dropping the old column until the rollback window closes. Back up a consistent database snapshot with its schema version.\n\n## Failure checks\nUpgrade the two oldest supported profiles and a clean install under a standard account. Simulate a full disk at each write boundary. Check that saved records and unsent drafts survive and that failed startup offers a tested restore.",
+    "sources": ["https://learn.microsoft.com/en-us/windows/win32/msi/major-upgrades"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "mobile/lifecycle/restore-drafts",
+    "title": "Restore drafts after process death",
+    "summary": "Choose what belongs in transient UI state and what needs durable storage.",
+    "when": "A form vanishes after rotation, backgrounding or low memory.",
+    "keywords": ["android", "ios", "draft", "persistence", "offline", "lifecycle"],
+    "body": "## Decision\nKeep focus and scroll anchors in restorable UI state. Save valuable edits in durable app storage keyed by account and document. Avoid large serialized UI bundles. A lifecycle callback alone cannot guarantee the latest edit was saved.\n\n## Worked example\nFor a field report, persist each accepted edit with an increasing revision. On reopen select the newest committed revision. Clear a sent draft only if its revision still matches the acknowledgement.\n\n## Failure checks\nRotate during editing, background and terminate the process, then reopen offline. A late response to revision 4 must never erase revision 5. Switch accounts and check that no previous draft appears.",
+    "sources": ["https://developer.android.com/topic/libraries/architecture/saving-states"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "web/ui/responsive-reflow",
+    "title": "Make a page usable at narrow widths",
+    "summary": "Preserve reading order and actions under zoom and long translations.",
+    "when": "A responsive form clips buttons or introduces page-wide horizontal scrolling.",
+    "keywords": ["frontend", "responsive", "css", "reflow", "accessibility", "wcag", "layout"],
+    "body": "## Decision\nStart with a single column and add columns when the content fits. Let flex children shrink and text wrap. Keep DOM order consistent with the visible sequence. Isolate genuinely two-dimensional content in its own scrolling region.\n\n## Worked example\nFor checkout, place the order summary before confirmation. Wrap the coupon controls and let the address grow. At narrow widths make the footer inline if a sticky button would obscure a focused input.\n\n## Failure checks\nCheck at 320 CSS pixels, with long labels, validation errors and keyboard focus. Require every action to remain reachable without horizontal page scrolling. Inspect zoomed desktop and a real phone with keyboard open.",
+    "sources": ["https://www.w3.org/WAI/WCAG22/Understanding/reflow.html"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "web/performance/interaction-budget",
+    "title": "Find slow interactions in the browser",
+    "summary": "Separate input delay, handler work and presentation delay.",
+    "when": "Typing or filtering feels sluggish despite fast network requests.",
+    "keywords": ["inp", "web-vitals", "latency", "performance", "responsiveness"],
+    "body": "## Decision\nMeasure field interactions by device class before optimizing. Trace a slow gesture. Move CPU-heavy pure work off the main thread if transfer costs are small. Batch DOM reads separately from writes if layout dominates.\n\n## Worked example\nFor typeahead, paint the input immediately. Cancel stale searches and attach a sequence number so old responses cannot replace newer results. Render only visible rows for large results, retaining keyboard navigation.\n\n## Failure checks\nCompare a repeatable trace on a constrained device before and after. Use p75 INP at or below 200 ms as a field target. Separately verify correct results under inverted response order and keyboard selection.",
+    "sources": ["https://web.dev/articles/inp"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "saas/billing/subscription-events",
+    "title": "Reconcile subscription changes",
+    "summary": "Keep entitlement decisions correct when billing events arrive twice or out of order.",
+    "when": "Adding trials, renewals, cancellation or billing recovery.",
+    "keywords": ["subscriptions", "billing", "payments", "webhooks", "tenancy", "entitlement"],
+    "body": "## Decision\nUse verified provider events as reconciliation triggers. Store the event ID and tenant binding durably before acknowledging. When ordering is uncertain, read authoritative subscription state. Model cancellation at period end separately from immediate revocation.\n\n## Worked example\nA renewal arrives after a cancellation request. Reconcile the effective end date, then update access and enqueue one notification in a single local transaction. Scope event identity by provider account.\n\n## Failure checks\nReplay the same event three times and reverse delivery order. Require one effective entitlement transition, one notification and no cross-tenant updates. Test recovery from a crash after receipt but before processing.",
+    "sources": ["https://docs.stripe.com/webhooks"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "backend/api/retry-safe-writes",
+    "title": "Make retries safe for write requests",
+    "summary": "Recover from a lost response without creating duplicate resources.",
+    "when": "A POST request timed out and the caller needs to know if retrying will create two orders.",
+    "keywords": [
+      "api",
+      "http",
+      "idempotency",
+      "retry",
+      "transaction",
+      "concurrency",
+      "post",
+      "duplicate",
+      "timeout",
+      "orders"
+    ],
+    "body": "## Decision\nUse PUT when the client owns the resource URI and can supply a replacement. For server-assigned IDs, define an application idempotency key scoped to principal and operation. Save the request fingerprint and result with the mutation.\n\n## Worked example\nFor order creation, enforce uniqueness on tenant, operation and key. A replay with the same payload returns the saved order ID. A different payload under that key produces an explicit conflict. Queue external effects through an outbox.\n\n## Failure checks\nRace ten identical requests and drop the first response after commit. Require one order and one logical downstream effect. Document key expiry and how callers reconcile after expiry.",
+    "sources": ["https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "game/gameplay/fixed-step-motion",
+    "title": "Keep motion consistent across frame rates",
+    "summary": "Separate physics ticks from presentation and prevent catch-up stalls.",
+    "when": "Controls, movement or collision behavior changes with frame rate.",
+    "keywords": ["physics", "movement", "simulation", "interpolation", "game-loop"],
+    "body": "## Decision\nUse the engine physics callback for collision-driven movement. Sample input for the next simulation tick and interpolate display transforms between ticks. Cap catch-up work in custom loops and log dropped simulation time.\n\n## Worked example\nAt 60 ticks per second, a speed of 6 world units per second advances 0.1 per tick in an unobstructed test. Store a jump press until one tick consumes it. Interpolated render transforms must never feed back into collision state.\n\n## Failure checks\nReplay the same tick-stamped inputs at 30, 60 and 144 rendered frames per second. Require matching jump counts and final position within a stated tolerance. Inject a 200 ms stall and inspect recovery.",
+    "sources": ["https://docs.unity3d.com/Manual/fixed-updates.html"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "mobile-game/performance/thermal-budget",
+    "title": "Budget for sustained play",
+    "summary": "Track frame pacing and heat over a representative session.",
+    "when": "An initially smooth mobile game degrades after a few minutes.",
+    "keywords": ["android", "gpu", "thermal", "mobile", "game", "fps", "battery"],
+    "body": "## Decision\nChoose a sustainable target on the lowest supported device. Trace CPU and GPU time separately. Reduce render scale when GPU-bound and stagger background work when CPU-bound. Use hysteresis to avoid oscillating quality settings.\n\n## Worked example\nAt 30 fps the frame interval is 33.3 ms. Loop a crowded encounter for 20 minutes. Compare the first and final five minutes at fixed brightness. Record pacing, heat state and input delay.\n\n## Failure checks\nSet scene-specific p95 limits before testing. Check that a quality drop improves the limiting metric and leaves enemy cues, touch targets and simulation timing intact. Retest after background and resume.",
+    "sources": ["https://developer.android.com/games/optimize/adpf"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "vr/comfort/locomotion",
+    "title": "Evaluate comfortable spatial movement",
+    "summary": "Choose locomotion options and verify tracking recovery.",
+    "when": "Building a headset tutorial, teleport system or seated mode.",
+    "keywords": ["xr", "vr", "ar", "comfort", "tracking", "locomotion", "motion"],
+    "body": "## Decision\nKeep the camera driven by the tracked pose. Offer snap turning and teleport alongside continuous movement where appropriate. Keep essential controls reachable while seated. Pause world interaction on lost tracking.\n\n## Worked example\nPreview a teleport destination with a footprint matching the player clearance volume. Reject a target under low geometry. On recenter, recompute the destination from the current tracking origin.\n\n## Failure checks\nTest both hands, seated and standing, tracking interruption and repeated recentering on hardware. Record missed frames at the selected refresh rate. Stop on discomfort and collect voluntary feedback separately from timing data.",
+    "sources": [
+      "https://learn.microsoft.com/en-us/windows/mixed-reality/design/comfort",
+      "https://docs.unity3d.com/Packages/com.unity.xr.interaction.toolkit@3.0/manual/locomotion.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "ai/retrieval/topic-routing",
+    "title": "Measure whether a knowledge map helps",
+    "summary": "Evaluate retrieval quality and cost against a fixed set of real tasks.",
+    "when": "Adding a topic router, changing prompts or expanding a library.",
+    "keywords": ["rag", "ai", "model", "retrieval", "evaluation", "ranking", "tokens"],
+    "body": "## Decision\nStart from workspace and intent, then fetch topic titles before full guides. Keep an explicit no-match route. Use exact terms for API identifiers and semantic retrieval only where it improves paraphrase recall.\n\n## Worked example\nFor a broken installer after a schema change, rank desktop upgrade recovery ahead of UI styling. Ask for at most the relevant guides and a primary reference for the target platform. Exclude unrelated project data.\n\n## Failure checks\nFreeze expected citations, ambiguous queries and unanswerable questions before tuning. Compare hit rate at three, unsupported claims, task pass rate, median input tokens and p95 latency against both no retrieval and a full-context baseline.",
+    "sources": ["https://developers.openai.com/api/docs/guides/evaluation-best-practices"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "tools/cli/automation-contract",
+    "title": "Design a CLI for scripts and people",
+    "summary": "Separate stable machine output from interactive progress.",
+    "when": "Publishing automation, a command-line utility or CI integration.",
+    "keywords": ["cli", "sdk", "automation", "json", "stdout", "exit-code"],
+    "body": "## Decision\nIn Node, check process.stdout.isTTY before adding terminal styling. Reserve stdout for results and stderr for diagnostics. Offer explicit output formats and documented exit codes. Require explicit inputs in noninteractive runs and avoid prompts when stdin is a pipe.\n\n## Worked example\nFor a lint command, emit a versioned JSON object with findings and locations. Define 0 as clean, 1 as findings and 2 as failed execution. Publish the distinction so CI can report infrastructure failures separately.\n\n## Failure checks\nParse stdout as JSON under redirected streams. Test a missing file, Unicode path, empty input and cancellation. Assert that progress messages and terminal colors never corrupt the result.",
+    "sources": ["https://nodejs.org/api/process.html#processstdout"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "data/pipelines/late-events",
+    "title": "Rebuild partitions without double counting",
+    "summary": "Balance fresh dashboards against delayed or corrected inputs.",
+    "when": "A scheduled job retries, backfills or receives late events.",
+    "keywords": ["etl", "analytics", "watermark", "backfill", "sql", "partition"],
+    "body": "## Decision\nPartition by business event time and record ingestion time independently. Pick a lateness window from observed delays. Recompute affected partitions into staging and publish atomically after validation.\n\n## Worked example\nA sale on Monday arrives Wednesday. Rebuild Monday using stable sale IDs and the latest accepted version. A correction that moves the sale to Tuesday invalidates both days.\n\n## Failure checks\nRun the same partition twice and compare totals and distinct IDs. Inject duplicate and late rows and abort before publish. Readers must see a complete previous or complete new partition. Reconcile against source totals.",
+    "sources": ["https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html"],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "custom/systems/device-recovery",
+    "title": "Design for interrupted device updates",
+    "summary": "Define safe states for firmware, storage and external interfaces.",
+    "when": "A custom or embedded project needs a recoverable update path.",
+    "keywords": ["embedded", "iot", "firmware", "hardware", "rollback", "custom"],
+    "body": "## Decision\nInventory power, storage and timing constraints before choosing a dual-slot update or a dedicated recovery loader. Keep a known-good boot path. Confirm a new image only after essential initialization and storage compatibility checks.\n\n## Worked example\nFor a sensor, boot the candidate image in trial mode. Check calibration data and sensor response before confirmation. Defer irreversible data conversion until the recovery version can read it.\n\n## Failure checks\nOn a disposable simulator interrupt each update phase. Check boot selection, retained calibration and bounded retries. Verify on approved hardware separately, including low supply voltage and flash capacity limits.",
+    "sources": [
+      "https://docs.zephyrproject.org/latest/services/device_mgmt/dfu.html",
+      "https://docs.mcuboot.com/design.html"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  }
+]

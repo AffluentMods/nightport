@@ -76,7 +76,17 @@ export function useChat(chatId: number, onError: (message: string) => void, reac
   /** It couldn't be read: said in place, with Try again. */
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
+  /** Increments after every older-page snapshot completes (whether it added items, matched nothing, or failed). */
+  const [loadEpoch, setLoadEpoch] = useState(0);
   const loadingMore = useRef(false);
+  const lastLoadFailed = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   /** An item asked for while older ones were on their way (loadTo). */
   const nextTo = useRef<{ kind: 'message' | 'tool'; id: number } | null>(null);
   const itemsRef = useRef<HistoryItem[]>([]);
@@ -87,6 +97,7 @@ export function useChat(chatId: number, onError: (message: string) => void, reac
 
   useEffect(() => {
     loadingMore.current = false;
+    lastLoadFailed.current = false;
     nextTo.current = null;
     let pendingDraft = '';
     let draftTimer: ReturnType<typeof setTimeout> | null = null;
@@ -149,6 +160,7 @@ export function useChat(chatId: number, onError: (message: string) => void, reac
   const loadOlder = useCallback(
     (step: number, to?: { kind: 'message' | 'tool'; id: number }) => {
       loadingMore.current = true;
+      lastLoadFailed.current = false;
       const tail = Math.max(INITIAL_SNAPSHOT_TAIL, itemsRef.current.length) + step;
       const reachArgs = to ? (to.kind === 'tool' ? { reachTool: to.id } : { reach: to.id }) : {};
       void unwrap(api.chats.snapshot({ chatId, tail, ...reachArgs }))
@@ -166,12 +178,16 @@ export function useChat(chatId: number, onError: (message: string) => void, reac
             return { ...cur, items, hasEarlier: Boolean(pageSnap.hasEarlier) };
           });
         })
-        .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+        .catch((e: unknown) => {
+          lastLoadFailed.current = true;
+          onError(e instanceof Error ? e.message : String(e));
+        })
         .finally(() => {
           loadingMore.current = false;
           const next = nextTo.current;
           nextTo.current = null;
           if (next !== null) loadTo.current(next);
+          if (mounted.current) setLoadEpoch((n) => n + 1);
         });
     },
     [chatId, onError],
@@ -195,5 +211,5 @@ export function useChat(chatId: number, onError: (message: string) => void, reac
 
   const retry = useCallback(() => setTries((n) => n + 1), []);
 
-  return { snap, replaceChat, loadMore, loadTo, loadingMore, failed, retry };
+  return { snap, replaceChat, loadMore, loadTo, loadingMore, loadEpoch, lastLoadFailed, failed, retry };
 }

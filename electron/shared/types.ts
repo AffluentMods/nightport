@@ -25,6 +25,9 @@ import type {
   StudioStatus,
 } from './game-studio';
 import type { ProjectProfileId } from './project-profiles';
+import type { KnowledgeMap, KnowledgeTopics } from '../knowledge/catalog';
+import type { KnowledgeRead, KnowledgeSearch } from '../knowledge/retrieve';
+import type { WorkspaceId } from './workspace';
 import type { Risk } from './risk';
 export type { ProjectProfileId };
 import type {
@@ -698,6 +701,7 @@ export interface ChatFiles {
 }
 
 export type FilePreview =
+  | { kind: 'media'; dataUrl: string; video: boolean; size: number }
   | { kind: 'markdown' | 'text' | 'html'; text: string; size: number }
   | { kind: 'image'; dataUrl: string; size: number }
   /** The PDF's bytes, base64: the viewer shows them from memory in Chromium's PDF viewer. */
@@ -740,6 +744,12 @@ export type HistoryItem =
       createdAt: string;
     };
 
+/**
+ * Why a step waits for the person in every permission mode, Auto and Full auto included: it changes about-me or
+ * rules, or the provider itself says a person has to answer.
+ */
+export type MustAsk = 'memory' | 'provider';
+
 export interface PermissionRequest {
   requestId: string;
   toolUseId: string;
@@ -749,6 +759,8 @@ export interface PermissionRequest {
   description?: string;
   /** Whether "allow for this chat" can be offered (the provider suggested a rule). */
   canRemember: boolean;
+  /** Set by the provider: no permission mode answers this one, only the person. */
+  mustAsk?: MustAsk;
   /** The one file it's about, absolute (Nightport fills it in): "Always allow this file" is offered. */
   file?: string;
   /** A chat on Auto asking to use a tool server I added: Allow once and Always allow are offered. */
@@ -988,6 +1000,8 @@ export interface GitStatus {
   commits: GitCommit[];
   isWorktree: boolean;
   installHint: string | null;
+  /** Only for a phone: whether files changed that `files` leaves out, because they may hold a key or a sign-in. */
+  hiddenChanges?: boolean;
 }
 
 /** A changed file as a paired phone may see it (electron/link/phone-changes.ts). */
@@ -1321,6 +1335,8 @@ export interface SkillCardUse extends SkillCard {
   uses: number;
   lastUsedAt: string | null;
   lastChatId: number | null;
+  /** The only projects whose chats have it (the ones for Roblox games); left out when every chat does. */
+  projects?: number[];
 }
 
 /** What a request would set off, found the way a chat finds it: on this computer, without a model. */
@@ -1669,7 +1685,26 @@ export interface VoiceProblem {
   at: 'voice-settings' | 'settings-connections';
 }
 
+/** Dictation on this computer: the speech program and its model, downloaded once when I ask. */
+export interface LocalVoiceStatus {
+  state: 'unsupported' | 'absent' | 'downloading' | 'checking' | 'ready' | 'removing' | 'failed';
+  /** Bytes here so far, while it downloads. */
+  received: number;
+  /** Bytes to download: what is still missing, or all of the download that runs. */
+  total: number;
+  /** Why the last download didn't work. */
+  error: string | null;
+  /** Windows, which has voice typing of its own (Win+H). */
+  windows: boolean;
+}
+
+/** Where my recordings are turned into words: on this computer, or by a connection. */
+export type VoiceEngine = 'local' | 'connection';
+
 export interface VoiceSettings {
+  /** The one in use. What I picked; before I pick, a connection that works, else this computer. */
+  engine: VoiceEngine;
+  local: LocalVoiceStatus;
   /** What stands in the way of using it; null: ready. */
   problem: VoiceProblem | null;
   /** The connection that transcribes; null: the first OpenAI connection with a key. */
@@ -1777,6 +1812,65 @@ import type { VaultFacets } from '../assets/vault';
 import type { CatalogAdded, CatalogFormat, CatalogItem, CatalogSearch } from '../assets/catalog';
 import type { CreateJobRecord, CreateProviderStatus, CreateSpendCap, RequestCreateJobInput } from '../create/types';
 
+/** Whether Nightport may check a project as a Roblox game (electron/roblox). Off until I turn it on for that one. */
+export interface RobloxState {
+  on: boolean;
+  /** What was agreed to, also while it is off again; null when it never was on. */
+  gameId: string | null;
+  name: string | null;
+  /** null: nobody has said. */
+  stage: string | null;
+  placeId: number | null;
+  /** It is on, and what lies there now isn't what was agreed to: why. Nothing is checked until that is settled. */
+  refused: string | null;
+  /** What Nightport doesn't do for a Roblox game, in words. Empty while it is off. */
+  cannot: string[];
+  /** The Roblox knowledge was added for this very game, and its notes are in the Brain. False while it is off. */
+  knowledge: boolean;
+}
+
+/** The Roblox knowledge pack and a project: what is missing, what is there, and what the Brain has of it. */
+export interface RobloxKnowledge {
+  /** I said yes to it for this game. */
+  added: boolean;
+  /** Notes the pack has and the project doesn't, relative to the game's folder. Only these are ever written. */
+  missing: string[];
+  /** How many are there already. They stay as they are, edited or not. */
+  kept: number;
+  /** Why nothing can be added now. */
+  blocked: string | null;
+  /** The Brain's cards of this project's Roblox knowledge, and a few to begin with. */
+  cards: { count: number; scope: string | null; examples: { id: string; title: string; type: BrainCardType }[] };
+  /** Goes back with the yes, which counts only for what was shown. */
+  fingerprint: string;
+}
+
+/** What a look at a project's Roblox game found. Nothing was changed for it. */
+export interface RobloxLook {
+  /** on: as agreed. choose: an answer is missing (`issues` that ask). blocked: it can't be turned on. */
+  status: 'on' | 'ready' | 'choose' | 'blocked';
+  name: string;
+  dir: string;
+  /** null: not settled, or a new one is made. */
+  gameId: string | null;
+  /** The ids known for a folder without a marker: one of these goes back as `useId`. */
+  ids: string[];
+  /** The one this look was made with. */
+  useId?: string;
+  marker: { state: 'none' } | { state: 'missing' | 'broken' | 'found'; file: string };
+  stage: string | null;
+  placeId: number | null;
+  places: { id: number; from: string }[];
+  notes: { human: number; agent: number; more: boolean };
+  /** WeldBox's checkpoints in this repository; null without git. */
+  checkpoints: number | null;
+  /** Programs, scripts and settings that came with the project. None is used. */
+  tools: { files: string[]; more: number };
+  issues: { code: string; level: 'stop' | 'ask' | 'note'; text: string }[];
+  /** Goes back with the yes, which counts only for what was shown. */
+  fingerprint: string;
+}
+
 export interface NightportApi {
   app: {
     info(): Promise<Result<AppInfo>>;
@@ -1836,7 +1930,7 @@ export interface NightportApi {
     list(): Promise<Result<Team[]>>;
     create(input: TeamCreateInput): Promise<Result<TeamCreateResult>>;
     /** Stops handing out work (turns going on finish), or goes on. */
-    setPaused(input: { id: number; paused: boolean }): Promise<Result<Team>>;
+    setPaused(input: { id: number; paused: boolean; startPlan?: true }): Promise<Result<Team>>;
     setIdeas(input: { id: number; ideas: boolean }): Promise<Result<Team>>;
     setLead(input: { id: number; chatId: number }): Promise<Result<Team>>;
     addBuilder(input: { id: number; seat: TeamSeat }): Promise<Result<Team>>;
@@ -2422,9 +2516,26 @@ export interface NightportApi {
   };
   voice: {
     get(): Promise<Result<VoiceSettings>>;
-    set(input: { connectionId: string | null; model: string; words: string }): Promise<Result<VoiceSettings>>;
-    /** What I said, as text: the recording goes to the voice connection and nowhere else. */
-    transcribe(input: { data: Uint8Array; mime: string }): Promise<Result<string>>;
+    set(input: {
+      connectionId: string | null;
+      model: string;
+      words: string;
+      /** Left out: stays as it is. */
+      engine?: VoiceEngine;
+    }): Promise<Result<VoiceSettings>>;
+    /**
+     * What I said, as text: the recording goes to the engine in use and nowhere else. This computer
+     * takes only 16 kHz mono WAV (electron/shared/voice.ts encodeWav). `runId`: a new UUID for every
+     * try, which stop() ends it by.
+     */
+    transcribe(input: { engine: VoiceEngine; data: Uint8Array; mime: string; runId: string }): Promise<Result<string>>;
+    /** Stops turning that one recording into words on this computer; one that is over is left alone. */
+    stop(input: { runId: string }): Promise<Result<null>>;
+    /** Picks this computer and starts downloading its voice model. voice.get follows it. */
+    download(): Promise<Result<VoiceSettings>>;
+    cancelDownload(): Promise<Result<VoiceSettings>>;
+    /** Deletes the voice model from this computer. */
+    removeModel(): Promise<Result<VoiceSettings>>;
   };
   preview: {
     /** A page to show with its own scripts on: its nppreview: URL, for a sandboxed frame (network off). */
@@ -2467,7 +2578,7 @@ export interface NightportApi {
       max: number;
     }): Promise<Result<{ name: string; mime: string; size: number; data: Uint8Array | null }>>;
     /** Opens a document or image with its default app; never anything runnable. */
-    open(input: { chatId: number; path: string }): Promise<Result<null>>;
+    open(input: { chatId: number; path: string; browser?: boolean }): Promise<Result<null>>;
     /** Shows a file (or the chat folder) in Explorer. */
     reveal(input: { chatId: number; path?: string }): Promise<Result<null>>;
     /** Copies a file where I pick (Downloads to start): the saved path, or null if I cancelled. */
@@ -2507,6 +2618,7 @@ export interface NightportApi {
     importClaudeExport(): Promise<Result<ImportSummary | null>>;
   };
   research: {
+    importGemini(input: { chatId: number; title: string; report: string }): Promise<Result<string>>;
     /** The brief a new Claude chat would get for this question. */
     brief(input: { chatId: number; question: string }): Promise<Result<ResearchBrief>>;
     /** Opens a new Claude chat (desktop app, or claude.ai) with the brief typed in. */
@@ -2916,6 +3028,49 @@ export interface NightportApi {
     onEvent(listener: (event: TerminalEvent) => void): () => void;
   };
   /** A game project's checks, run with its own engine. Only from the window on this computer. */
+  /** Roblox support for one project: only from the window on this computer. */
+  roblox: {
+    state(input: { projectId: number }): Promise<Result<RobloxState>>;
+    /** Reads the game and changes nothing. `useId`: my answer when more than one id is known. */
+    look(input: { projectId: number; useId?: string }): Promise<Result<RobloxLook>>;
+    /** My yes to that look. Refused when the project changed since. */
+    enable(input: {
+      projectId: number;
+      fingerprint: string;
+      useId?: string;
+      choices?: { placeId?: number | null; newId?: boolean };
+    }): Promise<Result<RobloxState>>;
+    disable(input: { projectId: number }): Promise<Result<RobloxState>>;
+    /** What the knowledge pack would add. Writes nothing. Only while it is on for this game. */
+    knowledge(input: { projectId: number }): Promise<Result<RobloxKnowledge>>;
+    /** My yes to that: writes what is missing, never over a note, and brings the notes into the Brain. */
+    addKnowledge(input: {
+      projectId: number;
+      fingerprint: string;
+    }): Promise<Result<RobloxKnowledge & { wrote: number }>>;
+  };
+  /**
+   * The built-in development knowledge, as the project may see it (null: no project). It ships with the app: nothing
+   * is fetched, and what is searched for is neither kept nor sent. Only from the window on this computer.
+   */
+  knowledge: {
+    map(input: { projectId: number | null }): Promise<Result<KnowledgeMap>>;
+    /** A kind of work's topics, or with `topic` its guides, a page at a time. */
+    topics(input: {
+      projectId: number | null;
+      workspace: WorkspaceId;
+      topic?: string;
+      offset?: number;
+    }): Promise<Result<KnowledgeTopics>>;
+    search(input: {
+      projectId: number | null;
+      query: string;
+      workspace?: WorkspaceId;
+      limit?: number;
+    }): Promise<Result<KnowledgeSearch>>;
+    /** Up to four guides, by id or by the `next` of an earlier answer. */
+    read(input: { projectId: number | null; ids: string[] }): Promise<Result<KnowledgeRead>>;
+  };
   games: {
     /** `info` is null when the project isn't a game Nightport knows. */
     status(input: { projectId: number }): Promise<Result<GameStatus>>;
@@ -3728,8 +3883,40 @@ export interface AssetUses {
 
 // ---- The Brain's cards: Markdown notes with properties, indexed from the files on disk ----
 
-export const BRAIN_CARD_TYPES = ['rule-card', 'sop', 'adr', 'project', 'asset', 'source', 'note'] as const;
+export const BRAIN_CARD_TYPES = [
+  'rule-card',
+  'pattern-card',
+  'gotcha-card',
+  'blueprint-card',
+  'craft-card',
+  'moc',
+  'manifest',
+  'sop',
+  'adr',
+  'project',
+  'asset',
+  'source',
+  'note',
+] as const;
 export type BrainCardType = (typeof BRAIN_CARD_TYPES)[number];
+/** Structural index kinds seeded by knowledge packs: filterable and savable, not user-creatable. */
+export const BRAIN_CARD_SYSTEM_TYPES = ['manifest', 'moc'] as const;
+export type BrainCardSystemType = (typeof BRAIN_CARD_SYSTEM_TYPES)[number];
+/** Card kinds a user can create directly in the New note / Distill flow. */
+export const BRAIN_CARD_CREATABLE_TYPES = [
+  'rule-card',
+  'pattern-card',
+  'gotcha-card',
+  'blueprint-card',
+  'craft-card',
+  'sop',
+  'adr',
+  'project',
+  'asset',
+  'source',
+  'note',
+] as const;
+export type BrainCardCreatableType = (typeof BRAIN_CARD_CREATABLE_TYPES)[number];
 export const BRAIN_CARD_STATUSES = ['draft', 'active', 'needs-review', 'superseded', 'archived', ''] as const;
 export type BrainCardStatus = (typeof BRAIN_CARD_STATUSES)[number];
 export const BRAIN_CARD_PRESETS = ['stale', 'adrs', 'assets'] as const;

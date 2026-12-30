@@ -56,6 +56,7 @@ import { STEP_INPUT_CHARS } from '../memory/export';
 import { insideFolder } from './inside';
 import { NOT_OPENED, opensInApp } from '../shared/file-kinds';
 import { onNetwork } from './links';
+import { isPhoneSecretPath } from '../link/phone-safe';
 
 export { insideFolder };
 
@@ -419,7 +420,7 @@ function refusedAt(candidates: readonly string[], { homes, secrets, accounts }: 
   for (const candidate of candidates) {
     const p = trimWinPath(candidate);
     const under = (d: string) => p === d || p.startsWith(`${d}${path.sep}`);
-    if (secrets.some((d) => under(d))) return "Nightport's keys can't be attached.";
+    if (secrets.some((d) => under(d))) return "Nightport's keys and sign-ins can't be attached.";
     // In a Claude account's folder, only its sign-in is off limits (the rest is shared, as Claude reads it).
     for (const root of accounts) {
       if (!under(root)) continue;
@@ -1447,12 +1448,13 @@ export class ChatFolders {
   /**
    * The full path of a file the viewer may show: relative, in the chat's folder; absolute, anywhere
    * on this PC when asked from the PC itself (anywhere), else in its project, its folder or the
-   * Nightport folder, or one the chat wrote (the phone link stays there). Never a key, sign-in or .env.
+   * Nightport folder, or one the chat wrote (the phone link stays there). Never a key, sign-in or .env;
+   * for a phone, nothing whose name says it may hold one either (isPhoneSecretPath).
    */
   viewable(chatId: number, given: string, anywhere = false): string {
     if (!path.isAbsolute(given)) {
       const abs = this.resolve(chatId, given);
-      if (this.refused(abs))
+      if (this.refused(abs) || (!anywhere && this.phoneSecret(this.ensure(chatId), abs)))
         throw new UserError('That file may hold a key or a sign-in, so Nightport keeps it closed.');
       return abs;
     }
@@ -1464,8 +1466,16 @@ export class ChatFolders {
       throw new UserError(
         "Nightport shows files in this chat's project, its own folder and the Nightport folder, or ones the chat made.",
       );
-    if (this.refused(abs)) throw new UserError('That file may hold a key or a sign-in, so Nightport keeps it closed.');
+    const root = roots.find((r) => insideFolder(r, abs)) ?? path.parse(abs).root;
+    if (this.refused(abs) || (!anywhere && this.phoneSecret(root, abs)))
+      throw new UserError('That file may hold a key or a sign-in, so Nightport keeps it closed.');
     return abs;
+  }
+
+  /** Whether a phone never gets this file: by its name under `base`, or by the name of what a link leads to. */
+  private phoneSecret(base: string, abs: string): boolean {
+    const names = [path.relative(base, abs), path.relative(realExisting(path.resolve(base)), realExisting(abs))];
+    return names.some((rel) => rel !== '' && isPhoneSecretPath(rel));
   }
 
   preview(chatId: number, rel: string): Promise<FilePreview> {
@@ -1473,19 +1483,53 @@ export class ChatFolders {
   }
 
   /** A preview of any file (the caller has checked it may be shown). */
-  async previewFile(abs: string): Promise<FilePreview> {
+  async previewFile(abs: string, media = false): Promise<FilePreview> {
     const gone: FilePreview = { kind: 'none', reason: 'That file is gone.', size: 0 };
     const st = await stat(abs).catch(() => null);
     if (!st) return gone;
     if (!st.isFile()) return { kind: 'none', reason: 'That is a folder.', size: 0 };
-    return this.readPreview(abs, st.size).catch((e: unknown) => {
+    return this.readPreview(abs, st.size, media).catch((e: unknown) => {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return gone;
       throw e;
     });
   }
 
-  private async readPreview(abs: string, size: number): Promise<FilePreview> {
+  private async readPreview(abs: string, size: number, media: boolean): Promise<FilePreview> {
     const ext = path.extname(abs).toLowerCase();
+    if (media) {
+      const mime = new Map(
+        Object.entries({
+          '.mp4': 'video/mp4',
+          '.m4v': 'video/mp4',
+          '.webm': 'video/webm',
+          '.mov': 'video/quicktime',
+          '.ogv': 'video/ogg',
+          '.mp3': 'audio/mpeg',
+          '.m4a': 'audio/mp4',
+          '.aac': 'audio/aac',
+          '.wav': 'audio/wav',
+          '.ogg': 'audio/ogg',
+          '.opus': 'audio/ogg',
+          '.flac': 'audio/flac',
+        }),
+      ).get(ext);
+      if (mime) {
+        if (size > 24 * 1024 * 1024)
+          return {
+            kind: 'none',
+            size,
+            reason: 'Media over 24 MB opens in its own app. You can also show it in its folder.',
+          };
+        const bytes = await readFile(abs);
+        if (bytes.length !== size) return { kind: 'none', size, reason: 'The file changed. Open it again.' };
+        return {
+          kind: 'media',
+          video: mime.startsWith('video/'),
+          size,
+          dataUrl: 'data:' + mime + ';base64,' + bytes.toString('base64'),
+        };
+      }
+    }
     if (IMAGE_EXT.has(ext)) {
       if (size > LIMITS.previewImage) return { kind: 'none', reason: 'Too big to preview.', size };
       return { kind: 'image', dataUrl: `data:${mimeOf(abs)};base64,${await readFile(abs, 'base64')}`, size };
@@ -1550,7 +1594,8 @@ export class ChatFolders {
       throw new UserError("That file isn't there anymore.");
     }
     if (lst.isSymbolicLink() || !lst.isFile()) throw new UserError("That file isn't available to view.");
-    if (this.refused(abs)) throw new UserError('That file may hold a key or a sign-in, so Nightport keeps it closed.');
+    if (this.refused(abs) || isPhoneSecretPath(clean) || isPhoneSecretPath(real.join('/')))
+      throw new UserError('That file may hold a key or a sign-in, so Nightport keeps it closed.');
     return abs;
   }
 
@@ -1583,7 +1628,10 @@ export class ChatFolders {
         throw new UserError("That folder isn't there anymore.");
       }
       if (st.isSymbolicLink() || !st.isDirectory()) throw new UserError("That folder isn't there anymore.");
-      if (this.refused(startDir))
+      const real = path.relative(realExisting(path.resolve(cwd)), realExisting(startDir));
+      if (real.split(path.sep).some((p) => ChatFolders.isSkippedSegment(p)))
+        throw new UserError("That folder isn't available to view.");
+      if (this.refused(startDir) || isPhoneSecretPath(rawDir) || isPhoneSecretPath(real))
         throw new UserError('That folder may hold keys or sign-ins, so Nightport keeps it closed.');
     }
 
@@ -1619,8 +1667,8 @@ export class ChatFolders {
             continue;
           }
           const real = path.join(realDir, name);
-          if (st.isSymbolicLink() || refusedAt([abs, real], top.off)) continue;
           const rel = relPrefix ? `${relPrefix}/${name}` : name;
+          if (st.isSymbolicLink() || isPhoneSecretPath(rel) || refusedAt([abs, real], top.off)) continue;
           if (st.isDirectory()) {
             await walkSearch(abs, rel, depth + 1, real);
           } else if (st.isFile() && (rel.toLowerCase().includes(query) || name.toLowerCase().includes(query))) {
@@ -1654,8 +1702,9 @@ export class ChatFolders {
       } catch {
         continue;
       }
-      if (st.isSymbolicLink() || refusedAt([abs, path.join(top.real, name)], top.off)) continue;
       const rel = rawDir ? `${rawDir}/${name}` : name;
+      if (st.isSymbolicLink() || isPhoneSecretPath(rel) || refusedAt([abs, path.join(top.real, name)], top.off))
+        continue;
       if (st.isDirectory()) {
         dirs.push({ kind: 'dir', name, rel });
       } else if (st.isFile()) {

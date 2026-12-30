@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import type { MemoryScope } from '../memory/tools';
 import type { ChatEvent, PermissionAnswer, Provider, ProviderSession, SendAttachment, StartOptions } from './types';
 import { imageBase64, isInlineImage } from './attachments';
+import { Asides } from '../knowledge/chat';
 import { MAX_TOOL_CALLS, type Tier2ToolDeps, runTier2Tool, tier2ToolsFor } from './tier2';
 import { CLASSIFIER_SCHEMA, CLASSIFIER_SYSTEM, type Classifier } from '../router/classifier';
 
@@ -82,17 +83,16 @@ export class OllamaSession implements ProviderSession {
   private abort: AbortController | null = null;
   private model: string | null;
   private isAlive = true;
+  /** For a model without tools: the entry that fits a message goes in front of it. */
+  private readonly asides: Asides;
 
   constructor(
     private readonly opts: StartOptions,
     private readonly provider: OllamaProvider,
   ) {
     this.model = opts.model ?? null;
-    const preamble = [opts.preamble ?? '', opts.teamRoleNote ?? ''].filter(Boolean).join('\n\n');
-    this.messages = [
-      { role: 'system', content: preamble ? `${OLLAMA_SYSTEM}\n\n${preamble}` : OLLAMA_SYSTEM },
-      ...(opts.history ?? []),
-    ];
+    this.asides = new Asides(opts.knowledge);
+    this.messages = [{ role: 'system', content: this.system(true) }, ...(opts.history ?? [])];
     setTimeout(() => {
       this.opts.onEvent({
         kind: 'session',
@@ -106,6 +106,12 @@ export class OllamaSession implements ProviderSession {
 
   get alive(): boolean {
     return this.isAlive;
+  }
+
+  private system(tools: boolean): string {
+    const { preamble, teamRoleNote, knowledge, tier2, toolNote } = this.opts;
+    const about = tools && tier2 ? [toolNote?.({ tools: true }), tier2.knowledge ? knowledge?.hint : ''] : [];
+    return [OLLAMA_SYSTEM, preamble, ...about, teamRoleNote?.({ tools: false })].filter(Boolean).join('\n\n');
   }
 
   private emit(e: ChatEvent): void {
@@ -130,6 +136,11 @@ export class OllamaSession implements ProviderSession {
         onDelta: (t) => {
           reply += t;
           this.emit({ kind: 'text-delta', text: t });
+        },
+        onNoTools: () => {
+          this.messages[0] = { role: 'system', content: this.system(false) };
+          const mine = this.messages[mark]!;
+          mine.content = this.asides.before(mine.content, text);
         },
         tools: this.opts.tier2
           ? {
@@ -169,6 +180,7 @@ export class OllamaSession implements ProviderSession {
         return;
       }
       this.messages.length = mark;
+      this.asides.failed();
       const message =
         e instanceof TypeError || /fetch failed|ECONNREFUSED/i.test(String(e))
           ? offline(e)
@@ -245,6 +257,11 @@ export class OllamaProvider implements Provider {
     signal?: AbortSignal;
     onDelta?(text: string): void;
     tools?: OllamaTools;
+    /**
+     * Called once, before the model is asked, when it gets no tools at all for this reply: none were
+     * given, it takes none, or the reply's calls were used up before it came here.
+     */
+    onNoTools?(): void;
     /** Tool calls already made for this reply (by Claude through the API, before it fell back). */
     callsUsed?: number;
   }): Promise<Completion> {
@@ -254,8 +271,14 @@ export class OllamaProvider implements Provider {
     let input = 0;
     let output = 0;
     let context = 0;
+    let told = false;
+    let hadTools = false;
     for (;;) {
       const withTools = Boolean(o.tools) && calls < MAX_TOOL_CALLS && !this.noTools.has(model);
+      if (!told && !withTools && !hadTools) {
+        told = true;
+        o.onNoTools?.();
+      }
       const res = await fetch(`${OLLAMA_URL}/api/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -282,6 +305,7 @@ export class OllamaProvider implements Provider {
         }
         throw new Error(`Ollama answered ${res.status}: ${detail}`);
       }
+      hadTools ||= withTools;
       let content = '';
       const toolCalls: NonNullable<OllamaMessage['tool_calls']> = [];
       for await (const chunk of ndjson(res.body)) {

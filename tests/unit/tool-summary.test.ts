@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shortPath, toolSummary } from '../../src/components/ToolCard';
+import { stepLabel, stepFailed, shortPath, toolSummary } from '../../src/components/ToolCard';
 
 describe('tool summaries', () => {
   it('keeps the end of a long path, which says what the file is', () => {
@@ -10,4 +10,13 @@ describe('tool summaries', () => {
     expect(toolSummary('Write', { file_path: long })).toMatch(/artifacts\\notes\.md$/);
     expect(toolSummary('Bash', { command: 'npm test' })).toBe('npm test');
   });
+});
+
+it('keeps external tools distinct and separates permission decisions from failed attempts', () => {
+  expect(stepLabel('mcp__switchboard__team_work')).toBe('Team tasks');
+  expect(stepLabel('mcp__switchboard__game_proof')).toBe('Game proof');
+  expect(stepLabel('mcp__external__team_work')).toBe('mcp__external__team_work');
+  expect(stepFailed({ decision: 'rule_denied', ok: false })).toBe(false);
+  expect(stepFailed({ decision: 'denied', ok: false })).toBe(false);
+  expect(stepFailed({ decision: 'allowed', ok: false })).toBe(true);
 });

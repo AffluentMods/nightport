@@ -15,6 +15,7 @@ import { useTeams } from '../teams';
 import { TeamBoard } from './TeamBoard';
 import type { TrioAccount } from '../../electron/chat/trio';
 import './studio.css';
+import './crew-pane.css';
 import { Select } from './Select';
 
 interface Activity {
@@ -147,46 +148,23 @@ export function CrewPane({
       <section className="crew-who" aria-labelledby="crew-who-head">
         <div className="crew-who-head">
           <h2 id="crew-who-head">Who is on it</h2>
-          {roles.length > 0 && (
-            <p className="crew-roles-lead">
-              {roles.filter((x) => holder(x)).length} of {roles.length} roles filled. A chat works to its role from its
-              next message.
-            </p>
-          )}
         </div>
         {onSetLead && chats.length > 1 && (
           <div className={`crew-lead ${lead ? '' : 'is-open'}`} data-testid="crew-lead">
             <p>
               {lead ? (
                 <>
-                  <strong>{r.name(lead.title)}</strong> leads this project. Its row in the sidebar opens that chat,
-                  which hears in a few lines what the others finish, with the next message it gets.
+                  <strong>{r.name(lead.title)}</strong> leads this project. The project's row in the sidebar opens it,
+                  and it hears what the others finish.
                 </>
               ) : (
                 <>
-                  <strong>No chat leads this project yet.</strong> Pick the one that knows it best. The project's row in
-                  the sidebar opens it, and it hears in a few lines what the others finish.
+                  <strong>No chat leads this project yet.</strong> Pick the one that knows it best with Make lead. The
+                  project's row in the sidebar then opens it, and it hears what the others finish.
                 </>
               )}
             </p>
           </div>
-        )}
-        {roles.length > 0 && (
-          <ul className="crew-role-list" aria-label="Roles on this team" data-testid="crew-roles">
-            {roles.map((role) => {
-              const c = holder(role);
-              const profile = c?.profileId ? profiles.find((x) => x.id === c.profileId) : undefined;
-              return (
-                <li key={role.id} className={`crew-role${c ? ' filled' : ''}`} data-testid={`crew-role-${role.id}`}>
-                  {c && <Icon name="check" size={13} />}
-                  <span className="crew-role-name">{role.name}</span>
-                  <span className="crew-role-who">
-                    {c ? agentLabel({ ...c, teamRoleName: null }, [project.name], profile?.name).model : 'Open'}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
         )}
         {roleError && (
           <p className="crew-role-error" role="alert">
@@ -195,7 +173,7 @@ export function CrewPane({
         )}
         {chats.length === 0 ? (
           <p className="studio-empty" data-testid="crew-empty">
-            No chats in this project yet. New chat in the sidebar starts one; each chat is one specialist here.
+            No chats in this project yet. Add agent in the sidebar starts one, and each chat is one specialist here.
           </p>
         ) : (
           <ul className="crew-list">
@@ -272,26 +250,31 @@ export function CrewPane({
                       ))}
                     </Select>
                   )}
-                  {onSetLead && chats.length > 1 && lead?.id === c.id && project.leadChatId === c.id && (
-                    <button
-                      type="button"
-                      className="ghost small"
-                      onClick={() => onSetLead(null)}
-                      data-testid="crew-lead-clear"
-                    >
-                      Stop leading
-                    </button>
-                  )}
-                  {onSetLead && chats.length > 1 && lead?.id !== c.id && !c.helperOf && (
-                    <button
-                      type="button"
-                      className={`${lead ? 'ghost' : 'secondary'} small`}
-                      onClick={() => onSetLead(c.id)}
-                      aria-label={`Make ${r.name(label)} lead the project`}
-                      data-testid={`crew-make-lead-${c.id}`}
-                    >
-                      Make lead
-                    </button>
+                  {/* The place is kept on a row without the button, so the roles stand in one line. */}
+                  {onSetLead && chats.length > 1 && (
+                    <span className="crew-lead-slot">
+                      {lead?.id === c.id && project.leadChatId === c.id && (
+                        <button
+                          type="button"
+                          className="ghost small"
+                          onClick={() => onSetLead(null)}
+                          data-testid="crew-lead-clear"
+                        >
+                          Stop leading
+                        </button>
+                      )}
+                      {lead?.id !== c.id && !c.helperOf && (
+                        <button
+                          type="button"
+                          className={`${lead ? 'ghost' : 'secondary'} small`}
+                          onClick={() => onSetLead(c.id)}
+                          aria-label={`Make ${r.name(label)} lead the project`}
+                          data-testid={`crew-make-lead-${c.id}`}
+                        >
+                          Make lead
+                        </button>
+                      )}
+                    </span>
                   )}
                   <button
                     type="button"
@@ -307,6 +290,32 @@ export function CrewPane({
           </ul>
         )}
       </section>
+      {roles.length > 0 && chats.length > 0 && (
+        <section className="crew-who crew-jobs" aria-labelledby="crew-jobs-head">
+          <div className="crew-who-head">
+            <h2 id="crew-jobs-head">Roles</h2>
+            <p className="crew-roles-lead">
+              {roles.filter((x) => holder(x)).length} of {roles.length} filled. Pick a role on a chat's row above: it
+              works to it from its next message.
+            </p>
+          </div>
+          <ul className="crew-role-list" aria-label="Roles on this team" data-testid="crew-roles">
+            {roles.map((role) => {
+              const c = holder(role);
+              const profile = c?.profileId ? profiles.find((x) => x.id === c.profileId) : undefined;
+              return (
+                <li key={role.id} className={`crew-role${c ? ' filled' : ''}`} data-testid={`crew-role-${role.id}`}>
+                  {c && <Icon name="check" size={13} />}
+                  <span className="crew-role-name">{role.name}</span>
+                  <span className="crew-role-who">
+                    {c ? agentLabel({ ...c, teamRoleName: null }, [project.name], profile?.name).model : 'Open'}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
     </section>
   );
 }

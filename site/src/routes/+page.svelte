@@ -1,617 +1,143 @@
 <script>
-	// nightport.affluentlabs.dev home, set on a 12-column grid with five text styles (app.css, "The
-	// editorial set") and the accent spent only on the download button and the tour's active tab.
-	// The claim, then the real app at work, the numbers, a tour of real screens, where data goes,
-	// the two plans, and one closing call to download. Every picture and the clip are the real app
-	// on made-up demo projects; every number is true today.
 	import AppTour from '$lib/components/home/AppTour.svelte';
-	import DataFlow from '$lib/components/home/DataFlow.svelte';
-	import Art from '$lib/components/Art.svelte';
-	import { REPO_URL, SITE_URL, SOURCE_VERSION, SPONSORS_URL } from '$lib/site.js';
+	import { REPO_URL, SITE_URL, SOURCE_VERSION } from '$lib/site.js';
 	import { LATEST_VERSION } from '$lib/latest.js';
 
 	let { data } = $props();
-
-	const OS_NAMES = /** @type {Record<string, string>} */ ({ windows: 'Windows', macos: 'macOS', linux: 'Linux' });
-	// The download button for this visitor's desktop, named only while the release has a file for it.
-	// A phone gets the downloads page (the desktop app is what's out), and a system the request
-	// doesn't name gets a plain Download free.
-	const os = $derived(data.os && OS_NAMES[data.os] ? data.os : null);
-	const onPhone = $derived(data.os === 'phone');
-	const file = $derived(os ? (data.release?.files[os] ?? null) : null);
-	const cta = $derived(
-		os
-			? { label: file ? `Download for ${OS_NAMES[os]}` : 'See the downloads', href: file ? file.href : `/download#${os}`, direct: Boolean(file) }
-			: { label: onPhone ? 'See the desktop downloads' : 'Download free', href: '/download', direct: false }
-	);
-
-	// The source on GitHub can be older than the app offered here: then the page says which version it is.
-	const olderSource = $derived(SOURCE_VERSION !== (data.release?.version ?? LATEST_VERSION));
-
-	// The test count is what anyone can count in the source on GitHub: 2,705 unit tests and 15
-	// end-to-end ones in 1.5.0. The rest follow the privacy page.
-	const STATS = $derived([
-		{ value: '2,700+', label: 'Automated tests', note: 'Unit and end-to-end' },
-		{
-			value: 'GPL-3.0',
-			label: 'Open source',
-			note: olderSource ? `Version ${SOURCE_VERSION} is on GitHub for now` : 'Every line of the app, on GitHub'
-		},
-		{ value: '0', label: 'Middleman servers', note: 'Each message goes straight to the provider you picked' },
-		{ value: '0', label: 'Trackers', note: 'No analytics or crash reporting, in the app or on this site' },
-		{ value: '$0', label: 'Desktop app', note: 'Windows and Linux, with no account' }
-	]);
-
-	const FREE = [
-		'The whole desktop app on Windows and Linux',
-		'Claude Code, Codex and Antigravity on the plans you have, or your own API keys',
-		'Ollama and other models on your own computer',
-		'Huddles, crews, profiles, notes, the Brain and reminders',
-		'Your phone on your home network or Tailscale, once the phone apps are out'
-	];
-	const YOURS = [
-		'The Claude, ChatGPT or Google plan you already have, at its own price',
-		'Or API use on your own keys, billed by each provider',
-		'Nothing for models that run on your own computer'
-	];
+	const systems = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
+	const os = $derived(data.os && systems[data.os] ? data.os : null);
+	const file = $derived(os ? data.release?.files[os] : null);
+	const version = $derived(data.release?.version ?? LATEST_VERSION);
+	const title = 'Nightport | One desktop for your AI team';
+	const description = 'Bring Claude, Codex, Gemini and local models into the same project. Compare ideas, review changes and keep your notes on your computer. Free and open source.';
 </script>
 
 <svelte:head>
-	<title>Nightport: one calm workstation for every AI model you pay for</title>
-	<meta
-		name="description"
-		content="Nightport is a free, open-source desktop app for Claude, Codex, Gemini, OpenRouter and local Ollama, on the plans you already pay for or your own API keys. Your keys are kept encrypted on your computer, with no server of ours in between."
-	/>
-	<meta property="og:title" content="Nightport: one calm workstation for every AI model you pay for" />
+	<title>{title}</title>
+	<meta name="description" content={description} />
+	<meta property="og:title" content={title} />
+	<meta property="og:description" content={description} />
 	<meta property="og:type" content="website" />
 	<meta property="og:url" content={SITE_URL} />
 	<meta property="og:image" content={`${SITE_URL}/og-image.jpg`} />
-	<meta property="og:image:width" content="1200" />
-	<meta property="og:image:height" content="630" />
 	<meta name="twitter:card" content="summary_large_image" />
 	<link rel="canonical" href={SITE_URL} />
-	<link rel="preload" as="image" href="/media/hero-poster.webp" type="image/webp" />
+	<link rel="preload" as="image" href="/art/night-harbor.svg" />
 </svelte:head>
 
-<!-- Hero: the claim on the left, the pitch and one action on the right, bottom-aligned. -->
-<section class="hero" aria-labelledby="hero-title">
-	<div class="container grid-12 head">
-		<h1 id="hero-title" class="t-display claim">One calm workstation for every AI model you pay for.</h1>
-		<div class="pitch">
-			<p class="t-lead">
-				Claude, Codex, Gemini, OpenRouter and Ollama in one app, on the plans you already pay for or your own
-				API keys. Your keys are kept encrypted on your computer, with no server of ours in between.
-			</p>
-			<div class="actions">
-				<a class="btn btn-primary btn-lg" href={cta.href} download={cta.direct ? '' : undefined}>{cta.label}</a>
-				<a class="btn btn-ghost btn-lg" href="#tour">See how it works</a>
-			</div>
-			<p class="t-meta">Windows · Linux · GPL-3.0</p>
-			{#if onPhone}
-				<p class="t-body">Nightport is a desktop app. The iPhone and Android apps are coming.</p>
-			{/if}
-			{#if !data.release}
-				<p class="t-body">The first public build isn't out yet. <a class="link-quiet" href="/download">See what's coming</a></p>
-			{/if}
+{#snippet download()}
+	<a class="btn btn-primary btn-lg" href={file?.href ?? '/download'} download={file ? '' : undefined}>
+		<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+		{file && os ? `Download for ${systems[os]}` : data.os === 'phone' ? 'Desktop downloads' : 'Download Nightport'}
+	</a>
+{/snippet}
+
+<section class="harbor" aria-labelledby="hero-title">
+	<div class="intro">
+		<div class="sky"></div>
+		<a class="news" href="/changelog">Nightport {version}<span class="divider"></span>What’s new <span aria-hidden="true">→</span></a>
+		<h1 id="hero-title">One project. <em>Many models.</em></h1>
+		<p>Ask Claude to plan a change, Codex to build it and Gemini to review the diff. Follow every step in one desktop app.</p>
+		<div class="actions">
+			{@render download()}
+			<a class="btn btn-lg explore" href="#tour">Take the tour <span aria-hidden="true">↓</span></a>
 		</div>
+		<div class="platform">Free and open source <b>·</b> {data.release?.files.macos ? 'Windows, macOS & Linux' : 'Windows & Linux'}</div>
 	</div>
-
-	<!-- The real app at work: the Brain, a huddle agreeing, then a project's overview. -->
-	<div class="container">
-		<figure class="showcase">
-			<video class="clip" autoplay loop muted playsinline preload="metadata" poster="/media/hero-poster.webp" width="1600" height="1000" aria-label="Nightport at work: the Brain, then three models agreeing in a huddle, then a project's overview with an agent writing.">
-				<source src="/media/hero.webm" type="video/webm" />
-				<source src="/media/hero.mp4" type="video/mp4" />
-			</video>
-			<!-- With reduced motion the clip stays still: its first frame instead. -->
-			<img class="still" src="/media/hero-poster.webp" alt="Nightport's Brain: a 3D map of demo projects and their chats." width="1600" height="1000" />
-			<figcaption class="t-meta">The real app on made-up demo projects</figcaption>
-		</figure>
-	</div>
+	<figure class="demo">
+		<!-- svelte-ignore a11y_media_has_caption (silent product demo with an equivalent text tour below) -->
+		<video controls muted playsinline preload="none" poster="/media/hero-poster.webp" width="1600" height="1000" aria-label="Watch Nightport map projects, run a huddle and show an agent working on a demo project">
+			<source src="/media/hero.webm" type="video/webm" />
+			<source src="/media/hero.mp4" type="video/mp4" />
+		</video>
+	</figure>
 </section>
 
-<!-- Numbers -->
-<section class="stats-band" aria-label="Nightport in numbers">
-	<div class="container stats">
-		{#each STATS as s (s.label)}
-			<div class="stat">
-				<p class="t-heading">{s.value}</p>
-				<p class="t-body strong">{s.label}</p>
-				<p class="t-body">{s.note}</p>
-			</div>
-		{/each}
-	</div>
-</section>
-
-<!-- Tour -->
-<section class="section" aria-labelledby="tour-title">
-	<div class="container">
-		<!-- The link target is the heading, not the section: landing on the section's top showed the
-		     last line of the numbers above in the strip under the header. -->
-		<header class="section-head" id="tour">
-			<p class="t-meta">Tour</p>
-			<h2 id="tour-title" class="t-heading">The whole workstation, in one window.</h2>
-			<p class="t-lead">
-				Chats, huddles, accounts, project files and local models share one app. Pick a part to see the real
-				screen.
-			</p>
-		</header>
+<div class="container">
+	<section id="tour" aria-labelledby="tour-title">
+		<p class="eyebrow">Product tour</p>
+		<h2 id="tour-title">See how your team works.</h2>
 		<AppTour />
-	</div>
-</section>
-
-<!-- Security -->
-<section class="section security" aria-labelledby="security-title">
-	<div class="container">
-		<div class="sec-head">
-			<header class="section-head">
-				<p class="t-meta">Privacy</p>
-				<h2 id="security-title" class="t-heading">Your keys stay home. Your messages go straight out.</h2>
-				<p class="t-lead">
-					Your messages go only to the providers you add. Nightport also checks this site for updates, and
-					connects to the tool servers you choose. You don't need an account, and our optional relay for your
-					phone can't read what it carries.
-				</p>
-			</header>
-			<div class="sec-art">
-				<Art name="computer-dome" widths={[800, 1400]} width={2336} height={1752} sizes="(min-width: 900px) 420px, 90vw" />
-			</div>
+		<a class="more" href="/features">Browse all features <span aria-hidden="true">→</span></a>
+	</section>
+	<section class="story">
+		<div>
+			<p class="eyebrow">Code review</p>
+			<h2>See what changed.</h2>
+			<p>Open the diff next to the conversation. Leave a comment on the exact line that needs work, then ask another model for a second opinion.</p>
+			<a class="more" href="/docs">Read the getting started guide <span aria-hidden="true">→</span></a>
 		</div>
-		<div class="sec-grid">
-			<DataFlow />
-			<div class="sec-cards">
-				<article class="sec-card">
-					<h3 class="t-body strong">Encrypted keys</h3>
-					<p class="t-body">
-						Each key is encrypted with your operating system's own protection, sent only to the address you
-						entered it for, and never shown again, logged or synced.
-					</p>
-				</article>
-				<article class="sec-card">
-					<h3 class="t-body strong">What a chat can touch</h3>
-					<p class="t-body">
-						On a model profile (an API key or Ollama), a chat sees no files until you turn on project access for
-						it. Then it can list, read and search that one folder and change nothing, and <code>.env</code> files
-						and your SSH keys stay out. Claude Code, Codex and Antigravity chats can change files and run
-						commands, also outside the project folder. New ones start on Auto, which doesn't stop to ask.
-						<a href="/faq#privacy">Ask first</a> sets tighter limits.
-					</p>
-				</article>
-				<article class="sec-card">
-					<h3 class="t-body strong">GPL-3.0 source on GitHub</h3>
-					<p class="t-body">
-						Don't take our word for any of this: the source is on GitHub{olderSource ? `, at version ${SOURCE_VERSION} for now,` : ''}
-						and you can build it yourself.
-					</p>
-					<a class="link-quiet t-body" href={REPO_URL} rel="noopener noreferrer">Read the source</a>
-				</article>
-			</div>
+		<a class="screen" href="/media/guide-changes-2400.webp"><img src="/media/guide-changes-1600.webp" alt="Open the full-size view of a chat with its project changes in Nightport" width="1600" height="1000" loading="lazy" /></a>
+	</section>
+	<section class="answers">
+		<div id="security-title">
+			<p class="eyebrow">Privacy</p>
+			<h2>Where does my work go?</h2>
+			<p>Your chats and notes live on your computer. Cloud models receive the messages and context you send them. Choose Ollama to run a model locally.</p>
+			<a class="more" href="/docs/security">How Nightport handles data <span aria-hidden="true">→</span></a>
 		</div>
-		<p class="more t-body"><a class="link-quiet" href="/docs/security">Privacy and security in the app, in full</a></p>
-	</div>
-</section>
-
-<!-- Pricing -->
-<section class="section pricing" aria-labelledby="pricing-title">
-	<div class="container">
-		<header class="section-head">
-			<p class="t-meta">Pricing</p>
-			<h2 id="pricing-title" class="t-heading">Free, all of it.</h2>
-			<p class="t-lead">
-				No paid plan, no trial, no locked features. You pay your AI providers as you do now, and nothing on
-				top for the app.
-			</p>
-		</header>
-		<div class="plans">
-			<article class="plan" aria-labelledby="plan-free">
-				<h3 id="plan-free" class="t-body strong">Free</h3>
-				<p class="price"><span class="t-heading">$0</span> <span class="t-meta">forever</span></p>
-				<ul>
-					{#each FREE as f (f)}<li class="t-body">{f}</li>{/each}
-				</ul>
-				<a class="btn" href="/download">Download Nightport</a>
-			</article>
-			<article class="plan" aria-labelledby="plan-pay">
-				<h3 id="plan-pay" class="t-body strong">What you do pay for</h3>
-				<ul>
-					{#each YOURS as f (f)}<li class="t-body">{f}</li>{/each}
-				</ul>
-				<a class="btn" href="/pricing">How it stays free</a>
-			</article>
+		<div id="pricing-title">
+			<p class="eyebrow">Pricing</p>
+			<h2>What does it cost?</h2>
+			<p>Nightport is free. Connect a subscription you already use, bring your own API key or run a local model. Your provider bills you for any paid usage.</p>
+			<a class="more" href="/pricing">See what’s included <span aria-hidden="true">→</span></a>
 		</div>
-
-		<div class="compare">
-			<h3 class="t-body strong">A year, side by side</h3>
-			<div class="table-wrap">
-				<table class="t-body">
-					<thead>
-						<tr>
-							<th scope="col"><span class="visually-hidden">What</span></th>
-							<th scope="col">Nightport</th>
-							<th scope="col">A closed AI wrapper subscription</th>
-						</tr>
-					</thead>
-					<tbody>
-						<tr>
-							<th scope="row">The app, for a year</th>
-							<td data-label="Nightport" class="good">$0</td>
-							<td data-label="A closed AI wrapper">A monthly fee, for as long as you use it</td>
-						</tr>
-						<tr>
-							<th scope="row">Your phone away from home</th>
-							<td data-label="Nightport">$0 on your own network; our relay will be free too, once it opens</td>
-							<td data-label="A closed AI wrapper">Part of its plan, or not offered</td>
-						</tr>
-						<tr>
-							<th scope="row">Model usage</th>
-							<td data-label="Nightport">Your plans and keys, billed by each provider directly</td>
-							<td data-label="A closed AI wrapper">Inside its subscription, with its own limits</td>
-						</tr>
-						<tr>
-							<th scope="row">A server between you and the model</th>
-							<td data-label="Nightport" class="good">None</td>
-							<td data-label="A closed AI wrapper">Theirs</td>
-						</tr>
-						<tr>
-							<th scope="row">Source code</th>
-							<td data-label="Nightport" class="good">GPL-3.0, {olderSource ? `version ${SOURCE_VERSION} on GitHub` : 'on GitHub'}</td>
-							<td data-label="A closed AI wrapper">Closed</td>
-						</tr>
-					</tbody>
-				</table>
-			</div>
-		</div>
-	</div>
-</section>
-
-<!-- Closing -->
-<section class="cta" aria-labelledby="cta-title">
-	<div class="container">
-		<div class="cta-band">
-			<div class="cta-art" aria-hidden="true">
-				<Art name="pairing-cube" widths={[800, 1400]} width={2336} height={1752} sizes="(min-width: 900px) 560px, 100vw" />
-			</div>
-			<div class="cta-words">
-				<h2 id="cta-title" class="t-heading">Start free. Keep your keys.</h2>
-				<p class="t-lead">
-					Download Nightport, add the plans and keys you already have, and start a chat. No account, no
-					card, nothing between you and your models.
-				</p>
-				<div class="cta-actions">
-					<a class="btn btn-primary btn-lg" href="/download">Download free</a>
-					<a class="btn btn-ghost btn-lg" href={REPO_URL} rel="noopener noreferrer">Source on GitHub</a>
-					<p class="t-body">
-						Find it useful? <a class="link-quiet" href={SPONSORS_URL} rel="noopener noreferrer">Sponsor it on GitHub</a>, if you like.
-					</p>
-				</div>
-			</div>
-		</div>
-	</div>
+	</section>
+</div>
+<section class="end">
+	<h2>Start with one project.</h2>
+	<a class="more" href="/start">Let your AI walk you through setup &rarr;</a>
+	<div class="actions">{@render download()}<a class="btn btn-lg explore" href={REPO_URL}>View source{SOURCE_VERSION !== version ? ` v${SOURCE_VERSION}` : ''} ↗</a></div>
 </section>
 
 <style>
-	.container {
-		max-width: var(--grid-max);
+	.harbor { position:relative; isolation:isolate; overflow:hidden; text-align:center }
+	.sky { position:absolute; z-index:-1; inset:0 0 auto; height:clamp(800px,63vw,1080px); background:url('/art/night-harbor.svg') center top / 100% 100% no-repeat }
+	.intro { position:relative; padding:clamp(62px,5.2vw,96px) 22px 0 }
+	.news { display:inline-flex; gap:10px; align-items:center; font-size:13px; color:#e2e6ff; text-decoration:none; min-height:44px; padding:0 12px; border-radius:8px; transition:background .2s }
+	.news:hover,.explore:hover { background:#35457d }
+	.divider { height:13px; width:1px; background:#a6b7ff55 }
+	h1,h2 { color:#fafbff; font-weight:620; letter-spacing:-.055em; line-height:1.08; margin:0 }
+	h1 { font-size:clamp(52px,5.55vw,100px); margin:12px auto 19px }
+	em { font-style:normal; color:#b9caff }
+	.intro p { color:#d0dbf6; margin:auto; font-size:clamp(18px,1.4vw,23px); letter-spacing:-.018em; line-height:1.5; max-width:31em; text-wrap:balance }
+	.actions { display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap; margin-top:30px }
+	.explore { background:#101c39d9; border-color:#bbcaff52 }
+	.explore span { font-size:20px }
+	.platform { color:#e3eaff; font-size:14px; margin:16px auto 0; text-shadow:0 1px 6px #132045 }
+	b { margin:0 5px }
+	.demo { width:min(72%,1150px); margin:clamp(50px,4.3vw,88px) auto 0; padding:8px; border:1px solid #b8ccff66; border-radius:22px; background:linear-gradient(#a4bcff40,#6980ca17); box-shadow:0 20px 80px #04091788,0 0 38px #8495ff30 }
+	video,.screen img { display:block; width:100%; height:auto; aspect-ratio:1.6; border-radius:14px; background:#0a0e18 }
+	#tour,.story,.answers { padding:clamp(62px,7vw,110px) 0; scroll-margin-top:60px }
+	.eyebrow { color:#a5b5ff; font-weight:600; margin:0 0 14px; font-size:14px; letter-spacing:.1em; text-transform:uppercase }
+	h2 { font-size:clamp(36px,3.6vw,58px); text-wrap:balance }
+	#tour h2 { margin-bottom:44px }
+	.story,.answers { display:grid; grid-template-columns: 4fr 6fr; align-items:center; gap:7%; border-top:1px solid var(--color-border) }
+	.story p:not(.eyebrow),.answers p:not(.eyebrow) { color:#b9c4db; font-size:18px; margin:20px 0 0; line-height:1.6 }
+	.screen { border:1px solid var(--color-border); border-radius:15px; overflow:hidden }
+	.more { display:inline-block; margin-top:22px; text-decoration:none; font-weight:550 }
+	.more:hover { text-decoration:underline }
+	.answers { grid-template-columns:1fr 1fr; align-items:start }
+	.answers h2 { font-size:clamp(30px,2.65vw,42px) }
+	.end { padding:90px 24px 108px; text-align:center; background:radial-gradient(ellipse at bottom,#233773,transparent 73%) }
+	@media(max-width:1050px) { .sky { background-size:105% 100%; background-position:center top } .intro p { max-width:29em } .demo { width:83% } }
+	@media(min-width:761px) and (max-width:960px) { .sky { background-size:100% 82%; height:960px } .intro p { max-width:23em } }
+	@media(max-width:760px) {
+		.intro { padding-top:42px }
+		h1 { font-size:clamp(43px,10vw,65px); max-width:9em }
+		em { display:block }
+		.intro p { font-size:17px; max-width:25em }
+		.sky { background-size:970px 660px; background-position:90% top; height:660px; top:calc(100% - 166px); mask-image:linear-gradient(transparent,#000 32%,#000 65%,transparent) }
+		.demo { margin-top:158px; width:94%; padding:4px; border-radius:13px }
+		video { border-radius:9px }
+		.actions { margin-top:22px; gap:10px }
+		.actions .btn { min-height:46px; font-size:14px; padding:0 14px }
+		.story,.answers { grid-template-columns:1fr; gap:38px }
+		#tour h2 { margin-bottom:30px }
+		.platform { font-size:13px }
 	}
+	@media(max-width:405px) { .intro { padding-inline:12px } .intro .btn { padding:0 10px; font-size:13px } }
+	@media(forced-colors:active) { em { -webkit-text-fill-color:currentColor } }
 
-	/* Hero */
-	.hero {
-		padding-top: clamp(64px, 8vw, 128px);
-	}
-	.head {
-		align-items: end;
-		row-gap: 32px;
-	}
-	.claim {
-		grid-column: 1 / span 7;
-		text-wrap: balance;
-	}
-	.pitch {
-		grid-column: 8 / span 5;
-		display: grid;
-		gap: 24px;
-		justify-items: start;
-		padding-bottom: 6px;
-	}
-	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.showcase {
-		margin: clamp(56px, 6vw, 88px) 0 0;
-		display: grid;
-		gap: 14px;
-	}
-	.clip,
-	.still {
-		display: block;
-		width: 100%;
-		height: auto;
-		aspect-ratio: 16 / 10;
-		border: 1px solid rgb(255 255 255 / 0.08);
-		border-radius: 14px;
-		background: var(--color-chrome);
-	}
-	.still {
-		display: none;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.clip {
-			display: none;
-		}
-		.still {
-			display: block;
-		}
-	}
-
-	/* Numbers: a quiet row under a hairline, no cards. */
-	.stats-band {
-		padding-top: var(--section-gap);
-	}
-	.stats {
-		display: grid;
-		grid-template-columns: repeat(5, minmax(0, 1fr));
-		gap: var(--grid-gutter);
-		padding-top: 32px;
-		border-top: 1px solid var(--color-border-subtle);
-	}
-	.stat {
-		display: grid;
-		align-content: start;
-		gap: 6px;
-	}
-	.stat .t-heading {
-		font-variant-numeric: tabular-nums;
-		margin-bottom: 6px;
-	}
-
-	/* Sections */
-	.section {
-		padding-top: var(--section-gap);
-	}
-	#tour {
-		scroll-margin-top: 40px;
-	}
-	.section-head {
-		display: grid;
-		gap: 16px;
-		max-width: 760px;
-		margin-bottom: 48px;
-	}
-
-	/* Security */
-	.sec-head {
-		display: grid;
-		grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
-		align-items: center;
-		gap: var(--grid-gutter);
-		margin-bottom: 48px;
-	}
-	.sec-head .section-head {
-		margin-bottom: 0;
-	}
-	.sec-art :global(img) {
-		display: block;
-		width: 100%;
-		height: auto;
-		border-radius: var(--radius-xl);
-		-webkit-mask-image: radial-gradient(56% 56% at 50% 50%, #000 30%, transparent 100%);
-		mask-image: radial-gradient(56% 56% at 50% 50%, #000 30%, transparent 100%);
-	}
-	.sec-grid {
-		display: grid;
-		grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
-		gap: var(--grid-gutter);
-		align-items: stretch;
-	}
-	.sec-cards {
-		display: grid;
-		gap: 12px;
-	}
-	.sec-card {
-		display: grid;
-		gap: 8px;
-		align-content: start;
-		padding: 20px;
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-lg);
-		background: var(--color-chrome);
-	}
-	.more {
-		margin-top: 24px;
-	}
-
-	/* Pricing */
-	.plans {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-		gap: var(--grid-gutter);
-	}
-	.plan {
-		display: grid;
-		gap: 18px;
-		align-content: start;
-		padding: clamp(24px, 3vw, 32px);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-xl);
-		background: var(--color-chrome);
-	}
-	.price {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 4px 12px;
-	}
-	.plan ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-		display: grid;
-		gap: 10px;
-	}
-	.plan li {
-		position: relative;
-		padding-left: 24px;
-	}
-	.plan li::before {
-		content: '';
-		position: absolute;
-		left: 2px;
-		top: 0.55em;
-		width: 10px;
-		height: 6px;
-		border-left: 1.5px solid var(--t-body);
-		border-bottom: 1.5px solid var(--t-body);
-		transform: rotate(-45deg);
-	}
-	.plan .btn {
-		width: fit-content;
-	}
-
-	.compare {
-		margin-top: 32px;
-		padding: clamp(20px, 3vw, 28px);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-xl);
-	}
-	.compare h3 {
-		margin-bottom: 14px;
-	}
-	.table-wrap {
-		overflow-x: auto;
-	}
-	table {
-		width: 100%;
-		border-collapse: collapse;
-	}
-	th,
-	td {
-		text-align: left;
-		vertical-align: top;
-		padding: 12px 14px 12px 0;
-		border-top: 1px solid var(--color-border-subtle);
-	}
-	thead th {
-		border-top: 0;
-		color: var(--color-text);
-		font-weight: 600;
-	}
-	tbody th {
-		font-weight: 400;
-		width: 32%;
-	}
-	td.good {
-		color: var(--color-text);
-		font-weight: 600;
-	}
-
-	/* Closing */
-	.cta {
-		padding: var(--section-gap) 0 0;
-	}
-	.cta-band {
-		position: relative;
-		isolation: isolate;
-		overflow: hidden;
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		align-items: center;
-		padding: clamp(28px, 5vw, 56px);
-		border: 1px solid var(--color-brand-line);
-		border-radius: var(--radius-xl);
-		background:
-			radial-gradient(70% 90% at 0% 0%, rgb(123 131 255 / 0.14), transparent 70%),
-			var(--color-chrome);
-	}
-	.cta-band h2 {
-		margin-bottom: 14px;
-	}
-	.cta-words {
-		max-width: 560px;
-	}
-	.cta-art {
-		position: absolute;
-		inset: 0 0 0 auto;
-		width: min(58%, 640px);
-		z-index: -1;
-		-webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 35%);
-		mask-image: linear-gradient(90deg, transparent 0%, #000 35%);
-	}
-	.cta-art :global(img) {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		object-position: 50% 62%;
-	}
-	.cta-actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-		margin-top: 24px;
-	}
-	.cta-actions p {
-		flex-basis: 100%;
-	}
-
-	@media (max-width: 1080px) {
-		.stats {
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-			row-gap: 32px;
-		}
-	}
-	@media (max-width: 900px) {
-		.claim,
-		.pitch {
-			grid-column: 1 / -1;
-		}
-		.sec-grid,
-		.plans,
-		.cta-band,
-		.sec-head {
-			grid-template-columns: 1fr;
-		}
-		.sec-art {
-			max-width: 420px;
-		}
-		.cta-art {
-			width: 100%;
-			opacity: 0.35;
-		}
-	}
-	@media (max-width: 600px) {
-		/* The table becomes one small card per row: the question, then each side with its name. */
-		table,
-		tbody,
-		tr,
-		th,
-		td {
-			display: block;
-		}
-		thead {
-			display: none;
-		}
-		tbody tr {
-			padding: 12px 0;
-			border-top: 1px solid var(--color-border-subtle);
-		}
-		tbody th,
-		tbody td {
-			width: auto;
-			padding: 4px 0;
-			border: 0;
-		}
-		tbody th {
-			color: var(--color-text);
-			font-weight: 600;
-		}
-		tbody td::before {
-			content: attr(data-label) ': ';
-			color: var(--t-meta);
-			font-weight: 400;
-		}
-		.stats {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-	}
+	@media(max-width:360px) { .intro .actions { flex-direction:column } .intro .btn { width:215px } }
 </style>

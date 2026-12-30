@@ -24,16 +24,20 @@ import type {
   PlanUsage,
   ProjectFolder,
   ProviderAccountInfo,
+  Project,
   ProviderId,
   QueuedMessage,
   Result,
   RunningTask,
   SkillsReport,
   TaskDetail,
+  Team,
   WorkflowAgent,
   UiEvent,
 } from '../shared/types';
 import { EFFORT_LEVELS, PROVIDER_NAMES } from '../shared/types';
+import { leadOfProject } from '../shared/project-lead';
+import type { StudioStatus } from '../shared/game-studio';
 import type { RelayView } from '../shared/types';
 import type { Connection, Crew, ModelProfile } from '../shared/profiles';
 import { activityWords, toolWords } from '../shared/activity-words';
@@ -172,6 +176,17 @@ export interface LinkSettings {
 }
 
 export type LinkCall = (channel: string, input: unknown) => Promise<Result<unknown>> | undefined;
+
+/** A project as `projects:list` gives it, as far as a phone's list needs it. */
+type LedProject = Pick<Project, 'id' | 'name' | 'leadChatId'> & { pinned?: boolean; general?: boolean };
+
+/** One who takes part in a huddle, for a phone. */
+interface HuddleMember {
+  chatId: string;
+  name: string;
+  provider: ProviderId;
+  profileId: string | null;
+}
 
 export interface LinkServiceDeps {
   settings: Settings;
@@ -1075,6 +1090,72 @@ export class LinkService {
     return null;
   }
 
+  /** Who took part in a huddle that is over: it doesn't change any more, so its chats are read once. */
+  private readonly huddleWho = new Map<number, HuddleMember>();
+
+  /**
+   * Who takes part in a huddle: which chat, its AI and the name a card of its would have. One that can't be read, or
+   * that no phone may know of, is left out, and the phone says how many there are instead of guessing.
+   */
+  private async huddleMembers(ids: readonly number[], over: boolean): Promise<HuddleMember[]> {
+    let names: Map<string, string> | null = null;
+    const out: HuddleMember[] = [];
+    for (const cid of ids) {
+      if (this.isHiddenTemp(cid)) continue;
+      let who = over ? this.huddleWho.get(cid) : undefined;
+      if (!who) {
+        try {
+          const chat = await this.chatOf(cid);
+          if (chat.provider === 'api') names ??= await this.profileNames().catch(() => new Map<string, string>());
+          const name =
+            chat.provider === 'api' ? names?.get(chat.profileId ?? '') : (PROVIDER_NAMES[chat.provider] as string);
+          who = {
+            chatId: str(cid),
+            name: phoneLabel(name ?? 'Model', 60, os.homedir(), 'Model'),
+            provider: chat.provider,
+            profileId: chat.profileId ?? null,
+          };
+        } catch {
+          continue;
+        }
+        if (over) this.huddleWho.set(cid, who);
+      }
+      out.push(who);
+    }
+    return out;
+  }
+
+  /**
+   * The chat that leads each project, by the rule the desktop's sidebar goes by. Null where nobody does, and while it
+   * can't be told: a phone then opens the project's list.
+   */
+  private async projectLeads(projects: readonly LedProject[]): Promise<Map<number, string>> {
+    const leads = new Map<number, string>();
+    const teams = await this.run<Team[]>('teams:list').catch(() => [] as Team[]);
+    // Read only when a project needs it: it looks into every project.
+    let studios: Promise<StudioStatus[]> | null = null;
+    for (const p of projects) {
+      if (p.general) continue;
+      try {
+        // Archived chats and those that are only there for a while are not in this list.
+        const chats = await this.run<Chat[]>('chats:list', { projectId: p.id });
+        let lead = leadOfProject(p, chats, teams, null);
+        // Nobody picked, and no team: the one its workspace setup made, when there is one.
+        if (!lead && chats.length > 1) {
+          studios ??= this.run<StudioStatus[]>('gameStudio:statuses').catch(() => [] as StudioStatus[]);
+          const made = (await studios)
+            .find((x) => x.projectId === p.id)
+            ?.members.find((m) => m.roleId === 'studio-lead');
+          lead = leadOfProject(p, chats, teams, made?.chatId);
+        }
+        if (lead) leads.set(p.id, str(lead.id));
+      } catch {
+        // This project's row opens its list.
+      }
+    }
+    return leads;
+  }
+
   private async huddleSummaries() {
     const list = await this.run<{ id: number }[]>('huddle:list');
     const activity = await this.run<{ chatId: number; busy: boolean; waiting: number }[]>('chats:activity').catch(
@@ -1136,6 +1217,7 @@ export class LinkService {
         projectId,
         status: st.status === 'running' ? (st.paused ? ('paused' as const) : ('running' as const)) : ('ended' as const),
         chatIds: memberIds.map(str),
+        members: await this.huddleMembers(memberIds, !going),
         round: st.round,
         startedAt: st.startedAt,
         // Its rounds are over and it waits for me: what ending it does (the words are the phone's own).
@@ -1192,10 +1274,13 @@ export class LinkService {
 
   /**
    * A file a chat on this PC owns or a file strictly inside its workspace, or its preview: the
-   * desktop's own guards (never a key, sign-in, .env, or escaping symlink) and never a disk path.
+   * desktop's own guards (never a key, sign-in, .env, or escaping symlink), the phone's own rule for
+   * names that may hold one (the same as for Changes), and never a disk path.
    */
   private async file(id: string, o: { preview: boolean; remote: boolean }): Promise<LinkFile> {
     const ref = this.fileRef(id);
+    if (isPhoneSecretPath(ref.path))
+      throw new LinkError(400, 'invalid', 'That file may hold a key or a sign-in, so Nightport keeps it closed.');
     const name = ref.path.split(/[\\/]/).pop() || 'file';
     const previewChannel = ref.workspace ? 'chatFiles:workspacePreview' : 'chatFiles:preview';
     const bytesChannel = ref.workspace ? 'chatFiles:workspaceBytes' : 'chatFiles:bytes';
@@ -1320,10 +1405,13 @@ export class LinkService {
         const fallbackPinned = new Set(
           Array.isArray(rawPinned) ? rawPinned.filter((n): n is number => typeof n === 'number') : [],
         );
-        return (await this.run<{ id: number; name: string; pinned?: boolean }[]>('projects:list')).map((p) => ({
+        const list = await this.run<LedProject[]>('projects:list');
+        const leads = await this.projectLeads(list);
+        return list.map((p) => ({
           id: str(p.id),
           name: p.name,
           pinned: typeof p.pinned === 'boolean' ? p.pinned : fallbackPinned.has(p.id),
+          leadChatId: leads.get(p.id) ?? null,
         }));
       },
       pinProject: async (projectId, raw) => {
@@ -1649,17 +1737,20 @@ export class LinkService {
       skills: async () => {
         const home = os.homedir();
         const report = await this.run<SkillsReport>('skills:list');
-        return (report.cards ?? [])
-          .filter((s) => s.mode !== 'off' && SKILL_ID.test(s.name))
-          .slice(0, 150)
-          .map((s) => ({
-            name: s.name,
-            title: phoneLabel(s.title || s.name, 120, home, s.name),
-            description: phoneLabel(s.does || s.description || '', 300, home),
-            group: phoneLabel(s.group || '', 40, home),
-            mode: s.mode,
-            uses: s.uses ?? 0,
-          }));
+        return (
+          (report.cards ?? [])
+            // The phone's list is about no project: one that only some projects have stays out of it.
+            .filter((s) => s.mode !== 'off' && !s.projects && SKILL_ID.test(s.name))
+            .slice(0, 150)
+            .map((s) => ({
+              name: s.name,
+              title: phoneLabel(s.title || s.name, 120, home, s.name),
+              description: phoneLabel(s.does || s.description || '', 300, home),
+              group: phoneLabel(s.group || '', 40, home),
+              mode: s.mode,
+              uses: s.uses ?? 0,
+            }))
+        );
       },
       accountUsage: async (refresh) => {
         const home = os.homedir();
@@ -1871,19 +1962,21 @@ export class LinkService {
           });
           return {
             dir: res.dir,
-            entries: res.entries.map((e) =>
-              e.kind === 'dir'
-                ? { kind: 'dir' as const, name: e.name, rel: e.rel }
-                : {
-                    kind: 'file' as const,
-                    name: e.name,
-                    rel: e.rel,
-                    id: `w${chatId}.${Buffer.from(e.rel, 'utf8').toString('base64url')}`,
-                    mime: kindOfName(e.name),
-                    bytes: e.size ?? 0,
-                    at: e.modifiedAt ? ms(e.modifiedAt) : 0,
-                  },
-            ),
+            entries: res.entries
+              .filter((e) => !isPhoneSecretPath(e.rel))
+              .map((e) =>
+                e.kind === 'dir'
+                  ? { kind: 'dir' as const, name: e.name, rel: e.rel }
+                  : {
+                      kind: 'file' as const,
+                      name: e.name,
+                      rel: e.rel,
+                      id: `w${chatId}.${Buffer.from(e.rel, 'utf8').toString('base64url')}`,
+                      mime: kindOfName(e.name),
+                      bytes: e.size ?? 0,
+                      at: e.modifiedAt ? ms(e.modifiedAt) : 0,
+                    },
+              ),
             truncated: res.truncated === true,
           };
         }
@@ -1896,6 +1989,7 @@ export class LinkService {
         return [...listing.artifacts, ...listing.files]
           .map((f) => ({ ...f, path: f.path.replace(/\\/g, '/') }))
           .filter((f) => /^(files|artifacts)\//.test(f.path) && !/(^|\/)\.\.(\/|$)/.test(f.path))
+          .filter((f) => !isPhoneSecretPath(f.path))
           .map((f) => ({
             id: `c${chatId}.${Buffer.from(f.path, 'utf8').toString('base64url')}`,
             name: f.name,
@@ -1971,13 +2065,15 @@ export class LinkService {
           });
           const runIn = Object.values(st.runIn ?? {});
           const projectId = await this.huddleProject(st);
+          const memberIds = runIn.length ? runIn : st.members;
           void this.watchHuddles(true);
           return {
             id: str(st.id),
             topic: st.topic,
             projectId,
             status: 'running',
-            chatIds: (runIn.length ? runIn : st.members).map(str),
+            chatIds: memberIds.map(str),
+            members: await this.huddleMembers(memberIds, false),
             round: st.round,
             startedAt: st.startedAt,
             ending: null,

@@ -97,6 +97,14 @@
 			title: 'What your models know',
 			items: [
 				{
+					name: 'Development guides',
+					text: 'Browse Knowledge in the Brain or ask a chat to look up a specific section. Check the sources and review dates before relying on changing platform requirements.'
+				},
+				{
+					name: 'Roblox projects',
+					text: 'Preview a game before enabling Roblox checks. Add the optional knowledge pack separately. Static checks can flag problems in project files, but playing in Studio still takes a separate test.'
+				},
+				{
 					name: 'Notes in plain Markdown',
 					text: 'Every chat has a folder on your computer with its transcript, your notes, the files you attach and what the models make. Your notes are plain Markdown files you own, and Claude Code, Codex, Antigravity and the built-in Ollama can search them.'
 				},
@@ -164,7 +172,7 @@
 				},
 				{
 					name: 'Speech to text and Quick Ask',
-					text: 'Talk instead of typing in the message box, with your own OpenAI key or a speech server you run, and ask a quick question from anywhere with a keyboard shortcut.'
+					text: 'Talk instead of typing in the message box. From version 1.6.0 it can run on your own computer (Windows and Linux), offline and without a key, after one download. Your own OpenAI key or a speech server you run works too. And ask a quick question from anywhere with a keyboard shortcut.'
 				},
 				{
 					name: 'Recording mode',
@@ -198,10 +206,12 @@
 
 <div class="container doc">
 	<header class="intro">
-		<h1>Features</h1>
+		<p class="eyebrow">Features</p>
+		<h1>From the first idea to the final review.</h1>
 		<p class="lead">
-			Everything below is free in Nightport. What your models charge is between you and their providers.
+			Choose your models, bring them into a project and decide what they can access.
 		</p>
+		<nav aria-label="Feature groups" class="jump">{#each sections as s (s.id)}<a href={'#'+s.id}>{s.title}</a>{/each}</nav>
 	</header>
 
 	{#each sections as s (s.id)}
@@ -299,4 +309,9 @@
 		gap: 12px;
 		margin-top: 48px;
 	}
+
+	.jump { display:flex; flex-wrap:wrap; gap:8px; margin-top:28px }
+	.jump a { text-decoration:none; font-size:14px; border:1px solid var(--color-border); padding:8px 14px; border-radius:24px; background:var(--color-chrome) }
+	.jump a:hover { background:var(--color-overlay); color:white }
+	.group h2 { scroll-margin-top:100px }
 </style>

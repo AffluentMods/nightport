@@ -1,0 +1,44 @@
+.document-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 76px 8px 4px;
+}
+.document-switch button[aria-pressed='true'] {
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+}
+.document-media {
+  width: 100%;
+  min-height: 100px;
+  display: grid;
+  place-items: center;
+  background: var(--color-hover);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.document-media video,
+.document-media audio {
+  width: 100%;
+  max-height: 55vh;
+}
+.fullview-body .document-media video {
+  height: 100%;
+  max-height: calc(100vh - 110px);
+  object-fit: contain;
+}
+.fullview-body .document-media audio {
+  max-width: 680px;
+}
+.json-key {
+  color: var(--color-brand-text);
+}
+.json-number {
+  color: var(--color-warn);
+}
+.json-string {
+  color: var(--color-ok);
+}
+.json-literal {
+  color: var(--color-danger);
+}

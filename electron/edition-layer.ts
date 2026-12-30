@@ -140,6 +140,7 @@ export interface BrowserPopupAnswer {
 }
 
 export interface BrowserActDecision {
+  discard?: () => void;
   allowed: boolean;
   description: string;
   /** Non-guarded site host when "Always allow <site>" may be offered on the card. */

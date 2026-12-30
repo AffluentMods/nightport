@@ -1,10 +1,11 @@
-/* The message box: the text on top, and under it, inside the box, + on the left and the
-   microphone and send on the right. The model, usage and context stay in the row below the box. */
+/* The message box: the text on top, and under it, inside the box, one row: + and what answers (its
+   mark, the model, what it may do, how full it is) on the left, the microphone and send on the right. */
 .composer-row.is-stacked {
   flex-direction: column;
   align-items: stretch;
   gap: 0;
   padding-right: 0;
+  container: message-box / inline-size;
 }
 
 .composer-row.is-stacked textarea {
@@ -16,13 +17,16 @@
 }
 
 .composer-tools {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 0 10px 8px 8px;
 }
 
 .composer-tools .attach-button {
+  flex: none;
   width: 32px;
   min-height: 32px;
   padding: 0;
@@ -35,6 +39,142 @@
   background: var(--color-hover);
 }
 
+/* ---------- What answers ---------- */
+
+.composer-tools > .chat-controls {
+  /* A size of its own: it is a container, so what is in it doesn't give it one. */
+  flex: 1 1 200px;
+  flex-wrap: nowrap;
+  gap: 2px;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.composer-tools .chat-controls button.ghost.model-button {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 400;
+}
+
+.composer-tools .chat-controls .control {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-left: 0;
+}
+
+/* A profile keeps enough of its name to tell it from another. */
+.composer-tools .chat-controls .chat-profile-picker {
+  min-width: 56px;
+}
+
+.composer-tools .chat-controls button.control {
+  flex: none;
+  padding: 0 8px;
+}
+
+.composer-tools .chat-controls select {
+  min-width: 0;
+  font-weight: 400;
+  color: var(--color-text-2);
+}
+
+.composer-tools .chat-controls select:hover {
+  color: var(--color-text);
+}
+
+/* The one mark that says who I'm talking to. */
+.composer-tools .chat-who {
+  flex: none;
+  gap: 6px;
+  max-width: none;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 2px 0 6px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--color-text-2);
+  font-weight: 400;
+}
+
+.composer-tools .chat-who > .chat-who-account {
+  max-width: 96px;
+}
+
+.composer-tools .composer-meter-group {
+  flex: none;
+}
+
+/* The ring stands on the left now: its details open to the right of it. */
+.composer-tools .context-ring-wrap {
+  margin-left: 0;
+}
+
+.composer-tools .context-pop {
+  right: auto;
+  left: 0;
+}
+
+/* ---------- Microphone and send ---------- */
+
 .composer-row.is-stacked .send-slot {
+  flex: none;
+  margin-left: auto;
   padding-bottom: 0;
+}
+
+.composer-row.is-stacked .send-slot button.has-word {
+  width: auto;
+  gap: 6px;
+  padding: 0 13px 0 11px;
+  font-size: var(--text-sm);
+}
+
+.composer-row.is-stacked .send-slot button.send-now-button {
+  color: var(--color-text-2);
+}
+
+.composer-row.is-stacked .send-slot button.send-now-button:hover {
+  color: var(--color-text);
+}
+
+/* Less room: "Send now" keeps its bolt, then the pickers get a line of their own above the rest. */
+@container message-box (max-width: 660px) {
+  .composer-row.is-stacked .send-slot button.send-now-button {
+    width: 32px;
+    padding: 0;
+  }
+
+  .send-now-button .send-word {
+    display: none;
+  }
+}
+
+/* The ring keeps its figure in the details, the tooltip and its name. */
+@container message-box (max-width: 520px) {
+  .composer-tools .context-ring .ring-pct {
+    display: none;
+  }
+
+  /* Its details take the box's width: beside the ring they would run out of the pane. */
+  .composer-tools .context-ring-wrap {
+    position: static;
+  }
+
+  .composer-tools .context-pop {
+    right: 8px;
+    bottom: calc(100% + 4px);
+    left: 8px;
+    width: auto;
+    max-width: 360px;
+  }
+}
+
+@container message-box (max-width: 420px) {
+  .composer-tools > .chat-controls {
+    order: -1;
+    flex-basis: 100%;
+  }
 }

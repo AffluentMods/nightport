@@ -1,6 +1,6 @@
 // Every skill at a glance: what each one does, when it runs, how often it was used, and whether it is
 // on. Grouped by the kind of work, mine first. Picking one opens it (SkillsPane.tsx).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ClaudeSkill, SkillCardUse, SkillMode, SkillPick } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { formatWhen } from '../format';
@@ -143,11 +143,13 @@ function TryRequest({ cards, onPick }: { cards: SkillCardUse[]; onPick(card: Ski
           <>
             <span>This fits, but it is off, so nothing would run:</span>
             {link(hit)}
+            {hit.does && <p className="skill-try-does">{hit.does}</p>}
           </>
         ) : hit ? (
           <>
             <span>Your AI would be pointed to:</span>
             {link(hit)}
+            {hit.does && <p className="skill-try-does">{hit.does}</p>}
           </>
         ) : near.length ? (
           <>
@@ -166,12 +168,20 @@ export function SkillsOverview(p: Props) {
   const [trying, setTrying] = useState(false);
   const [show, setShow] = useState<Show>('all');
   const [claudeOpen, setClaudeOpen] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   const searching = p.query.trim() !== '';
   const shown = useMemo(() => {
     const has = SHOWS.find((s) => s.key === show)!.has;
     return p.cards.filter((c) => has(c) && finds(p.query, c.name, c.title, c.description, c.group));
   }, [p.cards, p.query, show]);
   const claudeShown = show === 'all' ? p.claudeOnly.filter((s) => finds(p.query, s.name, s.description)) : [];
+  const found = shown.length + claudeShown.length;
+  const narrowed = searching || show !== 'all';
+  const clear = () => {
+    p.onQuery('');
+    setShow('all');
+    search.current?.focus();
+  };
   const ready = p.cards.filter((c) => c.mode === 'always').length;
   const waiting = p.cards.filter((c) => c.mode === 'fits').length;
 
@@ -215,6 +225,7 @@ export function SkillsOverview(p: Props) {
           <Icon name="search" size={14} />
           <span className="visually-hidden">Search skills</span>
           <input
+            ref={search}
             type="search"
             className="text-input"
             placeholder="Search by name or what it does"
@@ -230,6 +241,14 @@ export function SkillsOverview(p: Props) {
             </button>
           ))}
         </div>
+        <p className="skills-found" role="status" data-testid="skills-found">
+          {narrowed && (found === 1 ? '1 skill' : `${found} skills`)}
+        </p>
+        {narrowed && (
+          <button type="button" className="ghost small" onClick={clear} data-testid="skills-clear">
+            Show every skill
+          </button>
+        )}
       </div>
 
       {GROUPS.map((g) => {
@@ -256,7 +275,9 @@ export function SkillsOverview(p: Props) {
                     {c.when && <span className="skill-card-when">{c.when}</span>}
                     {usedWords(c) && <span className="skill-card-used">{usedWords(c)}</span>}
                   </button>
-                  <ModeSelect skill={c} onMode={(m) => p.onMode(c, m)} />
+                  <div className="skill-card-mode">
+                    <ModeSelect skill={c} onMode={(m) => p.onMode(c, m)} />
+                  </div>
                 </li>
               ))}
             </ul>

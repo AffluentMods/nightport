@@ -16,6 +16,8 @@ import {
 import { api, unwrap } from '../api';
 import { formatWhen } from '../format';
 import { useRedactor } from '../recording';
+import { AdoptionPanel, useRobloxState } from '../roblox/AdoptionPanel';
+import { KnowledgePanel } from '../roblox/KnowledgePanel';
 import { GameProofs } from './GameProofs';
 import { Icon, type IconName } from './Icon';
 import './studio.css';
@@ -98,6 +100,11 @@ export function useRunningChecks(): number | null {
   return running;
 }
 
+/** What only a game that runs can show. Nightport doesn't work in Roblox Studio for a game yet. */
+const PLAYED: ReadonlySet<GameCheckId> = new Set(['tests', 'playtests', 'start']);
+/** A Roblox game's checks that read its files, and those of them that can't run now. */
+const readsFiles = (checks: readonly GameCheck[]) => checks.filter((c) => !PLAYED.has(c.id));
+
 /** One line for all of it: what to know before anything else. */
 export function checksWords(s: GameStatus): { text: string; tone: 'ok' | 'bad' | 'plain' } {
   if (s.running) {
@@ -105,6 +112,12 @@ export function checksWords(s: GameStatus): { text: string; tone: 'ok' | 'bad' |
     if (s.waitsFor) return { text: `Waiting for the checks of ${s.waitsFor}`, tone: 'plain' };
     return { text: on ? `Checking now: ${on.title}` : 'Starting the checks', tone: 'plain' };
   }
+  const roblox = s.info?.engine === 'roblox';
+  const reads = roblox ? readsFiles(s.info!.checks) : [];
+  const cant = reads.filter((c) => c.blocked).length;
+  if (roblox && !reads.length) return { text: 'Roblox checks are off for this project', tone: 'plain' };
+  // The file check needs no tool: when even that can't run, it isn't the game that was turned on.
+  if (roblox && cant === reads.length) return { text: "This isn't the game you turned on", tone: 'bad' };
   if (!s.latest.length) return { text: 'Not checked yet', tone: 'plain' };
   const bad = s.latest.filter((c) => c.state === 'failed');
   if (bad.length)
@@ -115,6 +128,11 @@ export function checksWords(s: GameStatus): { text: string; tone: 'ok' | 'bad' |
   const changed = Math.max(0, ...s.latest.map((c) => s.changed[c.id] ?? 0));
   if (changed)
     return { text: `Passed, but ${changed} ${changed === 1 ? 'file' : 'files'} changed since`, tone: 'plain' };
+  if (roblox)
+    return {
+      text: `The files checked so far pass${cant ? `, and ${cant} ${cant === 1 ? "check can't" : "checks can't"} run yet` : ''}. It wasn't played`,
+      tone: 'ok',
+    };
   return { text: 'Everything checked so far passes', tone: 'ok' };
 }
 
@@ -165,6 +183,7 @@ function CheckRow({
   changed,
   logOf,
   busy,
+  part,
   onRun,
   onError,
 }: {
@@ -176,11 +195,14 @@ function CheckRow({
   changed: number | null;
   logOf: string | null;
   busy: boolean;
+  /** It stands under a heading of its own; the word for one that can't run there. */
+  part?: string;
   onRun(): void;
   onError(message: string): void;
 }) {
   const [log, setLog] = useState<string | null>(null);
   useEffect(() => setLog(null), [logOf]);
+  const Title = part === undefined ? 'h2' : 'h3';
   const showing =
     live && (live.state === 'running' || live.state === 'waiting' || live.state === 'blocked') ? live : result;
   const state = check.blocked ? 'blocked' : (showing?.state ?? 'never');
@@ -208,8 +230,8 @@ function CheckRow({
         </span>
         <div className="check-main">
           <div className="check-title">
-            <h2>{check.title}</h2>
-            <span className={`check-state ${mark.tone}`}>{mark.word}</span>
+            <Title>{check.title}</Title>
+            <span className={`check-state ${mark.tone}`}>{(check.blocked && part) || mark.word}</span>
           </div>
           <p className="check-line">{line}</p>
           {showing && showing === result && result.startedAt && (
@@ -228,16 +250,19 @@ function CheckRow({
               {log === null ? 'Show the log' : 'Hide the log'}
             </button>
           )}
-          <button
-            type="button"
-            className="secondary small"
-            disabled={busy || check.blocked !== null}
-            onClick={onRun}
-            aria-label={`Run ${check.title}`}
-            data-testid={`check-run-${check.id}`}
-          >
-            Run
-          </button>
+          {/* Under a heading that says why it can't, a button that never works only gets in the way. */}
+          {!(check.blocked && part) && (
+            <button
+              type="button"
+              className="secondary small"
+              disabled={busy || check.blocked !== null}
+              onClick={onRun}
+              aria-label={`Run ${check.title}`}
+              data-testid={`check-run-${check.id}`}
+            >
+              Run
+            </button>
+          )}
         </div>
       </div>
       {problems.length > 0 && <Problems problems={problems} more={result?.more ?? 0} />}
@@ -268,6 +293,8 @@ export function ChecksPane({
 }) {
   const r = useRedactor();
   const { status, show, again } = useGameStatus(project.id);
+  const roblox = status?.info?.engine === 'roblox';
+  const { state: adopted, again: askAdopted } = useRobloxState(project.id, roblox);
   const [tests, setTests] = useState<string | null>(null);
   useEffect(() => setTests(null), [project.id]);
   const act = async (what: Promise<GameStatus | null>) => {
@@ -288,16 +315,14 @@ export function ChecksPane({
       </section>
     );
   const { info, running } = status;
-  if (!info || info.engine === 'roblox')
+  if (!info)
     return (
       <section className="ov-pane" data-testid="checks-pane">
         <header className="ov-head">
           <div>
             <h1>Checks</h1>
             <p className="ov-lead">
-              {info
-                ? 'Roblox games are checked and played in WeldBox, which works with Roblox Studio.'
-                : "There's no Unreal, Unity or Godot game in this project's folder."}
+              There&rsquo;s no Unreal, Unity, Godot or Roblox game in this project&rsquo;s folder.
             </p>
           </div>
         </header>
@@ -319,6 +344,28 @@ export function ChecksPane({
     info.folder ? r.name(info.folder) : null,
   ].filter(Boolean);
   const canRun = info.checks.some((c) => !c.blocked);
+  // A Roblox game that is on and is still the one that was turned on: only then do its checks say anything.
+  const ready = !roblox || canRun;
+  const rows = (checks: readonly GameCheck[], part?: string) => (
+    <ul className="checks-list">
+      {checks.map((c) => (
+        <CheckRow
+          key={c.id}
+          check={c}
+          result={status.latest.find((x) => x.id === c.id) ?? null}
+          live={last?.checks.find((x) => x.id === c.id) ?? null}
+          changed={status.changed[c.id] ?? null}
+          logOf={newestOf(c.id)?.id ?? null}
+          busy={running !== null}
+          {...(part === undefined ? {} : { part })}
+          onRun={() => run([c.id])}
+          onError={onError}
+        />
+      ))}
+    </ul>
+  );
+  const files = roblox ? readsFiles(info.checks) : [];
+  const lacking = files.filter((c) => c.blocked);
   const sendToChat = async () => {
     try {
       const found = await unwrap(api.games.words({ runId: failedRun!.id }));
@@ -365,20 +412,35 @@ export function ChecksPane({
               Stop the checks
             </button>
           ) : (
-            <button
-              type="button"
-              className="small"
-              disabled={!canRun}
-              onClick={() => run()}
-              data-testid="checks-run-all"
-            >
-              Run all checks
-            </button>
+            ready && (
+              <button
+                type="button"
+                className="small"
+                disabled={!canRun}
+                onClick={() => run()}
+                data-testid="checks-run-all"
+              >
+                Run all checks
+              </button>
+            )
           )}
         </div>
       </header>
       <div className="checks-body">
-        {!info.installed && (
+        {roblox && adopted && (
+          <AdoptionPanel
+            project={project}
+            state={adopted}
+            onChanged={() => {
+              askAdopted();
+              again();
+            }}
+          />
+        )}
+        {roblox && adopted?.on && !adopted.refused && (
+          <KnowledgePanel key={project.id} project={project} added={adopted.knowledge} onChanged={askAdopted} />
+        )}
+        {!roblox && !info.installed && (
           <div className="ov-card checks-missing" role="note">
             <div>
               <h2>Nightport can&rsquo;t find {ENGINE_NAMES[info.engine]}</h2>
@@ -397,84 +459,99 @@ export function ChecksPane({
           </div>
         )}
         <GameProofs projectId={project.id} onError={onError} />
-        <ul className="checks-list">
-          {info.checks.map((c) => (
-            <CheckRow
-              key={c.id}
-              check={c}
-              result={status.latest.find((x) => x.id === c.id) ?? null}
-              live={last?.checks.find((x) => x.id === c.id) ?? null}
-              changed={status.changed[c.id] ?? null}
-              logOf={newestOf(c.id)?.id ?? null}
-              busy={running !== null}
-              onRun={() => run([c.id])}
-              onError={onError}
-            />
-          ))}
-        </ul>
+        {!roblox && rows(info.checks)}
+        {roblox && ready && (
+          <>
+            <section className="rbx-group" data-testid="checks-read">
+              <h2>What the files say</h2>
+              <p className="check-line">These only read the game&rsquo;s files. A pass doesn&rsquo;t mean it plays.</p>
+              {rows(
+                files.filter((c) => !c.blocked),
+                '',
+              )}
+            </section>
+            {lacking.length > 0 && (
+              <section className="rbx-group" data-testid="checks-lacking">
+                <h2>Needs something first</h2>
+                <p className="check-line">These didn&rsquo;t run, so they say nothing about the game.</p>
+                {rows(lacking, "Can't run yet")}
+              </section>
+            )}
+            <section className="rbx-group" data-testid="checks-studio">
+              <h2>What only playing it shows</h2>
+              <p className="check-line">Play it in Roblox Studio yourself. None of the checks above stands for this.</p>
+              {rows(
+                info.checks.filter((c) => PLAYED.has(c.id)),
+                'Not in Nightport',
+              )}
+            </section>
+          </>
+        )}
 
-        <section className="ov-card">
-          <label className="checks-setting">
-            <span>
-              <span className="checks-setting-name">Check after every change</span>
-              <span className="check-line">
-                When a chat changes this game, the quick checks run by themselves and any errors go back to that chat to
-                fix, up to 3 rounds. It takes your computer&rsquo;s power, and the fixing uses your plan.
-              </span>
-            </span>
-            <input
-              type="checkbox"
-              className="switch"
-              checked={status.auto}
-              onChange={(e) => {
-                const on = e.target.checked;
-                // The switch moves at once; the answer reads the game's files first.
-                show({ ...status, auto: on });
-                void act(unwrap(api.games.setAuto({ projectId: project.id, on })));
-              }}
-              data-testid="checks-auto"
-            />
-          </label>
-          {info.engine !== 'godot' && (
-            <form
-              className="checks-tests"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void act(unwrap(api.games.setTests({ projectId: project.id, tests: (tests ?? '').trim() }))).then(() =>
-                  setTests(null),
-                );
-              }}
-            >
-              <label htmlFor="checks-tests">
-                <span className="checks-setting-name">Only these tests</span>
+        {ready && (
+          <section className="ov-card">
+            <label className="checks-setting">
+              <span>
+                <span className="checks-setting-name">Check after every change</span>
                 <span className="check-line">
-                  {info.engine === 'unreal'
-                    ? "Part of the tests' names, with + between several. Empty runs all of the game's own."
-                    : 'Part of a test name. Empty runs them all.'}
+                  When a chat changes this game, the quick checks run by themselves and any errors go back to that chat
+                  to fix, up to 3 rounds. It takes your computer&rsquo;s power, and the fixing uses your plan.
                 </span>
-              </label>
-              <span className="checks-tests-row">
-                <input
-                  id="checks-tests"
-                  type="text"
-                  className="text-input"
-                  value={tests ?? status.testFilter}
-                  maxLength={200}
-                  placeholder={info.engine === 'unreal' ? 'Combat.Damage+Inventory' : 'PlayerTests'}
-                  onChange={(e) => setTests(e.target.value)}
-                  data-testid="checks-tests"
-                />
-                <button
-                  type="submit"
-                  className="secondary small"
-                  disabled={tests === null || tests.trim() === status.testFilter}
-                >
-                  Save the filter
-                </button>
               </span>
-            </form>
-          )}
-        </section>
+              <input
+                type="checkbox"
+                className="switch"
+                checked={status.auto}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  // The switch moves at once; the answer reads the game's files first.
+                  show({ ...status, auto: on });
+                  void act(unwrap(api.games.setAuto({ projectId: project.id, on })));
+                }}
+                data-testid="checks-auto"
+              />
+            </label>
+            {info.engine !== 'godot' && !roblox && (
+              <form
+                className="checks-tests"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void act(unwrap(api.games.setTests({ projectId: project.id, tests: (tests ?? '').trim() }))).then(
+                    () => setTests(null),
+                  );
+                }}
+              >
+                <label htmlFor="checks-tests">
+                  <span className="checks-setting-name">Only these tests</span>
+                  <span className="check-line">
+                    {info.engine === 'unreal'
+                      ? "Part of the tests' names, with + between several. Empty runs all of the game's own."
+                      : 'Part of a test name. Empty runs them all.'}
+                  </span>
+                </label>
+                <span className="checks-tests-row">
+                  <input
+                    id="checks-tests"
+                    type="text"
+                    className="text-input"
+                    value={tests ?? status.testFilter}
+                    maxLength={200}
+                    placeholder={info.engine === 'unreal' ? 'Combat.Damage+Inventory' : 'PlayerTests'}
+                    onChange={(e) => setTests(e.target.value)}
+                    data-testid="checks-tests"
+                  />
+                  <button
+                    type="submit"
+                    className="secondary small"
+                    disabled={tests === null || tests.trim() === status.testFilter}
+                  >
+                    Save the filter
+                  </button>
+                </span>
+              </form>
+            )}
+          </section>
+        )}
 
         {status.runs.length > 0 && (
           <section className="ov-card" data-testid="checks-runs">
@@ -497,6 +574,16 @@ export function ChecksPane({
                         {ASKED[x.asked]}
                         {x.copy ? ', on its own copy' : ''} · {when(x.startedAt)}
                       </span>
+                      {/* A copy's results stand nowhere else on this page. */}
+                      {roblox &&
+                        x.copy &&
+                        x.checks
+                          .filter((c) => c.state === 'blocked' || c.state === 'failed')
+                          .map((c) => (
+                            <span key={c.id} className="rbx-run-why">
+                              {c.title}, {MARKS[c.state].word.toLowerCase()}: {r.text(c.summary)}
+                            </span>
+                          ))}
                     </span>
                   </li>
                 );

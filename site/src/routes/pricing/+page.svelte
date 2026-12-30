@@ -10,7 +10,7 @@
 		'API keys for Anthropic, OpenAI, Gemini, OpenRouter and any OpenAI-compatible service',
 		'Ollama and other models on your own computer',
 		'Huddles, crews, profiles, the Brain, notes, skills, reminders and tool servers',
-		'Your phone on your home network or your own Tailscale, once the phone apps are out',
+		'Access from your phone over a home network or Tailscale with a compatible companion app',
 		'No limits on chats'
 	];
 	const yours = [
@@ -38,10 +38,9 @@
 <div class="container">
 	<header class="page-head center">
 		<p class="eyebrow">Pricing</p>
-		<h1>Free, <span class="soft">all of it.</span></h1>
+		<h1>Nightport is free.</h1>
 		<p class="lead">
-			Nothing in Nightport is locked behind a payment. You bring the AI plans and keys you already have, and
-			pay their providers as you do now.
+			Bring your existing AI plans or API keys. You pay providers directly for what you use.
 		</p>
 		<ul class="highlights">
 			{#each HIGHLIGHTS as h (h)}<li>{@render check()}{h}</li>{/each}
@@ -51,7 +50,7 @@
 	<div class="plans">
 		<section class="plan" aria-labelledby="free-title">
 			<h2 id="free-title">Nightport</h2>
-			<p class="price"><span class="amount">US$0</span></p>
+			<p class="price"><span class="amount">$0</span></p>
 			<a class="btn btn-primary btn-lg wide" href="/download">Download Nightport</a>
 			<ul>
 				{#each app as f (f)}<li>{@render check()}<span>{f}</span></li>{/each}
@@ -59,7 +58,7 @@
 		</section>
 		<section class="plan" aria-labelledby="yours-title">
 			<h2 id="yours-title">Your AI providers</h2>
-			<p class="sub">You deal with them directly. Nightport adds nothing on top and never sees a payment.</p>
+			<p class="sub">Choose how to connect. You can mix these options in one project.</p>
 			<ul>
 				{#each yours as f (f)}<li>{@render check()}<span>{f}</span></li>{/each}
 			</ul>
@@ -203,4 +202,8 @@
 			grid-template-columns: 1fr;
 		}
 	}
+
+	.plan:first-child { background:linear-gradient(150deg,#1f3063,#0d162c 75%); border-color:#405791 }
+	.plan:first-child .amount { color:#c7d5ff }
+	@media(max-width:420px) { .plan { padding:18px } .plan .wide { white-space:normal; text-align:center } }
 </style>

@@ -1,6 +1,6 @@
-// The download page's Copy buttons: shown only when this runs, so without it the hashes are plain
-// text to select. Copies the hash and says so for a moment.
+// Without script, hashes and the setup prompt remain selectable.
 for (const b of document.querySelectorAll('button[data-copy]')) {
+	const label = b.textContent;
 	b.hidden = false;
 	b.addEventListener('click', async () => {
 		try {
@@ -9,6 +9,6 @@ for (const b of document.querySelectorAll('button[data-copy]')) {
 		} catch {
 			b.textContent = 'Select it instead';
 		}
-		setTimeout(() => (b.textContent = 'Copy'), 1600);
+		setTimeout(() => (b.textContent = label), 1600);
 	});
 }

@@ -993,6 +993,7 @@ describe('vault search and the read-only tools', () => {
       'brain_get_index',
       'brain_search',
       'brain_read_cards',
+      'dev_knowledge',
       'save_research',
     ]);
     expect(names(modelState)).not.toContain('save_research');

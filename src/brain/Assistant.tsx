@@ -2,6 +2,7 @@
 // snapshot of Nightport on my Claude API key (Haiku by default, Sonnet when I pick it), and never
 // acts. Talking to it uses Windows' own voice typing (Win+H) in the box; answers use the system's
 // speech voices, on this PC.
+import { arrowPick } from './keys';
 import { ScopePill } from './ScopePill';
 import './cards.css';
 import { useEffect, useRef, useState } from 'react';
@@ -10,6 +11,7 @@ import { Icon } from '../components/Icon';
 
 type Turn = { role: 'user' | 'assistant'; text: string };
 type Model = 'haiku' | 'sonnet';
+const MODELS: readonly Model[] = ['haiku', 'sonnet'];
 
 const MODEL_KEY = 'nightport.brain.model';
 const VOICE_KEY = 'nightport.brain.voice';
@@ -228,14 +230,16 @@ export function Assistant({
               <Icon name="opinion" size={15} />
             </button>
             <div className="jv-models" role="radiogroup" aria-label="Model">
-              {(['haiku', 'sonnet'] as const).map((m) => (
+              {MODELS.map((m, i) => (
                 <button
                   key={m}
                   type="button"
                   role="radio"
                   aria-checked={model === m}
+                  tabIndex={model === m ? 0 : -1}
                   className={model === m ? 'on' : ''}
                   onClick={() => setModel(m)}
+                  onKeyDown={(e) => arrowPick(e, i, MODELS, setModel)}
                 >
                   {m === 'haiku' ? 'Haiku' : 'Sonnet'}
                 </button>

@@ -14,9 +14,22 @@ import type { ReadGuard } from '../providers/read-guard';
 import { redactText } from '../store/redact';
 import { inTransaction } from '../store/transaction';
 import { isMarkdownRel } from '../vault/layout';
+import { folderOf, resolveRelativePath } from '../vault/links';
 import { type FolderId, FolderWatch } from '../watch-folder';
 import type { Watch } from '../watches';
-import { PLAYBOOKS, hashOf, parseCard } from './model';
+import { PLAYBOOKS, hashOf, isCardLinkTarget, parseCard } from './model';
+
+/** Derived card index version: bump whenever card metadata or link extraction changes. */
+export const CARD_META_VERSION = 3;
+
+const META_TABLE_SQL = `CREATE TABLE IF NOT EXISTS brain_card_meta (
+  card_id      TEXT PRIMARY KEY COLLATE NOCASE,
+  description  TEXT NOT NULL DEFAULT '',
+  when_to_use  TEXT NOT NULL DEFAULT '',
+  evidence     TEXT NOT NULL DEFAULT '',
+  meta_version INTEGER NOT NULL DEFAULT 0,
+  own_id       TEXT NOT NULL DEFAULT ''
+)`;
 
 const MAX_FILES_PER_ROOT = 3000;
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -108,6 +121,7 @@ interface Row {
   mtime_ms: number;
   size: number;
   content_hash: string;
+  meta_version: number;
 }
 
 /** What was seen at a note's place off this thread, and what the index had of it then. */
@@ -129,9 +143,11 @@ interface Found {
 }
 
 const canRead = (st: Stats) => st.isFile() && st.size <= MAX_FILE_BYTES;
-/** Whether the index has a note as it is on the disk. */
+/** Whether a cached row was indexed with the current derived metadata and link schema. */
+const isCurrentMeta = (row: Row | undefined): boolean => row !== undefined && row.meta_version === CARD_META_VERSION;
+/** Whether the index has a note as it is on the disk, at the current derived metadata version. */
 const isSame = (row: Row | undefined, st: Stats) =>
-  row !== undefined && row.mtime_ms === Math.round(st.mtimeMs) && row.size === st.size;
+  isCurrentMeta(row) && row!.mtime_ms === Math.round(st.mtimeMs) && row!.size === st.size;
 const WENT_AWAY = 'the folder went away while it was read';
 
 /** Somebody waiting until these scopes were read. */
@@ -206,6 +222,11 @@ export class CardIndex {
   private scans = 0;
   /** The scopes that have another folder than when their last reading began. */
   private replaced = new Set<string>();
+  /**
+   * What a scope takes since its root left something out (leaveOut), until it is next read whole. A reading that
+   * began before goes by its old root, and must not bring back what left.
+   */
+  private leftOut = new Map<string, NonNullable<CardRoot['include']>>();
   /** Set while a scope read not long ago waits its turn to be read whole again. */
   private later: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
@@ -265,7 +286,74 @@ export class CardIndex {
     const other = `${taken.scope}/${noExt(taken.path)}`;
     db.prepare('UPDATE brain_cards SET id = ? WHERE rowid = ?').run(other, taken.rowid);
     db.prepare('UPDATE OR REPLACE brain_card_edges SET source_id = ? WHERE source_id = ?').run(other, taken.id);
+    if (this.hasMetaTable())
+      db.prepare('UPDATE OR REPLACE brain_card_meta SET card_id = ? WHERE card_id = ?').run(other, taken.id);
     return ownId;
+  }
+
+  private hasMetaTable(): boolean {
+    return Boolean(
+      this.o.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'brain_card_meta'").get(),
+    );
+  }
+
+  private hasMeta(column: 'meta_version' | 'own_id'): boolean {
+    if (!this.hasMetaTable()) return false;
+    const cols = this.o.db.prepare('PRAGMA table_info(brain_card_meta)').all() as { name: string }[];
+    return cols.some((c) => c.name === column);
+  }
+
+  private hasMetaVersion(): boolean {
+    return this.hasMeta('meta_version');
+  }
+
+  private ensureMetaTable(): void {
+    if (!this.hasMetaTable()) {
+      this.o.db.exec(META_TABLE_SQL);
+      return;
+    }
+    if (!this.hasMetaVersion())
+      this.o.db.exec('ALTER TABLE brain_card_meta ADD COLUMN meta_version INTEGER NOT NULL DEFAULT 0');
+    if (!this.hasMeta('own_id'))
+      this.o.db.exec("ALTER TABLE brain_card_meta ADD COLUMN own_id TEXT NOT NULL DEFAULT ''");
+  }
+
+  private scopeRows(scope: string): Row[] {
+    if (this.hasMetaVersion()) {
+      return this.o.db
+        .prepare(
+          `SELECT c.rowid, c.id, c.path, c.mtime_ms, c.size, c.content_hash,
+                  COALESCE(m.meta_version, 0) AS meta_version
+           FROM brain_cards c
+           LEFT JOIN brain_card_meta m ON m.card_id = c.id
+           WHERE c.scope = ?`,
+        )
+        .all(scope) as unknown as Row[];
+    }
+    return this.o.db
+      .prepare(
+        'SELECT rowid, id, path, mtime_ms, size, content_hash, 0 AS meta_version FROM brain_cards WHERE scope = ?',
+      )
+      .all(scope) as unknown as Row[];
+  }
+
+  private rowAt(scope: string, rel: string): Row | undefined {
+    if (this.hasMetaVersion()) {
+      return this.o.db
+        .prepare(
+          `SELECT c.rowid, c.id, c.path, c.mtime_ms, c.size, c.content_hash,
+                  COALESCE(m.meta_version, 0) AS meta_version
+           FROM brain_cards c
+           LEFT JOIN brain_card_meta m ON m.card_id = c.id
+           WHERE c.scope = ? AND c.path = ?`,
+        )
+        .get(scope, rel) as Row | undefined;
+    }
+    return this.o.db
+      .prepare(
+        'SELECT rowid, id, path, mtime_ms, size, content_hash, 0 AS meta_version FROM brain_cards WHERE scope = ? AND path = ?',
+      )
+      .get(scope, rel) as Row | undefined;
   }
 
   /**
@@ -294,6 +382,7 @@ export class CardIndex {
     this.scans += 1;
     this.guard = null;
     const noEdges = db.prepare('DELETE FROM brain_card_edges WHERE source_id = ?');
+    const noMeta = this.hasMetaTable() ? db.prepare('DELETE FROM brain_card_meta WHERE card_id = ?') : null;
     const noCard = db.prepare('DELETE FROM brain_cards WHERE rowid = ? AND id = ?');
     // A few at a time, here and below: the search index is written anew for each.
     for (let i = 0; i < kept.length && !this.closed; i += TOGETHER) {
@@ -301,6 +390,7 @@ export class CardIndex {
       inTransaction(db, () => {
         for (const r of kept.slice(i, i + TOGETHER)) {
           noEdges.run(r.id);
+          noMeta?.run(r.id);
           noCard.run(r.rowid, r.id);
         }
       });
@@ -374,7 +464,7 @@ export class CardIndex {
     const raw = look?.raw ?? readFileSync(abs, 'utf8');
     const hash = hashOf(raw);
     const db = this.o.db;
-    if (existing && existing.content_hash === hash) {
+    if (existing && isCurrentMeta(existing) && existing.content_hash === hash) {
       db.prepare('UPDATE brain_cards SET mtime_ms = ?, size = ? WHERE rowid = ?').run(mtime, st.size, existing.rowid);
       return null;
     }
@@ -403,8 +493,10 @@ export class CardIndex {
            review_cycle_days = ?, cover = ?, summary = ?, content_hash = ?, mtime_ms = ?, size = ?, text = ?
          WHERE rowid = ?`,
       ).run(...values, existing.rowid);
-      if (existing.id.toLowerCase() !== id.toLowerCase())
+      if (existing.id.toLowerCase() !== id.toLowerCase()) {
         db.prepare('DELETE FROM brain_card_edges WHERE source_id = ?').run(existing.id);
+        if (this.hasMetaTable()) db.prepare('DELETE FROM brain_card_meta WHERE card_id = ?').run(existing.id);
+      }
     } else {
       db.prepare(
         `INSERT INTO brain_cards (id, project_id, title, type, domain, status, last_verified, review_cycle_days, cover,
@@ -412,27 +504,74 @@ export class CardIndex {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(...values, root.scope, rel);
     }
+    this.ensureMetaTable();
+    db.prepare(
+      `INSERT INTO brain_card_meta (card_id, description, when_to_use, evidence, meta_version, own_id)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(card_id) DO UPDATE SET
+         description = excluded.description,
+         when_to_use = excluded.when_to_use,
+         evidence = excluded.evidence,
+         meta_version = excluded.meta_version,
+         own_id = excluded.own_id`,
+    ).run(id, red(card.description), red(card.whenToUse), card.evidence, CARD_META_VERSION, card.ownId ?? '');
     db.prepare('DELETE FROM brain_card_edges WHERE source_id = ?').run(id);
     const add = db.prepare(
-      "INSERT OR IGNORE INTO brain_card_edges (source_id, target, target_id, edge_type) VALUES (?, ?, NULL, 'wikilink')",
+      'INSERT OR IGNORE INTO brain_card_edges (source_id, target, target_id, edge_type) VALUES (?, ?, NULL, ?)',
     );
-    for (const target of card.links.slice(0, 200)) add.run(id, target);
+    for (const link of card.linkEdges.slice(0, 200)) add.run(id, link.target, link.kind);
     return existing ? 'changed' : 'added';
   }
 
-  /** Points every link at the card it names: by id, then by path or file name, its own scope first. */
+  /**
+   * Points every link at the card it names.
+   * Relative Markdown links resolve strictly inside the source card's own scope (folder-relative
+   * first, then root-relative), never escaping scope boundaries. Wikilinks resolve by id (the source's own
+   * scope first, also where another scope's card has that id: two copies of one game stay apart), then
+   * folder-relative / scope path or basename (preferring same folder), then shared playbooks,
+   * and unambiguous cross-project links as bridges.
+   */
   private resolveLinks(): void {
     const db = this.o.db;
-    const cards = db.prepare('SELECT id, scope, path FROM brain_cards').all() as {
-      id: string;
-      scope: string;
-      path: string;
-    }[];
+    this.ensureMetaTable();
+    const cards = db
+      .prepare(
+        `SELECT c.id, c.scope, c.path, COALESCE(m.own_id, '') AS own_id
+         FROM brain_cards c LEFT JOIN brain_card_meta m ON m.card_id = c.id`,
+      )
+      .all() as { id: string; scope: string; path: string; own_id: string }[];
+    type CardRef = (typeof cards)[number];
     const byId = new Map(cards.map((c) => [c.id.toLowerCase(), c]));
-    const byName = new Map<string, typeof cards>();
-    for (const c of cards)
-      for (const key of [noExt(c.path).toLowerCase(), path.posix.basename(noExt(c.path)).toLowerCase()])
-        byName.set(key, [...(byName.get(key) ?? []), c]);
+    const byScopeId = new Map<string, Map<string, CardRef>>();
+    const byScopePath = new Map<string, Map<string, CardRef>>();
+    const byName = new Map<string, CardRef[]>();
+    for (const c of cards) {
+      const scope = c.scope.toLowerCase();
+      const relNoExt = noExt(c.path).toLowerCase();
+      let scopeIds = byScopeId.get(scope);
+      if (!scopeIds) byScopeId.set(scope, (scopeIds = new Map()));
+      scopeIds.set(c.id.toLowerCase(), c);
+      let scopePaths = byScopePath.get(scope);
+      if (!scopePaths) byScopePath.set(scope, (scopePaths = new Map()));
+      scopePaths.set(relNoExt, c);
+      for (const key of [relNoExt, path.posix.basename(relNoExt)]) byName.set(key, [...(byName.get(key) ?? []), c]);
+    }
+    // What a card calls itself, where a card elsewhere got that id: by path, as idFor() settles it.
+    for (const c of [...cards].sort((a, b) => (a.path.toLowerCase() < b.path.toLowerCase() ? -1 : 1))) {
+      const own = c.own_id.toLowerCase();
+      const scopeIds = byScopeId.get(c.scope.toLowerCase())!;
+      if (own && !scopeIds.has(own)) scopeIds.set(own, c);
+    }
+    const pickBest = (list: readonly CardRef[], hereDir: string): CardRef | undefined => {
+      if (!list.length) return undefined;
+      if (list.length === 1) return list[0];
+      return [...list].sort(
+        (a, b) =>
+          Number(folderOf(b.path).toLowerCase() === hereDir) - Number(folderOf(a.path).toLowerCase() === hereDir) ||
+          a.path.length - b.path.length ||
+          (a.path < b.path ? -1 : 1),
+      )[0];
+    };
     const edges = db.prepare('SELECT source_id, target, target_id, edge_type FROM brain_card_edges').all() as {
       source_id: string;
       target: string;
@@ -445,16 +584,62 @@ export class CardIndex {
     for (const e of edges) {
       const from = byId.get(e.source_id.toLowerCase());
       if (!from) continue;
-      const t = e.target.toLowerCase();
-      const named = byName.get(t) ?? [];
-      const hit =
-        byId.get(t) ??
-        named.find((c) => c.scope.toLowerCase() === from.scope.toLowerCase()) ??
-        named.find((c) => c.scope.toLowerCase() === PLAYBOOKS) ??
-        (named.length === 1 ? named[0] : undefined);
+      const fromScope = from.scope.toLowerCase();
+      const fromDir = folderOf(from.path).toLowerCase();
+      const scopePaths = byScopePath.get(fromScope);
+      const scopeIds = byScopeId.get(fromScope);
+      const raw = e.target.trim().replace(/\\/g, '/');
+      const bare = raw.replace(/\.(md|markdown)$/i, '');
+      const lowerBare = bare.toLowerCase();
+      const isExplicitRel = /^\.\.?(?:\/|$)/.test(bare);
+      let hit: CardRef | undefined;
+
+      if (e.edge_type === 'markdown') {
+        if (isCardLinkTarget(raw)) {
+          if (isExplicitRel) {
+            const rel = resolveRelativePath(from.path, bare);
+            hit = rel ? scopePaths?.get(rel.toLowerCase()) : undefined;
+          } else if (bare.startsWith('/')) {
+            const norm = path.posix.normalize(bare.replace(/^\/+/, ''));
+            hit = !norm.startsWith('..') && norm !== '.' ? scopePaths?.get(norm.toLowerCase()) : undefined;
+          } else {
+            const rel = resolveRelativePath(from.path, bare);
+            const norm = path.posix.normalize(bare);
+            hit =
+              (rel ? scopePaths?.get(rel.toLowerCase()) : undefined) ??
+              (!norm.startsWith('..') && norm !== '.' ? scopePaths?.get(norm.toLowerCase()) : undefined) ??
+              (!bare.includes('/') && !/\.(md|markdown)$/i.test(raw) ? scopeIds?.get(lowerBare) : undefined);
+          }
+        }
+        const to = hit && hit.id !== from.id ? hit.id : null;
+        if (to !== e.target_id || e.edge_type !== 'markdown') set.run(to, 'markdown', e.source_id, e.target);
+        continue;
+      }
+
+      if (isExplicitRel) {
+        const rel = resolveRelativePath(from.path, bare);
+        hit = rel ? scopePaths?.get(rel.toLowerCase()) : undefined;
+      } else {
+        const named = byName.get(lowerBare) ?? [];
+        const rel = resolveRelativePath(from.path, bare);
+        const norm = path.posix.normalize(bare.replace(/^\/+/, ''));
+        hit =
+          scopeIds?.get(lowerBare) ??
+          byId.get(lowerBare) ??
+          (rel ? scopePaths?.get(rel.toLowerCase()) : undefined) ??
+          (!norm.startsWith('..') && norm !== '.' ? scopePaths?.get(norm.toLowerCase()) : undefined) ??
+          pickBest(
+            named.filter((c) => c.scope.toLowerCase() === fromScope),
+            fromDir,
+          ) ??
+          pickBest(
+            named.filter((c) => c.scope.toLowerCase() === PLAYBOOKS),
+            '',
+          ) ??
+          (named.length === 1 ? named[0] : undefined);
+      }
       // A link from one project into another is a bridge; into the shared playbooks it is not.
-      const bridge =
-        hit && hit.scope.toLowerCase() !== from.scope.toLowerCase() && hit.scope.toLowerCase() !== PLAYBOOKS;
+      const bridge = hit && hit.scope.toLowerCase() !== fromScope && hit.scope.toLowerCase() !== PLAYBOOKS;
       const to = hit && hit.id !== from.id ? hit.id : null;
       const type = bridge ? 'bridge' : 'wikilink';
       // Most links point where they did: writing only the ones that moved keeps this short.
@@ -468,9 +653,7 @@ export class CardIndex {
     const db = this.o.db;
     this.lost = [];
     if (only) for (const rel of only) this.walking.get(root.scope.toLowerCase())?.add(rel);
-    let rows = db
-      .prepare('SELECT rowid, id, path, mtime_ms, size, content_hash FROM brain_cards WHERE scope = ?')
-      .all(root.scope) as unknown as Row[];
+    let rows = this.scopeRows(root.scope);
     if (only) {
       const found = new Set<string>();
       if (!walked) for (const rel of only) for (const f of this.under(root, rel)) found.add(f);
@@ -483,7 +666,8 @@ export class CardIndex {
     } else if (!walked) this.walk(root, root.dir, '', 0, files);
     if (walked) {
       // What was read since the walk began is newer than what the walk saw there.
-      const found = new Set(walked.files);
+      // Without what the root left out meanwhile.
+      const found = new Set(root.include ? walked.files.filter((f) => this.isNote(root, f)) : walked.files);
       for (const rel of walked.meanwhile) for (const f of this.under(root, rel)) found.add(f);
       files.push(...found);
     }
@@ -491,6 +675,7 @@ export class CardIndex {
     const have = new Map(rows.map((r) => [r.path.toLowerCase(), r]));
     const drop = (r: Row) => {
       db.prepare('DELETE FROM brain_card_edges WHERE source_id = ?').run(r.id);
+      if (this.hasMetaTable()) db.prepare('DELETE FROM brain_card_meta WHERE card_id = ?').run(r.id);
       db.prepare('DELETE FROM brain_cards WHERE rowid = ?').run(r.rowid);
       count.removed += 1;
     };
@@ -571,6 +756,8 @@ export class CardIndex {
       await this.untilWatched(scope);
       const root = rootNow();
       if (!root) return 'none';
+      // This root is newer than whatever was left out before.
+      this.leftOut.delete(scope);
       this.walking.set(scope, walked.meanwhile);
       let folders = [''];
       // The project's folder can be aside for a moment while it is walked: what wasn't there then is looked for
@@ -617,9 +804,6 @@ export class CardIndex {
     const scope = root.scope.toLowerCase();
     const goesOn = () => !this.closed && !this.away.has(scope) && !this.replaced.has(scope) && still();
     if (!goesOn()) return;
-    const known = db.prepare(
-      'SELECT rowid, id, path, mtime_ms, size, content_hash FROM brain_cards WHERE scope = ? AND path = ?',
-    );
     // As the scan does it: SQLite only knows the capitals from A to Z, and would make a second card of the others.
     const spelled = new Map(
       (db.prepare('SELECT path FROM brain_cards WHERE scope = ?').all(root.scope) as { path: string }[]).map((r) => [
@@ -627,7 +811,7 @@ export class CardIndex {
         r.path,
       ]),
     );
-    const rowOf = (rel: string) => known.get(root.scope, spelled.get(rel.toLowerCase()) ?? rel) as Row | undefined;
+    const rowOf = (rel: string) => this.rowAt(root.scope, spelled.get(rel.toLowerCase()) ?? rel);
     for (let i = from; i < files.length; i += TOGETHER) {
       const some = files.slice(i, i + TOGETHER);
       const rows = some.map(rowOf);
@@ -649,16 +833,21 @@ export class CardIndex {
         if (!goesOn()) return;
         const done = this.o.op?.('background:cards');
         const ends = performance.now() + SLICE_MS;
+        const include = this.leftOut.get(scope);
         this.guard = rules;
         db.exec('BEGIN IMMEDIATE');
         try {
           do {
             const rel = todo[k++]!;
+            if (include && !include(rel)) continue;
             const look = looked.get(rel)!;
             try {
               const row = rowOf(rel);
               // Read by somebody else meanwhile: what was seen may be older than that.
-              const same = row?.rowid === look.row?.rowid && row?.content_hash === look.row?.content_hash;
+              const same =
+                row?.rowid === look.row?.rowid &&
+                row?.content_hash === look.row?.content_hash &&
+                row?.meta_version === look.row?.meta_version;
               const read = this.indexFile(
                 root,
                 rel,
@@ -874,7 +1063,10 @@ export class CardIndex {
     // by reading can't wait for it. That failed at once with "database is locked", and what was seen was lost.
     db.exec('BEGIN IMMEDIATE');
     try {
-      if (afresh) db.exec('DELETE FROM brain_card_edges; DELETE FROM brain_cards;');
+      if (afresh) {
+        db.exec('DELETE FROM brain_card_edges; DELETE FROM brain_cards;');
+        if (this.hasMetaTable()) db.exec('DELETE FROM brain_card_meta;');
+      }
       for (const root of roots) {
         const scope = root.scope.toLowerCase();
         if (!only || only.has(scope)) this.scanRoot(root, count, only?.get(scope), walked?.get(scope));
@@ -916,7 +1108,35 @@ export class CardIndex {
     db.prepare('DELETE FROM brain_card_edges WHERE source_id IN (SELECT id FROM brain_cards WHERE scope = ?)').run(
       scope,
     );
+    if (this.hasMetaTable())
+      db.prepare('DELETE FROM brain_card_meta WHERE card_id IN (SELECT id FROM brain_cards WHERE scope = ?)').run(
+        scope,
+      );
     return Number(db.prepare('DELETE FROM brain_cards WHERE scope = ?').run(scope).changes);
+  }
+
+  /**
+   * What a scope's root doesn't include any more leaves the index at once: whoever asked for that doesn't wait for
+   * the whole scope to be read. The disk isn't asked, and no file is touched.
+   */
+  leaveOut(scope: string): number {
+    const name = scope.toLowerCase();
+    // Its folder may be away just now: that is no reason to keep them.
+    const root = this.o
+      .roots(
+        (s) => s === name,
+        () => true,
+      )
+      .find((r) => r.scope.toLowerCase() === name);
+    const include = root?.include;
+    if (!root || !include || this.closed) return 0;
+    this.leftOut.set(name, include);
+    const out = new Set(
+      this.scopeRows(root.scope)
+        .map((r) => r.path)
+        .filter((p) => !include(p)),
+    );
+    return out.size ? this.scan(new Map([[root.scope.toLowerCase(), out]]), undefined, false, [root]).removed : 0;
   }
 
   /**

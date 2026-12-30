@@ -1,3 +1,4 @@
+import { MAX_BUILDERS } from '../shared/team-limits';
 import { WORKSPACE_IDS } from '../shared/workspace';
 import { z } from 'zod';
 import { MAX_ATTEMPTS } from '../shared/compare';
@@ -11,6 +12,7 @@ import {
   DELIVERABLE_STATUSES,
   EFFORT_LEVELS,
   HANDOFF_STATUSES,
+  BRAIN_CARD_CREATABLE_TYPES,
   BRAIN_CARD_PRESETS,
   BRAIN_CARD_SORTS,
   BRAIN_CARD_STATUSES,
@@ -27,7 +29,7 @@ import { STUDIO_MODES, STUDIO_ROLE_IDS } from '../shared/game-studio';
 import { MCP_NAME, MCP_TRANSPORTS } from '../shared/mcp';
 import { PROJECT_PROFILE_IDS } from '../shared/project-profiles';
 import { MAX_ASKS } from '../shared/proof';
-import { MAX_AUDIO_BYTES, VOICE_MIME } from '../shared/voice';
+import { MAX_WAV_BYTES, VOICE_MIME } from '../shared/voice';
 
 // Every IPC channel and the exact input it accepts. The main process validates every call against
 // this before doing anything; unknown keys, wrong types and out-of-range values are rejected.
@@ -60,6 +62,9 @@ const newMember = z.strictObject({
 const teamSeat = z.union([z.strictObject({ chatId: id }), newMember]);
 /** What I chose for a game studio (electron/games/studio.ts). */
 const studioRoleId = z.enum(STUDIO_ROLE_IDS);
+/** Only what WeldBox and Nightport write as a game's id. */
+const knowledgeTopic = z.string().regex(/^[a-z0-9-]{1,160}$/);
+const robloxGameId = z.string().regex(/^[A-Za-z0-9._-]{1,80}$/);
 const studioChoices = {
   workspaces: z
     .array(z.enum(WORKSPACE_IDS))
@@ -180,6 +185,16 @@ const cardProps = z.strictObject({
     .nullable(),
   reviewCycleDays: z.number().int().min(1).max(3650).nullable(),
 });
+const cardCreateProps = z.strictObject({
+  type: z.enum(BRAIN_CARD_CREATABLE_TYPES),
+  domain: z.string().max(80),
+  status: z.enum(BRAIN_CARD_STATUSES),
+  lastVerified: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+  reviewCycleDays: z.number().int().min(1).max(3650).nullable(),
+});
 
 const terminalCols = z.number().int().min(2).max(1000);
 const terminalRows = z.number().int().min(1).max(500);
@@ -235,17 +250,17 @@ export const contract = {
     folderId: id.nullable().optional(),
     folderName: folderName.optional(),
     lead: teamSeat,
-    builders: z.array(teamSeat).min(1).max(8),
+    builders: z.array(teamSeat).min(1).max(MAX_BUILDERS),
     jobs: z
       .array(z.strictObject({ name: z.string().trim().min(1).max(40), about: z.string().trim().max(600) }).nullable())
-      .max(8)
+      .max(MAX_BUILDERS)
       .optional(),
     ideas: z.boolean(),
     planFirst: z.boolean().optional(),
     stopAt: z.number().int().min(10).max(100).nullable().optional(),
     goal: z.string().trim().max(20_000).optional(),
   }),
-  'teams:setPaused': z.strictObject({ id, paused: z.boolean() }),
+  'teams:setPaused': z.strictObject({ id, paused: z.boolean(), startPlan: z.literal(true).optional() }),
   'teams:setIdeas': z.strictObject({ id, ideas: z.boolean() }),
   'teams:setLead': z.strictObject({ id, chatId: id }),
   'teams:addBuilder': z.strictObject({ id, seat: teamSeat }),
@@ -690,7 +705,7 @@ export const contract = {
     scope: cardScope,
     folder: z.string().max(300),
     title: z.string().trim().min(1).max(160),
-    props: cardProps,
+    props: cardCreateProps,
     body: z.string().max(400_000),
   }),
   'cards:cover': z.strictObject({ id: cardId }),
@@ -812,7 +827,7 @@ export const contract = {
       .min(1)
       .max(256 * 1024 * 1024),
   }),
-  'chatFiles:open': z.strictObject({ chatId: id, path: fileRef }),
+  'chatFiles:open': z.strictObject({ chatId: id, path: fileRef, browser: z.boolean().optional() }),
   'chatFiles:reveal': z.strictObject({ chatId: id, path: fileRef.optional() }),
   'chatFiles:saveAs': z.strictObject({ chatId: id, path: fileRef }),
   'voice:get': none,
@@ -825,13 +840,21 @@ export const contract = {
       .max(80)
       .regex(/^[\w.:/-]+$/),
     words: z.string().max(4000),
+    engine: z.enum(['local', 'connection']).optional(),
   }),
+  // A connection's own, smaller limit is checked where it is sent (electron/voice/transcribe.ts).
   'voice:transcribe': z.strictObject({
-    data: z.instanceof(Uint8Array).refine((d) => d.byteLength > 0 && d.byteLength <= MAX_AUDIO_BYTES, {
-      message: 'empty or over 25 MB',
+    engine: z.enum(['local', 'connection']),
+    data: z.instanceof(Uint8Array).refine((d) => d.byteLength > 0 && d.byteLength <= MAX_WAV_BYTES, {
+      message: 'empty or over 30 MB',
     }),
     mime: z.enum(VOICE_MIME),
+    runId: uuid,
   }),
+  'voice:stop': z.strictObject({ runId: uuid }),
+  'voice:download': none,
+  'voice:cancelDownload': none,
+  'voice:removeModel': none,
   'chatFiles:saveSnippet': z.strictObject({
     chatId: id,
     lang: z
@@ -863,6 +886,20 @@ export const contract = {
   'vault:editMemory': z.strictObject({ file: z.enum(['about-me', 'rules']) }),
   'vault:openSkillsFolder': none,
   'vault:importClaudeExport': none,
+  'research:importGemini': z.strictObject({
+    chatId: id,
+    title: z.string().trim().min(1).max(200),
+    report: z
+      .string()
+      .max(900000)
+      .refine(
+        (s) =>
+          !!s.trim() &&
+          !/^https?:\/\/\S+$/i.test(s.trim()) &&
+          !s.includes('[Nightport continuation') &&
+          !s.includes('The page goes on: this is where read stops.'),
+      ),
+  }),
   'research:brief': z.strictObject({ chatId: id, question }),
   'research:open': z.strictObject({ chatId: id, question }),
   'search:query': z.strictObject({
@@ -1217,6 +1254,47 @@ export const contract = {
   'games:setAuto': z.strictObject({ projectId: id, on: z.boolean() }),
   'games:setTests': z.strictObject({ projectId: id, tests: z.string().trim().max(200) }),
   'games:pickEngine': z.strictObject({ projectId: id }),
+  // Roblox support for one project (electron/roblox/ipc.ts). The window sends back the fingerprint of the look it
+  // showed, and an id only out of those that look named: never a folder.
+  'roblox:state': z.strictObject({ projectId: id }),
+  'roblox:look': z.strictObject({ projectId: id, useId: robloxGameId.optional() }),
+  'roblox:enable': z.strictObject({
+    projectId: id,
+    fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+    useId: robloxGameId.optional(),
+    choices: z
+      .strictObject({
+        placeId: z.number().int().positive().nullable().optional(),
+        newId: z.boolean().optional(),
+      })
+      .optional(),
+  }),
+  'roblox:disable': z.strictObject({ projectId: id }),
+  'roblox:knowledge': z.strictObject({ projectId: id }),
+  'roblox:addKnowledge': z.strictObject({ projectId: id, fingerprint: z.string().regex(/^[0-9a-f]{64}$/) }),
+  // The built-in development knowledge (electron/knowledge). Who may see what is worked out from the project here in the
+  // main process: the window can't ask for the Roblox entries, only name a kind of work, a topic or an id.
+  'knowledge:map': z.strictObject({ projectId: id.nullable() }),
+  'knowledge:topics': z.strictObject({
+    projectId: id.nullable(),
+    workspace: z.enum(WORKSPACE_IDS),
+    topic: knowledgeTopic.optional(),
+    offset: z.number().int().min(0).max(100_000).optional(),
+  }),
+  'knowledge:search': z.strictObject({
+    projectId: id.nullable(),
+    query: z.string().trim().min(1).max(500),
+    workspace: z.enum(WORKSPACE_IDS).optional(),
+    limit: z.number().int().min(1).max(10).optional(),
+  }),
+  'knowledge:read': z.strictObject({
+    projectId: id.nullable(),
+    // workspace/topic/slug, with #section and @place as an earlier answer gave them.
+    ids: z
+      .array(z.string().regex(/^[a-z0-9/-]{1,160}(?:#[^\s#@]{1,80})?(?:@\d{1,9})?$/))
+      .min(1)
+      .max(4),
+  }),
   // A game's specialists, design notes and knowledge (electron/games/studio.ts). The window names a change by the id
   // the preview gave it, never a file or a text.
   'verification:preview': z.strictObject({ projectId: id }),

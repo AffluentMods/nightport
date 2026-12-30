@@ -17,6 +17,7 @@ import {
   editorTarget,
   ownTests,
   TEST_FILTER,
+  unityFilter,
 } from '../../electron/games/plan';
 import { GameChecks } from '../../electron/games/runner';
 import { changedSince, standing } from '../../electron/games/state';
@@ -158,6 +159,40 @@ describe('what is run', () => {
     expect(() =>
       commandFor(detectGame(game)!, tools, 'tests', { out: 'D:\\out', tests: 'A;Quit', platform: 'win32' }),
     ).toThrow(/filter/);
+  });
+  it('hands Unity its own kind of filter, for edit and play mode', () => {
+    const unity = { ...detectGame(game)!, engine: 'unity' as const };
+    const args = (id: 'tests' | 'playtests', tests: string) =>
+      commandFor(unity, tools, id, { out: path.join('D:', 'out'), tests, platform: 'win32' }).args;
+    for (const [id, mode] of [
+      ['tests', 'EditMode'],
+      ['playtests', 'PlayMode'],
+    ] as const)
+      expect(args(id, 'Tidy+World')).toEqual([
+        ...['-batchmode', '-nographics', '-projectPath', unity.dir, '-logFile', '-', '-runTests'],
+        ...['-testPlatform', mode, '-testResults', path.join('D:', 'out', `${id}.xml`), '-testFilter', 'Tidy;World'],
+      ]);
+    for (const none of ['', '  ']) expect(args('tests', none)).not.toContain('-testFilter');
+    // Unreal hears it as it was written.
+    const unreal = commandFor(detectGame(game)!, tools, 'tests', { out: 'D:\\out', tests: 'Tidy+World' });
+    expect(unreal.args).toContain('-ExecCmds=Automation RunTests Tidy+World;Quit');
+  });
+  it("keeps what a filter means in Unity's words", () => {
+    // Nearly every filter a project has is one name.
+    expect(unityFilter('PlayerTests')).toBe('PlayerTests');
+    expect(unityFilter('Game.Player')).toBe('Game\\.Player');
+    expect(unityFilter('StartsWith:Game.Tidy + World')).toBe('^Game\\.Tidy;World');
+    // A value that begins with - is no value to Unity, which then runs everything.
+    expect(unityFilter('-Odd')).toBe('\\-Odd');
+    for (const bad of ['Group:Smoke', 'Tidy+Filter:Product', 'StartsWith:', '+', 'A;B', 'A|B'])
+      expect(() => unityFilter(bad), bad).toThrow();
+    const picked = ['Game.Tidy.Stacks', 'Old.Game.Tidy', 'Game.World.Loads', 'GameXTidy.No', 'Game.Combat.Hits'].filter(
+      (t) =>
+        unityFilter('StartsWith:Game.Tidy+World')
+          .split(';')
+          .some((r) => new RegExp(r).test(t)),
+    );
+    expect(picked).toEqual(['Game.Tidy.Stacks', 'Game.World.Loads']);
   });
   it('quotes a batch file for cmd.exe, and refuses what cmd would misread', () => {
     const b = batch('C:\\Program Files\\UE & Co\\Build.bat', ['ProbeEditor', '-Project=D:\\My Game\\P.uproject'], {
@@ -308,6 +343,38 @@ describe('a run', () => {
     expect(checks!.running()).toBeNull();
     const done = (await checks!.wait(r.id, 15_000))!;
     expect(done.checks.every((c) => c.state === 'stopped')).toBe(true);
+  });
+  it('keeps the last full pass apart from later picks, and a failure since until the same tests pass', async () => {
+    let at = 1000;
+    const ran = (state: string, filter: string, more = {}) => {
+      const result = { id: 'tests', title: 'Tests', state, startedAt: ++at, problems: [], more: 0 };
+      const some = filter && state === 'passed' ? { partly: true } : {};
+      const said = { filter, passed: state === 'passed' ? 2 : 0, left: 0, unmatched: [], ...more };
+      db!
+        .prepare(
+          'INSERT INTO game_runs (id, project_id, asked, started_at, ended_at, checks) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(`r${at}`, projectId, 'me', at, at, JSON.stringify([{ ...result, ...some, ran: said }]));
+      return `r${at}`;
+    };
+    const now = () => {
+      const l = checks!.latest(projectId, null)[0]!;
+      return { newest: l.runId, full: l.full?.runId ?? null, failed: l.failed?.runId ?? null };
+    };
+    const some = ran('passed', 'Tidy');
+    expect(now()).toEqual({ newest: some, full: null, failed: null });
+    ran('failed', 'Combat');
+    const full = ran('passed', '');
+    const pick = ran('passed', 'Tidy');
+    expect(now()).toEqual({ newest: pick, full, failed: null });
+    const failed = ran('failed', 'Combat');
+    expect(now()).toEqual({ newest: failed, full, failed });
+    let newest = ran('passed', 'Tidy');
+    expect(now()).toEqual({ newest, full, failed });
+    newest = ran('passed', 'Combat', { left: 1 });
+    expect(now()).toEqual({ newest, full, failed });
+    newest = ran('passed', 'Combat');
+    expect(now()).toEqual({ newest, full, failed: null });
   });
   it('marks a run the app was closed in', async () => {
     db!

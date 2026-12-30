@@ -6,6 +6,7 @@ import {
   firstMessage,
   huddleGuests,
   huddleMembers,
+  defaultHuddleMembers,
   toggleGuest,
   roundMessage,
   verdictOf,
@@ -24,6 +25,25 @@ const chat = (id: number, provider: Chat['provider'], title: string): Chat =>
 const claude = chat(1, 'claude', 'DemoApp 1');
 const gemini = chat(2, 'gemini', 'DemoApp');
 const codex = chat(3, 'codex', 'DemoApp');
+
+describe('default folder invitations', () => {
+  it('looks past duplicate accounts and the first six chats', () => {
+    const copies = Array.from({ length: 8 }, (_, i) => ({ ...claude, id: 10 + i, claudeAccount: 'work' }));
+    const eligible = [claude, ...copies, codex, gemini];
+    expect(defaultHuddleMembers(eligible, () => undefined)).toEqual([claude, codex, gemini]);
+    expect(huddleMembers(eligible)).toHaveLength(11);
+    expect(defaultHuddleMembers(copies, () => undefined)).toEqual([copies[0]]);
+  });
+  it('prefers native chats and distinct profile models, up to six', () => {
+    const profiles = ['google/gemini-3', 'm1', 'M1', 'm2', 'm3', 'm4'].map((model, i) => ({
+      ...chat(i + 4, 'api', model),
+      profileId: model,
+    }));
+    expect(defaultHuddleMembers([...profiles, claude, codex, gemini], (id) => id).map((c) => c.id)).toEqual([
+      1, 3, 2, 5, 7, 8,
+    ]);
+  });
+});
 
 /** Members that answer by script: replies[chatId][round - 1]. Time moves 10 s per wait. */
 function world(replies: Record<number, string[]>, limitMs = 300_000) {

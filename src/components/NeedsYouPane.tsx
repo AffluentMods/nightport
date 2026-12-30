@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useDraft } from './useDraft';
 import { SetupProposals } from './SetupProposals';
 import type {
@@ -9,6 +9,8 @@ import type {
   PendingCards,
   PermissionRequest,
 } from '../../electron/shared/types';
+import { redactToolInput } from '../../electron/shared/find-text';
+import type { Redactor } from '../../electron/shared/recording';
 import { api, unwrap } from '../api';
 import { useNewest } from '../newest';
 import { useRedactor } from '../recording';
@@ -17,6 +19,7 @@ import { HandoffsSection } from './Handoffs';
 import { useModelName } from './ChatMark';
 import { Icon, ModelTag } from './Icon';
 import { findBeforeAfterPair, type BeforeAfterPair } from './beforeAfter';
+import { rowAfterKey } from './focus-moves';
 import { MarkupLightbox } from './MarkupLightbox';
 import { PermissionCard } from './PermissionCard';
 import { ToolDetails, toolSummary } from './ToolCard';
@@ -45,9 +48,12 @@ const SETTLE_MS = 450;
 /** Decided shows this many until I ask for all. */
 const DECIDED_SHOWN = 60;
 
+/** From this width on, the list stands beside what is open. */
+const WIDE_PX = 800;
+
 /** What a request is about, in a line: the command itself, or the tool and its file. */
-function askLine(request: PermissionRequest): string {
-  const about = toolSummary(request.tool, request.input).replace(/\s+/g, ' ').trim();
+function askLine(r: Redactor, request: PermissionRequest): string {
+  const about = toolSummary(request.tool, redactToolInput(r, request.input)).replace(/\s+/g, ' ').trim();
   if (about && (request.tool === 'Bash' || request.tool === 'PowerShell')) return about.slice(0, 200);
   const tool = request.tool.replace(/^mcp__(.+?)__(.+)$/, '$2').replace(/_/g, ' ');
   return about ? `${tool}: ${about.slice(0, 200)}` : tool;
@@ -79,6 +85,7 @@ export function NeedsYouPane({
   onChanged,
   onError,
   onOpenHandoff,
+  onSetupCount,
   handoffsWaiting = 0,
   handoffProjectIds = [],
   huddles = [],
@@ -90,6 +97,7 @@ export function NeedsYouPane({
   /** Opens one piece of work a model wants to pass on, to read and decide. */
   onOpenHandoff?(id: number): void;
   /** How many of those wait for me (they count as waiting here too). */
+  onSetupCount?(count: number): void;
   handoffsWaiting?: number;
   /** The projects of the handoffs waiting, so the summary counts their projects too. */
   handoffProjectIds?: number[];
@@ -105,6 +113,13 @@ export function NeedsYouPane({
   /** What has answered: "All caught up" is said only once both have. */
   const [read, setRead] = useState({ cards: false, items: false });
   const [setupCount, setSetupCount] = useState(0);
+  const updateSetupCount = useCallback(
+    (count: number) => {
+      setSetupCount(count);
+      onSetupCount?.(count);
+    },
+    [onSetupCount],
+  );
   const [answered, setAnswered] = useState<AnsweredCard[]>([]);
   const [earlierHandoffs, setEarlierHandoffs] = useState(0);
   const [tab, setTab] = useState<'waiting' | 'decided'>('waiting');
@@ -117,6 +132,19 @@ export function NeedsYouPane({
   const [settling, setSettling] = useState(false);
   const [allDecided, setAllDecided] = useState(false);
   const detail = useRef<HTMLDivElement>(null);
+  const rowsBox = useRef<HTMLUListElement>(null);
+  /** The list beside what is open. Narrower, what is open comes first and the list is under it. */
+  const split = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(true);
+  useLayoutEffect(() => {
+    const el = split.current;
+    if (!el) return;
+    const measure = () => setWide(el.clientWidth >= WIDE_PX);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const loadCards = useCallback(() => {
     unwrap(api.deliverables.pendingCards())
@@ -262,11 +290,18 @@ export function NeedsYouPane({
   // From its first drawing on, before the effect above has run.
   const arriving = settling || (picked[tab] !== null && picked[tab] !== currentKey);
 
-  const pick = (key: string) => {
+  const choose = (key: string) => {
     setSettling(false);
     setPicked((p) => ({ ...p, [tab]: key }));
-    // One column: what I chose is under the list, maybe out of sight.
-    requestAnimationFrame(() => detail.current?.scrollIntoView({ block: 'nearest' }));
+  };
+  const pick = (key: string) => {
+    choose(key);
+    // One column: what I chose is over the list, maybe out of sight, and the keyboard goes there too.
+    if (!wide)
+      requestAnimationFrame(() => {
+        detail.current?.focus({ preventScroll: true });
+        detail.current?.scrollIntoView({ block: 'start' });
+      });
   };
   const show = (t: typeof tab) => {
     place.current = 0;
@@ -284,7 +319,7 @@ export function NeedsYouPane({
       case 'ask':
         return {
           testId: `needs-row-ask-${item.chat.chatId}`,
-          title: r.text(askLine(item.request)),
+          title: askLine(r, item.request),
           who: `${r.name(item.chat.chatTitle)}, ${r.name(item.chat.projectName)}`,
           tag: item.request.risk?.label ?? 'Asks to go on',
           tone: item.request.risk ? (item.request.risk.once ? 'error' : 'warn') : '',
@@ -320,7 +355,7 @@ export function NeedsYouPane({
       case 'answered':
         return {
           testId: `needs-row-answered-${item.a.chatId}`,
-          title: r.text(askLine(item.a.request)),
+          title: askLine(r, item.a.request),
           who: `${r.name(item.a.chatTitle)}, ${r.name(item.a.projectName)}`,
           tag: item.a.allowed ? SCOPE_LABEL[item.a.scope] : 'Denied',
           tone: item.a.allowed ? 'done' : 'error',
@@ -402,7 +437,7 @@ export function NeedsYouPane({
               {item.a.request.risk && <span className="badge">{item.a.request.risk.label}</span>}
               <span className="small-label">{formatWhen(new Date(item.a.at).toISOString().slice(0, 19))}</span>
             </div>
-            <ToolDetails tool={item.a.request.tool} input={item.a.request.input} />
+            <ToolDetails tool={item.a.request.tool} input={redactToolInput(r, item.a.request.input)} />
             {item.a.message && (
               <div className="needs-note">
                 <span className="small-label">What you said</span>
@@ -415,6 +450,110 @@ export function NeedsYouPane({
   };
 
   const ready = read.cards && read.items;
+  const shownAt = listShown.findIndex((i) => i.key === currentKey);
+  const step = (by: number) => {
+    const next = listShown[shownAt + by];
+    if (next) choose(next.key);
+  };
+  const toList = () => {
+    const open = rowsBox.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    open?.scrollIntoView({ block: 'nearest' });
+    open?.focus({ preventScroll: true });
+  };
+  /** The arrow keys go through the list, and open the one they come to. */
+  const onRowKeys = (e: KeyboardEvent<HTMLUListElement>) => {
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('.needs-row')];
+    const to = rowAfterKey(e.key, rows.indexOf(document.activeElement as HTMLElement), rows.length);
+    if (to === null) return;
+    e.preventDefault();
+    rows[to]?.focus();
+    choose(listShown[to]!.key);
+  };
+  const listSide = (
+    <div className="needs-side" key="list">
+      {listShown.length > 0 && (
+        <ul className="needs-rows" ref={rowsBox} onKeyDown={onRowKeys} data-testid="needs-rows">
+          {listShown.map((item) => {
+            const x = row(item);
+            return (
+              <li key={item.key}>
+                <button
+                  type="button"
+                  className="needs-row"
+                  aria-current={item.key === currentKey}
+                  onClick={() => pick(item.key)}
+                  data-testid={x.testId}
+                >
+                  <span className={`needs-row-title ${item.kind === 'ask' || item.kind === 'answered' ? 'mono' : ''}`}>
+                    {x.title}
+                  </span>
+                  <span className="needs-row-sub">
+                    {x.model}
+                    <span className="needs-row-who">{x.who}</span>
+                  </span>
+                  <span className={`badge ${x.tone}`}>{x.tag}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {listShown.length < list.length && (
+        <button type="button" className="ghost small" onClick={() => setAllDecided(true)}>
+          Show all {list.length}
+        </button>
+      )}
+      {tab === 'waiting' &&
+        bulk.map((g) => (
+          <button
+            key={g.projectId}
+            type="button"
+            className="secondary"
+            title="Reviews only: it allows no command, and publishes and merges nothing."
+            onClick={() => void approveAll(g.list)}
+            data-testid={`needs-approve-all-${g.projectId}`}
+          >
+            <Icon name="check" size={14} />
+            Approve all {g.list.length} reviews in {r.name(g.name)}
+          </button>
+        ))}
+    </div>
+  );
+  const openSide = (
+    <div
+      className="needs-open-item"
+      key="open"
+      ref={detail}
+      tabIndex={-1}
+      role="region"
+      aria-label={tab === 'waiting' ? 'The one to decide' : 'What was decided'}
+      data-testid="needs-open-item"
+    >
+      {current ? (
+        <fieldset disabled={arriving} key={current.key}>
+          {open(current)}
+        </fieldset>
+      ) : !ready ? null : tab === 'waiting' ? (
+        total === 0 && (
+          <div className="needs-allclear is-calm" data-testid="needs-you-clear">
+            <span className="needs-check-circle" aria-hidden="true">
+              <Icon name="check" size={20} />
+            </span>
+            <div>
+              <strong>All caught up</strong>
+              <span>
+                When a chat wants to run something, hands in work or ends a huddle, it shows up here with its own card.
+              </span>
+            </div>
+          </div>
+        )
+      ) : (
+        <p className="muted" data-testid="needs-decided-empty">
+          Nothing decided yet. What you allow, deny or approve is listed here.
+        </p>
+      )}
+    </div>
+  );
   return (
     <section className="settings needs-you" data-testid="needs-you-pane">
       <div className="page">
@@ -428,106 +567,66 @@ export function NeedsYouPane({
         )}
 
         {/* Setup another AI proposed (propose_setup): only shows while one waits. */}
-        <SetupProposals onError={onError} onCountChange={setSetupCount} />
+        <SetupProposals onError={onError} onCountChange={updateSetupCount} />
 
-        <div className="needs-split">
-          <div className="needs-side">
-            <div className="seg needs-tabs" role="group" aria-label="Show">
+        <div className="needs-bar">
+          <div className="seg needs-tabs" role="group" aria-label="Show">
+            <button
+              type="button"
+              className={tab === 'waiting' ? 'on' : ''}
+              aria-pressed={tab === 'waiting'}
+              onClick={() => show('waiting')}
+              data-testid="needs-tab-waiting"
+            >
+              Waiting <span className="muted">{total - setupCount}</span>
+            </button>
+            <button
+              type="button"
+              className={tab === 'decided' ? 'on' : ''}
+              aria-pressed={tab === 'decided'}
+              onClick={() => show('decided')}
+              data-testid="needs-tab-decided"
+            >
+              Decided <span className="muted">{decidedItems.length}</span>
+            </button>
+          </div>
+          {!wide && listShown.length > 1 && (
+            <div className="needs-pager" role="group" aria-label="Go through the list" data-testid="needs-pager">
               <button
                 type="button"
-                className={tab === 'waiting' ? 'on' : ''}
-                aria-pressed={tab === 'waiting'}
-                onClick={() => show('waiting')}
-                data-testid="needs-tab-waiting"
+                className="secondary small icon-only"
+                aria-label="Previous one"
+                title="Previous one"
+                aria-disabled={shownAt <= 0}
+                onClick={() => step(-1)}
+                data-testid="needs-previous"
               >
-                Waiting <span className="muted">{waitingItems.length}</span>
+                <Icon name="chevronLeft" size={14} />
               </button>
+              <span className="needs-pager-at" role="status" data-testid="needs-pager-at">
+                {shownAt + 1} of {list.length}
+              </span>
               <button
                 type="button"
-                className={tab === 'decided' ? 'on' : ''}
-                aria-pressed={tab === 'decided'}
-                onClick={() => show('decided')}
-                data-testid="needs-tab-decided"
+                className="secondary small icon-only"
+                aria-label="Next one"
+                title="Next one"
+                aria-disabled={shownAt >= listShown.length - 1}
+                onClick={() => step(1)}
+                data-testid="needs-next"
               >
-                Decided <span className="muted">{decidedItems.length}</span>
+                <Icon name="chevronRight" size={14} />
+              </button>
+              <button type="button" className="ghost small" onClick={toList} data-testid="needs-to-list">
+                Go to the list
               </button>
             </div>
-            {listShown.length > 0 && (
-              <ul className="needs-rows" data-testid="needs-rows">
-                {listShown.map((item) => {
-                  const x = row(item);
-                  return (
-                    <li key={item.key}>
-                      <button
-                        type="button"
-                        className="needs-row"
-                        aria-current={item.key === currentKey}
-                        onClick={() => pick(item.key)}
-                        data-testid={x.testId}
-                      >
-                        <span
-                          className={`needs-row-title ${item.kind === 'ask' || item.kind === 'answered' ? 'mono' : ''}`}
-                        >
-                          {x.title}
-                        </span>
-                        <span className="needs-row-sub">
-                          {x.model}
-                          <span className="needs-row-who">{x.who}</span>
-                        </span>
-                        <span className={`badge ${x.tone}`}>{x.tag}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {listShown.length < list.length && (
-              <button type="button" className="ghost small" onClick={() => setAllDecided(true)}>
-                Show all {list.length}
-              </button>
-            )}
-            {tab === 'waiting' &&
-              bulk.map((g) => (
-                <button
-                  key={g.projectId}
-                  type="button"
-                  className="secondary"
-                  title="Reviews only: it allows no command, and publishes and merges nothing."
-                  onClick={() => void approveAll(g.list)}
-                  data-testid={`needs-approve-all-${g.projectId}`}
-                >
-                  <Icon name="check" size={14} />
-                  Approve all {g.list.length} reviews in {r.name(g.name)}
-                </button>
-              ))}
-          </div>
+          )}
+        </div>
 
-          <div className="needs-open-item" ref={detail} tabIndex={-1} data-testid="needs-open-item">
-            {current ? (
-              <fieldset disabled={arriving} key={current.key}>
-                {open(current)}
-              </fieldset>
-            ) : !ready ? null : tab === 'waiting' ? (
-              total === 0 && (
-                <div className="needs-allclear is-calm" data-testid="needs-you-clear">
-                  <span className="needs-check-circle" aria-hidden="true">
-                    <Icon name="check" size={20} />
-                  </span>
-                  <div>
-                    <strong>All caught up</strong>
-                    <span>
-                      When a chat wants to run something, hands in work or ends a huddle, it shows up here with its own
-                      card.
-                    </span>
-                  </div>
-                </div>
-              )
-            ) : (
-              <p className="muted" data-testid="needs-decided-empty">
-                Nothing decided yet. What you allow, deny or approve is listed here.
-              </p>
-            )}
-          </div>
+        {/* Beside the list, or over it in a narrow window: what I decide on is what I see first. */}
+        <div className={`needs-split ${wide ? 'is-wide' : ''}`} ref={split}>
+          {wide ? [listSide, openSide] : [openSide, listSide]}
         </div>
       </div>
     </section>
@@ -584,7 +683,7 @@ function DeliverableCard({
       <div className="needs-head">
         <span className="badge">{KIND_LABEL[d.kind]}</span>
         <strong className="needs-title" data-testid="deliverable-title">
-          {d.title}
+          {r.text(d.title)}
         </strong>
         <span className={`badge deliverable-status ${d.status}`} data-testid="deliverable-status">
           {STATUS_LABEL[d.status]}
@@ -612,13 +711,13 @@ function DeliverableCard({
         )}{' '}
         · {formatWhen(d.createdAt).toLowerCase()}
       </div>
-      {d.summary && <div className="note-text">{d.summary}</div>}
+      {d.summary && <div className="note-text">{r.text(d.summary)}</div>}
       {d.files.length > 0 && (
         <div className="needs-files" data-testid="deliverable-files">
           {d.files.map((f) => (
             <button key={f} type="button" className="chip-button" title={r.path(f)} onClick={() => open(f)}>
               <Icon name="file" size={12} />
-              {baseName(f)}
+              {baseName(r.path(f))}
             </button>
           ))}
         </div>
@@ -631,7 +730,7 @@ function DeliverableCard({
       {image && (
         <MarkupLightbox
           src={image}
-          title={d.title}
+          title={r.text(d.title)}
           pending={d.status === 'pending'}
           close={() => {
             newest();
@@ -650,7 +749,7 @@ function DeliverableCard({
       {d.reviewerNote && (
         <div className="needs-note" data-testid="deliverable-note">
           <span className="small-label">Your note</span>
-          <div className="note-text">{d.reviewerNote}</div>
+          <div className="note-text">{r.text(d.reviewerNote)}</div>
         </div>
       )}
       {asking && (
@@ -735,6 +834,12 @@ function BeforeAfterBlock({
   const [beforeSrc, setBeforeSrc] = useState<string | null>(null);
   const [afterSrc, setAfterSrc] = useState<string | null>(null);
   const [mode, setMode] = useState<'side' | 'slider'>('side');
+  const r = useRedactor();
+  /** A label with its file's name in it, as the file's own chip shows it. */
+  const labelOf = (label: string, file: string) =>
+    label.replace(baseName(file), () => baseName(r.path(baseName(file))));
+  const beforeLabel = labelOf(pair.beforeLabel, pair.beforePath);
+  const afterLabel = labelOf(pair.afterLabel, pair.afterPath);
   const [split, setSplit] = useState(50);
 
   useEffect(() => {
@@ -789,34 +894,34 @@ function BeforeAfterBlock({
       {mode === 'side' ? (
         <div className="ba-side" data-testid="compare-side-view">
           <div className="ba-pane">
-            <span className="ba-pane-label">{pair.beforeLabel}</span>
+            <span className="ba-pane-label">{beforeLabel}</span>
             <button
               type="button"
               className="ba-img-btn"
-              aria-label={`Inspect ${pair.beforeLabel}`}
+              aria-label={`Inspect ${beforeLabel}`}
               onClick={() => onImage(beforeSrc)}
             >
-              <img src={beforeSrc} alt={pair.beforeLabel} />
+              <img className="recording-cover" src={beforeSrc} alt={beforeLabel} />
             </button>
           </div>
           <div className="ba-pane">
-            <span className="ba-pane-label">{pair.afterLabel}</span>
+            <span className="ba-pane-label">{afterLabel}</span>
             <button
               type="button"
               className="ba-img-btn"
-              aria-label={`Inspect ${pair.afterLabel}`}
+              aria-label={`Inspect ${afterLabel}`}
               onClick={() => onImage(afterSrc)}
             >
-              <img src={afterSrc} alt={pair.afterLabel} />
+              <img className="recording-cover" src={afterSrc} alt={afterLabel} />
             </button>
           </div>
         </div>
       ) : (
         <div className="ba-slider-wrap" data-testid="compare-slider-view">
           <div className="ba-stage">
-            <img src={beforeSrc} alt={pair.beforeLabel} />
+            <img className="recording-cover" src={beforeSrc} alt={beforeLabel} />
             <div className="ba-after-layer" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
-              <img src={afterSrc} alt={pair.afterLabel} />
+              <img className="recording-cover" src={afterSrc} alt={afterLabel} />
             </div>
             <div className="ba-divider" style={{ left: `${split}%` }} aria-hidden="true" />
           </div>
@@ -846,6 +951,7 @@ function BeforeAfterBlock({
 /** A build's playtest: the screenshot, every check (failed ones stay listed after approval), the console. */
 function PlaytestBlock({ d, onImage }: { d: Deliverable; onImage(src: string): void }) {
   const c = d.checks!;
+  const r = useRedactor();
   const [shot, setShot] = useState<string | null>(null);
   useEffect(() => {
     setShot(null);
@@ -866,7 +972,12 @@ function PlaytestBlock({ d, onImage }: { d: Deliverable; onImage(src: string): v
       <div className="playtest-body">
         {shot && (
           <button type="button" className="ghost" aria-label="Annotate screenshot" onClick={() => onImage(shot)}>
-            <img className="playtest-shot" src={shot} alt="Playtest screenshot" data-testid="playtest-shot" />
+            <img
+              className="playtest-shot recording-cover"
+              src={shot}
+              alt="Playtest screenshot"
+              data-testid="playtest-shot"
+            />
           </button>
         )}
         <div className="playtest-checks">
@@ -882,8 +993,8 @@ function PlaytestBlock({ d, onImage }: { d: Deliverable; onImage(src: string): v
                 data-passed={x.passed ? 'true' : 'false'}
               >
                 <Icon name={x.passed ? 'check' : 'x'} size={13} />
-                <span>{x.name}</span>
-                {x.detail && <span className="muted"> ({x.detail})</span>}
+                <span>{r.text(x.name)}</span>
+                {x.detail && <span className="muted"> ({r.text(x.detail)})</span>}
               </li>
             ))}
           </ul>
@@ -898,13 +1009,13 @@ function PlaytestBlock({ d, onImage }: { d: Deliverable; onImage(src: string): v
       {Object.keys(c.tools ?? {}).length > 0 && (
         <div className="small-label mono" data-testid="playtest-tools">
           {Object.entries(c.tools)
-            .map(([k, v]) => `${k}: ${v}`)
+            .map(([k, v]) => r.text(`${k}: ${v}`))
             .join(' · ')}
         </div>
       )}
       {c.firstError && (
         <pre className="playtest-error mono" data-testid="playtest-first-error">
-          {c.firstError}
+          {r.text(c.firstError)}
         </pre>
       )}
     </div>

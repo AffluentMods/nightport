@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Project } from '../../electron/shared/types';
 import {
   PreviewCoordinator,
+  SETUP_STEPS,
   applyBulkSelection,
   buildApplyPayload,
   canSelectChange,
@@ -14,6 +15,7 @@ import {
   hasPendingUpgrade,
   initialChatAssignments,
   initialSelectedIds,
+  initialSetupStep,
   knowledgeLayerLabel,
   knowledgeWords,
   menuLabelForProject,
@@ -27,7 +29,9 @@ import {
   selectedCreateSeats,
   summarizeApplied,
   summarizeOutcomes,
+  summarizeReviewBuckets,
   summarizeRollback,
+  stepSubtitles,
   summarizeWorkspaceCapabilities,
   toggleWorkspaceSelection,
 } from '../../src/gameStudio/model';
@@ -724,7 +728,39 @@ describe('Game Studio runtime client fail-closed behavior and dialog markup', ()
     }
   });
 
-  it('renders accessible GameStudioDialog shell with Quick, Studio, and Studio Pro modes using mocked data', async () => {
+  it('opens upgrades on Review & apply, setups on Step 1, and builds concise step and bucket summaries', () => {
+    expect(SETUP_STEPS.map((s) => s.id)).toEqual(['workspace', 'team', 'review']);
+    expect(initialSetupStep(fakeStatus({ state: 'ready' }))).toBe('workspace');
+    expect(initialSetupStep(fakeStatus({ state: 'upgrade' }))).toBe('review');
+    expect(initialSetupStep(fakeStatus({ state: 'upgrade' }), ['web'])).toBe('workspace');
+
+    const subs = stepSubtitles({
+      workspaces: ['desktop', 'backend'],
+      mode: 'studio',
+      chatCount: 3,
+      mappedCount: 2,
+      createCount: 1,
+      selectedCount: 4,
+      loading: false,
+      hasPreview: true,
+    });
+    expect(subs.workspace).toBe('Desktop software + Backend · Studio');
+    expect(subs.team).toBe('2 of 3 mapped, +1 new');
+    expect(subs.review).toBe('4 changes ready');
+
+    const preview = fakePreview();
+    const buckets = partitionPreviewBuckets(preview.changes);
+    const summaries = summarizeReviewBuckets(buckets, new Set(['engine', 'docs:vision', 'knowledge:universal']));
+    expect(summaries.map((s) => s.id)).toEqual(['setup', 'knowledge']);
+    expect(summaries[0]).toMatchObject({ selectedCount: 2, totalCount: 2 });
+    expect(summaries[1]).toMatchObject({
+      selectedCount: 1,
+      totalCount: 1,
+      note: 'Versioned separately from project migrations',
+    });
+  });
+
+  it('renders 3-step GameStudioDialog cleanly for setup (Step 1) and upgrade (Step 3) using mocked data', async () => {
     const prevWin = (globalThis as { window?: unknown }).window;
     const prevCss = (globalThis as { CSS?: unknown }).CSS;
     (globalThis as { CSS?: unknown }).CSS = { supports: () => false };
@@ -766,7 +802,7 @@ describe('Game Studio runtime client fail-closed behavior and dialog markup', ()
         onChanged: () => () => undefined,
       };
 
-      const html = renderToStaticMarkup(
+      const setupHtml = renderToStaticMarkup(
         createElement(
           ProfilesProvider,
           null,
@@ -779,19 +815,40 @@ describe('Game Studio runtime client fail-closed behavior and dialog markup', ()
         ),
       );
 
-      expect(html).toContain('data-testid="game-studio-dialog"');
-      expect(html).toContain('aria-labelledby="gs-title"');
-      expect(html).toContain('data-testid="gs-workspaces-section"');
-      expect(html).toContain('data-testid="gs-ws-desktop"');
-      expect(html).toContain('data-testid="gs-ws-web"');
-      expect(html).toContain('data-testid="gs-ws-mobile-game"');
-      expect(html).toContain('data-testid="gs-ws-ai"');
-      expect(html).toContain('role="radiogroup"');
-      expect(html).toContain('data-testid="gs-mode-quick"');
-      expect(html).toContain('data-testid="gs-mode-studio"');
-      expect(html).toContain('data-testid="gs-mode-studio_pro"');
-      expect(html).toContain('Set up workspace: Demo Harbor Game');
-      expect(html).toContain('Refresh preview');
+      expect(setupHtml).toContain('data-testid="game-studio-dialog"');
+      expect(setupHtml).toContain('aria-labelledby="gs-title"');
+      expect(setupHtml).toContain('data-testid="gs-stepper"');
+      expect(setupHtml).toContain('data-testid="gs-step-workspace"');
+      expect(setupHtml).toContain('data-testid="gs-workspaces-section"');
+      expect(setupHtml).toContain('data-testid="gs-ws-desktop"');
+      expect(setupHtml).toContain('data-testid="gs-ws-web"');
+      expect(setupHtml).toContain('data-testid="gs-ws-mobile-game"');
+      expect(setupHtml).toContain('data-testid="gs-ws-ai"');
+      expect(setupHtml).toContain('role="radiogroup"');
+      expect(setupHtml).toContain('data-testid="gs-mode-quick"');
+      expect(setupHtml).toContain('data-testid="gs-mode-studio"');
+      expect(setupHtml).toContain('data-testid="gs-mode-studio_pro"');
+      expect(setupHtml).toContain('data-testid="gs-step-next"');
+      expect(setupHtml).toContain('Continue to team');
+      expect(setupHtml).toContain('Set up workspace: Demo Harbor Game');
+
+      const upgradeHtml = renderToStaticMarkup(
+        createElement(
+          ProfilesProvider,
+          null,
+          createElement(GameStudioDialog, {
+            project: mockProject,
+            initialStatus: fakeStatus({ state: 'upgrade', version: 1, latestVersion: 2 }),
+            client: mockClient,
+            onClose: () => undefined,
+          }),
+        ),
+      );
+
+      expect(upgradeHtml).toContain('Upgrade workspace: Demo Harbor Game');
+      expect(upgradeHtml).toContain('data-testid="gs-step-review"');
+      expect(upgradeHtml).toContain('data-testid="gs-apply"');
+      expect(upgradeHtml).toContain('data-testid="gs-step-back"');
     } finally {
       if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
       else (globalThis as { window?: unknown }).window = prevWin;

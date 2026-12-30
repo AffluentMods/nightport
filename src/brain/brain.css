@@ -4,8 +4,8 @@
 .core-pane {
   --accent: var(--color-brand-text);
   --accent-soft: var(--color-brand-soft);
-  --accent-edge: oklch(0.8 0.1 275 / 0.4);
-  --surface: oklch(0.239 0 0 / 0.92);
+  --accent-edge: color-mix(in oklab, var(--color-brand-text) 45%, transparent);
+  --surface: color-mix(in oklab, var(--color-raised) 94%, transparent);
   --surface-strong: var(--color-raised);
   --hairline: var(--color-border-subtle);
   --hairline-hi: var(--color-border-button);
@@ -182,7 +182,9 @@
 }
 
 .core-search:focus-within {
-  border-color: var(--accent-edge);
+  border-color: var(--color-brand);
+  outline: 2px solid var(--color-brand);
+  outline-offset: -1px;
   color: var(--accent);
 }
 
@@ -711,7 +713,7 @@
 .core-sat:hover,
 .core-sat.active {
   border-color: var(--color-border-subtle);
-  background: rgb(13 15 23 / 0.9);
+  background: var(--surface);
   z-index: 3;
 }
 
@@ -889,7 +891,7 @@
   margin: 10px 0 14px;
   border: 1px solid var(--hairline);
   border-radius: 8px;
-  background: oklch(0.16 0 0 / 0.72);
+  background: var(--color-code-bg);
   overflow: hidden;
 }
 
@@ -1377,6 +1379,13 @@
   border-color: var(--accent-edge);
 }
 
+/* The box itself draws no ring, so the bar around it does. */
+.jv-bar:has(input:focus-visible) {
+  border-color: var(--color-brand);
+  outline: 2px solid var(--color-brand);
+  outline-offset: -1px;
+}
+
 .jv-bar input {
   flex: 1;
   min-width: 0;
@@ -1568,6 +1577,38 @@
   .core-bar .core-search {
     flex: 1 0 100%;
   }
+
+  .core-main .core-inspector {
+    max-width: calc(100% - 28px);
+  }
+}
+
+/* A half window, or a large text size: what to show goes over the picture, and still hides with Hide panel. */
+@container brain (max-width: 600px) {
+  .core-body {
+    flex-direction: column;
+  }
+
+  .core-pane .core-side {
+    width: auto;
+    max-height: 34%;
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .core-main {
+    min-height: 0;
+  }
+
+  .core-main .core-inspector {
+    left: 14px;
+    width: auto;
+  }
+
+  /* The card has all the room there is. */
+  .core-inspector ~ .core-bottom-hint {
+    display: none;
+  }
 }
 
 .core-body {
@@ -1690,8 +1731,8 @@
   padding: 4px 10px;
   border: 1px solid var(--hairline);
   border-radius: 999px;
-  background: oklch(0.18 0.008 260 / 0.88);
-  color: var(--ink-3);
+  background: var(--surface);
+  color: var(--ink-2);
   font-size: var(--text-xs);
   pointer-events: none;
 }
@@ -1707,9 +1748,9 @@
   top: 14px;
   right: 14px;
   bottom: 14px;
-  border: 1px solid rgb(255 255 255 / 0.12);
+  border: 1px solid var(--hairline-hi);
   border-radius: 12px;
-  background: rgb(15 17 25 / 0.94);
+  background: var(--surface);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.06),
     0 18px 48px rgb(0 0 0 / 0.62);
@@ -1736,9 +1777,9 @@
   gap: 10px;
   width: min(460px, calc(100% - 32px));
   padding: 6px 10px 6px 8px;
-  border: 1px solid rgb(255 255 255 / 0.14);
+  border: 1px solid var(--hairline-hi);
   border-radius: 999px;
-  background: rgb(14 16 24 / 0.94);
+  background: var(--surface);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.06),
     0 12px 32px rgb(0 0 0 / 0.56);
@@ -1850,10 +1891,10 @@
   gap: 7px;
   max-width: 340px;
   padding: 4px 10px 4px 8px;
-  border: 1px solid rgb(255 255 255 / 0.1);
+  border: 1px solid var(--hairline);
   border-radius: 8px;
-  background: rgb(13 15 23 / 0.82);
-  color: rgb(255 255 255 / 0.78);
+  background: var(--surface);
+  color: var(--ink-2);
   font-size: 12px;
   line-height: 1.4;
   white-space: nowrap;
@@ -1868,7 +1909,7 @@
 
 .core-live-name {
   overflow: hidden;
-  color: rgb(255 255 255 / 0.94);
+  color: var(--ink);
   text-overflow: ellipsis;
 }
 
@@ -1928,7 +1969,7 @@
 .core-file-body {
   border: 1px solid var(--hairline);
   border-radius: 8px;
-  background: oklch(0.16 0 0 / 0.72);
+  background: var(--color-code-bg);
   overflow: hidden;
 }
 
@@ -2008,4 +2049,14 @@
 
 .core-file-missing strong {
   color: var(--color-warn);
+}
+
+/* Rows cut the ring off at their edge, so it is drawn inside them. */
+.core-side button:focus-visible,
+.core-inspector button:focus-visible {
+  outline-offset: -2px;
+}
+
+.core-inspector:focus-visible {
+  outline-offset: -2px;
 }

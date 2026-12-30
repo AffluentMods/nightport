@@ -13,7 +13,8 @@ import type {
 import { STUDIO_ROLES } from '../electron/shared/game-studio';
 import { api, unwrap } from './api';
 
-export const MAX_BUILDERS = 8;
+import { MAX_BUILDERS } from '../electron/shared/team-limits';
+export { MAX_BUILDERS };
 /** One lead and four that build. */
 const BUILDERS = 4;
 /** Only these change files and have Nightport's tools; the others only answer (checkTeamAi in handlers.ts). */

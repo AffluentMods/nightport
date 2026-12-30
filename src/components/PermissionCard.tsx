@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { redactToolInput } from '../../electron/shared/find-text';
 import type { PermissionRequest } from '../../electron/shared/types';
 import { ToolDetails, toolSummary } from './ToolCard';
 import { Icon } from './Icon';
-import { useRedactor } from '../recording';
+import { useRecording } from '../recording';
 
 interface Props {
   request: PermissionRequest;
@@ -50,13 +51,21 @@ function crewTitle(tool: string, input: unknown): string | null {
 
 export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) {
   const [message, setMessage] = useState('');
-  const r = useRedactor();
+  const { redactor: r, version } = useRecording();
   const leaf =
     cwd
       ?.replace(/[\\/]+$/, '')
       .split(/[\\/]/)
       .pop() || cwd;
-  const summary = toolSummary(request.tool, request.input);
+  // What the card shows. The answer names the request by its id, so it is always for the real one.
+  const input = useMemo(
+    () => redactToolInput(r, request.input),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the version says when the masker changed
+    [r, version, request.input],
+  );
+  const server = r.text(request.mcpServer);
+  const site = r.on ? 'this site' : request.browserSite;
+  const summary = toolSummary(request.tool, input);
   const crew = crewTitle(request.tool, request.input);
   const mcp = /^mcp__(.+?)__(.+)$/.exec(request.tool);
   // The command itself is in full under the title: the title doesn't repeat it.
@@ -79,7 +88,7 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
         ) : (
           <span>
             {providerName} wants to use <strong>{mcp ? mcp[2]!.replace(/_/g, ' ') : request.tool}</strong>
-            {mcp && ` from ${mcp[1]!.replace(/_/g, ' ')}`}
+            {mcp && ` from ${r.text(mcp[1]!.replace(/_/g, ' '))}`}
             {summary && (
               <span className="muted"> on {summary.length > 80 ? `${summary.slice(0, 80)}...` : summary}</span>
             )}
@@ -96,8 +105,13 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
           </span>
         </div>
       )}
-      {request.description && <div className="muted">{request.description}</div>}
-      <ToolDetails tool={request.tool} input={request.input} />
+      {request.description && <div className="muted">{r.text(request.description)}</div>}
+      <ToolDetails tool={request.tool} input={input} />
+      {r.on && (
+        <div className="small-label" data-testid="permission-recording">
+          Recording mode is on, so names and paths here can be stand-ins. Your answer is for the real ones.
+        </div>
+      )}
       {cwd && leaf && (
         <div className="small-label">
           {/* The folder's own name; its whole path is a hover away, not a line of the card. */}
@@ -123,7 +137,7 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
             <button
               type="button"
               onClick={() => onAnswer({ allow: true, server: 'once' })}
-              title={`${request.mcpServer}'s tools run without asking in this chat until this job is done.`}
+              title={`${server}'s tools run without asking in this chat until this job is done.`}
               data-testid="permission-allow-once"
             >
               <Icon name="check" size={14} />
@@ -133,7 +147,7 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
               type="button"
               className="secondary"
               onClick={() => onAnswer({ allow: true, server: 'always' })}
-              title={`${request.mcpServer}'s tools always run without asking in this chat.`}
+              title={`${server}'s tools always run without asking in this chat.`}
               data-testid="permission-allow-always"
             >
               Always allow
@@ -159,11 +173,11 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
           <button
             type="button"
             className="secondary"
-            title={`Allow chats to open and act on ${request.browserSite} without asking. Mail, money and sign-in pages, sending a file, and clicks that buy, pay, delete or publish still ask. Remove anytime in Settings, Browser or the extension Sites tab.`}
+            title={`Allow chats to open and act on ${site} without asking. Mail, money and sign-in pages, sending a file, and clicks that buy, pay, delete or publish still ask. Remove anytime in Settings, Browser or the extension Sites tab.`}
             onClick={() => onAnswer({ allow: true, browserSite: true })}
             data-testid="permission-allow-site"
           >
-            Always allow {request.browserSite}
+            Always allow {site}
           </button>
         )}
         {request.file && (

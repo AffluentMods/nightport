@@ -1,11 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /** Distance from the bottom (px) at which scrolling up detaches from auto-follow. */
-const DETACH_GAP = 80;
+export const DETACH_GAP = 80;
 /** Distance from the bottom (px) at which scrolling back down re-attaches auto-follow. */
-const REATTACH_GAP = 24;
+export const REATTACH_GAP = 24;
 /** How long a smooth scroll to the latest may take (ms); what arrives meanwhile waits for its end. */
 const SMOOTH_MS = 700;
+
+export interface SmartScrollOptions {
+  /** Initial follow state on mount (false when restoring a saved mid-history spot). */
+  initialFollowing?: boolean;
+  /** Called when the user scrolls back to the bottom or jumps to latest. */
+  onCatchUp?(): void;
+  /** Called when user scrolling detaches from live follow. */
+  onDetach?(): void;
+  /** Called on user scroll/wheel/key/pointer interaction (e.g. to cancel post-restore layout pin). */
+  onUserInteract?(): void;
+}
 
 export interface SmartScroll {
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -13,9 +24,12 @@ export interface SmartScroll {
   isFollowing: boolean;
   hasNew: boolean;
   followingRef: React.RefObject<boolean>;
+  hasNewRef: React.RefObject<boolean>;
   follow(on: boolean): void;
   markNew(): void;
   toLatest(smooth?: boolean): void;
+  /** Programmatically restores `scrollTop` without triggering false user-scroll detection. */
+  restoreScroll(top: number, followAfter: boolean): void;
   syncScroll(): void;
   scrollProps: {
     onScroll: (e: React.UIEvent<HTMLDivElement>) => void;
@@ -30,26 +44,42 @@ export interface SmartScroll {
  * the bottom, keeps your reading position once you scroll up a decent distance (wheel, trackpad,
  * scrollbar drag/click, or keyboard), and tracks unread arrivals until you jump or scroll back down.
  */
-export function useSmartScroll(): SmartScroll {
+export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
+  const initialFollowing = options?.initialFollowing ?? true;
   const containerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const followingRef = useRef(true);
-  const [isFollowing, setIsFollowing] = useState(true);
+  const followingRef = useRef(initialFollowing);
+  const [isFollowing, setIsFollowing] = useState(initialFollowing);
+  const hasNewRef = useRef(false);
   const [hasNew, setHasNew] = useState(false);
   const pointerDown = useRef(false);
   const lastTop = useRef(0);
   const smoothUntil = useRef(0);
   const settle = useRef(0);
+  const onCatchUpRef = useRef(options?.onCatchUp);
+  onCatchUpRef.current = options?.onCatchUp;
+  const onDetachRef = useRef(options?.onDetach);
+  onDetachRef.current = options?.onDetach;
+  const onUserInteractRef = useRef(options?.onUserInteract);
+  onUserInteractRef.current = options?.onUserInteract;
 
-  const follow = useCallback((on: boolean) => {
-    followingRef.current = on;
-    setIsFollowing(on);
-    if (on) setHasNew(false);
+  const setUnread = useCallback((v: boolean) => {
+    hasNewRef.current = v;
+    setHasNew(v);
   }, []);
+
+  const follow = useCallback(
+    (on: boolean) => {
+      followingRef.current = on;
+      setIsFollowing(on);
+      if (on) setUnread(false);
+    },
+    [setUnread],
+  );
 
   const markNew = useCallback(() => {
-    if (!followingRef.current) setHasNew(true);
-  }, []);
+    if (!followingRef.current) setUnread(true);
+  }, [setUnread]);
 
   const selectingHere = () => {
     const sel = window.getSelection();
@@ -80,6 +110,7 @@ export function useSmartScroll(): SmartScroll {
 
   const toLatest = useCallback(
     (smooth = false) => {
+      onCatchUpRef.current?.();
       follow(true);
       const el = containerRef.current;
       if (!el) return;
@@ -92,11 +123,25 @@ export function useSmartScroll(): SmartScroll {
         settle.current = window.setTimeout(syncScroll, SMOOTH_MS + 50);
       } else {
         smoothUntil.current = 0;
+        clearTimeout(settle.current);
         el.scrollTop = el.scrollHeight;
         lastTop.current = el.scrollTop;
       }
     },
     [follow, syncScroll],
+  );
+
+  const restoreScroll = useCallback(
+    (top: number, followAfter: boolean) => {
+      smoothUntil.current = 0;
+      clearTimeout(settle.current);
+      follow(followAfter);
+      const el = containerRef.current;
+      if (!el) return;
+      el.scrollTop = top;
+      lastTop.current = el.scrollTop;
+    },
+    [follow],
   );
 
   // What arrives after the jump to the bottom (code highlighting, a picture, the reply bar under the
@@ -131,26 +176,39 @@ export function useSmartScroll(): SmartScroll {
     (e: React.UIEvent<HTMLDivElement>) => {
       const el = e.currentTarget;
       const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const moved = el.scrollTop !== lastTop.current;
       const scrolledUp = el.scrollTop < lastTop.current;
       lastTop.current = el.scrollTop;
+      if (moved) onUserInteractRef.current?.();
       if (gap <= REATTACH_GAP) {
         smoothUntil.current = 0;
-        if (!followingRef.current) follow(true);
-        else setHasNew(false);
+        if (!followingRef.current) {
+          follow(true);
+          onCatchUpRef.current?.();
+        } else {
+          setUnread(false);
+        }
       } else if (performance.now() > smoothUntil.current && gap >= DETACH_GAP && (scrolledUp || pointerDown.current)) {
-        if (followingRef.current) follow(false);
+        if (followingRef.current) {
+          follow(false);
+          onDetachRef.current?.();
+        }
       }
     },
-    [follow],
+    [follow, setUnread],
   );
 
   const onWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
+      onUserInteractRef.current?.();
       const el = e.currentTarget;
       if (e.deltaY < 0 && el.scrollHeight > el.clientHeight + 2) {
         smoothUntil.current = 0;
         const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-        if (gap + Math.abs(e.deltaY) >= DETACH_GAP && followingRef.current) follow(false);
+        if (gap + Math.abs(e.deltaY) >= DETACH_GAP && followingRef.current) {
+          follow(false);
+          onDetachRef.current?.();
+        }
       }
     },
     [follow],
@@ -158,12 +216,25 @@ export function useSmartScroll(): SmartScroll {
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (
+        e.key === 'PageUp' ||
+        e.key === 'ArrowUp' ||
+        e.key === 'Home' ||
+        e.key === 'PageDown' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'End'
+      ) {
+        onUserInteractRef.current?.();
+      }
       if (e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home') {
         smoothUntil.current = 0;
         const el = e.currentTarget;
         const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
         if (el.scrollHeight > el.clientHeight + DETACH_GAP && (e.key !== 'ArrowUp' || gap >= DETACH_GAP)) {
-          if (followingRef.current) follow(false);
+          if (followingRef.current) {
+            follow(false);
+            onDetachRef.current?.();
+          }
         }
       }
     },
@@ -172,18 +243,29 @@ export function useSmartScroll(): SmartScroll {
 
   const onPointerDown = useCallback(() => {
     pointerDown.current = true;
+    onUserInteractRef.current?.();
   }, []);
 
-  return {
-    containerRef,
-    bottomRef,
-    isFollowing,
-    hasNew,
-    followingRef,
-    follow,
-    markNew,
-    toLatest,
-    syncScroll,
-    scrollProps: { onScroll, onWheel, onKeyDown, onPointerDown },
-  };
+  const scrollProps = useMemo(
+    () => ({ onScroll, onWheel, onKeyDown, onPointerDown }),
+    [onScroll, onWheel, onKeyDown, onPointerDown],
+  );
+
+  return useMemo(
+    () => ({
+      containerRef,
+      bottomRef,
+      isFollowing,
+      hasNew,
+      followingRef,
+      hasNewRef,
+      follow,
+      markNew,
+      toLatest,
+      restoreScroll,
+      syncScroll,
+      scrollProps,
+    }),
+    [isFollowing, hasNew, follow, markNew, toLatest, restoreScroll, syncScroll, scrollProps],
+  );
 }

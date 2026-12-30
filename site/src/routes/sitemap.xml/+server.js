@@ -9,6 +9,8 @@ export const prerender = true;
 const PAGES = [
 	'/',
 	'/features',
+	'/start',
+	'/compare',
 	'/pricing',
 	'/download',
 	'/changelog',

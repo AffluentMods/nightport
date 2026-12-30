@@ -41,10 +41,12 @@ import {
   HUDDLE_LIMIT_MS,
   guestModelKey,
   huddleGuests,
+  defaultHuddleMembers,
   toggleGuest,
   type HuddleGuest,
 } from '../../electron/chat/huddle';
 import { workAccount } from '../../electron/chat/trio';
+import { redactToolInput } from '../../electron/shared/find-text';
 import { toolSummary } from './ToolCard';
 import { PermissionCard } from './PermissionCard';
 import { appendToDraft, chatDraftKey, useDraft } from './useDraft';
@@ -352,6 +354,8 @@ export function HuddleRoom({
     if (box) ro.observe(box);
     return () => ro.disconnect();
   }, []);
+  /** Where they stand, folded to its one line: the conversation has the height. */
+  const [standFolded, setStandFolded] = useState(false);
   const showPeople = narrow ? peopleOpen : !peopleHidden;
   const togglePeople = () => (narrow ? setPeopleOpen((v) => !v) : setPeopleHidden((v) => !v));
   const [files, setFiles] = useState<File[]>([]);
@@ -383,7 +387,7 @@ export function HuddleRoom({
         .then((m) => {
           if (!alive) return;
           setMembers(m);
-          setPicked(new Set(m.slice(0, HUDDLE_MOST).map((c) => c.id)));
+          setPicked(new Set(defaultHuddleMembers(m, (id) => profileById.get(id)?.model).map((c) => c.id)));
         })
         .catch(report);
     else if (chat) {
@@ -434,8 +438,8 @@ export function HuddleRoom({
 
   const running = state?.status === 'running';
   const inRoom = useMemo(
-    () => (state ? (members ?? []).filter((m) => state.members.includes(m.id)) : (members ?? [])),
-    [state, members],
+    () => (members ?? []).filter((m) => (state ? state.members.includes(m.id) : picked.has(m.id))),
+    [state, members, picked],
   );
   const byId = useMemo(() => new Map((members ?? []).map((c) => [c.id, c])), [members]);
 
@@ -711,7 +715,7 @@ export function HuddleRoom({
         onStarted?.(started.id);
       } else if (folder) {
         const ids = [...picked].filter((id) => byId.has(id));
-        if (ids.length < 2) throw new Error("Pick at least two of the folder's Claude, Codex or Gemini chats.");
+        if (ids.length < 2) throw new Error('Pick at least two chats from this folder.');
         const attachments = files.length ? await upload(ids) : undefined;
         const started = await unwrap(
           api.huddle.start({
@@ -1075,7 +1079,8 @@ export function HuddleRoom({
                   s.type === 'tool' ? (
                     <li key={s.id} className={s.ok === false ? 'failed' : s.ok === null ? 'running' : ''}>
                       <span className="room-step-what">{toolWords(s.tool)}</span>
-                      <span className="room-step-detail">{toolSummary(s.tool, s.input)}</span>
+                      {/* Masked before it is shortened: a cut path no longer looks like one. */}
+                      <span className="room-step-detail">{toolSummary(s.tool, redactToolInput(rec, s.input))}</span>
                     </li>
                   ) : null,
                 )}
@@ -1217,7 +1222,23 @@ export function HuddleRoom({
           {standing && (
             <section className="room-stand" aria-labelledby="room-stand-head" data-testid="huddle-stand">
               <div className="room-stand-head">
-                <h3 id="room-stand-head">Where they stand</h3>
+                <h3 id="room-stand-head">
+                  {standing.open.length > 0 ? (
+                    <button
+                      type="button"
+                      className="room-stand-toggle"
+                      aria-expanded={!standFolded}
+                      title={standFolded ? 'Show the open points' : 'Hide the open points'}
+                      onClick={() => setStandFolded((v) => !v)}
+                      data-testid="huddle-stand-toggle"
+                    >
+                      Where they stand
+                      <Icon name={standFolded ? 'chevronRight' : 'chevronDown'} size={13} />
+                    </button>
+                  ) : (
+                    'Where they stand'
+                  )}
+                </h3>
                 <span className={`badge ${standing.open.length ? '' : 'done'}`}>
                   {standing.agree.length} of {standing.total} agree
                 </span>
@@ -1228,7 +1249,7 @@ export function HuddleRoom({
                   </span>
                 )}
               </div>
-              {standing.open.map((o) => (
+              {(standFolded ? [] : standing.open).map((o) => (
                 <div key={o.id} className="room-stand-open">
                   <p title={o.point || undefined}>
                     <strong style={colorOf(o.id) ? { color: colorOf(o.id) } : undefined}>{nameOf(o.id)}</strong>{' '}
@@ -1280,30 +1301,33 @@ export function HuddleRoom({
           >
             {!state && (
               <div className="room-empty">
-                <div className="room-empty-faces">
-                  {(members ?? []).map((m) => (
+                <div className="room-empty-faces" data-testid="huddle-faces">
+                  {inRoom.map((m) => (
                     <Avatar key={m.id} chat={m} size={44} />
                   ))}
+                  {guestSeats.map((g) => (
+                    <Avatar key={g.id} chat={g} size={44} />
+                  ))}
+                  {!folder &&
+                    profileGuestIds.map((id) => {
+                      const profile = profileById.get(id);
+                      return profile && id !== chat?.profileId ? <Avatar key={id} profile={profile} size={44} /> : null;
+                    })}
                 </div>
                 <h3>Start a huddle</h3>
                 {folder ? (
                   <p>
-                    Write what they should work out. Each chat takes part itself, with everything it knows: it answers,
-                    sees the others' answers, and they go round until all of them agree, for up to 30 minutes (with more
-                    when it's nearly up). Then you end it, or keep talking. In each chat the rounds fold into one line,
-                    and the final handoff shows in all of them.
+                    Ask a question or describe a decision. The selected chats compare answers using their own context.
+                    End the huddle to send them the agreed plan.
                   </p>
                 ) : (
                   <p>
-                    Write what they should work out. {rec.name(chat?.title)} takes part itself, with everything it knows
-                    from your conversation; the others join as fresh chats on the same project. They go round until all
-                    of them agree, for up to 30 minutes (with more when it's nearly up). Then you end it for the final
-                    handoff, or keep talking. The huddle's messages go into {rec.name(chat?.title)}; the fresh chats are
-                    gone when Nightport closes.
+                    {rec.name(chat?.title)} brings the context of this conversation. Guests start fresh on the same
+                    project and disappear when Nightport closes. The discussion stays in this chat.
                   </p>
                 )}
                 {folder && members && members.length < 2 && (
-                  <p className="muted">This folder needs at least two Claude, Codex or Gemini chats.</p>
+                  <p className="muted">This folder needs at least two eligible chats.</p>
                 )}
               </div>
             )}
@@ -1583,7 +1607,7 @@ export function HuddleRoom({
                         onClick={() => toggleProfileGuest(prof.id)}
                         data-testid={`huddle-profile-${prof.id}`}
                       >
-                        <Avatar profile={prof} size={22} dim={!on} />
+                        {on && <Avatar profile={prof} size={22} />}
                         <span className="room-who-name">{prof.name}</span>
                         {on && profileGuestRoles[prof.id]?.name && (
                           <span className="room-who-role">{profileGuestRoles[prof.id]!.name}</span>
@@ -1610,7 +1634,7 @@ export function HuddleRoom({
                       onClick={() => toggleSubGuest(g.key)}
                       data-testid={`huddle-guest-${g.key}`}
                     >
-                      <Avatar chat={g} size={22} dim={!g.on} />
+                      {g.on && <Avatar chat={g} size={22} />}
                       <span className="room-who-name">{g.label}</span>
                       <span className="room-who-state">{g.on ? 'In' : 'Out'}</span>
                     </button>
@@ -1629,7 +1653,11 @@ export function HuddleRoom({
                 <span className="room-who-count" data-testid="huddle-who-count">
                   {[...picked].filter((id) => byId.has(id)).length} of {members.length} joining
                 </span>
-                <span className="muted room-who-hint">Click a chat to leave it out or bring it in. Two to six.</span>
+                <span className="muted room-who-hint">
+                  {picked.size < 2
+                    ? 'Choose at least two chats to start.'
+                    : 'One per model by default. Choose up to six chats.'}
+                </span>
               </div>
               <div className="room-who-list">
                 {members.map((m) => {
@@ -1652,8 +1680,8 @@ export function HuddleRoom({
                       }
                       data-testid={`huddle-member-${m.id}`}
                     >
-                      <Avatar chat={m} size={22} dim={!inIt} />
-                      <span className="room-who-name">{rec.name(m.title)}</span>
+                      {inIt && <Avatar chat={m} size={22} />}
+                      <span className="room-who-name">{nameOf(m.id)}</span>
                       {m.teamRoleName && <span className="room-who-role">{m.teamRoleName}</span>}
                       <span className="room-who-state">{inIt ? 'In' : 'Out'}</span>
                     </button>
@@ -1738,11 +1766,11 @@ export function HuddleRoom({
                 {files.map((f, i) => (
                   <li key={i}>
                     <Icon name={f.type.startsWith('image/') ? 'image' : 'file'} size={13} />
-                    {f.name || 'pasted image'}
+                    {f.name ? rec.path(f.name) : 'pasted image'}
                     <button
                       type="button"
                       className="ghost small icon-only"
-                      aria-label={`Remove ${f.name || 'pasted image'}`}
+                      aria-label={`Remove ${f.name ? rec.path(f.name) : 'pasted image'}`}
                       onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
                     >
                       <Icon name="x" size={11} />
@@ -1827,10 +1855,8 @@ export function HuddleRoom({
               </p>
             )}
             <HuddleControls
-              members={[
-                ...(members ?? []).filter((m) => (state ? state.members.includes(m.id) : picked.has(m.id))),
-                ...guestSeats,
-              ]}
+              members={[...inRoom, ...guestSeats]}
+              folded={state !== null}
               openId={modelOf}
               setOpenId={(id) => {
                 setModelFromColumn(false);
@@ -1935,7 +1961,7 @@ export function HuddleRoom({
                       >
                         <Icon name={/\.(png|jpe?g|gif|webp|svg)$/i.test(f.name) ? 'image' : 'file'} size={14} />
                         <span className="room-strip-text">
-                          <span className="room-file-name">{f.name}</span>
+                          <span className="room-file-name">{rec.path(f.name)}</span>
                           <span className="room-strip-doing">
                             {f.by.length ? f.by.map((id) => nameOf(id)).join(', ') : 'In its Downloads folder'}
                             {' · '}
@@ -1955,7 +1981,7 @@ export function HuddleRoom({
         <LinkFromContext.Provider value={viewed.file.path}>
           <FullView
             key={viewed.file.path}
-            name={viewed.file.name}
+            name={rec.path(viewed.file.name)}
             size={fileSize(viewed.preview.size)}
             preview={viewed.preview}
             onError={onError}

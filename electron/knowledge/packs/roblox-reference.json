@@ -1,0 +1,46 @@
+[
+  {
+    "id": "roblox/npc-navigation/door-and-ferry",
+    "title": "Route NPCs through doors and one-way crossings",
+    "summary": "Separate finding a route from performing its special actions.",
+    "when": "An NPC gets stuck at a door, tries to walk over water or keeps recalculating a good route.",
+    "keywords": ["pathfinding", "modifier", "link", "waypoint", "blocked", "navigation", "NPC", "door", "ferry"],
+    "body": "## Decision and alternatives\nUse PathfindingModifier.PassThrough to let the path planner consider a door passable when the agent has a way to open it. The door still has collision. Use a PathfindingLink between attachments for a crossing that needs a custom action. For agents without access, exclude the route using a matching label and prohibitive cost. Ordinary paths need neither special case.\n\n## Worked example\nPlace Attachment0 on the departure dock and Attachment1 on the arrival dock. Set Label to Ferry and IsBidirectional to false for a one-way ride. On the labeled waypoint, pause ordinary movement, request boarding, verify arrival and compute the next route from the actual landing. If the boat never arrives, cancel the request, mark the crossing unavailable and replan. Tag requests with a route generation so an old arrival callback cannot move a newly assigned agent.\n\n## Failure checks\nDisconnect the previous path's Blocked listener when replacing a route. Ignore a blockage behind the next waypoint. In a disposable Studio place, block the road behind the agent, then ahead. Expect zero replans for the first event and one queued replan for the second. Test both directions with no alternate route, a locked door and an interrupted ride. Require zero reverse boardings and no walking into water.",
+    "sources": [
+      "https://create.roblox.com/docs/characters/pathfinding",
+      "https://create.roblox.com/docs/reference/engine/classes/PathfindingModifier",
+      "https://create.roblox.com/docs/reference/engine/classes/PathfindingLink"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "roblox/procedural-worlds/voxel-chunk-edges",
+    "title": "Prevent terrain seams at procedural chunk boundaries",
+    "summary": "Use one integer grid for deterministic voxel writes.",
+    "when": "Procedural terrain develops gaps, overlapping chunks or inconsistent edges near negative coordinates.",
+    "keywords": ["terrain", "generation", "voxels", "chunk", "seams", "occupancy", "noise"],
+    "body": "## Decision and alternatives\nFor generated terrain, compute bounds in integer voxel coordinates. Terrain:WriteVoxels needs grid-aligned regions at resolution 4, equally sized 3D material and occupancy arrays and occupancy values from 0 to 1. For an arbitrary selection, Region3:ExpandToGrid(4) rounds outward. If that includes a neighboring build, read the expanded area and preserve its untouched cells.\n\n## Worked example\nGive each chunk 16 by 8 by 16 cells. For horizontal chunk index k, its X extent in studs is [64*k, 64*(k+1)). At k = -1 the last cell center is -2 and the next chunk starts at 2 for its first center. For one-based array index i, sample the same world noise function at X = 4*(16*k + i - 0.5). Sample neighbors for slopes but write only owned cells. Each chunk writes 2048 cells.\n\n## Failure checks\nGenerate chunks -1 and 0 in both orders with the same seed. Compare both arrays to a single continuous reference region before writing. In a disposable Studio place read the regions back with ReadVoxels and compare materials and occupancy against a reference written through the same engine. Keep a sentinel just outside the region unchanged. Check for double ownership, missing cells and discontinuities across the seam. Adjacent noise samples need not be equal.",
+    "sources": [
+      "https://create.roblox.com/docs/reference/engine/classes/Terrain.md",
+      "https://create.roblox.com/docs/reference/engine/datatypes/Region3.md"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  },
+  {
+    "id": "roblox/animation/hand-contact",
+    "title": "Blend a hand onto a moving interaction target",
+    "summary": "Coordinate animation timing with inverse kinematics and clean cancellation.",
+    "when": "A character's hand snaps to a handle, misses contact or stays attached after a canceled interaction.",
+    "keywords": ["IKControl", "animation", "blend", "pose", "grip", "hand", "target", "inverse", "kinematics"],
+    "body": "## Decision and alternatives\nUse a baked animation for predictable reach geometry. Add IKControl when the target position varies. ChainRoot bounds the affected chain and EndEffector identifies the part reaching the target. AnimationTrack:AdjustWeight changes the track blend over its fade time. IKControl.Weight separately blends the reach correction. Driving both from the same weight can weaken the base pose precisely when the hand needs support.\n\n## Worked example\nFor an arm reaching a moving valve, place an attachment on its grip, choose the upper arm as ChainRoot and hand as EndEffector. Start with a valid target and zero IK weight. Play the reach, ramp correction toward 1 as contact approaches, then fade correction back toward 0 before disabling the control. On cancellation or target removal, stop the old controller and detach callbacks before assigning the next target.\n\n## Failure checks\nCompare a fixed grip and moving grip across two avatar sizes. Record distance between the hand contact attachment and grip during the hold. A sample goal is under 0.15 studs for 95% of held frames. Verify 20 repeated cancel and restart cycles leave zero abandoned controls or callbacks. Inspect elbow flips from both camera sides in Studio. Track loading alone cannot prove contact quality.",
+    "sources": [
+      "https://create.roblox.com/docs/animation/inverse-kinematics",
+      "https://create.roblox.com/docs/reference/engine/classes/IKControl.md",
+      "https://create.roblox.com/docs/reference/engine/classes/AnimationTrack.md"
+    ],
+    "reviewed": "2026-12-29",
+    "evidence": "source"
+  }
+]

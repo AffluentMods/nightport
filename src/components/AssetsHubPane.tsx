@@ -2,7 +2,15 @@
 // file's details beside them), My packs (my own installed packs and the Official Cloud catalog), and
 // Make (a chat for pictures; Tripo3D, Meshy and ElevenLabs for models and sounds). Opened inside a
 // project, every tab is scoped to it, with a pill to see all projects.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import type { CreateJobRecord, Project, ProjectAssetEntry } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
@@ -136,36 +144,49 @@ ${rec.path(a.relPath)}`}
   );
 }
 
-/** A picture large, or a sound playing, over the page. Esc or the button closes it. */
+/** The card of the file whose details show. */
+const chosenCard = () => document.querySelector<HTMLElement>('.asset-card.chosen .media-open');
+
+/**
+ * A picture large, or a sound playing, over the page. Esc, the button or a press beside it closes it. A real modal
+ * dialog, so Tab stays in it; what I pressed to open it has the focus again after.
+ */
 function MediaPreview({ a, onClose }: { a: ProjectAssetEntry; onClose(): void }) {
   const rec = useRedactor();
   const glb = isGlb(a);
   const url = useMedia(a, !glb);
   const [broken, setBroken] = useState(false);
   const load = useCallback(() => loadModel(a), [a]);
+  const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef<HTMLButtonElement>(null);
-  const closeNow = useRef(onClose);
-  closeNow.current = onClose;
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const d = dialog.current!;
+    const opener = document.activeElement;
+    d.showModal();
     close.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeNow.current();
+    return () => {
+      d.close();
+      // The list may have been read again meanwhile, and the button I came from with it.
+      const back =
+        opener instanceof HTMLElement && opener !== document.body && opener.isConnected ? opener : chosenCard();
+      back?.focus();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
-    <div className="media-preview-scrim" onClick={onClose}>
-      <div
-        className="media-preview"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Preview of ${rec.name(a.name)}`}
-        onClick={(e) => e.stopPropagation()}
-        data-testid="asset-preview"
-      >
+    <dialog
+      ref={dialog}
+      className="media-preview-dialog"
+      aria-label={`Preview of ${rec.name(a.name)}`}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+      data-testid="asset-preview"
+    >
+      <div className="media-preview">
         <div className="media-preview-head">
-          <strong>{rec.name(a.name)}</strong>
+          <strong title={rec.name(a.name)}>{rec.name(a.name)}</strong>
           <button ref={close} type="button" className="ghost icon-only" aria-label="Close preview" onClick={onClose}>
             <Icon name="x" size={16} />
           </button>
@@ -197,7 +218,7 @@ function MediaPreview({ a, onClose }: { a: ProjectAssetEntry; onClose(): void })
           <audio src={url} controls autoPlay className="media-preview-audio" />
         )}
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -249,6 +270,18 @@ export function AssetsHubPane({
   /** What Make opens with, when I asked for another one like a file. */
   const [makeStart, setMakeStart] = useState<MakeStart | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const split = useRef<HTMLDivElement>(null);
+  const side = useRef<HTMLDivElement>(null);
+  /** Shows a file's details. With no room beside the files they open over them, so I am taken there. */
+  const choose = (id: string) => {
+    setChosenId(id);
+    requestAnimationFrame(() => {
+      if (!split.current || !side.current) return;
+      if (getComputedStyle(split.current).gridTemplateColumns.split(' ').length > 1) return;
+      side.current.focus({ preventScroll: true });
+      side.current.scrollIntoView({ block: 'start' });
+    });
+  };
 
   useEffect(() => {
     setTabState(initialTab);
@@ -663,7 +696,7 @@ export function AssetsHubPane({
                   </div>
                 </div>
               ) : (
-                <div className="assets-split">
+                <div className="assets-split" ref={split}>
                   <div className="assets-grid media-grid">
                     {(shared ? filteredAssets.slice(0, shown) : filteredAssets).map((a) => (
                       <MediaCard
@@ -672,7 +705,7 @@ export function AssetsHubPane({
                         chosen={chosen?.id === a.id}
                         copied={copiedId === a.id}
                         onCopy={() => copyPath(a.id, a.absPath)}
-                        onChoose={() => setChosenId(a.id)}
+                        onChoose={() => choose(a.id)}
                         showProject={scopedId == null}
                       />
                     ))}
@@ -683,17 +716,53 @@ export function AssetsHubPane({
                     )}
                   </div>
                   {chosen && (
-                    <AssetDetails
-                      key={chosen.id}
-                      a={chosen}
-                      projects={projects}
-                      onLarge={() => setPreviewing(chosen)}
-                      onAgain={() => makeAnother(chosen)}
-                      onCopied={() => void loadAllAssets()}
-                      onError={onError}
-                    />
+                    <div
+                      ref={side}
+                      className={`assets-side ${chosenId === chosen.id ? 'picked' : ''}`}
+                      tabIndex={-1}
+                      role="group"
+                      aria-label="The file you chose"
+                    >
+                      <button
+                        type="button"
+                        className="ghost small assets-back"
+                        onClick={() => {
+                          const card = chosenCard();
+                          setChosenId(null);
+                          card?.focus();
+                        }}
+                        data-testid="assets-back"
+                      >
+                        <Icon name="chevronLeft" size={13} />
+                        Back to the files
+                      </button>
+                      <AssetDetails
+                        key={chosen.id}
+                        a={chosen}
+                        projects={projects}
+                        onLarge={() => setPreviewing(chosen)}
+                        onAgain={() => makeAnother(chosen)}
+                        onCopied={() => void loadAllAssets()}
+                        onError={onError}
+                      />
+                    </div>
                   )}
                 </div>
+              )}
+
+              {loaded === 'yes' && inScope > 0 && (
+                <p className="assets-source" data-testid="assets-source">
+                  {shared ? (
+                    'These files are in your shared folder.'
+                  ) : (
+                    <>
+                      These files are in <code>assets/</code> in {scopedId != null ? 'this project' : 'each project'}.
+                    </>
+                  )}{' '}
+                  Where one came from and its licence are in <code>provenance.md</code> there, when that is known.
+                  Nothing on this page deletes a file. To remove one, choose Show in folder and check first where it is
+                  used.
+                </p>
               )}
 
               {completedJobs.length > 0 && (
@@ -703,7 +772,7 @@ export function AssetsHubPane({
                     {completedJobs.slice(0, 12).map((j) => (
                       <li key={j.id} className="assets-job-row">
                         <div>
-                          <strong>{j.prompt.slice(0, 90)}</strong>
+                          <strong title={rec.text(j.prompt)}>{rec.text(j.prompt.slice(0, 90))}</strong>
                           <small className="muted">
                             {makerOf(j)} · {kindOf(j)} · {stateOf(j)}
                             {j.outputPath ? ` · ${rec.path(j.outputPath)}` : ''}

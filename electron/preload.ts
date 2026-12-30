@@ -314,6 +314,10 @@ const api: NightportApi = {
     get: () => call('voice:get'),
     set: (input) => call('voice:set', input),
     transcribe: (input) => call('voice:transcribe', input),
+    stop: (input) => call('voice:stop', input),
+    download: () => call('voice:download'),
+    cancelDownload: () => call('voice:cancelDownload'),
+    removeModel: () => call('voice:removeModel'),
   },
   preview: {
     page: (input) => call('preview:page', input),
@@ -354,6 +358,7 @@ const api: NightportApi = {
     importClaudeExport: () => call('vault:importClaudeExport'),
   },
   research: {
+    importGemini: (input) => call('research:importGemini', input),
     brief: (input) => call('research:brief', input),
     open: (input) => call('research:open', input),
   },
@@ -620,6 +625,20 @@ const api: NightportApi = {
         ipcRenderer.removeListener('terminal:event', handler);
       };
     },
+  },
+  roblox: {
+    state: (input) => call('roblox:state', input),
+    look: (input) => call('roblox:look', input),
+    enable: (input) => call('roblox:enable', input),
+    disable: (input) => call('roblox:disable', input),
+    knowledge: (input) => call('roblox:knowledge', input),
+    addKnowledge: (input) => call('roblox:addKnowledge', input),
+  },
+  knowledge: {
+    map: (input) => call('knowledge:map', input),
+    topics: (input) => call('knowledge:topics', input),
+    search: (input) => call('knowledge:search', input),
+    read: (input) => call('knowledge:read', input),
   },
   games: {
     status: (input) => call('games:status', input),

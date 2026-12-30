@@ -6,9 +6,9 @@ import { useSafeClose } from '../components/useSafeClose';
 import { Markdown } from '../components/Markdown';
 import { useRedactor } from '../recording';
 import {
+  CARD_CREATABLE_TYPES,
   CARD_STATUSES,
   CARD_STATUS_LABEL,
-  CARD_TYPES,
   CARD_TYPE_LABEL,
   CARD_TYPE_TOOLTIP,
   cardsApi,
@@ -18,9 +18,9 @@ import {
   unwrapCards,
   validateIsoDate,
   type BrainCard,
+  type CardCreatableType,
   type CardScopeOption,
   type CardStatus,
-  type CardType,
   type CardsApi,
 } from './cardsApi';
 import './cards.css';
@@ -70,7 +70,7 @@ export function DistillDialog({
   const [folders, setFolders] = useState<string[]>([]);
   const [folder, setFolder] = useState(mode === 'create' ? '' : '10-Rules');
   const [title, setTitle] = useState('');
-  const [type, setType] = useState<CardType>(mode === 'create' ? 'note' : 'rule-card');
+  const [type, setType] = useState<CardCreatableType>(mode === 'create' ? 'note' : 'rule-card');
   const [domain, setDomain] = useState('');
   const [status, setStatus] = useState<CardStatus>('active');
   const [lastVerified, setLastVerified] = useState(() => todayIsoDate());
@@ -379,11 +379,11 @@ export function DistillDialog({
                     id={`${idPrefix}-type`}
                     className="text-input"
                     value={type}
-                    onChange={(e) => setType(e.target.value as CardType)}
+                    onChange={(e) => setType(e.target.value as CardCreatableType)}
                     title={CARD_TYPE_TOOLTIP[type]}
                     data-testid="distill-type"
                   >
-                    {CARD_TYPES.map((t) => (
+                    {CARD_CREATABLE_TYPES.map((t) => (
                       <option key={t} value={t} title={CARD_TYPE_TOOLTIP[t]}>
                         {CARD_TYPE_LABEL[t]}
                       </option>

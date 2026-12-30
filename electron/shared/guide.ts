@@ -120,7 +120,7 @@ export const GUIDE: GuideGroup[] = [
         ],
         notes: [
           'You need one AI connected first: see Connect Claude, ChatGPT or Gemini.',
-          'New Claude, Codex and Gemini chats start on **Auto**: they change files and run commands without asking. Pick **Ask first** under the message box if you want to be asked.',
+          'New Claude, Codex and Gemini chats start on **Auto**: they change files and run commands without asking. Pick **Ask first** in the message box if you want to be asked.',
         ],
         go: { page: 'home' },
         words: 'begin new conversation prompt how do i use start message question tutorial',
@@ -235,7 +235,7 @@ export const GUIDE: GuideGroup[] = [
           'Press the microphone or **Ctrl+Shift+Space** to speak instead of typing.',
         ],
         notes: [
-          'Dictation needs an OpenAI key or your own speech server: Settings, **Voice and Quick Ask**.',
+          'In Settings, **Voice and Quick Ask**, download the voice model for offline dictation on supported computers, or choose a speech server.',
           'The ring at the end of the row shows how full the conversation is. When it fills up, a Claude chat offers **Compact**, which goes on from a summary. Other chats offer **Sum up**: take that answer into a new chat.',
         ],
         go: { settings: 'settings-voice' },
@@ -259,7 +259,7 @@ export const GUIDE: GuideGroup[] = [
         title: 'Change the model or the effort',
         what: 'Use a stronger model for a hard job and a quick one for the rest.',
         steps: [
-          "Press the model's name under the message box.",
+          "Press the model's name in the message box.",
           'Pick a model, and an **Effort** if it has one. Higher effort thinks longer and uses more of your plan.',
           'To carry on with a different AI in the same chat, choose **Switch to another AI**. It gets what was said so far with your next message, and you can switch back the same way.',
         ],
@@ -285,7 +285,7 @@ export const GUIDE: GuideGroup[] = [
           'Each project is one row. Press it to open the chat that leads it, or the arrow at its right end to see all its chats.',
           'Right-click a chat for everything you can do with it: rename, favorite, archive, delete.',
           'The folder icon beside **Projects and chats** makes a folder for chats that are about no project. Drag chats into it, and use the filter under it to find one by name.',
-          'Rather have every chat in your own folders? The list icon beside **Projects and chats** switches to that, and back.',
+          'Rather have every chat in your own folders? Press **Folders** under **Projects and chats** for that, and **Projects** to go back.',
           '**Working**, **Needs** and **Snoozed** above the list show only those chats. **All** shows everything again.',
           'Right-click a chat and choose **Snooze 1 hour** or **Snooze until tomorrow 9 AM** to hide it until then. It comes back sooner when it needs you or starts something new.',
           '**Archive** puts a chat away without losing it. **Archived chats** at the bottom of the list has it, to **Read** or **Bring back**.',
@@ -307,6 +307,7 @@ export const GUIDE: GuideGroup[] = [
         what: 'Each chat you open gets a tab at the top, and two can be side by side.',
         steps: [
           'Press a tab, or **Ctrl+1** to **Ctrl+9**, to go to that chat. A dot on it says it is working or waiting for you.',
+          'Right-click a tab or focus it and press **Shift+F10**. Choose **Close tabs to the left** or **Close tabs to the right** to keep that tab and the other side.',
           'Close one with its cross, the middle mouse button or **Ctrl+W**. Only the tab goes. **Ctrl+Shift+T** brings it back.',
           'Press **Split** at the right end of the tabs, or right-click a chat and choose **Open in split view**.',
           '**Swap sides** puts the chat on the right on the left, with its full bar and side panels.',
@@ -377,7 +378,7 @@ export const GUIDE: GuideGroup[] = [
         what: "Several AIs discuss a topic in rounds, read each other's answers, and stop when they agree.",
         steps: [
           'Right-click a chat and choose **Huddle**. For a whole folder, right-click the folder instead.',
-          'Choose who joins by pressing their names.',
+          'A folder starts with one chat per model family. Press names to change the lineup, including a second chat on the same model. Choose two to six chats.',
           'Pick **Talk it through**, or **Plan, then work** if they should start on the plan afterwards.',
           'Write the topic and press **Enter**. You can write to them while it runs.',
           "Before you start you can cap it at one or three rounds, and have **One disagrees on purpose** test the others' view.",
@@ -396,7 +397,7 @@ export const GUIDE: GuideGroup[] = [
       {
         id: 'team',
         title: 'Set up a team that builds',
-        what: 'One chat plans the work and hands it out, up to eight others build at the same time.',
+        what: 'One lead assigns work to up to 20 builders. Up to eight build at the same time.',
         steps: [
           'Press the arrow beside **New chat**, choose **Team**, then **Team with a lead**. Or right-click a folder and choose **Set up a team**.',
           'Say what it should finish, pick the project folder, who leads, and what each of the others does: builder, tester, designer, security reviewer or writer.',
@@ -484,7 +485,7 @@ export const GUIDE: GuideGroup[] = [
         what: 'You talk to one chat that has the whole picture, and the rest stay out of the way until you want them.',
         steps: [
           'Right-click the project in the sidebar and choose **Pick its lead chat**. Press **Make lead** beside the chat that knows it best.',
-          "From then on the project's row opens that chat. **Crew** at the top of it goes to the project with all its chats.",
+          "From then on the project's row opens that chat. The project's name at the top of it goes to the project with all its chats.",
           'With each message you send it, the lead hears in a few lines what the other chats finished since. You see only what you wrote.',
           'Ask it how the project stands. When it needs more, it asks the chat that did the work.',
           '**Needs you** on the row goes straight to the chat that waits for you.',
@@ -597,11 +598,11 @@ export const GUIDE: GuideGroup[] = [
         what: 'Desktop, mobile, web, backend, games, VR, AI, data and more: Nightport sees what a project is, suggests specialists and gives them what they need to know.',
         steps: [
           "Press **Set up workspace** on the project's **Overview**. It is also in the menu when you right-click the project in the sidebar.",
-          'Look at **Development workspaces**. What Nightport detected is on already. Turn on every kind that fits: a project can be several at once.',
-          'Under **Workflow mode**, pick **Quick**, **Studio** or **Studio Pro**. Quick is one chat and uses the least.',
-          'Open **Map existing chats** to see the job suggested for each chat, and change any of them.',
-          'To add a specialist, open **Optional missing specialists**, tick one and choose which AI it runs on.',
-          'Read the list of changes, untick what you do not want, and press **Apply setup**.',
+          'Under **What are you building?**, check the detected project types. You can select several.',
+          'Under **Workflow depth**, pick **Quick**, **Studio** or **Studio Pro**. Quick is one chat and uses the least.',
+          'Press **Continue to team**. Under **Existing chats**, choose a role for each chat or leave it general.',
+          'To add a specialist, open **Add missing specialists (optional)**, tick one and choose which AI it runs on.',
+          'Press **Review changes**. Use **Customize** to untick anything you do not want, then press **Apply setup**.',
         ],
         notes: [
           'Nothing changes until you press **Apply setup**. Your messages, files and the roles you wrote yourself stay as they are.',
@@ -620,8 +621,8 @@ export const GUIDE: GuideGroup[] = [
         what: 'Give the chats of a game their jobs, add the specialists it lacks, and keep its design written down.',
         steps: [
           'Open **Set up workspace** for the game. An Unreal, Unity, Godot or Roblox project is recognised. Otherwise turn on the game kind yourself.',
-          'Under **Map existing chats**, check who does what: gameplay, world, art, sound, review and so on.',
-          'Leave the design notes ticked to get drafts in docs/game: vision, mechanics, art style, budgets, decisions and more.',
+          'Press **Continue to team**. Under **Existing chats**, check who does what: gameplay, world, art, sound, review and so on.',
+          'Press **Review changes**, then **Customize**. Leave the design notes ticked to get drafts in docs/game: vision, mechanics, art style, budgets, decisions and more.',
           'Press **Apply setup**.',
           "Write what you want to build in the studio lead's chat, and press **Start building** when its plan is right.",
         ],
@@ -642,7 +643,7 @@ export const GUIDE: GuideGroup[] = [
         what: 'When Nightport has a better setup or better knowledge for a project, you see each change and choose which ones it gets.',
         steps: [
           "**Workspace upgrade available** shows on the project's **Overview**. Press **Review upgrade**. **Upgrade workspace** in the project's right-click menu opens the same.",
-          'Read what each part changes and untick what you do not want.',
+          'Open **Review & apply**, then **Customize individual changes** to choose what to update.',
           'For better knowledge alone, press **Clear**, then **Select section** beside **Knowledge pack updates (independent)**.',
           'Press the button at the bottom right, which says how many are selected.',
         ],
@@ -650,7 +651,7 @@ export const GUIDE: GuideGroup[] = [
           'Each knowledge pack has a version of its own, so one can be updated without touching jobs, notes or the team.',
           'A project keeps the knowledge it has until you agree to newer. A chat that is already going gets the new one with your next message.',
           'Role words you changed yourself are never replaced.',
-          '**Later** puts it off until there is something newer still.',
+          '**Remind later** puts it off until there is something newer still.',
         ],
         go: { do: 'workspace' },
         goLabel: 'Open workspace setup',
@@ -662,7 +663,7 @@ export const GUIDE: GuideGroup[] = [
         title: 'Take back a workspace setup or upgrade',
         what: 'Each setup and upgrade can be undone, without losing what you did since.',
         steps: [
-          "Open **Workspace setup** from the project's right-click menu, and open **Previous studio runs (rollback)**.",
+          "Open **Workspace setup** from the project's right-click menu, then choose **Review & apply** and open **Previous runs (rollback)**.",
           'Press **Roll back** beside the one you want to undo. It first shows what would happen.',
           'Press **Confirm rollback**, then **Roll back** once more.',
         ],
@@ -681,7 +682,7 @@ export const GUIDE: GuideGroup[] = [
         title: "Run a project's own checks",
         what: 'Type check, lint, tests and build of an app, site or server, with what failed by file and line.',
         steps: [
-          "Open **Workspace setup** from the project's right-click menu, and open **Project checks** near the bottom.",
+          "Open **Workspace setup** from the project's right-click menu, then choose **Review & apply** and open **Project checks**.",
           'Press **Preview checks**. It lists what the project has and the exact commands and scripts. Nothing runs yet.',
           'Tick the ones you want and press **Allow and run**.',
           'The result shows here: what passed, what failed and where. **Command and output** has the rest.',
@@ -736,10 +737,34 @@ export const GUIDE: GuideGroup[] = [
           'Frame times are read from Unreal, Unity, Godot, PresentMon or OVR Metrics Tool files of 10 seconds or more.',
           'Unity has to be closed for that project while its checks run, and Unreal while the code compiles.',
           '**Model and texture sizes** only ever warns. What is heavy depends on whether the game is made for a computer, a phone or a headset.',
-          'Roblox games are checked in WeldBox.',
+          'A Roblox game has checks of its own, which you turn on first: see **Roblox checks**.',
         ],
         words:
           'unreal unity godot game engine compile build blueprint automation test validate package quest vr error verify proof screenshot fps frame rate headset review',
+      },
+      {
+        id: 'roblox-checks',
+        title: 'Roblox checks',
+        what: "Checks a Roblox game's files with Rojo, luau-lsp, Selene, StyLua and a file check of Nightport's own. It doesn't open or play the game in Roblox Studio.",
+        steps: [
+          'Pick the game at the top left, then **Checks** in its sidebar. The folder needs a Rojo project (default.project.json).',
+          'Press **Look at the game**. You see its id, place and stage, what is unknown and what is in the way. Nothing in its folder is changed.',
+          'Answer what it asks, if anything, and press **Turn on Roblox checks**.',
+          'Press **Run all checks**.',
+          "To give this project's chats notes on making Roblox games: under **Roblox knowledge** press **See what it adds**, then the button that adds the missing files. Click a note to read it there.",
+          '**Turn off Roblox checks** ends it. The game stays as it is, and Nightport remembers its id.',
+        ],
+        notes: [
+          'It is off for every project until you turn it on for that one.',
+          'A pass means the files read well. Play it in Roblox Studio yourself: under **What only playing it shows** is what Nightport can not check.',
+          '**Needs something first** lists checks that did not run, such as one whose tool or settings file is missing. They count as nothing, not as a pass.',
+          'Nightport installs none of the tools and never runs one that came with the project.',
+          "The knowledge goes into knowledge/agent and docs/briefs in the game's folder. A note that is there already is never replaced. Once the checks are on, the Brain leaves out your own knowledge/human folder and your rules in that project, and the Roblox notes until you say yes to them. Turning the checks off takes the Roblox notes out again and your own stay out. No file is removed.",
+          'If the folder or the marker with the game id changes, the checks stop and earlier results no longer count. Put it back, or look at the game and turn it on again.',
+          "A chat that works on its own copy may not have the marker there. Then Rojo can't put the place together in that copy, and the result says so.",
+        ],
+        words:
+          'roblox rojo luau selene stylua weldbox studio adopt marker game id place check lint types enable turn on knowledge notes pack brain',
       },
       {
         id: 'ship',
@@ -819,6 +844,7 @@ export const GUIDE: GuideGroup[] = [
           'The panel on the left chooses what is shown. **[** hides it.',
           '**Timeline** plays back how it grew.',
           '**What your AIs remember** opens the facts and rules every new chat starts with.',
+          '**Knowledge** opens the built-in guides: pick a kind of work and a topic, or search them all.',
         ],
         notes: [
           'Close up, you can press a single file to see its last change or attach it to a chat.',
@@ -826,7 +852,7 @@ export const GUIDE: GuideGroup[] = [
           'It needs 3D graphics (WebGL). Everything else works without it.',
         ],
         go: { page: 'city' },
-        words: 'graph map 3d visualize connections nodes dots timeline',
+        words: 'graph map 3d visualize connections nodes dots timeline knowledge guides topics development',
       },
       {
         id: 'folder',
@@ -897,7 +923,7 @@ export const GUIDE: GuideGroup[] = [
           'The extension reads the page you are on only when you press Ask. You can pick just a part of it, or add a picture.',
           'Its Watch tab shows the tabs chats have open and what they did, and its switch stops them at once. Its Sites tab shows where they may click without asking.',
           'It asks before it opens a site, clicks or types, unless you listed the site under **Sites it may use without asking**.',
-          'Mail, banks and sign-in pages always ask.',
+          'Mail, banks and sign-in pages ask even when listed. In a chat on **Auto**, your first yes covers every page, those too, until the chat closes.',
         ],
         go: { settings: 'browser-settings' },
         words:
@@ -1151,7 +1177,7 @@ export const GUIDE: GuideGroup[] = [
         what: 'It depends on what kind of chat it is and where it works.',
         steps: [
           'Check the project at the top of the chat. A chat with no project has no folder of yours to look in.',
-          "On an API key or Ollama profile, press the project button under the message box and choose **Allow reading**. Those chats can't change files.",
+          "On an API key or Ollama profile, press the project button in the message box and choose **Allow reading**. Those chats can't change files.",
           'To have files changed, use a Claude, Codex or Gemini chat.',
           "Codex on **Ask first** can't write outside its folders. Choose **Auto** if you trust it with the job.",
         ],

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { ResearchBrief } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { isRemote } from '../remote/bridge';
+import { useRedactor } from '../recording';
 import { Icon } from './Icon';
 
 interface Props {
@@ -68,6 +70,7 @@ export function ResearchPanel({ chatId, onError, onClose }: Props) {
         <Icon name="external" size={14} />
         {brief?.target === 'browser' ? 'Open claude.ai' : 'Open in Claude'}
       </button>
+      {!isRemote && <GeminiImport key={chatId} chatId={chatId} onError={onError} />}
       <span className="spacer" />
       <button type="button" className="ghost small" onClick={onClose}>
         <Icon name="x" size={14} />
@@ -95,5 +98,109 @@ export function ResearchPanel({ chatId, onError, onClose }: Props) {
         </details>
       )}
     </div>
+  );
+}
+
+function GeminiImport({ chatId, onError }: Pick<Props, 'chatId' | 'onError'>) {
+  const [show, setShow] = useState(false);
+  const [title, setTitle] = useState('');
+  const [report, setReport] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const recording = useRedactor().on;
+  const cut =
+    report.includes('The page goes on: this is where read stops.') || report.includes('[Nightport continuation');
+  const problem =
+    report.length > 900000
+      ? 'Over 900,000 characters. Split the report into sections.'
+      : cut
+        ? 'This browser extract is incomplete. Copy the report from Gemini instead.'
+        : /^https?:\/\/\S+$/i.test(report.trim())
+          ? 'Paste the contents instead of a share link.'
+          : '';
+  async function save() {
+    if (busy || problem || !title.trim() || !report.trim()) return;
+    setBusy(true);
+    try {
+      await unwrap(api.research.importGemini({ chatId, title, report }));
+      setSaved(true);
+      setReport('');
+      setTitle('');
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (recording) return null;
+  return (
+    <>
+      <button type="button" className="ghost small" aria-expanded={show} onClick={() => setShow(!show)}>
+        Import Gemini report
+      </button>
+      {show && (
+        <div
+          style={{ flexBasis: '100%', order: 12, display: 'grid', gap: 6, minWidth: 0 }}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          <span>
+            In Gemini Deep Research choose Share ? Copy contents. Paste below and check the last paragraph against the
+            original.
+          </span>
+          <input
+            className="text-input"
+            placeholder="Report title"
+            aria-label="Report title"
+            maxLength={200}
+            value={title}
+            disabled={busy}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          <textarea
+            className="text-input"
+            style={{ resize: 'vertical', height: 'min(14vh,120px)' }}
+            placeholder="Paste the report here"
+            aria-label="Gemini report"
+            value={report}
+            disabled={busy}
+            onPaste={(e) => {
+              e.stopPropagation();
+              const md = e.clipboardData.getData('text/markdown');
+              if (md) {
+                e.preventDefault();
+                setReport(md);
+                setSaved(false);
+              }
+            }}
+            onChange={(e) => {
+              setReport(e.target.value);
+              setSaved(false);
+            }}
+          />
+          {report && (
+            <div role="status">
+              {report.length.toLocaleString()} characters ? {report.match(/^#{1,6}\s/gm)?.length ?? 0} Markdown headings
+              ? {report.match(/https?:\/\//gi)?.length ?? 0} links
+              <div style={{ overflowWrap: 'anywhere' }}>Ending ? {report.trimEnd().slice(-150)}</div>
+            </div>
+          )}
+          {problem && <div role="alert">{problem}</div>}
+          <div>
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={busy || !!problem || !title.trim() || !report.trim()}
+            >
+              Save to Research
+            </button>
+          </div>
+          <span role="status">
+            {saved
+              ? 'Saved as Markdown in Files ? Research.'
+              : 'Saved reports are searchable in your NightPort vault. Only paste material you want available there.'}
+          </span>
+        </div>
+      )}
+    </>
   );
 }

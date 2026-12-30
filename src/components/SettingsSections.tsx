@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppInfo, Result, UpdateStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { isRemote } from '../remote/bridge';
 import { updateNote } from '../updateNote';
 import { installLabel, setUpdateStatus, useUpdates } from '../updates';
 import { COPYRIGHT_LINE } from '../public-ui/catalog';
 import { hasDesktopBridge, type ProfilesStoreValue } from '../public-ui/profilesStore';
-import { AccountsSettings } from './AccountsSettings';
+import { AccountsSettings, ModelsOnPc } from './AccountsSettings';
 import { buildSanitizedDebugBundle } from './debugBundle';
 import { AccountSettings } from './AccountSettings';
 import { DesktopLinkSettings } from './DesktopLinkSettings';
@@ -28,11 +29,22 @@ export function SubscriptionsSection({ onError }: { onError(message: string): vo
   const desktop = hasDesktopBridge();
   return (
     <div className="pub-stack" data-testid="subscriptions-section">
-      {desktop ? (
+      {isRemote ? (
+        <ModelsOnPc onError={onError} />
+      ) : desktop ? (
         <AccountsSettings onError={onError} />
       ) : (
         <SettingNote>Accounts are set up on the computer.</SettingNote>
       )}
+    </div>
+  );
+}
+
+/** In place of a section that only the PC can show or change, on a phone's page. */
+export function OnPcSection({ what }: { what: string }) {
+  return (
+    <div className="pub-stack" data-testid="settings-on-pc">
+      <SettingNote>{what} in Nightport on your computer.</SettingNote>
     </div>
   );
 }
@@ -138,7 +150,9 @@ export function PhoneSection({ store, onError }: { store: ProfilesStoreValue; on
 
   return (
     <div className="pub-stack" data-testid="phone-section">
-      {desktop ? (
+      {isRemote ? (
+        <OnPcSection what="Phones are paired and removed" />
+      ) : desktop ? (
         <>
           {store.edition === 'private' && <PhoneSettings onError={onError} />}
           <DesktopLinkSettings onError={onError} />

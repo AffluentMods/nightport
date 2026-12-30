@@ -46,6 +46,7 @@
 		margin-top: 22px;
 	}
 	.search input {
+		min-width: 0;
 		flex: 1;
 		min-height: 46px;
 		padding: 0 14px;
@@ -79,4 +80,5 @@
 		color: var(--color-text-3);
 		font-size: 14px;
 	}
+	@media (max-width: 420px) { .search { flex-direction: column } }
 </style>

@@ -40,10 +40,19 @@ export async function providerFetch(
   return fetchImpl(url, { ...init, redirect: 'error' });
 }
 
-/** A reply body as text, refusing more than `max` bytes. */
-export async function readCapped(res: Response, max: number): Promise<string> {
+/** A reply body as text, refusing more than `max` bytes. After `withinMs`, what came by then. */
+export async function readCapped(res: Response, max: number, withinMs?: number): Promise<string> {
   if (!res.body) return '';
   const reader = res.body.getReader();
+  const timer = withinMs ? setTimeout(() => void reader.cancel().catch(() => undefined), withinMs) : undefined;
+  try {
+    return await readAll(reader, max);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readAll(reader: ReadableStreamDefaultReader<Uint8Array>, max: number): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {

@@ -5,7 +5,65 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ftsQuery } from '../memory/fts';
 import type { BrainCard, BrainCardList, BrainCardQuery } from '../shared/types';
-import { PLAYBOOKS, compileIndex, daysSince, fuseRanks, isStale, slugOf, type IndexLine } from './model';
+import {
+  PLAYBOOKS,
+  compileIndex,
+  daysSince,
+  evidenceLabel,
+  fuseRanks,
+  isStale,
+  slugOf,
+  type CardEvidence,
+  type IndexLine,
+} from './model';
+
+interface CardMetaRow {
+  card_id: string;
+  description: string;
+  when_to_use: string;
+  evidence: string;
+}
+
+const EMPTY_META = { description: '', whenToUse: '', evidence: '' as CardEvidence };
+
+function hasMetaTable(db: DatabaseSync): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'brain_card_meta'").get());
+}
+
+function asEvidence(raw: string | undefined): CardEvidence {
+  return raw === 'runtime' || raw === 'source' || raw === 'unverified' ? raw : '';
+}
+
+function metaFor(db: DatabaseSync, id: string): { description: string; whenToUse: string; evidence: CardEvidence } {
+  if (!hasMetaTable(db)) return EMPTY_META;
+  const r = db
+    .prepare('SELECT card_id, description, when_to_use, evidence FROM brain_card_meta WHERE card_id = ?')
+    .get(id) as CardMetaRow | undefined;
+  return r ? { description: r.description, whenToUse: r.when_to_use, evidence: asEvidence(r.evidence) } : EMPTY_META;
+}
+
+function metaForIds(
+  db: DatabaseSync,
+  ids: readonly string[],
+): Map<string, { description: string; whenToUse: string; evidence: CardEvidence }> {
+  const out = new Map<string, { description: string; whenToUse: string; evidence: CardEvidence }>();
+  if (!ids.length || !hasMetaTable(db)) return out;
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    const rows = db
+      .prepare(
+        `SELECT card_id, description, when_to_use, evidence FROM brain_card_meta WHERE card_id IN (${chunk.map(() => '?').join(', ')})`,
+      )
+      .all(...chunk) as unknown as CardMetaRow[];
+    for (const r of rows)
+      out.set(r.card_id.toLowerCase(), {
+        description: r.description,
+        whenToUse: r.when_to_use,
+        evidence: asEvidence(r.evidence),
+      });
+  }
+  return out;
+}
 
 interface CardRow {
   id: string;
@@ -188,11 +246,37 @@ export function listCards(db: DatabaseSync, f: BrainCardQuery = {}, now: Date = 
   };
 }
 
+/** A scope's cards at some of its paths: how many, and one of each of these types to begin with. */
+export function cardsAt(
+  db: DatabaseSync,
+  scope: string,
+  at: (path: string) => boolean,
+  types: readonly BrainCard['type'][],
+): { count: number; examples: Pick<BrainCard, 'id' | 'title' | 'type'>[] } {
+  const rows = (
+    db.prepare('SELECT id, title, type, path FROM brain_cards WHERE scope = ? ORDER BY path').all(scope) as {
+      id: string;
+      title: string;
+      type: BrainCard['type'];
+      path: string;
+    }[]
+  ).filter((r) => at(r.path));
+  const examples = types.flatMap((t) => {
+    // A template is for writing a card, and shows nothing yet.
+    const first = rows.find((r) => r.type === t && !/\/templates\//.test(r.path));
+    return first ? [{ id: first.id, title: first.title, type: first.type }] : [];
+  });
+  return { count: rows.length, examples };
+}
+
 export interface CardDetail {
   card: BrainCard;
   /** The body as indexed: without properties, redacted. */
   text: string;
   cover: string | null;
+  description: string;
+  whenToUse: string;
+  evidence: CardEvidence;
   links: { id: string; title: string }[];
   backlinks: { id: string; title: string }[];
 }
@@ -204,15 +288,25 @@ export function cardById(db: DatabaseSync, id: string, now: Date = new Date()): 
   if (!r) return null;
   const links = db
     .prepare(
-      'SELECT t.id, t.title FROM brain_card_edges e JOIN brain_cards t ON t.id = e.target_id WHERE e.source_id = ? ORDER BY t.title LIMIT 100',
+      'SELECT DISTINCT t.id, t.title FROM brain_card_edges e JOIN brain_cards t ON t.id = e.target_id WHERE e.source_id = ? ORDER BY t.title LIMIT 100',
     )
     .all(r.id) as { id: string; title: string }[];
   const backlinks = db
     .prepare(
-      'SELECT s.id, s.title FROM brain_card_edges e JOIN brain_cards s ON s.id = e.source_id WHERE e.target_id = ? ORDER BY s.title LIMIT 100',
+      'SELECT DISTINCT s.id, s.title FROM brain_card_edges e JOIN brain_cards s ON s.id = e.source_id WHERE e.target_id = ? ORDER BY s.title LIMIT 100',
     )
     .all(r.id) as { id: string; title: string }[];
-  return { card: toCard(r, scopeNames(db), now), text: r.text, cover: r.cover, links, backlinks };
+  const meta = metaFor(db, r.id);
+  return {
+    card: toCard(r, scopeNames(db), now),
+    text: r.text,
+    cover: r.cover,
+    description: meta.description,
+    whenToUse: meta.whenToUse,
+    evidence: meta.evidence,
+    links,
+    backlinks,
+  };
 }
 
 // ---- The three tools a model uses ----
@@ -258,6 +352,10 @@ export function brainGetIndexTool(
       last_verified: string | null;
       review_cycle_days: number | null;
     }[];
+    const metas = metaForIds(
+      db,
+      rows.map((r) => r.id),
+    );
     const lines: IndexLine[] = rows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -266,6 +364,7 @@ export function brainGetIndexTool(
       status: r.status,
       summary: r.summary,
       stale: isStale({ lastVerified: r.last_verified, reviewCycleDays: r.review_cycle_days, status: r.status }, now),
+      evidence: metas.get(r.id.toLowerCase())?.evidence ?? '',
     }));
     const { l0, l1 } = compileIndex(names.get(s) ?? s, lines);
     return rows.length ? `${l0}\n\n${l1}` : `${names.get(s) ?? s}: no cards yet.`;
@@ -294,6 +393,7 @@ export function brainSearchTool(
   if (!ids.length)
     return `No card matches "${args.query}" in ${scopes ? scopes.join(' and ') : 'any project'}. Try other words, or brain_get_index for what is there.`;
   const names = scopeNames(db);
+  const metas = metaForIds(db, ids);
   const lines = ids.map((id) => {
     const r = db
       .prepare(
@@ -314,8 +414,9 @@ export function brainSearchTool(
       { lastVerified: r.last_verified, reviewCycleDays: r.review_cycle_days, status: r.status },
       now,
     );
+    const ev = evidenceLabel(metas.get(r.id.toLowerCase())?.evidence);
     const other = r.scope.toLowerCase() !== scope ? ` (from ${names.get(r.scope.toLowerCase()) ?? r.scope})` : '';
-    return `- [[${r.id}]] ${r.title}${other} | ${r.type}${r.domain ? `, ${r.domain}` : ''}${r.status ? `, ${r.status}` : ''}${stale ? ', past review' : ''}${r.summary ? ` | ${r.summary}` : ''}`;
+    return `- [[${r.id}]] ${r.title}${other} | ${r.type}${r.domain ? `, ${r.domain}` : ''}${r.status ? `, ${r.status}` : ''}${ev ? `, ${ev}` : ''}${stale ? ', past review' : ''}${r.summary ? ` | ${r.summary}` : ''}`;
   });
   return `${DATA_NOTE}\n\n${lines.join('\n')}\n\nRead the few you need with brain_read_cards.`;
 }
@@ -336,9 +437,21 @@ export function brainReadCardsTool(db: DatabaseSync, args: { ids: string[] }, no
       continue;
     }
     const c = d.card;
+    const ev = evidenceLabel(d.evidence);
+    const evidenceLine =
+      d.evidence === 'runtime'
+        ? 'Evidence: runtime-verified.'
+        : d.evidence === 'source'
+          ? 'Evidence: source-only (not runtime-verified).'
+          : d.evidence === 'unverified'
+            ? 'Evidence: unverified (not runtime-verified).'
+            : '';
     const head = [
       `# ${c.title}`,
-      `id: ${c.id} | ${c.scopeName} | ${c.type}${c.domain ? `, ${c.domain}` : ''}${c.status ? `, ${c.status}` : ''}`,
+      `id: ${c.id} | ${c.scopeName} | ${c.type}${c.domain ? `, ${c.domain}` : ''}${c.status ? `, ${c.status}` : ''}${ev ? `, ${ev}` : ''}`,
+      d.whenToUse ? `When to use: ${d.whenToUse}` : '',
+      c.status === 'draft' ? 'Status: draft (verify before treating as settled).' : '',
+      evidenceLine,
       c.lastVerified
         ? `Last checked ${c.lastVerified}${c.stale ? ' (past its review date: it may be out of date)' : ''}.`
         : c.reviewCycleDays

@@ -5,7 +5,8 @@
 //     and the tools of the MCP servers from Settings (`<server>__<tool>`), which Nightport runs
 //   The Claude desktop app: `node stdio-server.cjs --desktop --db <path> --vault <folder>`
 //     search_vault, read_note, save_research
-//   Both: the knowledge graph (graph_map, graph_find, graph_node, project_brief), read-only
+//   Both: the knowledge graph (graph_map, graph_find, graph_node, project_brief) and the built-in
+//     development knowledge (dev_knowledge), read-only
 // Reads go through a read-only connection. The only database write is propose_note's INSERT of a
 // pending note; the only file writes are save_research's, inside the vault's research folder.
 // ask_local reaches Ollama on 127.0.0.1 and nothing else.
@@ -35,6 +36,7 @@ import { SETUP_TOOL_DEFS, proposeSetupTool, setupStateText } from '../setup/brid
 import { collectSetupState } from '../setup/bridge-state';
 import { vaultIs } from '../vault/kept';
 import { SKILLS_TOOL_DEF, skillsFromDb, skillsTool } from '../skills/guide';
+import { KNOWLEDGE_TOOL, KNOWLEDGE_TOOL_DEF, knowledgeForChat } from '../knowledge/chat';
 
 interface Request {
   jsonrpc: '2.0';
@@ -152,12 +154,13 @@ const asInt = (v: unknown): number | undefined => (typeof v === 'number' && Numb
 
 export function toolsFor(state: ServerState) {
   const setup = state.proposals ? SETUP_TOOL_DEFS : [];
-  if (!state.scope) return [...VAULT_TOOL_DEFS, ...GRAPH_TOOL_DEFS, SAVE_RESEARCH_DEF, ...setup];
+  if (!state.scope) return [...VAULT_TOOL_DEFS, ...GRAPH_TOOL_DEFS, KNOWLEDGE_TOOL_DEF, SAVE_RESEARCH_DEF, ...setup];
   return [
     ...setup,
     ...MEMORY_TOOL_DEFS,
     ...VAULT_TOOL_DEFS,
     ...GRAPH_TOOL_DEFS,
+    KNOWLEDGE_TOOL_DEF,
     ...(state.vault ? [SKILLS_TOOL_DEF, ...MEMORY_EDIT_TOOL_DEFS] : []),
     ...(state.askLocal ? [ASK_LOCAL_DEF] : []),
     ...(state.crew ? CREW_TOOL_DEFS : []),
@@ -170,8 +173,11 @@ function callTool(state: ServerState, name: unknown, args: Record<string, unknow
   if (name === 'propose_setup' && state.proposals)
     return proposeSetupTool(state.proposals(), args, state.source, state.dataDir ?? null);
   const scope = state.scope;
-  if (GRAPH_TOOL_NAMES.includes(name as never)) return callGraphTool(state.read, name as string, args);
-  if (name === 'skills' && state.vault) return skillsTool(skillsFromDb(state.read, state.vault), args);
+  // The desktop app's server has no search_history or get_chat, so no answer sends it to them.
+  const has = { chats: Boolean(scope) };
+  if (GRAPH_TOOL_NAMES.includes(name as never)) return callGraphTool(state.read, name as string, args, undefined, has);
+  if (name === KNOWLEDGE_TOOL) return knowledgeForChat(state.read, scope, args);
+  if (name === 'skills' && state.vault) return skillsTool(skillsFromDb(state.read, state.vault, scope), args);
   if ((name === 'update_memory' || name === 'save_skill') && state.vault)
     return memoryEditTool(state.vault, name, args);
   switch (name) {
@@ -194,10 +200,10 @@ function callTool(state: ServerState, name: unknown, args: Record<string, unknow
       return proposeNoteTool(state.write(), scope!, { text: args.text }, state.source);
     case 'search_vault':
       if (typeof args.query !== 'string') return { error: 'query must be a string' };
-      return searchVaultTool(state.read, { query: args.query });
+      return searchVaultTool(state.read, { query: args.query }, has);
     case 'read_note':
       if (typeof args.path !== 'string') return { error: 'path must be a string' };
-      return readNoteTool(state.read, { path: args.path, offset: asInt(args.offset) });
+      return readNoteTool(state.read, { path: args.path, offset: asInt(args.offset) }, has);
     case 'save_research':
       if (!state.vault) return { error: 'save_research needs --vault' };
       return saveResearchTool(state.read, state.vault, args);

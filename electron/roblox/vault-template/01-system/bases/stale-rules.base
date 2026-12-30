@@ -1,0 +1,42 @@
+filters:
+  and:
+    - '!file.path.contains("01-system/templates")'
+    - '!file.path.contains("90-archive")'
+    - 'status == "active" || status == "needs-review"'
+formulas:
+  days_since_verified: 'if(last_verified, ((today() - date(last_verified)) / 86400000).round(), 999)'
+  is_stale: 'if(last_verified && review_cycle_days, ((today() - date(last_verified)) / 86400000) > review_cycle_days, true)'
+properties:
+  file.name:
+    displayName: Note
+  note.domain:
+    displayName: Domain
+  note.last_verified:
+    displayName: Verified
+  formula.days_since_verified:
+    displayName: Age (days)
+  formula.is_stale:
+    displayName: Stale?
+views:
+  - type: table
+    name: Stale rules
+    filters:
+      and:
+        - 'formula.is_stale == true'
+    order:
+      - file.name
+      - note.domain
+      - note.last_verified
+      - formula.days_since_verified
+    sort:
+      - property: formula.days_since_verified
+        direction: DESC
+  - type: table
+    name: Needs review
+    filters:
+      and:
+        - 'status == "needs-review"'
+    order:
+      - file.name
+      - note.domain
+      - note.last_verified

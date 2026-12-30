@@ -437,7 +437,9 @@ describe('Worktree dependency sharing (worktree-setup)', () => {
 describe('BrowserService.pickElement', () => {
   function makeService(
     runImpl: (action: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>,
-    extensionVersion = '1.7.2',
+    extensionVersion = (
+      JSON.parse(readFileSync('electron/browser/extension/manifest.json', 'utf8')) as { version: string }
+    ).version,
   ) {
     const dir = makeTemp('np-browser-');
     const svc = new BrowserService({

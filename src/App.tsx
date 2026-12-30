@@ -37,7 +37,7 @@ import { useToastTimer } from './components/toastTimer';
 import { ChatPeekDrawer } from './components/ChatHotlink';
 import { AppLinks } from './components/FileLinks';
 import { api, unwrap } from './api';
-import { useRecording, useRecordingNames } from './recording';
+import { useRecording, useRecordingNames, useRedactor } from './recording';
 import type { Crew, ModelProfile } from '../electron/shared/profiles';
 import { FirstRunOnboarding } from './components/FirstRunOnboarding';
 import { GetStartedPane } from './components/GetStartedPane';
@@ -49,6 +49,7 @@ import { useProfilesStore } from './public-ui/profilesStore';
 import { isRemote } from './remote/bridge';
 import { Sidebar, type ChatAction, type ChatActivity, type SidebarPage } from './components/Sidebar';
 import { ConfirmHost, confirmDialog } from './components/ConfirmDialog';
+import { dictationWaits } from './components/Dictation';
 import { appendToDraft, chatDraftKey, hasStoredDraft } from './components/useDraft';
 import { TasksPane } from './components/TasksPane';
 import { UsagePane } from './components/UsagePane';
@@ -104,7 +105,15 @@ import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { SideResizer, useSideShare } from './components/SideResizer';
 import { matchesShortcut, useKeybindings } from './keybindings';
 import { activeChatId } from './chat/page';
-import { MAX_TABS, addTab, tabAfterClosing, takeClosed } from './tabs';
+import {
+  MAX_TABS,
+  addTab,
+  pairAfterLeaving,
+  pairAfterOpening,
+  tabAfterClosing,
+  takeClosed,
+  type ChatPair,
+} from './tabs';
 import { putToSleep } from './sleep';
 import { snoozeUntilFor } from './inbox';
 
@@ -138,7 +147,8 @@ type View =
   | { kind: 'compare'; id?: string }
   | { kind: 'skills' }
   | { kind: 'archived' }
-  | { kind: 'city' }
+  /** The Brain; `at: 'knowledge'` is its built-in development knowledge. */
+  | { kind: 'city'; at?: 'knowledge' }
   /** Project mode: the project's chats as a crew, and its Ship / Store checklist. */
   | { kind: 'crew' }
   | { kind: 'ship' }
@@ -159,19 +169,20 @@ export const ERROR_SHOWN_MS = 6000;
  * app's tools), in Nightport's own dialog. It says the question is on screen, then sends the answer.
  */
 function MainProcessAsks() {
+  const rec = useRedactor();
   useEffect(
     () =>
       api.asks.onAsk((q) => {
         void api.asks.seen({ id: q.id });
         void confirmDialog({
-          title: q.title,
-          body: q.body,
+          title: rec.text(q.title),
+          body: rec.text(q.body),
           confirm: q.confirm,
           cancel: q.cancel,
           danger: q.danger,
         }).then((ok) => api.asks.answer({ id: q.id, ok }));
       }),
-    [],
+    [rec],
   );
   return null;
 }
@@ -444,10 +455,13 @@ export function App() {
   });
   /** Tabs I closed, the last one first. */
   const closedTabs = useRef<number[]>([]);
-  /** The chat beside the open one (split view), kept while another page is up. */
-  const [splitChatId, setSplitChatId] = useState<number | null>(null);
-  /** The chat that was open last, to put beside the next one when that is the one beside it now. */
-  const [mainChatId, setMainChatId] = useState<number | null>(null);
+  /**
+   * Split view, kept while another page is up: the chat that was open last (main), and the one beside
+   * it. A chat closed, archived or deleted leaves it, from whatever page that was done.
+   */
+  const [{ main: mainChatId, beside: splitChatId }, setPair] = useState<ChatPair>({ main: null, beside: null });
+  const setSplitChatId = (id: number | null) => setPair((p) => ({ ...p, beside: id }));
+  const leaveSplit = (...ids: number[]) => setPair((p) => pairAfterLeaving(p, new Set(ids)));
   const [splitShare, setSplitShare] = useSideShare('split-chat', 0.48);
   const splitContainerRef = useRef<HTMLDivElement>(null);
 
@@ -525,6 +539,28 @@ export function App() {
   useEffect(() => {
     if (narrow) setSidebarOpen(false);
   }, [narrow, view]);
+  const [setups, setSetups] = useState(0);
+  const showingNeeds = pageView.kind === 'needs';
+  // Those come from outside the app, with no event: looked for as Needs you does (SetupProposals.tsx).
+  useEffect(() => {
+    if (isRemote || showingNeeds) return;
+    let active = true;
+    const look = () =>
+      void unwrap(api.setup.proposals())
+        .then((l) => {
+          if (active) setSetups(l.length);
+        })
+        .catch(() => undefined);
+    look();
+    const timer = setInterval(() => !document.hidden && look(), 5000);
+    window.addEventListener('focus', look);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', look);
+    };
+  }, [showingNeeds]);
+
   const [handoffsWaiting, setHandoffsWaiting] = useState(0);
   // Their projects too, so Needs you can say how many projects are waiting on me.
   const [handoffProjectIds, setHandoffProjectIds] = useState<number[]>([]);
@@ -764,10 +800,8 @@ export function App() {
   const openedChatId = pageView.kind === 'chat' ? pageView.chatId : null;
   openChatRef.current = openedChatId;
   // Opening the chat that is beside (its tab, the sidebar, a link) swaps the two, so both stay in view.
-  if (openedChatId !== null && openedChatId !== mainChatId) {
-    setMainChatId(openedChatId);
-    if (openedChatId === splitChatId) setSplitChatId(mainChatId);
-  }
+  if (openedChatId !== null && openedChatId !== mainChatId)
+    setPair((p) => pairAfterOpening(p, openedChatId, chatsById));
   const splitChat =
     openedChatId === null || splitChatId === null || splitChatId === openedChatId
       ? null
@@ -796,8 +830,8 @@ export function App() {
     const left = wasOnScreen.current.filter((id) => !now.includes(id));
     wasOnScreen.current = now;
     for (const id of left) {
-      // Something half-written in it is worth keeping, and it's found again in the sidebar.
-      if (hasStoredDraft(chatDraftKey(id))) continue;
+      // Something half-written in it is worth keeping, and so is what I said there. It's found again in the sidebar.
+      if (hasStoredDraft(chatDraftKey(id)) || dictationWaits(id)) continue;
       void unwrap(api.chats.discardIfEmpty({ id }))
         .then((projectId) => (projectId === null ? undefined : Promise.all([loadChats(projectId), loadPinned()])))
         .catch(() => undefined);
@@ -1311,14 +1345,17 @@ export function App() {
   const worktreeLosses = (chat: Chat, check: ArchiveCheck) =>
     check.isWorktree
       ? [
-          { label: 'Uncommitted changes', items: check.uncommitted },
+          { label: 'Uncommitted changes', items: check.uncommitted.map((f) => recording.redactor.path(f)) },
           {
-            label: `Commits not merged into ${chat.baseBranch ?? 'the base'}`,
-            items: check.unmerged?.map((c) => `${c.sha.slice(0, 7)} ${c.subject}`) ?? [
+            label: `Commits not merged into ${chat.baseBranch ? recording.redactor.name(chat.baseBranch) : 'the base'}`,
+            items: check.unmerged?.map((c) => `${c.sha.slice(0, 7)} ${recording.redactor.text(c.subject)}`) ?? [
               "Nightport can't tell: git doesn't find the branch this copy was made from.",
             ],
           },
-          { label: 'Checkpoints you can still go back to', items: check.checkpoints },
+          {
+            label: 'Checkpoints you can still go back to',
+            items: check.checkpoints.map((c) => recording.redactor.text(c)),
+          },
         ].filter((l) => l.items.length > 0)
       : [];
 
@@ -1365,8 +1402,8 @@ export function App() {
       if (
         losses.length &&
         !(await confirmDialog({
-          title: `Archive "${chat.title}"?`,
-          body: `Archiving deletes its worktree and branch ${chat.branch ?? ''}. Restoring brings the chat back, but not this work.`,
+          title: `Archive "${recording.redactor.name(chat.title)}"?`,
+          body: `Archiving deletes its worktree and branch ${recording.redactor.name(chat.branch)}. Restoring brings the chat back, but not this work.`,
           lists: losses,
           confirm: 'Archive and lose this work',
           danger: true,
@@ -1374,6 +1411,7 @@ export function App() {
       )
         return;
       await unwrap(api.chats.archive({ id: chat.id }));
+      leaveSplit(chat.id);
       if (openChatRef.current === chat.id) leaveGoneChat();
       await Promise.all([loadChats(chat.projectId), loadPinned()]);
       setUndo(chat);
@@ -1395,16 +1433,17 @@ export function App() {
       const chat = allChats.find((c) => c.id === given.id) ?? given;
       const losses = worktreeLosses(chat, await unwrap(api.chats.archiveCheck({ id: chat.id })));
       const ok = await confirmDialog({
-        title: `Delete "${chat.title}"?`,
+        title: `Delete "${recording.redactor.name(chat.title)}"?`,
         body:
           "Its messages leave Nightport and can't be brought back. Its folder, with the transcript and any files, goes to the Recycle Bin." +
-          (chat.branch ? ` Its worktree and branch ${chat.branch} are deleted too.` : ''),
+          (chat.branch ? ` Its worktree and branch ${recording.redactor.name(chat.branch)} are deleted too.` : ''),
         lists: losses,
         confirm: 'Delete chat',
         danger: true,
       });
       if (!ok) return;
       await unwrap(api.chats.deleteForever({ id: chat.id }));
+      leaveSplit(chat.id);
       if (openChatRef.current === chat.id) leaveGoneChat();
       if (undo?.id === chat.id) setUndo(null);
       await Promise.all([loadChats(chat.projectId), loadPinned()]);
@@ -1608,12 +1647,12 @@ export function App() {
   const closeTab = (chatId: number) => {
     closedTabs.current = [chatId, ...closedTabs.current.filter((x) => x !== chatId)].slice(0, MAX_TABS);
     setOpenTabIds(openTabIds.filter((id) => id !== chatId));
+    leaveSplit(chatId);
     if (chatId === openedChatId) {
       // The one beside it stays, alone; else the tab next to it.
       const next = besideId ?? tabAfterClosing(openTabIds, chatId, chatsById);
-      if (besideId !== null) setSplitChatId(null);
       setView(next === null ? { kind: 'home' } : { kind: 'chat', chatId: next });
-    } else if (chatId === splitChatId) setSplitChatId(null);
+    }
   };
 
   const closeOtherTabs = (keepId: number) => {
@@ -1622,6 +1661,22 @@ export function App() {
     setOpenTabIds([keepId]);
     setSplitChatId(null);
     goToChat(keepId);
+  };
+
+  const closeTabsToSide = (anchor: number, side: 'left' | 'right') => {
+    const ids = openChatTabs.map((c) => c.id);
+    const at = ids.indexOf(anchor);
+    if (at < 0) return;
+    const closing = side === 'left' ? ids.slice(0, at).reverse() : ids.slice(at + 1);
+    if (!closing.length) return;
+    const removed = new Set(closing);
+    closedTabs.current = [...closing, ...closedTabs.current.filter((id) => !removed.has(id))].slice(0, MAX_TABS);
+    setOpenTabIds((current) => current.filter((id) => !removed.has(id)));
+    leaveSplit(...closing);
+    if (openedChatId !== null && removed.has(openedChatId)) {
+      // Promote a surviving split pane: the closed chat has left the pair, so it is not swapped back into view.
+      goToChat(besideId !== null && !removed.has(besideId) ? besideId : anchor);
+    }
   };
 
   const reopenTab = () => {
@@ -1639,8 +1694,7 @@ export function App() {
         : (besideId ?? openChatTabs.find((c) => c.id !== chatId)?.id ?? null);
     if (main === null) return goToChat(chatId);
     setOpenTabIds((cur) => addTab(cur, chatId, chatsById, [main]));
-    setMainChatId(main);
-    setSplitChatId(chatId);
+    setPair({ main, beside: chatId });
     if (main !== openedChatId) goToChat(main);
   };
 
@@ -1653,8 +1707,7 @@ export function App() {
     const before = splitChatId === main ? null : live(splitChatId);
     const other = before ?? tabAfterClosing(openTabIds, main, chatsById);
     if (other === null) return;
-    setMainChatId(main);
-    setSplitChatId(other);
+    setPair({ main, beside: other });
     if (main !== openedChatId) goToChat(main);
   };
 
@@ -1833,7 +1886,7 @@ export function App() {
   const checking = useRunningChecks();
   const huddlesWaiting = useMemo(() => huddleList.filter((h) => h.ready), [huddleList]);
   const huddleProject = useCallback((h: HuddleSummary) => projectOfHuddle(h, chats), [chats]);
-  const needsYou = cardsWaiting + reviewsWaiting + huddlesWaiting.length;
+  const needsYou = cardsWaiting + reviewsWaiting + huddlesWaiting.length + setups;
   const openHuddle = (h: HuddleSummary) =>
     setView(
       h.chatId !== null
@@ -1844,7 +1897,7 @@ export function App() {
     // Handoffs first, then Needs you (cards and reviews), then notes waiting.
     const asking = Object.entries(activity).find(([, a]) => a.waiting > 0);
     if (handoffsWaiting > 0) setView({ kind: 'needs' });
-    else if (reviewsWaiting > 0) setView({ kind: 'needs' });
+    else if (reviewsWaiting > 0 || setups > 0) setView({ kind: 'needs' });
     else if (asking) openChat(Number(asking[0]));
     else if (huddlesWaiting.length > 0) setView({ kind: 'needs' });
     else setView({ kind: 'notes' });
@@ -2221,10 +2274,9 @@ export function App() {
                     project: scopeProject,
                     profileTitle: profileTitle(scopeProject.id),
                     ship: scopeShips(scopeProject.id),
-                    checks:
-                      gameChecks?.info && gameChecks.info.engine !== 'roblox'
-                        ? { failed: gameChecks.latest.filter((c) => c.state === 'failed').length }
-                        : null,
+                    checks: gameChecks?.info
+                      ? { failed: gameChecks.latest.filter((c) => c.state === 'failed').length }
+                      : null,
                     studioStatus: studioStatuses[scopeProject.id] ?? null,
                   }
                 : null
@@ -2257,6 +2309,7 @@ export function App() {
                 onSelect={goToChat}
                 onClose={closeTab}
                 onCloseOthers={closeOtherTabs}
+                onCloseSide={closeTabsToSide}
                 onOpenInSplit={openBeside}
                 onToggleSplit={toggleSplitChat}
                 onNewChat={() => void newChat(newChatProject?.id ?? null, false, null)}
@@ -2293,7 +2346,7 @@ export function App() {
             {error && (
               <div className="banner" role="alert" data-testid="error-banner" {...errorToastHandlers}>
                 <Icon name="alert" />
-                <span className="spacer">{error}</span>
+                <span className="spacer">{recording.redactor.text(error)}</span>
                 <button type="button" className="ghost small" onClick={() => setError(null)}>
                   Dismiss
                 </button>
@@ -2484,6 +2537,15 @@ export function App() {
                       onOpenNotes={() => setView({ kind: 'notes' })}
                       onOpenApprovals={openApprovals}
                       onError={setError}
+                      {...(isRemote
+                        ? {}
+                        : {
+                            project: scopeProject,
+                            knowledge: pageView.at === 'knowledge',
+                            onKnowledge: (open: boolean) =>
+                              setView(open ? { kind: 'city', at: 'knowledge' } : { kind: 'city' }),
+                            onSetUpProject: setGameStudioProjectId,
+                          })}
                     />
                   </Suspense>
                 )}
@@ -2497,6 +2559,7 @@ export function App() {
                 )}
                 {pageView.kind === 'needs' && (
                   <NeedsYouPane
+                    onSetupCount={setSetups}
                     onOpenChat={openChatIn}
                     onChanged={loadReviews}
                     onError={setError}
@@ -2676,6 +2739,7 @@ export function App() {
                     onOpenAssets={() => setView({ kind: 'artwork' })}
                     onOpenNeeds={() => setView({ kind: 'needs' })}
                     onOpenSkills={() => setView({ kind: 'skills' })}
+                    onOpenKnowledge={isRemote ? undefined : () => setView({ kind: 'city', at: 'knowledge' })}
                     onNewChat={() => void newChat(scopeProject.id, false, null)}
                     studioStatus={isRemote ? null : (studioStatuses[scopeProject.id] ?? null)}
                     onOpenGameStudio={isRemote ? undefined : () => setGameStudioProjectId(scopeProject.id)}
@@ -2693,6 +2757,7 @@ export function App() {
                 )}
                 {((pageView.kind === 'home' && !scopeProject) || (pageView.kind === 'chat' && !currentChat)) && (
                   <HomePane
+                    setups={setups}
                     projects={projects}
                     newChatProject={newChatProject}
                     chatsKey={chatsKey}

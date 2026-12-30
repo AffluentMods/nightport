@@ -15,6 +15,8 @@
 //     its builders report on each ("hard": stuck at first, "long": takes a while), and it accepts what
 //     comes back, all but a task "with me". A task that is "shown" has to compile and to feel right first
 //   "accept task 1" (a team's lead) accepts it
+//   a line 'call team_work: {json}' (or run_game_checks, game_proof, Write, Bash) is one step with just that input, in a
+//     task's brief as well. Bash asks on a card and runs nothing; one that is refused ends the turn with a report of it
 //   the Skills page skill writer brief: answers with a real SKILL.md (an edit adds one rule)
 //   anything else: echoes the prompt back, streamed in pieces, naming any attached files
 import { randomUUID } from 'node:crypto';
@@ -57,6 +59,7 @@ import {
 } from '../chat/crew';
 import { teamArgs } from '../chat/team-tool';
 import { proofArgs } from '../games/proof-tool';
+import { gameRunArgs } from '../games/tools';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -309,8 +312,79 @@ export class FakeSession implements ProviderSession {
     return true;
   }
 
+  /** The steps a message names on lines of their own, one after the other; false when it names none. */
+  private async scriptedCalls(original: string): Promise<boolean> {
+    const steps = [...original.matchAll(/^call (\w+): (\{.*\})\s*$/gm)];
+    if (!steps.length) return false;
+    const title = /Task \d+ on the team's work list: ([^\n]+)/.exec(original)?.[1];
+    const lead = title ? `${title}: ` : '';
+    let said = '';
+    for (const [, name, json] of steps) {
+      const input = JSON.parse(json!) as Record<string, unknown>;
+      const toolUseId = `toolu_${randomUUID()}`;
+      const crew: Record<string, string> = {
+        team_work: CREW_TOOLS.team,
+        run_game_checks: CREW_TOOLS.gameRun,
+        game_proof: CREW_TOOLS.gameProof,
+      };
+      this.emit({ kind: 'tool-start', toolUseId, tool: crew[name!] ?? name!, input });
+      let ok = true;
+      try {
+        if (name === 'Bash') {
+          const requestId = randomUUID();
+          const answer = await new Promise<PermissionAnswer>((resolve) => {
+            this.answers.set(requestId, resolve);
+            this.emit({ kind: 'permission', request: { requestId, toolUseId, tool: name, input, canRemember: true } });
+          });
+          this.emit({ kind: 'permission-resolved', requestId, toolUseId, allowed: answer.allow });
+          if (!answer.allow) {
+            this.emit({ kind: 'tool-end', toolUseId, ok: false, output: `Denied: ${answer.message ?? ''}` });
+            await this.reply(
+              `${lead}built. Refused: ${String(input.command)}. The reason given: ${answer.message ?? 'none'}`,
+            );
+            return true;
+          }
+          said = 'It ran.';
+        } else if (name === 'Write') {
+          const file = path.join(this.opts.cwd, String(input.file_path));
+          mkdirSync(path.dirname(file), { recursive: true });
+          writeFileSync(file, String(input.content));
+          said = `Wrote ${String(input.file_path)}.`;
+        } else said = await this.crewStep(name!, input);
+      } catch (e) {
+        ok = false;
+        said = e instanceof Error ? e.message : String(e);
+      }
+      this.emit({ kind: 'tool-end', toolUseId, ok, output: said });
+    }
+    await this.reply(`${lead}${said}`);
+    return true;
+  }
+
+  private async crewStep(name: string, input: Record<string, unknown>): Promise<string> {
+    const chatId = this.opts.scope.chatId;
+    const tools = this.crew?.tools;
+    if (chatId !== undefined && name === 'team_work' && tools?.team && this.crew?.onTeam?.(chatId))
+      return tools.team(chatId, teamArgs(input));
+    if (chatId !== undefined && this.crew?.onGame?.(chatId)) {
+      if (name === 'run_game_checks' && tools?.gameRun) return tools.gameRun(chatId, gameRunArgs(input));
+      if (name === 'game_proof' && tools?.gameProof) return tools.gameProof(chatId, proofArgs(input));
+    }
+    throw new Error(`This chat has no ${name}.`);
+  }
+
   /** What a chat on a team does with what reaches it (teams.ts); false when it's none of that. */
   private async teamScript(original: string): Promise<boolean> {
+    // A builder that waited for its game's checks, and a lead whose builder's work failed them.
+    const mine = /Task \d+ "([^"]+)" is still yours/.exec(original)?.[1];
+    if (mine) {
+      await this.reply(`${mine}: built, and I read what its checks found.`);
+      return true;
+    }
+    if (original.includes("this game's quick checks ran by themselves after")) {
+      await this.reply('I read the errors before I send anything back.');
+      return true;
+    }
     const title = /Task \d+ on the team's work list: ([^\n]+)/.exec(original)?.[1];
     if (title) {
       if (/\bhard\b/.test(title) && !original.includes('What to fix, or to know first')) {
@@ -424,6 +498,7 @@ export class FakeSession implements ProviderSession {
       await this.reply([lead, ...said].filter(Boolean).join('\n\n'));
       return;
     }
+    if (await this.scriptedCalls(original)) return;
     if (await this.teamScript(original)) return;
     if (await this.gameScript(original)) return;
     // The Skills page's skill writer: a real SKILL.md in a fenced block. An edit keeps the skill and
@@ -945,13 +1020,20 @@ export class FakeSession implements ProviderSession {
             ? `Skills plugin: ${this.opts.skills.plugin}`
             : ''
           : (this.opts.skills?.note ?? '');
-      const known = [this.opts.preamble, skills, this.opts.teamRoleNote].filter(Boolean).join('\n\n');
+      const known = [
+        this.opts.preamble,
+        this.opts.toolNote?.({ tools: true, chats: true, askLocal: true }),
+        skills,
+        this.opts.teamRoleNote?.({ tools: true, chats: true }),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
       // A long dump, streamed in big pieces so the tests don't hang on its length.
       await this.reply(known ? `What I was told at the start:\n\n${known}` : 'I was told nothing about you.', 60);
       return;
     }
     if (lower.includes('what is your role')) {
-      await this.reply(this.opts.teamRoleNote || 'No team role assigned.');
+      await this.reply(this.opts.teamRoleNote?.({ tools: true, chats: true }) || 'No team role assigned.');
       return;
     }
     if (lower.includes('background job')) {

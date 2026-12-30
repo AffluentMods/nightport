@@ -8,7 +8,7 @@
 		{
 			id: 'windows',
 			os: 'Windows',
-			items: [{ key: 'windows', label: 'Windows installer', kind: '.exe', how: 'Run it and follow the installer.' }]
+			items: [{ key: 'windows', label: 'Windows installer', kind: '.exe', how: 'This installer has no Windows publisher signature. SmartScreen may warn you. Compare the SHA-256 below before opening it.' }]
 		},
 		{
 			id: 'macos',
@@ -59,11 +59,11 @@
 <div class="container editorial">
 	<header class="page-head">
 		<p class="t-meta">Download</p>
-		<h1>Download Nightport. <span class="soft">Free, with no account.</span></h1>
+		<h1>Get Nightport</h1>
 		{#if data.release}
-			<p class="lead">Version {data.release.version} for {systems}. Each file's SHA-256 is beside it.</p>
+			<p class="lead">Version {data.release.version} for {systems}. Choose an installer below.</p>
 		{:else}
-			<p class="lead">The first public release is being prepared. The downloads below appear here as soon as it is published.</p>
+			<p class="lead">The release list is unavailable right now. Please check back shortly.</p>
 		{/if}
 		{#if data.release?.notes}
 			<!-- Folded, so the download for this computer is the first thing under the title. -->
@@ -84,7 +84,7 @@
 
 	<div class="groups">
 		{#each ordered as g (g.id)}
-			<section class="group" id={g.id} aria-labelledby={`${g.id}-title`}>
+			<section class="group" class:preferred={g.id === data.os} id={g.id} aria-labelledby={`${g.id}-title`}>
 				<h2 id={`${g.id}-title`}>{g.os}{#if g.id === data.os}<span class="yours t-meta">Your system</span>{/if}</h2>
 				<ul class="rows">
 					{#each g.items as item (item.key)}
@@ -333,4 +333,10 @@
 	.check {
 		margin-top: 72px;
 	}
+
+	.preferred .rows { background:linear-gradient(125deg,#192a54,#101a32); border-color:#465c98 }
+	.yours { font-size:12px; letter-spacing:.04em; background:#acbcff1a; color:#c2cfff; padding:4px 10px; border-radius:30px }
+	.group { scroll-margin-top:100px }
+	.meta .mono { overflow-wrap:anywhere }
+	@media(max-width:460px) { .row { padding:18px 14px } .group h2 { flex-wrap:wrap } }
 </style>

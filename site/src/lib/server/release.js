@@ -103,7 +103,7 @@ export function notesOf(text) {
  * @param {App.Platform | undefined} platform
  */
 export async function loadRelease(platform) {
-	const bucket = platform?.env?.DOWNLOADS;
+	const bucket = dev ? null : platform?.env?.DOWNLOADS;
 	try {
 		if (bucket) {
 			const obj = await bucket.get('latest.json');
