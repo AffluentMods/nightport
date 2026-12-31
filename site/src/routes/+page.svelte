@@ -43,9 +43,9 @@
 <section class="harbor" aria-labelledby="hero-title">
 	<div class="intro">
 		<div class="sky"></div>
-		<a class="news" href="/changelog">Nightport {version}<span class="divider"></span>What’s new <span aria-hidden="true">→</span></a>
-		<h1 id="hero-title">Get your AIs <em>talking.</em></h1>
-		<p>Bring Claude, Codex and Gemini into one huddle. Let them challenge a plan, then choose who builds it.</p>
+		<a class="news" href="/changelog">New in Nightport {version} <span aria-hidden="true">→</span></a>
+		<h1 id="hero-title">One project.<br/><em>One AI team.</em></h1>
+		<p>Bring Claude, Codex and Gemini into one chat. Compare their plans, choose who builds and review the changes together.</p>
 		<div class="actions">
 			{@render download()}
 			<a class="btn btn-lg explore" href="#tour">Take the tour <span aria-hidden="true">↓</span></a>
@@ -142,7 +142,7 @@
 	.intro { position:relative; padding:clamp(62px,5.2vw,96px) 22px 0 }
 	.news { display:inline-flex; gap:10px; align-items:center; font-size:13px; color:#e2e6ff; text-decoration:none; min-height:44px; padding:0 12px; border-radius:8px; transition:background .2s }
 	.news:hover,.explore:hover { background:#35457d }
-	.divider { height:13px; width:1px; background:#a6b7ff55 }
+
 	h1,h2 { color:#fafbff; font-weight:620; letter-spacing:-.055em; line-height:1.08; margin:0 }
 	h1 { font-size:clamp(52px,5.55vw,100px); margin:12px auto 19px }
 	em { font-style:normal; color:#b9caff }
@@ -208,4 +208,21 @@
 	@media(forced-colors:active) { em { -webkit-text-fill-color:currentColor } }
 
 	@media(max-width:360px) { .intro .actions { flex-direction:column } .intro .btn { width:215px } }
+
+	.news {color:#c8d6ff;border:1px solid #b1caff35;border-radius:30px;min-height:34px;background:#19213880}
+	.sky {opacity:.74}
+	@media(min-width:1000px){
+		.harbor {display:grid;grid-template-columns:40% minmax(0,1fr);align-items:center;gap:4%;padding:clamp(72px,8vw,136px) max(5vw,(100vw - 1350px)/2);border-bottom:1px solid var(--color-border)}
+		.intro {position:static;text-align:left;padding:0}
+		.sky {height:100%;background-size:cover;background-position:center 45%;opacity:.7;mask-image:linear-gradient(90deg,#0002,#000 85%)}
+		.harbor::before {content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(transparent 65%,var(--color-page))}
+		h1 {font-size:clamp(56px,5.8vw,90px);margin:26px 0 20px;line-height:1.01}
+		.intro p {margin:0;text-wrap:pretty;max-width:24em;font-size:clamp(18px,1.42vw,21px)}
+		.intro .actions {justify-content:flex-start}
+		.intro .btn {font-size:15px;padding-inline:17px}
+		.preview {display:flex;flex-direction:column-reverse;margin:0;gap:20px}
+		.demo {width:100%;margin:0;box-shadow:0 28px 65px #02040acf}
+		.switch {background:#10131ef2}
+	}
+	@media(max-width:999px){h1{margin-top:20px}.intro{padding-top:48px}}
 </style>

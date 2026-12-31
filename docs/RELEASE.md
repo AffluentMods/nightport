@@ -15,6 +15,8 @@ committed.
 
 ## Before any release
 
+Every public update, including a hotfix or a later platform rollout, includes the [Discord changelog](#discord-changelog). Track it separately from the website and updater.
+
 1. **Version:** set `version` in `package.json` (plain `x.y.z`). All three scripts read it from
    there; the Windows and Mac scripts also check that the packaged app reports the same version.
 2. **License:** `LICENSE` at the repo root (GPL-3.0) goes into every package; Setup shows no licence page. What
@@ -180,6 +182,14 @@ The maintainer does these by hand:
    a version the current one.
 5. **Publishing**: the downloads page and changelog on the website, then the source on GitHub. There
    are no GitHub releases: the installers are only on the website.
+6. **Discord changelog**. Follow the steps below and record the queue ID or verified post URL in the release handoff.
+
+## Discord changelog
+
+For each public update, verify the live downloads and store availability, then queue the
+release notes for the Nightport changelog forum. Check for an existing draft or thread first.
+Keep the version and wording aligned with the app and website. Confirm the posted link after
+owner approval. The private maintainer checkout has the detailed checklist in `ops/RELEASE.md`.
 
 ## Where the files land
 

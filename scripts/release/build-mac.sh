@@ -49,7 +49,7 @@ cd "$REPO"
 IDENTITY="${NIGHTPORT_MAC_IDENTITY:-}"
 if [ "$SIGNED" = 1 ]; then
   [ -n "$IDENTITY" ] || fail "set NIGHTPORT_MAC_IDENTITY to the Developer ID Application identity (or pass --unsigned)"
-  security find-identity -v -p codesigning ${NIGHTPORT_MAC_KEYCHAIN:+"$NIGHTPORT_MAC_KEYCHAIN"} | grep -qF "$IDENTITY" \
+  security find-identity -v -p codesigning ${NIGHTPORT_MAC_KEYCHAIN:+"$NIGHTPORT_MAC_KEYCHAIN"} | grep -F "$IDENTITY" >/dev/null \
     || fail "no valid code signing identity matches NIGHTPORT_MAC_IDENTITY in the keychain"
 fi
 
@@ -61,8 +61,9 @@ VERSION="$(node -p "require('./package.json').version")"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "package.json has no plain x.y.z version: $VERSION"
 say "Nightport $VERSION, public edition, macOS $ARCH"
 
-if grep -q PLACEHOLDER LICENSE 2>/dev/null || ! grep -q 'GNU GENERAL PUBLIC LICENSE' LICENSE 2>/dev/null; then
-  say "WARNING: LICENSE is still the placeholder; this build is for testing only"
+[ -s LICENSE ] || fail "missing LICENSE in the release source"
+if grep -q PLACEHOLDER LICENSE || ! grep -q 'GNU GENERAL PUBLIC LICENSE' LICENSE; then
+  fail "expected the GPL license in the release source"
 fi
 
 # The app icon (forge.config.mts asks for assets/icon; on a Mac that is assets/icon.icns). Made here
@@ -94,6 +95,8 @@ APP="$REPO/out/Nightport-darwin-$ARCH/Nightport.app"
 
 PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 [ "$PLIST_VERSION" = "$VERSION" ] || fail "the app says $PLIST_VERSION, package.json says $VERSION"
+
+cmp -s LICENSE "$APP/Contents/Resources/LICENSE" || fail "the packaged license differs from LICENSE"
 
 # Only the private edition ships the Claude Agent SDK and private code, or names the SDK in its
 # package.json; the public one never does.
@@ -128,8 +131,15 @@ if [ "$SIGNED" = 1 ]; then
       });
     "
   codesign --verify --deep --strict --verbose=2 "$APP"
-  codesign -d --verbose=2 "$APP" 2>&1 | grep -E '^(Authority|TeamIdentifier|Runtime Version|Timestamp)=' || true
-  codesign -d --verbose=2 "$APP" 2>&1 | grep -q 'flags=.*runtime' || fail "the app has no hardened runtime"
+  # Read all diagnostics before matching. With pipefail an early grep -q
+  # can close the pipe and make a successful codesign exit with SIGPIPE.
+  slices="$ARCH"
+  if [ "$ARCH" = universal ]; then slices="arm64 x86_64"; fi
+  for slice in $slices; do
+    details="$(codesign -d --verbose=3 --arch "$slice" "$APP" 2>&1)" || fail "cannot inspect $slice signature"
+    grep -E '^(Authority|TeamIdentifier|Runtime Version|Timestamp|CodeDirectory )' <<<"$details" || true
+    grep -Eq '^CodeDirectory .*flags=.*[(,]runtime[,)]' <<<"$details" || fail "the $slice app has no hardened runtime"
+  done
 else
   say "Unsigned build: signing ad hoc"
   codesign --force --deep --sign - "$APP"

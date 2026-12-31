@@ -10,7 +10,7 @@
 
 	/** What Nightport does, in the order of `rows`. */
 	const OURS = [
-		'Windows and Linux. macOS is not out yet.',
+		'Windows and Linux. macOS is in final testing.',
 		'Android is on Google Play. iOS is coming soon.',
 		'Claude Code, Codex and Antigravity, your own API keys, or a local model through Ollama.',
 		'A chat can work in its own Git copy. Compare gives one task to two to four AIs, each in its own copy.',
@@ -26,7 +26,7 @@
 			description: 'Compare Nightport and Orca on platforms, phone apps, worktrees and price, then try both on fixing a duplicate order.',
 			lead: 'Do you want models to argue about the plan, or a bot that picks up the ticket?',
 			ours: ['You want a decision first', 'Give several models one goal, read where they disagree, then hand the plan to a chat to build.'],
-			theirs: ['You want to delegate from where you talk', 'Ask a bot in Slack, Linear or GitHub to fix a bug, then open the work in Orca. It also has a Mac app and phone apps today.'],
+			theirs: ['You want to delegate from where you talk', 'Ask a bot in Slack, Linear or GitHub to fix a bug, then open the work in Orca. It also has phone apps.'],
 			rows: [
 				'macOS, Windows and Linux.',
 				'iOS and Android apps are out.',
@@ -49,7 +49,7 @@
 			description: 'Compare Nightport and T3 Code on platforms, phone apps, worktrees and price, then try both on a code review you leave half finished.',
 			lead: 'Do you want the reasoning kept beside the project, or your agents within reach from any device?',
 			ours: ['You want to keep the reasoning', 'Notes and decisions stay in Markdown on your computer. Open the changes beside the chat and ask another model for a second opinion.'],
-			theirs: ['You work from several devices', 'Follow agents on different computers from one place, including your phone. It also has a Mac app today.'],
+			theirs: ['You work from several devices', 'Follow agents on different computers from one place, including your phone.'],
 			rows: [
 				'macOS, Windows and Linux, and a web app.',
 				'iOS and Android apps are out.',

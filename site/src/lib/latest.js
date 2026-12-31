@@ -15,8 +15,9 @@ export const LATEST_VERSION = list[0]?.version ?? '';
  * shows "See what's new".
  * @type {Record<string, string>}
  */
-const HEADLINES = {
+export const HEADLINES = {
 	'1.8.0': 'Search your Brain, start a chat and follow your team',
+	'1.7.5': 'Easier approvals, 100 sound effects and a clearer split view',
 	'1.7.3': 'Edit chats together, pin tabs and see your team at work',
 	'1.6.0': 'Development guides, Roblox checks and offline dictation',
 	'1.5.0': 'One row per project, chat tabs, and a setup for any kind of work',

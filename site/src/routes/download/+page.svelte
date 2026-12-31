@@ -14,7 +14,7 @@
 		{
 			id: 'macos',
 			os: 'macOS',
-			items: [{ key: 'macos', label: 'macOS disk image', kind: '.dmg', how: 'Open it and drag Nightport to Applications.' }]
+			items: [{ key: 'macos', label: 'macOS disk image', kind: '.dmg', how: 'For macOS 13 or later on Apple silicon or Intel. Open the disk image and drag Nightport to Applications.' }]
 		},
 		{
 			id: 'linux',
@@ -111,7 +111,7 @@
 								<a class="btn" class:btn-primary={g.id === data.os} href={f.href} download>Download {item.kind}</a>
 							{:else}
 								<span class="unpub">
-									<span class="btn" aria-disabled="true">{!data.release && g.id !== 'macos' ? 'Unavailable right now' : 'Not published yet'}</span>
+									<span class="btn" aria-disabled="true">{!data.release ? 'Unavailable right now' : 'Not published yet'}</span>
 									<a class="small" href={REPO_URL} rel="noopener noreferrer">{build}</a>
 								</span>
 							{/if}

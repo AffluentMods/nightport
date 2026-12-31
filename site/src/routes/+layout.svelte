@@ -115,6 +115,7 @@
 			</ul>
 		</nav>
 
+		<a class="build" href="/changelog#v{version}" aria-label="Release notes for version {version}">v{version}</a>
 		<a class="btn btn-small dl" href="/download">Download</a>
 
 		<div class="menu menu-small">
@@ -172,12 +173,12 @@
 		position: sticky;
 		top: 0;
 		z-index: 20;
-		background: rgb(8 14 33 / 0.92);
+		background: rgb(9 10 14 / 0.92);
 		border-bottom: 1px solid var(--color-border-subtle);
 	}
 	@supports (backdrop-filter: blur(1px)) {
 		.site-header {
-			background: rgb(8 14 33 / 0.78);
+			background: rgb(9 10 14 / 0.78);
 			backdrop-filter: blur(12px) saturate(140%);
 		}
 	}
@@ -381,10 +382,16 @@
 		}
 	}
 
-	.dl { min-height:44px; border-radius:10px; background:#202c49; color:#f1f5ff; border:1px solid #495573; font-weight:620; }
+	.dl { min-height:44px; border-radius:10px; background:var(--color-brand); color:#0b1020; box-shadow:0 3px 16px #8ab3ff20; font-weight:620; }
 	.dl:hover { background:#c6d5ff; color:#0b1430; }
 	@media(max-width:420px) { .bar { gap:8px; padding-inline:14px } .brand { font-size:18px; gap:6px } .dl { padding-inline:10px } }
 
 	main:has(:global(.harbor)) + .site-footer { margin-top:0 }
 	@media(max-width:360px) { .menu-small > button { padding-inline:4px } .bar { gap:5px } }
+	.build {display:none}
+	@media(min-width:1100px){
+		.build {display:inline-flex;align-items:center;gap:8px;color:var(--color-text-2);font:13px ui-monospace,monospace;text-decoration:none;min-height:44px;margin-left:auto}
+		.build::before {content:'';width:6px;height:6px;background:#70dda9;box-shadow:0 0 9px #55e69e66;border-radius:100%}
+		.build:hover {color:white}
+	}
 </style>

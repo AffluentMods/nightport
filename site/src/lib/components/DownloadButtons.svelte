@@ -39,7 +39,7 @@
 		{#if release}
 			Version {release.version}. Free, no account. <a href="/download">All downloads and checksums</a>
 		{:else}
-			The first public release is not out yet. <a href="/download">See what's coming</a>
+			Downloads are temporarily unavailable. <a href="/download">Try again</a>
 		{/if}
 	</p>
 </div>
