@@ -1,6 +1,7 @@
 // The project switcher at the left of the top bar: All projects, or one project, which puts the
 // sidebar in project mode. Brain, Settings and search (Ctrl+K) are there either way.
 import type { Project } from '../../electron/shared/types';
+import { useProjectNames } from '../sidebar-view';
 import { useRedactor } from '../recording';
 import { Icon } from './Icon';
 import { Menu, type MenuItem } from './Menu';
@@ -20,6 +21,7 @@ export function ProjectSwitcher({
   onScope(projectId: number | null): void;
 }) {
   const r = useRedactor();
+  const names = useProjectNames();
   const items: MenuItem[] = [
     {
       id: 'all',
@@ -31,7 +33,7 @@ export function ProjectSwitcher({
     },
     ...projects.map((p, i) => ({
       id: `p${p.id}`,
-      label: r.name(p.name),
+      label: r.name(names.get(p.id) ?? p.name),
       hint: profileTitle(p.id) ?? undefined,
       icon: scope?.id === p.id ? ('check' as const) : undefined,
       separatorBefore: i === 0,
@@ -39,7 +41,7 @@ export function ProjectSwitcher({
       run: () => onScope(p.id),
     })),
   ];
-  const shown = scope ? r.name(scope.name) : 'All projects';
+  const shown = scope ? r.name(names.get(scope.id) ?? scope.name) : 'All projects';
   const title = scope ? profileTitle(scope.id) : null;
   return (
     <Menu

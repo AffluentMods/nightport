@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './Icon';
-import type { MenuItem } from './Menu';
+import { useMenuPage, type MenuItem } from './Menu';
 
 // A right-click menu: the same items and keys as Menu (arrow keys, Home and End move, Enter or Space
 // picks, Esc closes), opened at the pointer, or under the row when it's opened from the keyboard
@@ -52,6 +52,7 @@ export function useContextMenu(): {
 export const isMenuKey = (e: React.KeyboardEvent) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
 
 function ContextMenuView({ x, y, label, items, from, onClose }: Open & { onClose(): void }) {
+  const { visible, expanded, toggle, reset } = useMenuPage(items);
   const list = useRef<HTMLUListElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
@@ -67,12 +68,12 @@ function ContextMenuView({ x, y, label, items, from, onClose }: Open & { onClose
       top: Math.max(8, Math.min(y, window.innerHeight - m.height - 8)),
       left: Math.max(8, Math.min(x, window.innerWidth - m.width - 8)),
     });
-  }, [x, y]);
+  }, [x, y, expanded]);
 
   const placed = pos !== null;
   useLayoutEffect(() => {
     if (placed) list.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-  }, [placed]);
+  }, [placed, expanded]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -99,7 +100,9 @@ function ContextMenuView({ x, y, label, items, from, onClose }: Open & { onClose
     const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => buttons[(n + buttons.length) % buttons.length]?.focus();
-    if (e.key === 'ArrowDown') go(i + 1);
+    if (expanded && (e.key === 'ArrowLeft' || e.key === 'Escape')) reset();
+    else if (!expanded && e.key === 'ArrowRight' && visible[i] === toggle) toggle.run();
+    else if (e.key === 'ArrowDown') go(i + 1);
     else if (e.key === 'ArrowUp') go(i - 1);
     else if (e.key === 'Home') go(0);
     else if (e.key === 'End') go(buttons.length - 1);
@@ -121,7 +124,7 @@ function ContextMenuView({ x, y, label, items, from, onClose }: Open & { onClose
       onContextMenu={(e) => e.preventDefault()}
       data-testid="context-menu"
     >
-      {items.map((item) => (
+      {visible.map((item) => (
         <li key={item.id} role="none" className={item.separatorBefore ? 'menu-separator' : undefined}>
           <button
             type="button"
@@ -129,6 +132,7 @@ function ContextMenuView({ x, y, label, items, from, onClose }: Open & { onClose
             className={`menu-item ${item.danger ? 'danger' : ''}`}
             disabled={item.disabled}
             onClick={() => {
+              if (item === toggle) return item.run();
               close(false);
               item.run();
             }}

@@ -611,6 +611,8 @@ export interface CrewLink {
   reaches?(chatId: number): boolean;
   /** What a chat on a team is told when its session starts; '' for the rest. [chats]: that session can reach the others. */
   teamNote?(chatId: number, chats: boolean): string;
+  /** Lead of this precise assigned turn, never an ordinary builder conversation. */
+  taskLead?(chatId: number, item: number): number | null;
   /** What a chat with a job in a game's studio is told when its session starts; '' for the rest. */
   studioNote?(chatId: number, chats: boolean): string;
   /** What a project's lead chat, or a chat it leads, is told when its session starts; '' for the rest. */

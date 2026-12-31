@@ -27,7 +27,7 @@ import {
   shortcutProblem,
 } from '../../src/keybindings';
 import { formatDiffComments, pairSideBySide, parseUnifiedDiff, readComments } from '../../src/components/DiffView';
-import { addTab, MAX_TABS, tabAfterClosing, takeClosed } from '../../src/tabs';
+import { addTab, moveTab, MAX_TABS, tabAfterClosing, takeClosed } from '../../src/tabs';
 
 const tempDirs: string[] = [];
 function makeTemp(prefix: string): string {
@@ -216,6 +216,16 @@ describe('Chat tabs', () => {
     expect(addTab([1, 2], 2, all)).toEqual([1, 2]);
     expect(addTab([1, 2], 3, all)).toEqual([1, 2, 3]);
     const full = Array.from({ length: MAX_TABS }, (_, i) => i + 1);
+    const pins = new Set([1, 2]);
+    expect(addTab(full, 99, all, [], pins)).toEqual([...full, 99]);
+    expect(addTab([...full, 97, 98], 99, without(1), [3], pins)).toEqual([
+      ...full.filter((id) => id !== 4),
+      97,
+      98,
+      99,
+    ]);
+    expect(moveTab([1, 2, 3], 1, 3)).toEqual([2, 3, 1]);
+    expect(moveTab([1, 2, 3], 3, 1)).toEqual([3, 1, 2]);
     expect(addTab(full, 99, all)).toEqual([...full.slice(1), 99]);
     expect(addTab(full, 99, all, [1, 2])).toEqual([1, 2, ...full.slice(3), 99]);
     expect(addTab(full, 99, without(7))).toEqual([...full.filter((x) => x !== 7), 99]);

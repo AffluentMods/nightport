@@ -383,3 +383,178 @@ button.kn-back {
     max-width: none;
   }
 }
+
+.kn-main > .kn-start {
+  max-width: 940px;
+  margin: auto;
+  container: library / inline-size;
+}
+.kn-lab {
+  display: grid;
+  grid-template-columns: 40% 1fr;
+  align-items: stretch;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  margin-bottom: 28px;
+}
+.kn-demo {
+  display: grid;
+  place-items: center;
+  min-height: 200px;
+  background-color: color-mix(in srgb, var(--color-brand-text) 6%, var(--color-page));
+  background-image: radial-gradient(color-mix(in srgb, var(--color-brand-text) 22%, transparent) 1px, transparent 1px);
+  background-size: 14px 14px;
+  color: var(--color-brand-text);
+}
+.kn-device {
+  width: min(78%, 240px);
+  background: var(--color-page);
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  padding: 10px;
+}
+.kn-bar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.kn-bar i {
+  background: currentColor;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.kn-wire {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 6px;
+  height: 98px;
+}
+.kn-wire div {
+  border-radius: 4px;
+  background: currentColor;
+  opacity: 0.32;
+}
+.kn-wire div:first-child {
+  grid-row: span 2;
+  opacity: 0.16;
+}
+.kn-wire div:last-child {
+  opacity: 0.8;
+}
+.kn-device.compact {
+  width: min(90px, 90%);
+}
+.compact .kn-wire {
+  grid-template-columns: 1fr;
+  height: 124px;
+}
+.compact .kn-wire div:first-child {
+  grid-row: auto;
+}
+.kn-caption {
+  padding: 22px;
+  min-width: 0;
+}
+.kn-caption h2 {
+  font-size: var(--text-xl);
+  margin-top: 12px;
+}
+.kn-caption p {
+  margin: 8px 0 14px;
+}
+.kn-caption button[aria-pressed='true'] {
+  background: var(--color-selected);
+  color: var(--color-brand-text);
+}
+.kn-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: -8px;
+}
+.kn-links button.ghost {
+  color: var(--color-brand-text);
+}
+.kn-picks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+  margin: 10px 0 22px;
+}
+.kn-picks button {
+  text-align: left;
+  white-space: normal;
+  background: transparent;
+  color: var(--color-text);
+  border-radius: 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+  padding: 12px 6px;
+  gap: 8px;
+}
+.kn-picks button:hover {
+  background: var(--color-hover);
+}
+.kn-picks span:first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.kn-picks small {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  font-weight: 400;
+  margin-bottom: 3px;
+}
+.kn-start summary {
+  cursor: pointer;
+  color: var(--color-text-2);
+  padding: 6px 0;
+}
+@container library (max-width:560px) {
+  .kn-lab,
+  .kn-picks {
+    grid-template-columns: 1fr;
+  }
+  .kn-caption {
+    padding: 14px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kn-device {
+    transition: width 180ms ease;
+  }
+}
+
+.kn-swatch {
+  width: min(80%, 232px);
+  padding: 16px 8px;
+  border-radius: var(--radius-lg);
+  text-align: center;
+  background: white;
+  overflow-wrap: anywhere;
+}
+.kn-swatch strong {
+  display: block;
+  font:
+    600 3rem/1.25 Georgia,
+    serif;
+}
+.kn-tone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.kn-tone input {
+  flex: 1 1 100px;
+  min-width: 0;
+  accent-color: var(--color-brand-text);
+}
+.kn-links button.ghost {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

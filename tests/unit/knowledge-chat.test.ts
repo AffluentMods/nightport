@@ -1,7 +1,7 @@
 // Every chat can find the built-in development knowledge and read from it, whoever answers: the real
 // chat manager and the real providers, with the model's end of each made up here. No network, no
 // signed-in program and no GPU. The games and projects are made up too.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
@@ -72,6 +72,8 @@ vi.mock('@openai/codex-sdk', () => {
 });
 
 const AGY = path.resolve(__dirname, '..', 'fixtures', 'agy', 'agy.mjs');
+// The public source is without that stand-in.
+const hasAgy = existsSync(AGY);
 const log: Logger = { file: '', info: () => undefined, warn: () => undefined, error: () => undefined };
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -252,6 +254,21 @@ describe('what a chat may see', () => {
 describe('the tool', () => {
   const ask = (args: Record<string, unknown>) => knowledgeTool({ workspaces: ['web'] }, args);
 
+  it('accepts workspace labels from the project hint for topics and searches', () => {
+    expect(knowledgeHint({ workspaces: ['game'] })).toContain('Games');
+    for (const [label, id] of [
+      ['Games', 'game'],
+      ['games', 'game'],
+      ['Mobile games', 'mobile-game'],
+      ['Desktop software', 'desktop'],
+    ]) {
+      expect(ask({ workspace: label })).toBe(ask({ workspace: id }));
+      expect(ask({ workspace: label, query: 'performance' })).toBe(ask({ workspace: id, query: 'performance' }));
+    }
+    expect(ask({ workspace: 'unknown' })).toContain('There is no workspace');
+    expect(ask({ workspace: 'Roblox' })).toContain('There is no workspace');
+  });
+
   it('maps, lists, searches and reads, and takes the empty fields models fill in', () => {
     expect(ask({})).toContain('- web (Websites, this project)');
     expect(ask({ query: '', ids: [], workspace: '', topic: '' })).toBe(ask({}));
@@ -394,7 +411,7 @@ describe('from the hint to an entry, by every way there is', () => {
     expect(codex.inputs[1]).not.toContain(`id: ${ANSWER}`);
   });
 
-  it('Gemini: with the first message, once, and once in a chat from before', async () => {
+  it.skipIf(!hasAgy)('Gemini: with the first message, once, and once in a chat from before', async () => {
     process.env.FAKE_AGY_LOG = path.join(tmp, 'agy.jsonl');
     const agy = () =>
       new AntigravityProvider({
@@ -966,7 +983,7 @@ describe('what a chat is told of its tools', () => {
     expect(namedIn(noServer)).toEqual([]);
   });
 
-  it('Gemini: the same three ways', async () => {
+  it.skipIf(!hasAgy)('Gemini: the same three ways', async () => {
     const told: string[] = [];
     for (const [at, [m, way]] of (
       [

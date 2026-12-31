@@ -227,6 +227,12 @@ describe('the AI guides', () => {
     expect(badCitations(cites, parts)).toEqual(cites.slice(1));
   });
 
+  it('holding back, trying again, shipping: the added parts of the guides', async () => {
+    const file = pathToFileURL(path.join(import.meta.dirname, 'knowledge/agents/cases.mjs')).href;
+    const { CASES } = (await import(/* @vite-ignore */ file)) as { CASES: Record<string, (c: Code) => Promise<void>> };
+    for (const id of ['ai/retrieval/chunk-rank-cite']) await CASES[id]!(await code(id));
+  });
+
   it('permission-aware search: nobody finds what they may not open, and everyone gets all that is theirs', () => {
     const s = sql('ai/retrieval/permission-aware-search', [0]);
     const tenants = ['ash', 'birch', 'cedar'];

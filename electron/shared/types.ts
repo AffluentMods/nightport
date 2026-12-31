@@ -27,6 +27,7 @@ import type {
 import type { ProjectProfileId } from './project-profiles';
 import type { KnowledgeMap, KnowledgeTopics } from '../knowledge/catalog';
 import type { KnowledgeRead, KnowledgeSearch } from '../knowledge/retrieve';
+import type { ComputersStatus } from '../computers/service';
 import type { WorkspaceId } from './workspace';
 import type { Risk } from './risk';
 export type { ProjectProfileId };
@@ -1995,7 +1996,9 @@ export interface NightportApi {
     /** Starred chats, and the ten I opened last. */
     /** The chats working now, and cards waiting for me: the sidebar's dots after a reload. */
     activity(): Promise<Result<{ chatId: number; busy: boolean; waiting: number }[]>>;
-    pinned(): Promise<Result<{ starred: Chat[]; recent: Chat[] }>>;
+    moveProject(input: { chatId: number; from: number; projectId: number }): Promise<Result<Chat>>;
+    setTabPinned(input: { id: number; pinned: boolean }): Promise<Result<number[]>>;
+    pinned(): Promise<Result<{ tabPins?: number[]; starred: Chat[]; recent: Chat[] }>>;
     create(input: {
       projectId: number;
       title?: string;
@@ -2816,6 +2819,25 @@ export interface NightportApi {
     relay(): Promise<Result<RelayView>>;
     /** The phone app away from home, through Nightport's relay. Free; needs the account. */
     setRelay(input: { on: boolean }): Promise<Result<RelayView>>;
+  };
+  /** My other PCs (electron/computers): one may read another's workspace tree, once I say yes there. */
+  computers: {
+    status(): Promise<Result<ComputersStatus>>;
+    /** Whether other PCs may ask and read. Off: nobody gets an answer. */
+    setSharing(input: { on: boolean }): Promise<Result<ComputersStatus>>;
+    /** A line to paste on one other PC, good for 10 minutes. */
+    invite(): Promise<Result<{ link: string; expiresAt: number }>>;
+    cancelInvite(): Promise<Result<null>>;
+    approve(input: { id: string }): Promise<Result<ComputersStatus>>;
+    refuse(input: { id: string }): Promise<Result<ComputersStatus>>;
+    /** That PC may no longer read this one. */
+    removeReader(input: { id: string }): Promise<Result<ComputersStatus>>;
+    /** Asks the PC that made the line to let this one read it. */
+    follow(input: { link: string }): Promise<Result<ComputersStatus>>;
+    /** Stops reading a PC and forgets what it showed. */
+    unfollow(input: { id: string }): Promise<Result<ComputersStatus>>;
+    refresh(input: { id: string }): Promise<Result<ComputersStatus>>;
+    onChanged(listener: () => void): () => void;
   };
   account: {
     status(): Promise<Result<AccountStatus>>;

@@ -12612,6 +12612,16 @@ button.asst-field.active {
 .chat-tabs {
   display: contents;
 }
+.chat-tab[data-drop='before'] {
+  box-shadow: inset 3px 0 var(--color-tab-accent);
+}
+.chat-tab[data-drop='after'] {
+  box-shadow: inset -3px 0 var(--color-tab-accent);
+}
+.chat-tab-close.tab-pin {
+  color: var(--color-tab-accent);
+  opacity: 1;
+}
 .chat-tab:hover {
   background: var(--color-hover);
   color: var(--color-text);

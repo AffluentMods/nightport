@@ -110,6 +110,8 @@ const READS: readonly Channel[] = [
   'remote:status',
   'browser:status',
   'link:status',
+  'computers:status',
+  'computers:refresh',
   'link:relay',
   'account:status',
   'update:status',

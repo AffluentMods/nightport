@@ -22,6 +22,7 @@ let chatId: number;
 let gemini: FakeProvider;
 let ollama: FakeProvider;
 let reviewDiffText: string;
+let taskLead: number | null = null;
 let starting: (() => Promise<void> | undefined) | null;
 
 const log: Logger = { file: '', info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -38,7 +39,9 @@ beforeEach(() => {
   events = [];
   notes = [];
   starting = null;
+  taskLead = null;
   manager = new ChatManager({
+    taskLead: () => taskLead,
     onTurnStarting: () => starting?.(),
     store,
     history,
@@ -60,6 +63,36 @@ afterEach(() => {
 });
 
 const waitIdle = () => vi.waitFor(() => expect(manager.isBusy(chatId)).toBe(false), { timeout: 5000 });
+it('uses the live lead Auto policy for routine builder requests only', async () => {
+  const lead = store.createChat(store.getChat(chatId).projectId, 'Lead', 'claude');
+  store.setChatOptions(chatId, { permissionMode: 'default' });
+  taskLead = lead.id;
+  store.setChatOptions(lead.id, { permissionMode: 'auto' });
+  manager.send(chatId, 'please edit the notes');
+  await waitIdle();
+  expect(events.some((e) => e.event.kind === 'permission')).toBe(false);
+  expect(store.getChat(chatId).permissionMode).toBe('default');
+  store.setChatOptions(lead.id, { permissionMode: 'default' });
+  manager.send(chatId, 'please edit the notes');
+  await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+  manager.answerPermission(chatId, manager.snapshot(chatId).pending[0]!.requestId, { allow: false });
+  await waitIdle();
+});
+it('keeps an owner-only memory request pending even under a Full auto lead', async () => {
+  const lead = store.createChat(store.getChat(chatId).projectId, 'Lead', 'claude');
+  store.setChatOptions(lead.id, { permissionMode: 'fullAuto' });
+  taskLead = lead.id;
+  (manager as unknown as { deps: { memoryFiles(): string[] } }).deps.memoryFiles = () => [
+    path.resolve('C:\\code\\demo', 'notes.txt'),
+  ];
+  manager.send(chatId, 'please edit the notes');
+  await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
+  const request = manager.snapshot(chatId).pending[0]!;
+  expect(request.canRemember).toBe(false);
+  manager.answerPermission(chatId, request.requestId, { allow: false });
+  await waitIdle();
+});
+
 const lastSession = () => fake.sessions[fake.sessions.length - 1]!;
 
 describe('chat manager', () => {

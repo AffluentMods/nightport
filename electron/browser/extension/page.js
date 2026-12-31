@@ -4,7 +4,7 @@
 'use strict';
 (() => {
   // Kept in step with manifest.json (a test checks): a page that still has an older one gets this one.
-  const VERSION = '1.7.4';
+  const VERSION = '1.7.5';
   if (globalThis.__nightport && globalThis.__nightport.v === VERSION) return;
 
   const MOST = 400;

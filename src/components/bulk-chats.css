@@ -1,0 +1,66 @@
+﻿.sidebar .chat-line.batch-picked {
+  background: var(--color-selected);
+  box-shadow: inset 3px 0 var(--color-brand);
+}
+.batch-bar,
+.batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.batch-bar {
+  padding: 8px;
+  flex-wrap: wrap;
+  background: var(--color-raised);
+}
+.batch-bar button:first-child {
+  flex: 1;
+}
+.confirm.batch-edit {
+  width: min(540px, 92vw);
+  max-height: 90vh;
+  overflow: auto;
+  text-align: left;
+  display: grid;
+  gap: 12px;
+}
+.batch-edit fieldset {
+  display: grid;
+  gap: 10px;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.batch-edit label {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: center;
+}
+.batch-edit select,
+.batch-edit input {
+  background: var(--color-control);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-control);
+  padding: 8px;
+  border-radius: 8px;
+  min-width: 0;
+}
+.batch-edit ul {
+  padding: 0;
+  margin: 0;
+  max-height: 24vh;
+  overflow: auto;
+}
+.batch-edit li {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 7px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.batch-edit small {
+  color: var(--color-text-2);
+  line-height: 1.45;
+}

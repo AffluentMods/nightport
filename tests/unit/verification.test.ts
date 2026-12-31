@@ -274,7 +274,7 @@ describe('a yes', () => {
     pkg({ lint: mark('lint'), test: mark('test', "console.log('Tests: 3 passed, 3 total')") });
     const p = look();
     expect(marks()).toEqual([]);
-    expect(checks.runs(1)).toEqual([]);
+    expect(await checks.runs(1)).toEqual([]);
     const run = await yes(p, ['node::test']);
     expect(marks()).toEqual(['ran-test']);
     expect(run.checks).toMatchObject([
@@ -467,14 +467,75 @@ describe('the evidence', () => {
     pkg({ lint: 'node -e 0' });
     const run = await yes(look());
     const file = path.join(deps.base, '1', run.id, 'run.json');
-    expect(new Verification(deps).runs(1)).toEqual([run]);
+    const [first] = run.checks;
+    // Without git nobody can tell whether files changed since.
+    expect(await new Verification(deps).runs(1)).toEqual([{ ...run, checks: [{ ...first, changed: null }] }]);
     const cut = JSON.parse(readFileSync(file, 'utf8')) as VerifyRun;
     cut.endedAt = null;
     cut.checks[0]!.state = 'running';
     writeFileSync(file, JSON.stringify(cut));
-    expect(new Verification(deps).runs(1)[0]!.checks[0]).toMatchObject({ state: 'stopped' });
+    const [stopped] = (await new Verification(deps).runs(1))[0]!.checks;
+    expect(stopped).toMatchObject({ state: 'stopped' });
+    expect(stopped!.changed).toBeUndefined();
     expect(checks.logOf('../../x', 'node::lint')).toBeNull();
   }, 60_000);
+
+  describe('whether files changed since', () => {
+    const git = (...a: string[]) =>
+      execFileSync('git', ['-c', 'user.email=demo@example.com', '-c', 'user.name=Demo', ...a], { cwd: dir });
+    const changed = async () => (await new Verification(deps).runs(1)).map((r) => r.checks.map((c) => c.changed));
+    beforeEach(() => {
+      pkg({ lint: 'node -e 0' });
+      put('a.js', '1');
+      git('init', '-q');
+      git('add', '.');
+      git('commit', '-qm', 'start');
+    });
+
+    it('none at first, then a changed, a new and a committed file, and none again after another run', async () => {
+      const first = await yes(look());
+      expect(await changed()).toEqual([[0]]);
+      put('a.js', '22');
+      put('b.js', '1');
+      expect(await changed()).toEqual([[2]]);
+      git('add', '.');
+      git('commit', '-qm', 'more');
+      expect(await changed()).toEqual([[2]]);
+      clock += 1000;
+      await yes(look());
+      // Only the newest answer is looked at.
+      expect(await changed()).toEqual([[0], [undefined]]);
+      expect(readFileSync(path.join(deps.base, '1', first.id, 'run.json'), 'utf8')).not.toContain('"changed"');
+    }, 60_000);
+
+    it('a file written while it ran counts, and so does its own', async () => {
+      put('lint.js', "require('node:fs').writeFileSync('a.js', '333')");
+      pkg({ lint: 'node lint.js' });
+      await yes(look());
+      expect(await changed()).toEqual([[1]]);
+    }, 60_000);
+
+    it("a run from before this was kept, and a folder that is gone, can't be told", async () => {
+      const run = await yes(look());
+      const file = path.join(deps.base, '1', run.id, 'stood.json');
+      const kept = JSON.parse(readFileSync(file, 'utf8')) as { dir: string };
+      writeFileSync(file, JSON.stringify({ ...kept, dir: path.join(base, 'gone') }));
+      expect(await changed()).toEqual([[null]]);
+      rmSync(file);
+      expect(await changed()).toEqual([[null]]);
+    }, 60_000);
+
+    it('git is asked once for all checks, and not at all without a run', async () => {
+      pkg({ lint: 'node -e 0', test: 'node -e "console.log(`Tests: 1 passed, 1 total`)"', typecheck: 'node -e 0' });
+      let asked = 0;
+      const counting = { ...deps, git: (cwd: string, args: string[]) => (asked++, deps.git(cwd, args)) };
+      await new Verification(counting).runs(1);
+      expect(asked).toBe(0);
+      await yes(look());
+      await new Verification(counting).runs(1);
+      expect(asked).toBe(3);
+    }, 60_000);
+  });
 
   it("fetches nothing by itself, and keeps Nightport's own settings out of it", () => {
     const env = checkEnv({ PATH: 'x', NIGHTPORT_KEY: 'k', GOFLAGS: '-mod=vendor' });

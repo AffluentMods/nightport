@@ -76,6 +76,7 @@ it('keeps the old column until every readiness check passes', () =>
     `
  const ready={oldWriters:0,oldReaders:0,remaining:0,mismatches:0,dualWrite:true,rollbackClosed:true};
  expect(phase(ready)).toBe('review retirement');
+ for(const v of ['false','true',1])for(const k of ['dualWrite','rollbackClosed'])expect(phase({...ready,[k]:v})).not.toBe('review retirement');
  for(const k of Object.keys(ready)){
   expect(phase({...ready,[k]:undefined})).not.toBe('review retirement');
   expect(phase({...ready,[k]:ready[k]===0?1:false})).not.toBe('review retirement');

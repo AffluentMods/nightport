@@ -178,3 +178,13 @@
     flex-basis: 100%;
   }
 }
+
+.composer-tools button.chat-who {
+  cursor: pointer;
+  border-radius: 6px;
+}
+.composer-tools button.chat-who:hover,
+.composer-tools button.chat-who[aria-expanded='true'] {
+  background: var(--color-raised);
+  color: var(--color-text);
+}

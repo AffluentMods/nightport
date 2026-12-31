@@ -155,6 +155,8 @@ export interface ManagerDeps {
   isAssistant?(chatId: number): boolean;
   /** What a chat on a team is told when its session starts (teams.ts); '' for the rest. */
   teamNote?(chatId: number, chats: boolean): string;
+  /** Lead of this precise assigned turn, never an ordinary builder conversation. */
+  taskLead?(chatId: number, item: number): number | null;
   /** Its job in its project's game studio, if any. */
   studioNote?(chatId: number, chats: boolean): string;
   /** Whether it leads its project, or which chat does (project-lead.ts). */
@@ -1216,7 +1218,7 @@ export class ChatManager {
         memoryFiles: this.deps.memoryFiles?.() ?? [],
         chatsDir: this.deps.chatsDir?.(),
         onEvent: (e) => {
-          // A session whose Stop was forced, and that has since been replaced, is no longer heard.
+          // A session whose Stop was forced or whose chat was switched, and that has since been replaced, is no longer heard.
           if (live.forcedStop && this.live.get(chatId) !== live) return;
           try {
             this.onEvent(live, e);
@@ -1904,6 +1906,9 @@ export class ChatManager {
     this.provider(to.provider);
     this.checkReachable({ ...chat, provider: to.provider, profileId: to.profileId });
     const was = chat.provider;
+    // Nothing the old session still sends counts for the new one: not its session, and not its limit.
+    const old = this.live.get(chatId);
+    if (old) old.forcedStop = true;
     this.closeChat(chatId);
     this.sessions.delete(chatId);
     this.deps.history.clearProviderSessions(chatId);
@@ -1912,14 +1917,37 @@ export class ChatManager {
     if (last) this.deps.store.setSessionFromOrd(chatId, last.ord + 1);
     this.deps.onModelChanges?.(chatId);
     const next = this.deps.store.retargetChat(chatId, { projectId: chat.projectId, ...to });
-    if (last && was !== next.provider)
-      this.note(
-        chatId,
-        `Switched from ${PROVIDER_NAMES[was]} to ${PROVIDER_NAMES[next.provider]}, which reads this chat with your next message.`,
-      );
+    // Kept in the chat, so an error of the old one's (a plan used up) isn't taken for the new one's, also after
+    // a restart. No account name: what is stored here isn't masked while recording.
+    const moved =
+      was !== next.provider
+        ? `Switched from ${PROVIDER_NAMES[was]} to ${PROVIDER_NAMES[next.provider]}`
+        : next.claudeAccount !== chat.claudeAccount || next.codexAccount !== chat.codexAccount
+          ? `Switched to another ${PROVIDER_NAMES[was]} account`
+          : next.profileId !== chat.profileId
+            ? 'Switched to another model profile'
+            : null;
+    if (last && moved) this.note(chatId, `${moved}, which reads this chat with your next message.`);
     this.deps.emit(chatId, { kind: 'chat', chat: next });
     this.deps.emit(chatId, { kind: 'usage', usage: this.deps.history.usage(chatId) });
     this.deps.log.info('chat_switched', { chatId, from: was, to: next.provider });
+    return next;
+  }
+
+  moveProject(chatId: number, projectId: number, clearLead: () => void): Chat {
+    if (this.isBusy(chatId) || this.board.hasRunning(chatId) || this.queued(chatId).length)
+      throw new UserError('Finish or stop work and clear queued messages before moving this chat.');
+    this.closeChat(chatId);
+    this.sessions.delete(chatId);
+    this.branches.delete(chatId);
+    const last = this.deps.history.listTail(chatId, 1).items.at(-1);
+    const next = this.deps.store.moveChatProject(chatId, projectId, () => {
+      this.deps.history.clearProviderSessions(chatId);
+      this.deps.history.forgetContext(chatId);
+      if (last) this.deps.store.setSessionFromOrd(chatId, last.ord + 1);
+      clearLead();
+    });
+    this.deps.emit(chatId, { kind: 'chat', chat: next });
     return next;
   }
 
@@ -2427,8 +2455,17 @@ export class ChatManager {
         // first browser step; Full auto skips the card on non-guarded pages (still asks on guarded
         // pages and file uploads). Closing its tab group ends browser access.
         const browser = memory || huddle ? null : (this.deps.browserAct?.(e.request.tool, e.request.input) ?? null);
-        const fullAuto = chat.permissionMode === 'fullAuto';
-        const auto = isAutoMode(chat.permissionMode);
+        // Follow the live lead policy only on a tracked task. Provider restrictions and
+        // owner-only gates remain in force. Never transfer file, browser or server grants.
+        const item = this.turnItems.get(chatId);
+        const leadId =
+          item === undefined || chat.permissionMode === 'plan' || chat.permissionMode === 'acceptEdits'
+            ? null
+            : this.deps.taskLead?.(chatId, item);
+        const lead = leadId != null ? this.deps.store.getChat(leadId) : null;
+        const mode = lead && lead.projectId === chat.projectId ? lead.permissionMode : chat.permissionMode;
+        const fullAuto = mode === 'fullAuto';
+        const auto = isAutoMode(mode);
         if (!auto) live.browserOpen = false;
         // Asked only for a server's tool: most steps are the model's own Bash, Edit or Write.
         const trusted = e.request.tool.startsWith('mcp__') ? this.deps.trustedMcpServers?.() : undefined;
@@ -2470,7 +2507,7 @@ export class ChatManager {
                     ? 'full-auto-mcp'
                     : 'full-auto'
                 : // Auto answers what it asks, but not a step that can't be taken back: that yes is mine, each time.
-                  chat.permissionMode === 'auto' && !untrusted && !once
+                  mode === 'auto' && !untrusted && !once
                   ? 'auto'
                   : serverOpen && !once
                     ? 'server'
@@ -2478,7 +2515,7 @@ export class ChatManager {
                       ? 'file'
                       : null;
         if (why) {
-          this.deps.log.info('permission_auto_allowed', { chatId, tool: e.request.tool, why });
+          this.deps.log.info('permission_auto_allowed', { chatId, tool: e.request.tool, why, leadId });
           queueMicrotask(() => live.session.answerPermission(e.request.requestId, { allow: true }));
           return;
         }

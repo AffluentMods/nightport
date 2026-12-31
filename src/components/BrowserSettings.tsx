@@ -129,7 +129,7 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
       <SettingsGroup
         title="Browser"
         id="browser-settings"
-        description="Lets your chats and huddles use your browser through the Nightport extension, only in its own tab group in a separate browser window. Reading, scrolling and screenshots happen without asking; opening a site, clicking, typing and keys ask on a card first, unless the site is on your list. Sending a file asks there too. A chat on Auto asks once: after your yes it uses the browser without asking, on any page, until that chat closes. Close the Nightport tab group to stop it."
+        description="Lets your chats and huddles use your browser through the Nightport extension, only in its own tab group in your existing browser window. Reading and scrolling work in the background without asking. Select the tab yourself for screenshots or element picking. Screenshots need no further approval. Opening a site, clicking, typing and keys ask on a card first, unless the site is on your list. Sending a file asks there too. A chat on Auto asks once: after your yes it uses the browser without asking, on any page, until that chat closes. Close the Nightport tab group to stop it."
       >
         <SettingRow
           label="Let chats use my browser"

@@ -2,7 +2,7 @@
 // one to its builder as soon as that chat is free, what it comes after is accepted, and nobody else is in
 // the same files. A builder needs no tool for it: the end of its turn is its report, which goes back to the
 // lead to check. The list is kept in the database; nothing goes out after a restart until I say so.
-// Being on a team grants nothing: every chat keeps its own mode, and what needs me still needs me.
+// Only a tracked builder turn can use its lead's routine Auto decisions. Owner cards still need me.
 // The words the models get are in team-words.ts, the tool and its arguments in team-tool.ts. No Electron imports.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Chat, Team, TeamPause, TeamTask, TeamTaskState } from '../shared/types';
@@ -871,6 +871,29 @@ export class Teams {
   /** The task a chat has out, and the message it went with. */
   private outOf(chatId: number): [number, Out] | undefined {
     return [...this.sent].find(([, s]) => s.chatId === chatId);
+  }
+
+  taskLead(chatId: number, item: number): number | null {
+    const out = this.sent.get(item);
+    if (!out || out.chatId !== chatId || out.parked || out.stopped || out.held) return null;
+    const team = this.building(out)?.team;
+    if (
+      !team ||
+      team.paused ||
+      !team.builders.includes(chatId) ||
+      team.leadChatId === null ||
+      team.leadChatId === chatId
+    )
+      return null;
+    const lead = this.d.chat(team.leadChatId);
+    if (
+      !lead ||
+      lead.pausedAt ||
+      lead.projectId !== team.projectId ||
+      this.d.chat(chatId)?.projectId !== team.projectId
+    )
+      return null;
+    return lead.id;
   }
 
   /** The team and the task, while that chat still builds it. */

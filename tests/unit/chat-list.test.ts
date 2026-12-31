@@ -87,6 +87,25 @@ describe('new chats', () => {
     });
   });
 
+  for (const provider of ['claude', 'codex'] as const) {
+    it(`keeps model settings when changing only the ${provider} account in an existing chat`, () => {
+      const projectId = store.addProject('C:/code/switch', 'switch').id;
+      const chat = store.createChat(projectId, 'Builder', provider);
+      const model = provider === 'claude' ? 'opus' : 'gpt';
+      const settings = { model, effort: 'high' as const, ultra: true };
+      store.setChatOptions(chat.id, settings);
+      for (const account of ['work', null]) {
+        const target = {
+          projectId,
+          provider,
+          claudeAccount: provider === 'claude' ? account : null,
+          codexAccount: provider === 'codex' ? account : null,
+        };
+        expect(store.retargetChat(chat.id, target)).toMatchObject({ ...target, ...settings });
+      }
+    });
+  }
+
   it('counts messages and forgets provider sessions, for the switch', () => {
     const p = store.addProject('C:\\code\\a', 'a');
     const chat = store.createChat(p.id, 'New chat', 'claude');

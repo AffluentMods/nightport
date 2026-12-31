@@ -139,7 +139,7 @@
 /* ---- Section headings & flat list cards ---- */
 
 .hm-section {
-  margin-top: 32px;
+  margin-top: 24px;
 }
 
 .hm-section-head {
@@ -364,7 +364,7 @@
   padding: 32px 28px 48px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 28px;
+  gap: 0 28px;
   align-items: start;
 }
 
@@ -383,8 +383,7 @@
   gap: 2px;
   max-width: 100%;
   margin: 4px 0 16px;
-  padding: 3px;
-  border: 1px solid var(--color-border-subtle);
+  padding: 0;
   border-radius: var(--radius-md);
 }
 
@@ -463,4 +462,180 @@
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.hm-hero {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.hm-head {
+  position: relative;
+  isolation: isolate;
+  background: var(--color-page);
+  color: var(--color-text);
+  padding: 26px 24px;
+  min-height: 162px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+.hm-harbor,
+.hm-head::before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  z-index: -2;
+}
+.hm-head::before {
+  content: '';
+  background: linear-gradient(
+    90deg,
+    var(--color-page) 0%,
+    color-mix(in srgb, var(--color-page) 92%, transparent) 26%,
+    color-mix(in srgb, var(--color-page) 80%, transparent) 43%,
+    transparent 65%
+  );
+  z-index: -1;
+}
+.hm-head h1,
+.hm-head .hm-lead {
+  color: var(--color-text);
+  max-width: 49%;
+}
+.hm-head .hm-lead {
+  color: var(--color-text);
+  margin: 0;
+}
+.hm-head .hm-lead-link {
+  color: var(--color-warn);
+  border-color: currentColor;
+  position: relative;
+  z-index: 1;
+}
+.hm-head .hm-workspace {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 47%;
+  background: transparent;
+  border: 0;
+  display: flex;
+  align-items: end;
+  justify-content: end;
+  padding: 12px;
+}
+.hm-workspace span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--color-chrome);
+  color: var(--color-text);
+  padding: 6px 10px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+.hm-workspace:hover span {
+  background: var(--color-selected);
+}
+.hm-workspace:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: -4px;
+}
+
+.hm-hero .hm-projects {
+  display: flex;
+  width: fit-content;
+  margin: 16px 0 0;
+}
+.hm-hero .hm-getstarted {
+  margin-top: 14px;
+}
+.hm-grid .hm-side > .hm-section:first-child {
+  margin-top: 24px;
+}
+.hm-pane {
+  container-type: inline-size;
+}
+@container (max-width: 640px) {
+  .hm-inner.hm-grid {
+    padding: 16px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hm-head {
+    padding: 18px 16px 48px;
+  }
+  .hm-head h1 {
+    font-size: 22px;
+  }
+  .hm-head h1,
+  .hm-head .hm-lead {
+    max-width: 67%;
+  }
+  .hm-head::before {
+    background: linear-gradient(
+      90deg,
+      var(--color-page) 0%,
+      color-mix(in srgb, var(--color-page) 87%, transparent) 60%,
+      transparent 80%
+    );
+  }
+  .hm-starters {
+    gap: 4px 8px;
+  }
+}
+
+.hm-tour {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+.hm-tour .hm-link {
+  gap: 6px;
+  color: var(--color-text-2);
+}
+.hm-starters {
+  align-items: center;
+}
+.hm-starters .hm-link:not(:hover) {
+  color: var(--color-text-2);
+}
+.hm-head .hm-workspace:hover {
+  background: transparent;
+}
+.hm-head .hm-mode {
+  align-self: flex-start;
+  margin-top: 10px;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  background: var(--color-hover);
+  border: 1px solid var(--color-border-button);
+  padding: 5px 10px;
+}
+.hm-head .hm-mode:hover {
+  background: var(--color-selected);
+}
+.hm-focus .hm-inner.hm-grid {
+  max-width: 920px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.hm-focus :is(.hm-side, .hm-projects, .hm-starters, .hm-recent) {
+  display: none;
+}
+@container (min-width: 641px) {
+  .hm-focus .hm-head {
+    min-height: clamp(200px, 30vh, 320px);
+  }
+  .hm-focus .hm-start textarea {
+    min-height: 84px;
+  }
+}
+@container (max-width: 640px) {
+  .hm-head .hm-workspace {
+    inset: auto 0 0 auto;
+    width: auto;
+  }
 }

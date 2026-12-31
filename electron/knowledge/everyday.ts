@@ -3,6 +3,8 @@
 // only: a plain word also looks for the technical ones, a technical word stays exactly what it is.
 // Written by subject, for how people talk, not for single questions or entries. Pure.
 
+import type { WorkspaceId } from '../shared/workspace';
+
 /** [what is said, with | between ways to say it; the words to look for as well] */
 export const EVERYDAY: readonly (readonly [said: string, means: string])[] = [
   // Seeing and using a screen
@@ -421,6 +423,15 @@ export const EVERYDAY: readonly (readonly [said: string, means: string])[] = [
   ['slower and slower|gets slower|restart the server|needs a restart', 'leak grow server slow'],
   ['test it without|by hand|every time by hand|automatic test|automated', 'test automated script'],
   ['freezes when|loads in|builds the map|while building|while loading', 'freeze build queue hitch'],
+];
+
+/** Words that name the kind of work a question is about. Only words that hardly mean anything else. */
+export const KINDS: readonly (readonly [said: string, kinds: readonly WorkspaceId[]])[] = [
+  ['roblox', ['roblox']],
+  ['vr headset', ['vr']],
+  ['game games gamer gamers player players', ['game', 'mobile-game', 'vr', 'roblox']],
+  ['ai chatbot assistant llm', ['ai']],
+  ['website browser webpage', ['web']],
 ];
 
 /** Words that carry little of what is meant. They count, but not as much as the rest. */

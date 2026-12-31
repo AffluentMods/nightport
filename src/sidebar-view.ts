@@ -1,7 +1,7 @@
 // How the sidebar lists the work, kept on this computer: one row for each project, opened through the
 // chat that leads it, or my own folders with every chat in them. And the few sets of ids it keeps
 // beside that: which projects are open, and the order I dragged them into.
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 export type SidebarView = 'projects' | 'folders';
 
@@ -81,4 +81,33 @@ export function useKeptIds(key: `nightport:${string}`): [readonly number[], (ids
   const ids = useSyncExternalStore(subscribe, () => idsOf(key));
   const set = useCallback((next: readonly number[]) => write(key, JSON.stringify(next)), [key]);
   return [ids, set];
+}
+
+const NAMES_KEY = 'nightport:project-display-names';
+
+function namesOf(raw: string | null): Map<number, string> {
+  const names = new Map<number, string>();
+  try {
+    for (const [key, value] of Object.entries(JSON.parse(raw ?? '{}') as Record<string, unknown>)) {
+      const id = Number(key);
+      if (Number.isSafeInteger(id) && id > 0 && typeof value === 'string' && value.trim())
+        names.set(id, value.trim().slice(0, 80));
+    }
+  } catch {
+    /* Ignore damaged settings. */
+  }
+  return names;
+}
+
+/** Sidebar labels only. Project paths and vault references use the original project name. */
+export function useProjectNames() {
+  const raw = useSyncExternalStore(subscribe, () => read(NAMES_KEY));
+  return useMemo(() => namesOf(raw), [raw]);
+}
+
+export function setProjectName(id: number, name: string | null) {
+  const names = namesOf(read(NAMES_KEY));
+  if (name) names.set(id, name);
+  else names.delete(id);
+  write(NAMES_KEY, JSON.stringify(Object.fromEntries(names)));
 }

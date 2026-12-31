@@ -9,7 +9,7 @@ import { createWriteStream, mkdirSync, readdirSync, readFileSync, renameSync, rm
 import os from 'node:os';
 import path from 'node:path';
 import { endTree, tail } from '../games/runner';
-import { changedSince, type Git, standing } from '../games/state';
+import { changedSince, type Git, type Standing, standing } from '../games/state';
 import type { VerifyPlan, VerifyResult, VerifyRun } from '../shared/verification';
 import { verifyState } from '../shared/verification';
 import { redactText } from '../store/redact';
@@ -58,6 +58,13 @@ interface Kept {
   dir: string;
   /** Each check exactly as it was shown. */
   was: Map<string, string>;
+}
+/** How the folder stood when each check began, kept beside its run to tell later whether files changed since. */
+interface Stood {
+  dir: string;
+  stands: (Standing | null)[];
+  /** Which of them each check began on, by its id. */
+  at: Record<string, number>;
 }
 interface Job {
   run: VerifyRun;
@@ -269,6 +276,7 @@ export class Verification {
     const { run } = job;
     let before = await standing(this.d.git, job.dir, EVERY);
     run.commit = before?.head ?? null;
+    const stood: Stood = { dir: job.dir, stands: [before], at: {} };
     for (const [n, c] of run.checks.entries()) {
       if (job.stopped || this.closed) return;
       const from = this.now();
@@ -278,6 +286,9 @@ export class Verification {
         Object.assign(c, { state: 'blocked', summary: CHANGED });
         continue;
       }
+      // How it stood before it ran: what is changed while it runs may not have been looked at.
+      stood.at[c.id] = stood.stands.length - 1;
+      this.write(run, 'stood.json', stood);
       Object.assign(c, { state: 'running', startedAt: from });
       this.save(run);
       this.d.changed(run.projectId);
@@ -297,7 +308,7 @@ export class Verification {
       const touched = await changedSince(this.d.git, job.dir, before, EVERY);
       c.touched = touched?.slice(0, MAX_TOUCHED) ?? null;
       c.touchedMore = Math.max(0, (touched?.length ?? 0) - MAX_TOUCHED);
-      if (touched?.length) before = await standing(this.d.git, job.dir, EVERY);
+      if (touched?.length) stood.stands.push((before = await standing(this.d.git, job.dir, EVERY)));
       this.save(run);
       this.d.changed(run.projectId);
     }
@@ -421,11 +432,15 @@ export class Verification {
     return path.join(this.d.base, String(run.projectId), run.id);
   }
 
-  private save(run: VerifyRun): void {
-    const file = path.join(this.folder(run), 'run.json');
+  private write(run: VerifyRun, name: string, what: object): void {
+    const file = path.join(this.folder(run), name);
     // In one go: a run that is cut off never leaves half a file.
-    writeFileSync(`${file}.new`, JSON.stringify(run));
+    writeFileSync(`${file}.new`, JSON.stringify(what));
     renameSync(`${file}.new`, file);
+  }
+
+  private save(run: VerifyRun): void {
+    this.write(run, 'run.json', run);
   }
 
   private read(projectId: number, id: string): VerifyRun | null {
@@ -454,8 +469,40 @@ export class Verification {
     }
   }
 
-  /** Newest first. */
-  runs(projectId: number): VerifyRun[] {
+  /** Newest first, and whether files changed since the newest answer of each check. */
+  async runs(projectId: number): Promise<VerifyRun[]> {
+    const runs = this.kept(projectId);
+    // Every run asks git the same about one folder: it is asked once for all of them.
+    const asked = new Map<string, ReturnType<Git>>();
+    const git: Git = (cwd, args) => {
+      const key = JSON.stringify([cwd, args]);
+      const had = asked.get(key) ?? this.d.git(cwd, args);
+      asked.set(key, had);
+      return had;
+    };
+    const seen = new Set<string>();
+    for (const run of runs) {
+      const newest = run.checks.filter((c) => (c.state === 'passed' || c.state === 'failed') && !seen.has(c.id));
+      if (!newest.length) continue;
+      const stood = this.stood(run);
+      for (const c of newest) {
+        seen.add(c.id);
+        const then = stood?.stands[stood.at[c.id] ?? -1] ?? null;
+        c.changed = then ? ((await changedSince(git, stood!.dir, then, EVERY))?.length ?? null) : null;
+      }
+    }
+    return runs;
+  }
+
+  private stood(run: VerifyRun): Stood | null {
+    try {
+      return JSON.parse(readFileSync(path.join(this.folder(run), 'stood.json'), 'utf8')) as Stood;
+    } catch {
+      return null;
+    }
+  }
+
+  private kept(projectId: number): VerifyRun[] {
     return this.ids(projectId)
       .flatMap((id) => this.read(projectId, id) ?? [])
       .sort((a, b) => b.startedAt - a.startedAt);
@@ -485,7 +532,7 @@ export class Verification {
   }
 
   private prune(projectId: number): void {
-    for (const run of this.runs(projectId).slice(KEEP))
+    for (const run of this.kept(projectId).slice(KEEP))
       if (!this.line.some((j) => j.run.id === run.id)) rmSync(this.folder(run), { recursive: true, force: true });
   }
 }

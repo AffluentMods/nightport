@@ -114,6 +114,19 @@ beforeEach(() => {
   id = teams.store.create({ projectId, folderId: null, leadChatId: lead, builders: [b1, b2], ideas: true }).id;
 });
 
+it('only links the assigned turn to its active lead', () => {
+  run({ action: 'hand_out', tasks: [task('Map', { to: b1 })] });
+  const item = w.sent[0]!.item;
+  expect(teams.taskLead(b1, item)).toBe(lead);
+  expect(teams.taskLead(b2, item)).toBeNull();
+  expect(teams.taskLead(b1, item + 1)).toBeNull();
+  teams.setPaused(id, true);
+  expect(teams.taskLead(b1, item)).toBeNull();
+  teams.setPaused(id, false);
+  teams.store.end(id);
+  expect(teams.taskLead(b1, item)).toBeNull();
+});
+
 describe('before and while it builds', () => {
   const start = (more: { planFirst?: boolean; stopAt?: number }) => {
     teams.store.end(id);

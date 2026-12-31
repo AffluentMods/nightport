@@ -478,6 +478,8 @@ export function ChatPane({
     };
   }, [chatId, cards.length]);
   const [title, setTitle] = useState('');
+  const [modelAttempt, retryModels] = useState(0);
+  const [loadingModels, setLoadingModels] = useState(true);
   const [models, setModels] = useState<ModelOption[]>([]);
   // One side panel at a time: git changes, this chat's files, or the embedded Android device.
   // Each chat's own stays open while I look at another chat.
@@ -539,6 +541,7 @@ export function ChatPane({
         .catch(report),
     [chatId, openFile, report],
   );
+  const { redactor: rec, version: recordingVersion } = useRecording();
   // A file's right-click menu, from a step's card or a link in a message (fileMenuItems).
   const fileMenu = useContextMenu();
   const openFileMenu = fileMenu.open;
@@ -554,10 +557,11 @@ export function ChatPane({
       menu: (e, file) =>
         openFileMenu(
           e,
-          `More for ${fileName(file)}`,
+          `More for ${rec.path(fileName(file))}`,
           fileMenuItems({
             chatId,
             name: fileName(file),
+            shownName: rec.path(fileName(file)),
             where: async () => (await unwrap(api.chats.openPath({ chatId, path: file }))).chatFile ?? file,
             onView: openFile,
             fullPath: file,
@@ -566,7 +570,7 @@ export function ChatPane({
           }),
         ),
     }),
-    [chatId, openFile, openFileMenu, onError, report],
+    [chatId, openFile, openFileMenu, onError, rec, report],
   );
   const openLinkMenu = useCallback(
     (e: React.MouseEvent, href: string, place: LinkPlace) => {
@@ -575,22 +579,24 @@ export function ChatPane({
       void unwrap(api.links.open({ chatId, target: href, from: place.from, how: 'look' }))
         .then((r) => {
           const name = fileName(r.path);
+          const shownName = rec.path(name, r.kind === 'folder');
           const items =
             r.kind === 'folder'
               ? folderMenuItems(r.path, () => openMessageLink(encodeURIComponent(r.path), place), onError)
               : fileMenuItems({
                   chatId,
                   name,
+                  shownName,
                   where: () => Promise.resolve(r.path),
                   onView: () => openMessageLink(href, place),
                   onError,
                   testId: 'link-file-menu',
                 });
-          openMenuAt(at.x, at.y, `More for ${name}`, items, at.from);
+          openMenuAt(at.x, at.y, `More for ${shownName}`, items, at.from);
         })
         .catch(report);
     },
-    [chatId, openMenuAt, openMessageLink, onError, report],
+    [chatId, openMenuAt, openMessageLink, onError, rec, report],
   );
   const changeRoute = useCallback(
     (eventId: number, tier: Tier) =>
@@ -682,10 +688,19 @@ export function ChatPane({
 
   useEffect(() => {
     if (!chat) return;
+    let active = true;
+    setLoadingModels(true);
     unwrap(api.providers.models({ provider: chat.provider }))
-      .then(setModels)
-      .catch(() => setModels([]));
-  }, [chat?.provider, snap?.session.model]); // eslint-disable-line react-hooks/exhaustive-deps
+      .catch(() => [] as ModelOption[])
+      .then((list) => {
+        if (!active) return;
+        setModels(list);
+        setLoadingModels(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [chat?.provider, snap?.session.model, modelAttempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // That AI's plan limits, beside the context ring: asked when the chat opens (working or not) and
   // again after each answer.
@@ -839,7 +854,6 @@ export function ChatPane({
     io.observe(target);
     return () => io.disconnect();
   }, [shown, snap?.items.length, snap?.hasEarlier, showEarlier]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { redactor: rec, version: recordingVersion } = useRecording();
   const recOnRef = useRef(rec.on);
   recOnRef.current = rec.on;
   // Ctrl+F in this chat. An older message or tool step it goes to is loaded and put on the page.
@@ -1127,7 +1141,7 @@ export function ChatPane({
   // about how much that takes, unless nothing has been said yet.
   const answerers = useAnswerers();
   const others = useMemo(
-    () => (isRemote || !chat ? [] : answerers.filter((a) => !isAnswering(a, chat, answerers))),
+    () => (isRemote || !chat ? [] : answerers.filter((a) => !isAnswering(a, chat))),
     [answerers, chat],
   );
   const hasMessages = (snap?.items.length ?? 0) > 0;
@@ -1303,42 +1317,75 @@ export function ChatPane({
   const answersOn = chatProfile?.model ?? chatModel ?? snap?.session.model ?? null;
   const signIn = credentialLabel(snap?.session.credential ?? null);
   const claudeName = chatProvider === 'claude' ? accountName(accounts, chatClaudeAccount) : null;
-  const severalAccounts = claudeName !== null && accounts.length > 1;
-  const who = useMemo(
-    () => (
-      <span
-        className="chat-who"
-        title={`${providerName}${claudeName ? ` (${rec.name(claudeName)})` : ''}${answersOn ? `, ${answersOn}` : ''}. ${signIn}.`}
-        data-testid={secondary ? undefined : 'chat-who'}
-      >
+  const who = useMemo(() => {
+    const current = chat && answerers.find((a) => a.provider === 'codex' && isAnswering(a, chat));
+    const name = claudeName ? rec.name(claudeName) : current?.name.match(/^Codex \((.*)\)$/)?.[1];
+    const title = `${providerName}${name ? ` (${name})` : ''}${answersOn ? `, ${answersOn}` : ''}. ${signIn}.`;
+    const testId = secondary ? undefined : 'chat-who';
+    const badge = (
+      <>
         {chatProfile ? (
           <ProfileGlyph icon={chatProfile.icon} color={chatProfile.color} size={15} />
         ) : (
           <ModelIcon provider={chatProvider} account={chatClaudeAccount} size={15} />
         )}
-        <span className="visually-hidden">{providerName}</span>
-        <span className="visually-hidden">(</span>
-        <span className={severalAccounts ? 'chat-who-account' : 'visually-hidden'}>
-          {chatProfile ? chatProfile.model : claudeName ? rec.name(claudeName) : MODEL_MAKERS[chatProvider]}
+        <span className="visually-hidden">{providerName} (</span>
+        <span
+          className={name && (chatProvider === 'codex' || accounts.length > 1) ? 'chat-who-account' : 'visually-hidden'}
+        >
+          {chatProfile ? chatProfile.model : name || MODEL_MAKERS[chatProvider]}
         </span>
         <span className="visually-hidden">)</span>
-      </span>
-    ),
-    [
-      answersOn,
-      chatClaudeAccount,
-      chatProfile,
-      chatProvider,
-      claudeName,
-      providerName,
-      rec,
-      // The masker is one object: its version says when names change.
-      recordingVersion,
-      secondary,
-      severalAccounts,
-      signIn,
-    ],
-  );
+      </>
+    );
+    if (!others.length)
+      return (
+        <span className="chat-who" title={title} data-testid={testId}>
+          {badge}
+        </span>
+      );
+    const items = [
+      ...others.filter((o) => o.provider === chatProvider),
+      ...others.filter((o) => o.provider !== chatProvider),
+    ];
+    return (
+      <Menu
+        key={chatId}
+        className="chat-who"
+        align="start"
+        testId={testId}
+        label={`Switch account or AI. ${title}`}
+        items={items.map((o, i) => ({
+          id: o.key,
+          label: o.name,
+          testId: `account-to-${o.key}`,
+          separatorBefore: i > 0 && items[i - 1]?.provider === chatProvider && o.provider !== chatProvider,
+          run: () => void switchTo(o),
+        }))}
+      >
+        {badge}
+        <Icon name="chevronDown" size={12} />
+        <span className="visually-hidden"> Switch account or AI</span>
+      </Menu>
+    );
+  }, [
+    chat,
+    chatId,
+    answerers,
+    accounts,
+    answersOn,
+    chatClaudeAccount,
+    chatProfile,
+    chatProvider,
+    claudeName,
+    providerName,
+    rec,
+    recordingVersion,
+    secondary,
+    signIn,
+    others,
+    switchTo,
+  ]);
 
   const controls = useMemo(
     () => (
@@ -1380,6 +1427,8 @@ export function ChatPane({
           <ModelPicker
             providerName={providerName}
             models={models}
+            loadingModels={loadingModels}
+            onRetry={() => retryModels((n) => n + 1)}
             chosen={chatModel}
             sessionModel={sessionModel}
             effort={chatEffort}
@@ -1427,6 +1476,7 @@ export function ChatPane({
       chatProvider,
       efforts,
       models,
+      loadingModels,
       modes,
       others,
       profiles,
@@ -1622,13 +1672,13 @@ export function ChatPane({
                 data-testid="chat-open-crew"
                 onClick={onOpenProject}
                 aria-label={`${rec.name(project.name)}: open its chats and crew`}
-                title={`Open ${rec.name(project.name)}: its chats and what they are doing\n${rec.path(project.path)}`}
+                title={`Open ${rec.name(project.name)}: its chats and what they are doing\n${rec.path(project.path, true)}`}
               >
                 <Icon name="users" size={14} />
                 <span className="chat-crumb">{rec.name(project.name)}</span>
               </button>
             ) : (
-              <span className="chat-crumb" title={rec.path(project.path)}>
+              <span className="chat-crumb" title={rec.path(project.path, true)}>
                 {rec.name(project.name)}
               </span>
             )}
@@ -1726,7 +1776,7 @@ export function ChatPane({
                 />
               )}
               {chat.branch && (
-                <span className="badge" title={`Worktree: ${rec.path(chat.worktreePath)}`}>
+                <span className="badge" title={`Worktree: ${rec.path(chat.worktreePath, true)}`}>
                   <Icon name="branch" size={12} />
                   <span className="mono badge-words">{rec.name(chat.branch)}</span>
                 </span>
@@ -1991,7 +2041,7 @@ export function ChatPane({
                               />
                             )}
                             <p>
-                              Works in <span className="mono">{rec.path(cwd)}</span>
+                              Works in <span className="mono">{rec.path(cwd, true)}</span>
                             </p>
                           </>
                         ) : (

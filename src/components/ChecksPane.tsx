@@ -1,6 +1,7 @@
 // A game project's Checks: what its own engine says about it. Each check with what it found last, by file and line,
 // whether the game changed since, and a way to hand the errors to a chat. Above them what the work has to show
-// (GameProofs.tsx), when anything does.
+// (GameProofs.tsx), when anything does. First of all what is still open before a sign-off, here for every project that is
+// set up as something: one that is no game has its own checks in place of an engine's.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Project } from '../../electron/shared/types';
 import {
@@ -13,8 +14,20 @@ import {
   type GameStatus,
   runState,
 } from '../../electron/shared/game';
+import {
+  type FinishFacts,
+  type FinishItem,
+  type FinishState,
+  FINISH_WORDS,
+  finishLine,
+  finishReview,
+  finishWords,
+} from '../../electron/knowledge/quality';
+import type { ProofView } from '../../electron/shared/proof';
+import type { WorkspaceId } from '../../electron/shared/workspace';
 import { api, unwrap } from '../api';
 import { formatWhen } from '../format';
+import { WorkspaceChecks } from '../gameStudio/WorkspaceChecks';
 import { useRedactor } from '../recording';
 import { AdoptionPanel, useRobloxState } from '../roblox/AdoptionPanel';
 import { KnowledgePanel } from '../roblox/KnowledgePanel';
@@ -275,6 +288,181 @@ function CheckRow({
   );
 }
 
+/** What the project was set up as; null until it is read. */
+function useWorkspaces(projectId: number): readonly WorkspaceId[] | null {
+  const [kinds, setKinds] = useState<readonly WorkspaceId[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      void unwrap(api.gameStudio.status({ projectId }))
+        .then((s) => live && setKinds(s.workspaces ?? []))
+        .catch(() => live && setKinds((was) => was ?? []));
+    setKinds(null);
+    read();
+    const off = api.gameStudio.onChanged((id) => id === projectId && read());
+    return () => {
+      live = false;
+      off();
+    };
+  }, [projectId]);
+  return kinds;
+}
+
+/** What the project's work has to show; null until it is read. */
+function useProofsRead(projectId: number): readonly ProofView[] | null {
+  const [proofs, setProofs] = useState<readonly ProofView[] | null>(null);
+  useEffect(() => {
+    let asked = 0;
+    const read = () => {
+      const mine = ++asked;
+      void unwrap(api.games.proofs({ projectId }))
+        .then((p) => mine === asked && setProofs(p))
+        .catch(() => undefined);
+    };
+    setProofs(null);
+    read();
+    const off = api.games.onChanged((id) => id === projectId && read());
+    window.addEventListener('focus', read);
+    return () => {
+      asked = -1;
+      off();
+      window.removeEventListener('focus', read);
+    };
+  }, [projectId]);
+  return proofs;
+}
+
+/** The checks a project that is no game brings along, and what they found. Looking for them starts none. */
+function useOwnChecks(projectId: number, on: boolean): FinishFacts['own'] {
+  const [own, setOwn] = useState<FinishFacts['own']>(null);
+  useEffect(() => {
+    setOwn(null);
+    if (!on) return;
+    let live = true;
+    let asked = 0;
+    const read = async () => {
+      const mine = ++asked;
+      const [plan, runs] = await Promise.all([
+        unwrap(api.verification.preview({ projectId })).catch(() => null),
+        unwrap(api.verification.runs({ projectId })).catch(() => []),
+      ]);
+      if (plan) void api.verification.dismiss({ planId: plan.id }).catch(() => undefined);
+      if (live && mine === asked) setOwn({ checks: plan?.checks ?? null, more: plan?.more ?? 0, runs });
+    };
+    const again = () => void read();
+    again();
+    const off = api.verification.onChanged((id) => id === projectId && again());
+    window.addEventListener('focus', again);
+    return () => {
+      live = false;
+      off();
+      window.removeEventListener('focus', again);
+    };
+  }, [projectId, on]);
+  return own;
+}
+
+const OPEN_MARKS: Record<FinishState, { icon: IconName; tone: string }> = {
+  failed: { icon: 'alert', tone: 'is-bad' },
+  blocked: { icon: 'alert', tone: 'is-warn' },
+  missing: { icon: 'clock', tone: '' },
+  partial: { icon: 'alert', tone: 'is-warn' },
+  outdated: { icon: 'refresh', tone: 'is-warn' },
+  unknown: { icon: 'refresh', tone: 'is-warn' },
+  review: { icon: 'eye', tone: 'is-waiting' },
+  owner: { icon: 'user', tone: 'is-waiting' },
+};
+
+/** What isn't shown yet, with what to do about each, and what only a person can judge. It accepts nothing. */
+function FinishCard({
+  projectId,
+  game,
+  own,
+  workspaces,
+  onHelp,
+}: Pick<FinishFacts, 'game' | 'own' | 'workspaces'> & { projectId: number; onHelp(words: string): void }) {
+  const r = useRedactor();
+  const proofs = useProofsRead(projectId);
+  const [all, setAll] = useState(false);
+  // Before they are read it would say that nothing is open.
+  const review = proofs && finishReview({ proofs, game, own, workspaces });
+  if (!review) return null;
+  const { open, prompts } = review;
+  const forChat = open.filter((i) => i.state !== 'owner');
+  const row = (i: FinishItem) => (
+    <li key={i.id} className="proof-point" data-testid={`finish-${i.id}`} data-state={i.state}>
+      <span className={`check-mark ${OPEN_MARKS[i.state].tone}`}>
+        <Icon name={OPEN_MARKS[i.state].icon} size={18} />
+      </span>
+      <div className="check-main">
+        <div className="check-title">
+          <h3>
+            {r.text(i.what)}
+            {i.folder && !r.on ? ` in ${i.folder}` : ''}
+          </h3>
+          <span className={`check-state ${OPEN_MARKS[i.state].tone}`}>{FINISH_WORDS[i.state]}</span>
+        </div>
+        {/* A project's own check can name anything in what it wrote. */}
+        {!(r.on && i.id.startsWith('own:')) && (
+          <p className="check-line proof-facts">{r.text(i.why).replace(/[.!?]$/, '')}.</p>
+        )}
+        <p className="check-line">{r.text(i.next)}</p>
+        {i.work && <p className="check-when proof-facts">For {r.text(i.work)}</p>}
+      </div>
+    </li>
+  );
+  return (
+    <section className="proofs" aria-labelledby="finish-title" data-testid="finish">
+      <h2 id="finish-title">Before you sign off</h2>
+      <article className="check-row">
+        <p className="check-line" role="status" data-testid="finish-line">
+          {finishLine(review)}.
+        </p>
+        {open.length > 0 && <ul className="proof-points">{(all ? open : open.slice(0, FIRST)).map(row)}</ul>}
+        {(open.length > FIRST || forChat.length > 0) && (
+          <div className="proof-answer">
+            {forChat.length > 0 && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => onHelp(finishWords(open))}
+                data-testid="finish-help"
+              >
+                Ask a chat to work on these
+              </button>
+            )}
+            {open.length > FIRST && (
+              <button type="button" className="ghost small" onClick={() => setAll((v) => !v)} data-testid="finish-all">
+                {all ? 'Show fewer' : `Show all ${open.length}`}
+              </button>
+            )}
+          </div>
+        )}
+      </article>
+      {/* A game's own checks come below: there it stays one line until I open it. */}
+      <details className="check-row proofs-done" open={!game} data-testid="finish-person">
+        <summary>What only a person can judge ({prompts.length})</summary>
+        <p className="check-line">Nothing above answers these, and Nightport never ticks them for you.</p>
+        <ul className="proof-points">
+          {prompts.map((p) => (
+            <li key={p.id} className="proof-point" data-testid={`finish-ask-${p.id}`}>
+              <span className="check-mark">
+                <Icon name="user" size={18} />
+              </span>
+              <div className="check-main">
+                <div className="check-title">
+                  <h3>{p.title}</h3>
+                </div>
+                <p className="check-line proof-facts">{r.text(p.ask)}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
 const ASKED: Record<GameRun['asked'], string> = {
   me: 'Started by you',
   chat: 'Asked for by a chat',
@@ -294,6 +482,10 @@ export function ChecksPane({
   const r = useRedactor();
   const { status, show, again } = useGameStatus(project.id);
   const roblox = status?.info?.engine === 'roblox';
+  const workspaces = useWorkspaces(project.id);
+  // One that is only Roblox and has no game turned on has nothing to say here.
+  const other = Boolean(status && !status.info && workspaces?.some((w) => w !== 'roblox'));
+  const own = useOwnChecks(project.id, other);
   const { state: adopted, again: askAdopted } = useRobloxState(project.id, roblox);
   const [tests, setTests] = useState<string | null>(null);
   useEffect(() => setTests(null), [project.id]);
@@ -318,14 +510,32 @@ export function ChecksPane({
   if (!info)
     return (
       <section className="ov-pane" data-testid="checks-pane">
-        <header className="ov-head">
+        <header className={`ov-head${other ? ' checks-width' : ''}`}>
           <div>
             <h1>Checks</h1>
             <p className="ov-lead">
-              There&rsquo;s no Unreal, Unity, Godot or Roblox game in this project&rsquo;s folder.
+              {other
+                ? 'What this project still has to show, from its own checks and its tasks.'
+                : "There's no Unreal, Unity, Godot or Roblox game in this project's folder."}
             </p>
           </div>
         </header>
+        {other && (
+          <div className="checks-body">
+            {own && (
+              <FinishCard
+                key={`finish-${project.id}`}
+                projectId={project.id}
+                game={null}
+                own={own}
+                workspaces={workspaces!}
+                onHelp={onHelp}
+              />
+            )}
+            <GameProofs projectId={project.id} onError={onError} />
+            <WorkspaceChecks key={`own-${project.id}`} projectId={project.id} disabled={false} />
+          </div>
+        )}
       </section>
     );
   const words = checksWords(status);
@@ -457,6 +667,16 @@ export function ChecksPane({
               Choose the program
             </button>
           </div>
+        )}
+        {ready && workspaces && (
+          <FinishCard
+            key={`finish-${project.id}`}
+            projectId={project.id}
+            game={status}
+            own={null}
+            workspaces={workspaces}
+            onHelp={onHelp}
+          />
         )}
         <GameProofs projectId={project.id} onError={onError} />
         {!roblox && rows(info.checks)}

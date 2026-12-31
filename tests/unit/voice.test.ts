@@ -436,6 +436,8 @@ describe('dictation on this computer', () => {
     await expect(text).resolves.toBe('Check the Kestrelbay build.');
     expect(Buffer.concat(r.input).equals(Buffer.from(wav))).toBe(true);
     expect(r.args).toEqual(expect.arrayContaining(['-ng', '-otxt', '-f', '-', '../ggml-small-q5_1.bin']));
+    // It leaves sentences out of recordings over 30 seconds with this one.
+    expect(r.args).not.toContain('-nt');
     expect(r.args[r.args.indexOf('-t') + 1]).toBe('4');
     expect(r.args.at(-1)).toContain('Kestrelbay');
     expect(r.cwd).toBe(path.join(root, 'engine-b5907'));

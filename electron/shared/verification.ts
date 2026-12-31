@@ -85,6 +85,11 @@ export interface VerifyResult {
   touched: string[] | null;
   /** Those beyond them. */
   touchedMore: number;
+  /**
+   * Files that changed since it started, those it wrote itself among them. null: nobody can tell (no git, or a run from
+   * before this was kept). Only the newest answer of each check has it.
+   */
+  changed?: number | null;
 }
 
 /** One yes of mine, and what came of it. */

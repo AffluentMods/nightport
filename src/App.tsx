@@ -77,6 +77,7 @@ import { ConnectAIsModal } from './components/ConnectAIsPanel';
 // The City: the knowledge graph, and the 3D city (three.js) one click away; loaded the first time
 // the City opens, not at start.
 const CityPage = lazy(() => import('./components/CityPage'));
+const WorkspaceMap = lazy(() => import('./components/WorkspaceMap'));
 import { ChatPane } from './components/ChatPane';
 import { SettingsPane } from './components/SettingsPane';
 import { SearchPane, searchFor } from './components/SearchPane';
@@ -108,6 +109,7 @@ import { activeChatId } from './chat/page';
 import {
   MAX_TABS,
   addTab,
+  moveTab,
   pairAfterLeaving,
   pairAfterOpening,
   tabAfterClosing,
@@ -151,6 +153,8 @@ type View =
   | { kind: 'city'; at?: 'knowledge' }
   /** Project mode: the project's chats as a crew, and its Ship / Store checklist. */
   | { kind: 'crew' }
+  /** The teams as trees, and what the chats tell each other. */
+  | { kind: 'workspace' }
   | { kind: 'ship' }
   /** A game project's checks with its own engine. */
   | { kind: 'checks' }
@@ -363,7 +367,10 @@ export function App() {
             !scheduleByChat.has(c.id) &&
             roomKey(c.title) === roomKey(chat.title),
         );
-  const [pinned, setPinned] = useState<{ starred: Chat[]; recent: Chat[] }>({ starred: [], recent: [] });
+  const [pinned, setPinned] = useState<{ tabPins?: number[]; starred: Chat[]; recent: Chat[] }>({
+    starred: [],
+    recent: [],
+  });
   const [chats, setChats] = useState<Record<number, Chat[]>>({});
   // Nightport opens on the Brain, its neural core: what's going on, at a glance.
   const [view, showView] = useState<View>({ kind: 'city' });
@@ -443,12 +450,11 @@ export function App() {
   const [keepAwake, setKeepAwake] = useState<KeepAwakeStatus>({ enabled: true, active: false });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const keys = useKeybindings();
+  const tabPins = useMemo(() => new Set(pinned.tabPins), [pinned.tabPins]);
   const [openTabIds, setOpenTabIds] = useState<number[]>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(OPEN_TABS_KEY) ?? '[]') as unknown;
-      return Array.isArray(raw)
-        ? raw.filter((x): x is number => typeof x === 'number' && x > 0).slice(0, MAX_TABS)
-        : [];
+      return Array.isArray(raw) ? raw.filter((x): x is number => typeof x === 'number' && x > 0) : [];
     } catch {
       return [];
     }
@@ -813,7 +819,9 @@ export function App() {
   // An open chat has a tab.
   useEffect(() => {
     if (openedChatId === null) return;
-    setOpenTabIds((cur) => (cur.includes(openedChatId) ? cur : addTab(cur, openedChatId, chatsById, onScreen.current)));
+    setOpenTabIds((cur) =>
+      cur.includes(openedChatId) ? cur : addTab(cur, openedChatId, chatsById, onScreen.current, tabPins),
+    );
   }, [openedChatId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     for (const id of [openedChatId, besideId]) {
@@ -856,6 +864,8 @@ export function App() {
     return Number.isInteger(raw) && raw > 0 ? raw : null;
   });
   const scopeProject = scopeId === null ? null : (projects.find((p) => p.id === scopeId) ?? null);
+  // Match the sidebar Add agent action, including from Overview and Crew.
+  const newChatProject = scopeProject ?? currentProject ?? null;
   const setScope = useCallback((id: number | null) => {
     setScopeId(id);
     if (id === null) localStorage.removeItem(SCOPE_KEY);
@@ -1510,11 +1520,18 @@ export function App() {
         hint: keys.nextForMe,
         run: nextForMe,
       },
-      ...(currentChat
-        ? projects.filter((p) => p.id === currentChat.projectId).map((p) => ({ ...newIn(p), hint: keys.newChat }))
-        : []),
+      ...(newChatProject ? [{ ...newIn(newChatProject), hint: keys.newChat }] : []),
       { id: 'search', label: 'Search all chats', hint: keys.searchAll, run: searchEverywhere },
       { id: 'notes', label: 'Notes', run: () => setView({ kind: 'notes' }) },
+      ...(isRemote
+        ? []
+        : [
+            {
+              id: 'workspace',
+              label: 'Workspace: your teams, and what the chats tell each other',
+              run: () => setView({ kind: 'workspace' }),
+            },
+          ]),
       { id: 'skills', label: 'Skills: make or edit how a model does a task', run: () => setView({ kind: 'skills' }) },
       { id: 'folder', label: 'Open the Nightport folder', run: () => void api.app.openFolder() },
       {
@@ -1618,7 +1635,7 @@ export function App() {
             },
           ]
         : []),
-      ...projects.filter((p) => p.id !== currentChat?.projectId).map(newIn),
+      ...projects.filter((p) => p.id !== newChatProject?.id).map(newIn),
       ...folderList.map((f) => {
         const count = all.filter(({ c }) => c.listFolderId === f.id).length;
         return {
@@ -1645,6 +1662,7 @@ export function App() {
   const goToChat = (chatId: number) => setView({ kind: 'chat', chatId });
 
   const closeTab = (chatId: number) => {
+    if (tabPins.has(chatId)) return;
     closedTabs.current = [chatId, ...closedTabs.current.filter((x) => x !== chatId)].slice(0, MAX_TABS);
     setOpenTabIds(openTabIds.filter((id) => id !== chatId));
     leaveSplit(chatId);
@@ -1656,9 +1674,9 @@ export function App() {
   };
 
   const closeOtherTabs = (keepId: number) => {
-    const closing = openChatTabs.map((c) => c.id).filter((id) => id !== keepId);
+    const closing = openChatTabs.map((c) => c.id).filter((id) => id !== keepId && !tabPins.has(id));
     closedTabs.current = [...closing, ...closedTabs.current].slice(0, MAX_TABS);
-    setOpenTabIds([keepId]);
+    setOpenTabIds(openTabIds.filter((id) => id === keepId || tabPins.has(id)));
     setSplitChatId(null);
     goToChat(keepId);
   };
@@ -1667,7 +1685,7 @@ export function App() {
     const ids = openChatTabs.map((c) => c.id);
     const at = ids.indexOf(anchor);
     if (at < 0) return;
-    const closing = side === 'left' ? ids.slice(0, at).reverse() : ids.slice(at + 1);
+    const closing = (side === 'left' ? ids.slice(0, at).reverse() : ids.slice(at + 1)).filter((id) => !tabPins.has(id));
     if (!closing.length) return;
     const removed = new Set(closing);
     closedTabs.current = [...closing, ...closedTabs.current.filter((id) => !removed.has(id))].slice(0, MAX_TABS);
@@ -1693,7 +1711,7 @@ export function App() {
         ? openedChatId
         : (besideId ?? openChatTabs.find((c) => c.id !== chatId)?.id ?? null);
     if (main === null) return goToChat(chatId);
-    setOpenTabIds((cur) => addTab(cur, chatId, chatsById, [main]));
+    setOpenTabIds((cur) => addTab(cur, chatId, chatsById, [main], tabPins));
     setPair({ main, beside: chatId });
     if (main !== openedChatId) goToChat(main);
   };
@@ -1747,7 +1765,7 @@ export function App() {
         nextForMe();
       } else if (matchesShortcut(e, keys.newChat)) {
         e.preventDefault();
-        void newChat(currentChat?.projectId ?? null, false, null);
+        void newChat(newChatProject?.id ?? null, false, null);
       } else if (matchesShortcut(e, keys.searchAll)) {
         e.preventDefault();
         searchEverywhere();
@@ -1854,9 +1872,6 @@ export function App() {
       await loadChats(projectId);
       show({ kind: 'chat', chatId, focusMessageId: messageId });
     });
-
-  // New chat goes to the project I'm in; anywhere else, to Chats.
-  const newChatProject = currentProject ?? null;
 
   // Chats whose model is working, and chats waiting for my OK, for the City. Kept
   // stable while nothing changes, so their views don't redo work on every render.
@@ -2262,6 +2277,22 @@ export function App() {
             }}
             onDeleteFolder={deleteFolder}
             onToggleFolder={toggleFolder}
+            onMoveProjectChat={
+              isRemote
+                ? undefined
+                : (chat, projectId) =>
+                    void run(async () => {
+                      await unwrap(api.chats.moveProject({ chatId: chat.id, from: chat.projectId, projectId }));
+                      await Promise.all([
+                        loadProjects(),
+                        loadChats(chat.projectId),
+                        loadChats(projectId),
+                        loadPinned(),
+                      ]);
+                      if (scopeProject) setScope(projectId);
+                      goToChat(chat.id);
+                    })
+            }
             onMoveChat={moveChat}
             onPlaceChat={placeChat}
             onMoveFolder={moveFolder}
@@ -2276,7 +2307,10 @@ export function App() {
                     ship: scopeShips(scopeProject.id),
                     checks: gameChecks?.info
                       ? { failed: gameChecks.latest.filter((c) => c.state === 'failed').length }
-                      : null,
+                      : // One that is no game has its own checks there. For Roblox alone there is nothing without its game.
+                        gameChecks && studioStatuses[scopeProject.id]?.workspaces?.some((w) => w !== 'roblox')
+                        ? { failed: 0 }
+                        : null,
                     studioStatus: studioStatuses[scopeProject.id] ?? null,
                   }
                 : null
@@ -2303,6 +2337,14 @@ export function App() {
             {!isRemote && openChatTabs.length > 0 && (
               <TabStrip
                 tabs={openChatTabs}
+                pins={tabPins}
+                onMove={(from, to) => setOpenTabIds((ids) => moveTab(ids, from, to))}
+                onPin={(id) =>
+                  void run(async () => {
+                    const tabPins = await unwrap(api.chats.setTabPinned({ id, pinned: !pinned.tabPins?.includes(id) }));
+                    setPinned((prev) => ({ ...prev, tabPins }));
+                  })
+                }
                 activeChatId={openedChatId}
                 splitChatId={besideId}
                 activity={sidebarActivity}
@@ -2395,6 +2437,22 @@ export function App() {
                 )}
                 {pageView.kind === 'usage' && (
                   <UsagePane onError={setError} onOpenLimits={() => setView({ kind: 'orchestrator' })} />
+                )}
+                {pageView.kind === 'workspace' && (
+                  <Suspense fallback={null}>
+                    <WorkspaceMap
+                      chats={allChats}
+                      projects={projects}
+                      folders={folders}
+                      studioStatuses={studioStatuses}
+                      activity={sidebarActivity}
+                      onOpenChat={(chatId, messageId) => {
+                        const projectId = chatProject[chatId];
+                        if (projectId !== undefined) openChatIn(projectId, chatId, messageId);
+                      }}
+                      onNewTeam={() => setHivemindModal({ kind: 'team' })}
+                    />
+                  </Suspense>
                 )}
                 {pageView.kind === 'tasks' && (
                   <TasksPane
@@ -2697,7 +2755,7 @@ export function App() {
                   >
                     <div className="workspace-split-primary">
                       <ChatPane
-                        key={currentChat.id}
+                        key={currentChat.id + ':' + currentChat.projectId}
                         {...paneOf(currentChat, currentProject)}
                         focusMessageId={pageView.focusMessageId}
                       />
@@ -2713,7 +2771,7 @@ export function App() {
                         />
                         <div className="workspace-split-secondary">
                           <ChatPane
-                            key={`split-${splitChat.id}`}
+                            key={`split-${splitChat.id}-${splitChat.projectId}`}
                             {...paneOf(splitChat, splitProject)}
                             secondary
                             onCloseSplit={() => setSplitChatId(null)}
@@ -2777,6 +2835,7 @@ export function App() {
                     onAddProject={addProject}
                     onSearch={() => setView({ kind: 'search' })}
                     onOpenChat={openChat}
+                    onOpenWorkspace={isRemote ? undefined : () => setView({ kind: 'workspace' })}
                     onOpenNotes={() => setView({ kind: 'notes' })}
                     onOpenApprovals={openApprovals}
                     huddles={huddlesWaiting}

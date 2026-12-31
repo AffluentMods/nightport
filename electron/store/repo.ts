@@ -618,10 +618,14 @@ export class Store {
   ): Chat {
     const chat = this.getChat(chatId);
     this.getProject(to.projectId);
+    const keepModel =
+      to.projectId === chat.projectId &&
+      to.provider === chat.provider &&
+      (to.provider === 'claude' || to.provider === 'codex');
     const mode = to.provider === chat.provider ? chat.permissionMode : startMode(to.provider);
     this.db
       .prepare(
-        'UPDATE chats SET project_id = ?, provider = ?, claude_account = ?, codex_account = ?, profile_id = ?, model = NULL, effort = NULL, ultra = 0, permission_mode = ?, ' +
+        'UPDATE chats SET project_id = ?, provider = ?, claude_account = ?, codex_account = ?, profile_id = ?, model = ?, effort = ?, ultra = ?, permission_mode = ?, ' +
           "role = CASE WHEN ? = 'claude' THEN role END, allow_edits = CASE WHEN ? = 'gemini' THEN allow_edits ELSE 0 END WHERE id = ?",
       )
       .run(
@@ -630,12 +634,31 @@ export class Store {
         to.provider === 'claude' ? to.claudeAccount : null,
         to.provider === 'codex' ? (to.codexAccount ?? null) : null,
         to.provider === 'api' ? (to.profileId ?? chat.profileId) : null,
+        keepModel ? chat.model : null,
+        keepModel ? chat.effort : null,
+        keepModel && chat.ultra ? 1 : 0,
         mode,
         to.provider,
         to.provider,
         chatId,
       );
     return this.getChat(chatId);
+  }
+
+  /** Keep the conversation and model. The old working directory, grants and session must change together. */
+  moveChatProject(id: number, projectId: number, reset: () => void): Chat {
+    this.transaction(() => {
+      this.getProject(projectId);
+      reset();
+      forgetWorkspaceGrant(this, id);
+      forgetChatServers(this, id);
+      this.db
+        .prepare(
+          "UPDATE chats SET project_id=?,list_folder_id=NULL,list_ord=NULL,allow_edits=0,permission_mode='default' WHERE id=?",
+        )
+        .run(projectId, id);
+    });
+    return this.getChat(id);
   }
 
   /** The open chats /helper started from this one. */
@@ -857,7 +880,8 @@ export class Store {
          ORDER BY c.id`,
       )
       .all(...(id === undefined ? [] : [id])) as unknown as ChatRow[];
-    return rows.map(toChat);
+    const pins = new Set(this.getSetting<number[]>('chats.tabPins', []));
+    return rows.map(toChat).filter((chat) => !pins.has(chat.id));
   }
 
   /** Removes a chat that has nothing in it (see emptyChats). False when it has something after all. */
@@ -882,6 +906,12 @@ export class Store {
   private purgeChat(id: number): void {
     this.transaction(() => {
       if (id > this.getSetting<number>(LAST_CHAT_ID_KEY, 0)) this.setSetting(LAST_CHAT_ID_KEY, id);
+      const pins = this.getSetting<number[]>('chats.tabPins', []);
+      if (pins.includes(id))
+        this.setSetting(
+          'chats.tabPins',
+          pins.filter((x) => x !== id),
+        );
       forgetWorkspaceGrant(this, id);
       forgetChatServers(this, id);
       for (const sql of [

@@ -1,7 +1,8 @@
 // Speech to text in the message box: the mic button records (click again, or Ctrl+Shift+Space, to
 // stop; the x drops it), then the recording is turned into words by what Settings, Voice and Quick Ask
 // has picked (this computer, or a connection) and they land in the box where the caret was. Nothing
-// leaves the PC until I stop, and nothing ever does when this computer is picked.
+// leaves the PC until I stop, and nothing ever does when this computer is picked. It then begins with a long
+// recording while I still speak (voiceChunks.ts); the words come after I stop all the same.
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Result, VoiceProblem } from '../../electron/shared/types';
 import { WAV_RATE, encodeWav } from '../../electron/shared/voice';
@@ -10,6 +11,7 @@ import { Icon } from './Icon';
 import { insertDictation } from './dictationText';
 import { useLoadingPhase } from './loadingPhase';
 import { changeDraft, chatDraftKey } from './useDraft';
+import { VoiceAhead } from './voiceChunks';
 import { type Capture, type MicDeps, type MicState, QUIET, VoiceMic, VoiceSessions } from './voiceSession';
 
 export { insertDictation } from './dictationText';
@@ -19,8 +21,8 @@ export const MAX_RECORDING_MS = 15 * 60 * 1000;
 
 const TYPES = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm'];
 
-/** The recording as the plain sound this computer's model takes. Decoding it also resamples it. */
-async function asWav(data: Uint8Array): Promise<Uint8Array> {
+/** The recording, or its beginning, as 16 kHz sound. Decoding it also resamples it. */
+async function soundOf(data: Uint8Array): Promise<Float32Array> {
   let sound: AudioBuffer;
   try {
     // A copy: decoding takes the bytes away, and the recording is kept in case this fails.
@@ -28,7 +30,7 @@ async function asWav(data: Uint8Array): Promise<Uint8Array> {
   } catch {
     throw new Error("That recording couldn't be read.");
   }
-  return encodeWav(sound.getChannelData(0));
+  return sound.getChannelData(0);
 }
 
 /** Leaves words that were ready after I left the chat at the end of that chat's own draft, once it is called. */
@@ -45,17 +47,33 @@ async function wordsForLater(chatId: number): Promise<((words: string) => void) 
 }
 
 const settings = () => unwrap(api.voice.get());
+const stopRun = (input: { runId: string }) => {
+  const stop: (one: { runId: string }) => Promise<Result<null>> = api.voice.stop;
+  void stop(input).catch(() => undefined);
+};
+const newId = () => crypto.randomUUID();
 const sessions = new VoiceSessions({
   settings,
-  wav: asWav,
+  // The plain sound this computer's model takes.
+  wav: async (data) => encodeWav(await soundOf(data)),
   transcribe: (input) => unwrap(api.voice.transcribe(input)),
-  stop: (input) => {
-    const stopRun: (one: { runId: string }) => Promise<Result<null>> = api.voice.stop;
-    void stopRun(input).catch(() => undefined);
-  },
+  stop: stopRun,
   later: wordsForLater,
-  newId: () => crypto.randomUUID(),
+  newId,
 });
+
+/** Always asks for this computer: the main process refuses it when a connection was picked meanwhile. */
+const ahead: MicDeps['ahead'] = ({ soFar }) =>
+  soFar
+    ? new VoiceAhead({
+        soFar,
+        sound: soundOf,
+        transcribe: ({ wav, runId }) =>
+          unwrap(api.voice.transcribe({ engine: 'local', data: wav, mime: 'audio/wav', runId })),
+        stop: stopRun,
+        newId,
+      })
+    : null;
 
 /** Words are on their way into this chat, or a recording waits there to be tried again. */
 export const dictationWaits = (chatId: number): boolean => sessions.waits(chatId);
@@ -123,13 +141,14 @@ const record: MicDeps['record'] = async (on) => {
       };
     });
     recorder.start(1000);
+    const all = async () => (chunks.length ? new Uint8Array(await new Blob(chunks).arrayBuffer()) : null);
     const capture: Capture = {
+      soFar: all,
       end: async () => {
         stop();
         await over;
-        if (!chunks.length) return null;
-        const mime = (recorder.mimeType || 'audio/webm').split(';')[0]!;
-        return { data: new Uint8Array(await new Blob(chunks, { type: mime }).arrayBuffer()), mime };
+        const data = await all();
+        return data && { data, mime: (recorder.mimeType || 'audio/webm').split(';')[0]! };
       },
       drop: stop,
     };
@@ -182,6 +201,7 @@ export function useDictation(
       sessions,
       settings,
       record,
+      ahead,
       error,
       show: (change) => setShown((cur) => ({ ...(cur.chatId === chatId ? cur : QUIET), ...change, chatId })),
     });

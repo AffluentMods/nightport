@@ -253,61 +253,24 @@ async function ourTab(id) {
 
 /** One at a time: two chats opening a page at once share the one group. */
 const newTab = (url) => inLine('group', () => makeTab(url));
-// A group alone shares the active tab with the user's other tabs. Keep our group
-// in an unfocused window, including groups restored from older versions.
-async function groupWindow(g) {
-  if (g !== null) {
-    const { windowId } = await chrome.tabGroups.get(g);
-    const tabs = await chrome.tabs.query({ windowId });
-    if (tabs.length && tabs.every((t) => t.groupId === g)) return { windowId, group: g };
-  }
-  const win = await chrome.windows.create({ focused: false, url: 'about:blank', type: 'normal' });
-  const windowId = win.id;
-  const blank = win.tabs?.[0];
-  if (!blank || typeof windowId !== 'number') throw new Error('Could not open the Nightport window.');
-  const creating = g === null;
-  if (creating) {
-    g = await chrome.tabs.group({ createProperties: { windowId }, tabIds: [blank.id] });
-    await chrome.tabGroups.update(g, { title: 'Nightport', color: 'purple' });
-  } else {
-    const moved = await chrome.tabGroups.move(g, { windowId, index: -1 });
-    g = moved.id;
-  }
-  await chrome.storage.session.set({ groupId: g });
-  if (!creating) {
-    const current = await chrome.tabs.get(blank.id).catch(() => null);
-    if (
-      current?.windowId === windowId &&
-      current.groupId === -1 &&
-      current.url === 'about:blank' &&
-      !current.pendingUrl
-    )
-      await chrome.tabs.remove(blank.id);
-  }
-  return { windowId, group: g, first: blank.id };
-}
-
+// Keep an existing group wherever the user put it. Never move their tabs or change window state.
 async function makeTab(url) {
   const g = await groupId();
-  const { windowId, group, first } = await groupWindow(g);
+  const win =
+    g === null
+      ? await chrome.windows.getLastFocused({ windowTypes: ['normal'] })
+      : await chrome.windows.get((await chrome.tabGroups.get(g)).windowId);
+  if (win.incognito || typeof win.id !== 'number') throw new Error('Open a regular browser window first.');
+  const tab = await chrome.tabs.create({ windowId: win.id, active: false, url: 'about:blank' });
   if (g === null) {
-    await ourTab(first);
-    return chrome.tabs.update(first, { url });
+    const id = await chrome.tabs.group({ createProperties: { windowId: win.id }, tabIds: [tab.id] });
+    await chrome.tabGroups.update(id, { title: 'Nightport', color: 'purple' });
+    await chrome.storage.session.set({ groupId: id });
+  } else {
+    await chrome.tabs.group({ groupId: g, tabIds: [tab.id] });
   }
-  const tab = await chrome.tabs.create({ windowId, active: false, url: 'about:blank' });
-  await chrome.tabs.group({ groupId: group, tabIds: [tab.id] });
   await ourTab(tab.id);
   return chrome.tabs.update(tab.id, { url });
-}
-
-function isolatedTab(id) {
-  return inLine('group', async () => {
-    const tab = await ourTab(id);
-    const { windowId } = await groupWindow(tab.groupId);
-    const now = await ourTab(id);
-    if (now.windowId !== windowId) throw new Error('Nightport window changed. Try again.');
-    return now;
-  });
 }
 
 /** Waits for the tab's page. One that is there while something embedded in it goes on loading (an ad that
@@ -589,51 +552,34 @@ async function findIn(tab, a, base) {
   };
 }
 
-/** Chrome only pictures the tab in front, so ours comes forward for the moment it takes, then the tab
- *  the user was on goes back in front: their view is never left on ours. */
+// captureVisibleTab only sees the selected tab. Never select one on the user's behalf.
 async function screenshot(target, a, base) {
-  const tab = await isolatedTab(target.id);
+  const tab = await ourTab(target.id);
   const front = async () => (await chrome.tabs.query({ active: true, windowId: tab.windowId }))[0];
-  const was = await front();
-  if (was?.groupId !== tab.groupId) throw new Error('The Nightport window changed. Try again.');
-  const borrowed = was && was.id !== tab.id ? was.id : null;
-  if (borrowed !== null) {
-    await chrome.tabs.update(tab.id, { active: true });
-    await sleep(250);
-  }
+  if (!tab.active) throw new Error('Select the Nightport tab for a screenshot, or use read in the background.');
+  const frame = await frameFor(tab.id, a.ref);
+  // A box in an embedded frame counts from the frame's corner, so that one gets the whole window.
+  const box = typeof a.ref === 'number' ? await inFrame(tab.id, frame, 'boxFor', a.ref) : null;
+  const { width } = await inFrame(tab.id, 0, 'state');
+  // Only ever a picture of its own tab: if another tab came to the front meanwhile, none.
+  if ((await front())?.id !== tab.id) throw new Error('Another tab came to the front; try again.');
+  let raw;
   try {
-    const frame = await frameFor(tab.id, a.ref);
-    // A box in an embedded frame counts from the frame's corner, so that one gets the whole window.
-    const box = typeof a.ref === 'number' ? await inFrame(tab.id, frame, 'boxFor', a.ref) : null;
-    const { width } = await inFrame(tab.id, 0, 'state');
-    // Only ever a picture of its own tab: if another tab came to the front meanwhile, none.
-    if ((await front())?.id !== tab.id) throw new Error('Another tab came to the front; try again.');
-    let raw;
-    try {
-      raw = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 });
-    } catch {
-      throw new Error("The browser gave no picture: its window is minimized, or the page doesn't allow it. Use read.");
-    }
-    if ((await front())?.id !== tab.id) throw new Error('Another tab came to the front; try again.');
-    const shot = await picture(tab.id, raw, frame === 0 ? box : null, width);
-    // Where the tab is now: a page can move itself while its picture is taken.
-    const now = await chrome.tabs.get(tab.id);
-    return {
-      ...base,
-      url: now.pendingUrl || now.url,
-      title: now.title,
-      image: shot.image,
-      text: `The picture is ${shot.w} by ${shot.h}. find with x and y in it numbers what's at that spot.`,
-    };
-  } finally {
-    // Back to their tab, unless they picked another one meanwhile.
-    if (
-      borrowed !== null &&
-      (await front())?.id === tab.id &&
-      (await ourTab(borrowed).catch(() => null))?.windowId === tab.windowId
-    )
-      await chrome.tabs.update(borrowed, { active: true }).catch(() => undefined);
+    raw = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 });
+  } catch {
+    throw new Error("The browser gave no picture: its window is minimized, or the page doesn't allow it. Use read.");
   }
+  if ((await front())?.id !== tab.id) throw new Error('Another tab came to the front; try again.');
+  const shot = await picture(tab.id, raw, frame === 0 ? box : null, width);
+  // Where the tab is now: a page can move itself while its picture is taken.
+  const now = await chrome.tabs.get(tab.id);
+  return {
+    ...base,
+    url: now.pendingUrl || now.url,
+    title: now.title,
+    image: shot.image,
+    text: `The picture is ${shot.w} by ${shot.h}. find with x and y in it numbers what's at that spot.`,
+  };
 }
 
 async function waitFor(tab, a, base) {
@@ -759,14 +705,14 @@ async function step(action, a) {
         tab = await newTab(a.url);
       }
       if (tab.id === a.tab) {
-        await isolatedTab(a.tab);
+        await ourTab(a.tab);
         tab = await chrome.tabs.update(tab.id, { url: a.url });
       }
     } else tab = await newTab(a.url);
     tab = await loaded(tab.id);
     return { tab: tab.id, url: tab.url, title: tab.title, text: `Opened ${describe(tab)}. Use read to see it.` };
   }
-  const tab = await isolatedTab(a.tab);
+  const tab = await ourTab(a.tab);
   const base = { tab: tab.id };
   if (action === 'read') return look(tab, a, base);
   if (action === 'find') return findIn(tab, a, base);
@@ -779,7 +725,7 @@ async function step(action, a) {
     if (new RegExp(GUARDED_PATHS_SOURCE, 'i').test(tab.url || '')) {
       throw new Error('Element picking is disabled on sign-in, mail, banking, and account pages.');
     }
-    await chrome.tabs.update(tab.id, { active: true });
+    if (!tab.active) throw new Error('Select the Nightport tab first to pick an element.');
     const r = await inFrame(tab.id, 0, 'pickElement');
     if (new RegExp(GUARDED_PATHS_SOURCE, 'i').test(r.url || tab.url || '')) {
       throw new Error('Element picking is disabled on sign-in, mail, banking, and account pages.');

@@ -72,7 +72,7 @@ import { OllamaProvider, ollamaClassifier } from './providers/ollama';
 import { ClaudeApiProvider, ollamaInstead, routerClassifier } from './providers/claude-api';
 import { canEdit } from './editors';
 import { ProfileStore } from './profile';
-import { Secrets } from './secrets';
+import { Secrets, type Cipher } from './secrets';
 import { ArtworkVaultService } from './assets/vault';
 import { CatalogClient } from './assets/catalog';
 import { CreateStudioService } from './create/service';
@@ -113,6 +113,8 @@ import {
   pluginExtras,
   skillsNote,
 } from './skills/guide';
+import { knowledgeAccess } from './knowledge/chat';
+import { reviewBrief } from './knowledge/review-brief';
 import { hasRobloxSkills, robloxSkillProjects } from './skills/project';
 import { VAULT, absOf } from './vault/layout';
 import {
@@ -163,6 +165,7 @@ import {
 } from './mcp/oauth';
 import { OAuthProxy } from './mcp/oauth-proxy';
 import { RemoteService } from './remote/service';
+import { SnapshotCache } from './computers/cache';
 import { LinkService } from './link/service';
 import { QuickAskManager } from './quick-ask/manager';
 import { trustSystemCertificates } from './tls-trust';
@@ -746,7 +749,7 @@ function main(): void {
       vaultRoot: root,
       op: (name) => perfMonitor?.beginOp(name) ?? (() => undefined),
     });
-    const secrets = new Secrets(path.join(userData, 'keys'), {
+    const cipher: Cipher = {
       // On Linux, Electron falls back to a fixed, built-in password ("basic_text") when there's no
       // keyring: that isn't protection, so it counts as unavailable.
       available: () =>
@@ -754,7 +757,8 @@ function main(): void {
         !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'),
       encrypt: (s) => safeStorage.encryptString(s),
       decrypt: (b) => safeStorage.decryptString(b),
-    });
+    };
+    const secrets = new Secrets(path.join(userData, 'keys'), cipher);
     const mcpServers = new McpServers(store, secrets);
     // My browser, through the Nightport extension: the built-in MCP server "browser" while it's on.
     browser = layer.browser({
@@ -1178,6 +1182,12 @@ function main(): void {
     });
     // The budget pacer is made with the IPC layer; the chat manager reaches it through this.
     const budgetLink: BudgetLink = { usage: null, guard: null };
+    const withReview = (chatId: number, text: string, sent: string) => {
+      const brief = reviewBrief(text, () =>
+        knowledgeAccess(database, { chatId, projectId: store.getChat(chatId).projectId }),
+      );
+      return brief ? sent + '\n\n' + brief : sent;
+    };
     chats = new ChatManager({
       folderExists: existsSync,
       turnUsage: (chatId, usage) => budgetLink.usage?.(chatId, usage),
@@ -1201,12 +1211,16 @@ function main(): void {
                   chatId,
                   // Only what I typed asks for a skill: another chat's message, a reminder or a huddle doesn't.
                   goAhead.isTyped(chatId, text)
-                    ? skillGuide.withMessage(
+                    ? withReview(
                         chatId,
-                        store.getChat(chatId).provider,
                         text,
-                        goAhead.reveal(chatId, text),
-                        itemId,
+                        skillGuide.withMessage(
+                          chatId,
+                          store.getChat(chatId).provider,
+                          text,
+                          goAhead.reveal(chatId, text),
+                          itemId,
+                        ),
                       )
                     : goAhead.reveal(chatId, text),
                   itemId,
@@ -1338,6 +1352,7 @@ function main(): void {
       emit: emitChat,
       inHuddle: (chatId) => crew.inHuddle?.(chatId) ?? false,
       outside: (from, to) => crew.outside?.(from, to) ?? null,
+      taskLead: (chatId, item) => crew.taskLead?.(chatId, item) ?? null,
       teamNote: (chatId, chats) => crew.teamNote?.(chatId, chats) ?? '',
       studioNote: (chatId, chats) => crew.studioNote?.(chatId, chats) ?? '',
       leadNote: (chatId, start) => crew.leadNote?.(chatId, start) ?? (() => ''),
@@ -1590,6 +1605,10 @@ function main(): void {
         n.on('click', () => mainWindow?.focus());
         n.show();
       },
+      changed: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('computers:changed');
+      },
+      computersCache: new SnapshotCache(path.join(userData, 'computers'), cipher),
       appVersion: app.getVersion(),
       edition: EDITION,
       // A picture's preview for a phone: longest side at most `maxSide`, as JPEG.
@@ -1609,6 +1628,13 @@ function main(): void {
         : {}),
       ...(fakeProviders && process.env.NIGHTPORT_LINK_HOST
         ? { hostOverride: process.env.NIGHTPORT_LINK_HOST, port: Number(process.env.NIGHTPORT_LINK_PORT ?? 0) }
+        : {}),
+      ...(fakeProviders && process.env.NIGHTPORT_LINK_NAME ? { pcName: process.env.NIGHTPORT_LINK_NAME } : {}),
+      ...(fakeProviders && process.env.NIGHTPORT_COMPUTERS_MS
+        ? {
+            computersEveryMs: Number(process.env.NIGHTPORT_COMPUTERS_MS),
+            computersWaitsMs: [Number(process.env.NIGHTPORT_COMPUTERS_MS)],
+          }
         : {}),
     });
 

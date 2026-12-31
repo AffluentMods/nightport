@@ -3,6 +3,7 @@
 // the recording, the try that runs and the one that failed belong to the chat. In memory only: closing
 // Nightport lets them go. No React and no browser here: Dictation.tsx hands those in.
 import type { VoiceEngine, VoiceProblem, VoiceSettings } from '../../electron/shared/types';
+import type { VoiceAhead } from './voiceChunks';
 
 export interface Recording {
   engine: VoiceEngine;
@@ -42,6 +43,8 @@ export interface VoiceSessionDeps {
 interface Run {
   id: string;
   recording: Recording | null;
+  /** What was turned into words while it was recorded. Only for the first try: the next takes it whole. */
+  ahead: VoiceAhead | null;
   local: boolean;
   sent: boolean;
 }
@@ -89,9 +92,12 @@ export class VoiceSessions {
   }
 
   /** Turns a recording into words, one at a time in each chat. Null: there was nothing in it. */
-  begin(chatId: number, recording: Promise<Recording | null>): boolean {
-    if (this.chats.get(chatId)?.run) return false;
-    const run: Run = { id: this.d.newId(), recording: null, local: false, sent: false };
+  begin(chatId: number, recording: Promise<Recording | null>, ahead: VoiceAhead | null = null): boolean {
+    if (this.chats.get(chatId)?.run) {
+      ahead?.drop();
+      return false;
+    }
+    const run: Run = { id: this.d.newId(), recording: null, ahead, local: false, sent: false };
     this.set(chatId, { run, kept: null });
     void this.work(chatId, run, recording);
     return true;
@@ -112,6 +118,7 @@ export class VoiceSessions {
     const run = this.chats.get(chatId)?.run;
     if (!run?.local || !run.recording) return;
     this.set(chatId, { run: null, kept: { recording: run.recording, why: 'Transcribing was stopped.' } });
+    run.ahead?.drop();
     if (run.sent) this.d.stop({ runId: run.id });
   }
 
@@ -144,15 +151,11 @@ export class VoiceSessions {
         throw new Error('Your dictation setting changed. Restore the original setting to retry this recording.');
       run.local = v.engine === 'local';
       this.set(chatId, { run, kept: null });
-      const input = run.local
-        ? { engine: recording.engine, data: await this.d.wav(recording.data), mime: 'audio/wav' }
-        : recording;
-      // Stopped before it was on its way: it never goes.
+      const early = run.local && run.ahead ? await run.ahead.finish(recording.data) : null;
       if (!mine()) return;
-      run.sent = true;
-      const text = (await this.d.transcribe({ ...input, runId: run.id })).trim();
+      const text = early ?? (await this.whole(run, recording, mine));
       // Stopped meanwhile, and perhaps tried again: this answer is nobody's any more.
-      if (!mine()) return;
+      if (text === null || !mine()) return;
       const draft = text && !this.boxes.has(chatId) ? await this.d.later(chatId) : null;
       // That took a moment too, in which I can have come back, stopped it and tried again. From here on
       // nothing waits, so the words are given once: to the box when it is back, or else to the draft.
@@ -166,12 +169,26 @@ export class VoiceSessions {
       if (!mine()) return;
       this.set(chatId, run.recording && { run: null, kept: { recording: run.recording, why: why(e) } });
       if (!run.recording) this.boxes.get(chatId)?.error(why(e));
+    } finally {
+      run.ahead?.drop();
     }
+  }
+
+  /** The words of the recording as one. Null: stopped before it was on its way, so it never goes. */
+  private async whole(run: Run, recording: Recording, mine: () => boolean): Promise<string | null> {
+    const input = run.local
+      ? { engine: recording.engine, data: await this.d.wav(recording.data), mime: 'audio/wav' }
+      : recording;
+    if (!mine()) return null;
+    run.sent = true;
+    return (await this.d.transcribe({ ...input, runId: run.id })).trim();
   }
 }
 
 /** One recording as it is made. */
 export interface Capture {
+  /** What was recorded up to now, from the beginning; it goes on. */
+  soFar?(): Promise<Uint8Array | null>;
   /** Ends it: what was recorded, or null when that is nothing. */
   end(): Promise<Pick<Recording, 'data' | 'mime'> | null>;
   /** Ends it and lets it go. */
@@ -195,6 +212,8 @@ export interface MicDeps {
   settings: VoiceSessionDeps['settings'];
   /** Opens the microphone and records; `ended` when that ends by itself. It throws words for me. */
   record(on: { level(level: number): void; seconds(seconds: number): void; ended(): void }): Promise<Capture>;
+  /** For a long recording on this computer: what turns its parts into words while it still runs. */
+  ahead?(capture: Capture): VoiceAhead | null;
   show(change: Partial<MicState>): void;
   error(message: string): void;
 }
@@ -204,7 +223,7 @@ export class VoiceMic {
   private open = true;
   /** Being checked, or opening the microphone: a second click does nothing. */
   private starting = false;
-  private now: { capture: Capture; engine: VoiceEngine } | null = null;
+  private now: { capture: Capture; engine: VoiceEngine; ahead: VoiceAhead | null } | null = null;
 
   constructor(private readonly d: MicDeps) {}
 
@@ -222,6 +241,7 @@ export class VoiceMic {
   cancel(): void {
     const was = this.now;
     this.now = null;
+    was?.ahead?.drop();
     was?.capture.drop();
     if (was) this.show({ recording: false, level: 0 });
   }
@@ -247,12 +267,19 @@ export class VoiceMic {
       this.show({ problem });
       if (problem || !this.open) return;
       let over = false;
+      let own: typeof this.now = null;
+      // A recording that was dropped can still say something, its end too, when the next one runs already.
+      const current = () => own !== null && this.now === own;
       const capture = await this.d.record({
-        level: (level) => this.now && this.show({ level }),
-        seconds: (seconds) => this.now && this.show({ seconds }),
+        level: (level) => current() && this.show({ level }),
+        seconds: (seconds) => {
+          if (!current()) return;
+          own?.ahead?.heard(seconds);
+          this.show({ seconds });
+        },
         ended: () => {
           over = true;
-          if (this.now) this.finish();
+          if (current()) this.finish();
         },
       });
       if (!this.open) {
@@ -260,7 +287,9 @@ export class VoiceMic {
         capture.drop();
         return;
       }
-      this.now = { capture, engine };
+      // Never for a connection: nothing leaves this computer before I stop.
+      own = { capture, engine, ahead: engine === 'local' ? (this.d.ahead?.(capture) ?? null) : null };
+      this.now = own;
       this.show({ recording: true, seconds: 0 });
       if (over) this.finish();
     } catch (e) {
@@ -277,6 +306,7 @@ export class VoiceMic {
     this.d.sessions.begin(
       this.d.chatId,
       was.capture.end().then((r) => r && { engine: was.engine, ...r }),
+      was.ahead,
     );
   }
 }

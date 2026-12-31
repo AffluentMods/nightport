@@ -61,6 +61,8 @@ const api: NightportApi = {
   },
   chats: {
     list: (input) => call('chats:list', input),
+    moveProject: (input) => call('chats:moveProject', input),
+    setTabPinned: (input) => call('chats:setTabPinned', input),
     setStarred: (input) => call('chats:setStarred', input),
     setSnooze: (input) => call('chats:setSnooze', input),
     sleepWorktree: (input) => call('chats:sleepWorktree', input),
@@ -476,6 +478,25 @@ const api: NightportApi = {
     setApproveRemote: (input) => call('link:setApproveRemote', input),
     relay: () => call('link:relay'),
     setRelay: (input) => call('link:setRelay', input),
+  },
+  computers: {
+    status: () => call('computers:status'),
+    setSharing: (input) => call('computers:setSharing', input),
+    invite: () => call('computers:invite'),
+    cancelInvite: () => call('computers:cancelInvite'),
+    approve: (input) => call('computers:approve', input),
+    refuse: (input) => call('computers:refuse', input),
+    removeReader: (input) => call('computers:removeReader', input),
+    follow: (input) => call('computers:follow', input),
+    unfollow: (input) => call('computers:unfollow', input),
+    refresh: (input) => call('computers:refresh', input),
+    onChanged: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on('computers:changed', handler);
+      return () => {
+        ipcRenderer.removeListener('computers:changed', handler);
+      };
+    },
   },
   account: {
     status: () => call('account:status'),

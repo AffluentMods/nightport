@@ -124,7 +124,7 @@ export const TOOL_DEFS: { name: BrowserTool; description: string; inputSchema: R
   {
     name: 'screenshot',
     description:
-      'A picture of what a tab shows right now, or with ref a close-up of one element. It switches tabs inside the separate Nightport window. Use read unless you need a picture.',
+      'A picture of what a tab shows right now, or with ref a close-up of one element. Only works when the user has already selected this tab. Use read for background tabs.',
     inputSchema: obj({ tab, ref }, ['tab']),
   },
   {

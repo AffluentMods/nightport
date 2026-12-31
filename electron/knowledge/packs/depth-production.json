@@ -1,0 +1,866 @@
+[
+  {
+    "id": "custom/marketing/ads-with-a-stop-rule",
+    "title": "Paid ads with a payback limit and a rule for stopping",
+    "summary": "Work out what a customer may cost before spending, give each test enough budget to say something, and stop by arithmetic and not by hope.",
+    "when": "You start paid ads, don't know whether they work, or a campaign spends without sales.",
+    "keywords": [
+      "paid ads",
+      "ad budget",
+      "customer acquisition cost",
+      "CAC",
+      "LTV",
+      "payback",
+      "ROAS",
+      "cost per conversion",
+      "learning phase",
+      "creative testing",
+      "Google Ads",
+      "Meta Ads",
+      "stop loss"
+    ],
+    "body": "## Decision\nAds make a working thing bigger. If visitors who come by themselves don't buy, paid ones won't either. So first see that the page sells to people who arrive for free.\n\nThen set the limit: what a customer leaves you in the first months after all fees and running costs. For one person with little cash, take what comes back within three months. A long lifetime value is a hope.\n\nTest ideas, not shades of a button. Three quite different openings of a video tell more than thirty colours. Give each one enough money for about three sales at your limit. With less, \"no sales\" says nothing.\n\nStop by a rule that was written before. If three times the limit was spent and nobody bought, chance explains it in only 5% of cases where the ad is as good as needed.\n\n## Alternatives\n- **Asking makers of videos or newsletters** in your niche costs the same per try and keeps working longer. They have to say that they are paid.\n- **Ads on searches** reach people who look for it now. Dear per click, and best for known problems.\n- **Ads in feeds** make people curious who weren't looking. They need good videos, and new ones every few weeks.\n- **Spending the money on the product or the page** is the better choice as long as fewer than 1 in 100 visitors try it.\n\n## Worked example\n```js\n/** The most a customer may cost. `keeps`: money left per paying month; `stays`: share that pays again the month after. */\nexport function mostPerCustomer({ keeps, stays, months = 3 }) {\n  let sum = 0;\n  for (let m = 0; m < months; m++) sum += keeps * stays ** m;\n  return sum;\n}\n\n/** Chance of seeing `sales` or fewer, if a sale truly cost `limit`. */\nexport function luck({ spent, sales, limit }) {\n  // Without this, a missing number answers 'wait' for ever and the money keeps flowing.\n  if (!(spent >= 0 && spent < Infinity && Number.isInteger(sales) && sales >= 0 && limit > 0 && limit < Infinity))\n    throw new Error('spent, sales and limit have to be known');\n  const expected = spent / limit;\n  let term = Math.exp(-expected);\n  let sum = term;\n  for (let k = 1; k <= sales; k++) {\n    term *= expected / k;\n    sum += term;\n  }\n  return Math.min(1, sum);\n}\n\n/** One of: 'wait', 'stop', 'more'. Ask once a day, not every hour. */\nexport function decide({ spent, sales, limit, budget }) {\n  if (!(budget >= 0 && budget < Infinity)) throw new Error('no budget');\n  if (luck({ spent, sales, limit }) < 0.05) return 'stop';\n  if (spent >= budget) return sales > 0 && spent / sales <= limit ? 'more' : 'stop';\n  return 'wait';\n}\n\n/** What a test of several ideas costs, before the first click is paid. */\nexport const testCost = ({ ideas, limit, sales = 3 }) => ideas * limit * sales;\n```\n\nWith 9 kept per month and 80% who stay, three months are 21.96. Three ideas then need about 198. If that is too much to lose, ads aren't your first channel.\n\nThe platforms learn as well. Google says its learning time never lasts more than 7 days, and that changing the budget doesn't start it anew. Other platforms have other rules, so read theirs.\n\n## Failure modes\n- The platform counts sales, and so do three others: together they sold more than you did. Compare with your own bills.\n- Clicks are cheap and come from children's games or from countries you don't sell to. Look at places and lands each week.\n- The budget is raised five times over on one good day. Raise it in steps of a fifth or so, and watch the cost of the next sale.\n- The ad promises something that the page doesn't mention. People leave within seconds.\n- Peeking every hour. Among many looks, one always shows a disaster or a miracle.\n\n## Checks\n- `mostPerCustomer` was worked out with real fees and at least 3 months of real renewals, before the first campaign.\n- The stop rule stands in the plan with 1 number in money, and the platform has a cap at the same value.\n- One bought test sale runs through ad, page, payment and count: 1 sale in all 3 systems.\n- After 30 days, real customers and their real cost are written beside the platform's number.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://support.google.com/google-ads/answer/13020501",
+      "https://www.ftc.gov/legal-library/browse/ftc-policy-statement-regarding-advertising-substantiation",
+      "https://ads.tiktok.com/resources/help/article/tiktok-auction-in-feed-ads"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/landing-page-where-every-claim-has-proof",
+    "title": "A landing page with one promise, one action, and proof for each claim",
+    "summary": "Order the page by the questions a visitor has, keep a register of claims with evidence and dates, and let the build find sentences nobody can back up.",
+    "when": "You write or renew a product page, visitors leave without trying it, or the text says \"best\", \"secure\" or \"10x faster\".",
+    "keywords": [
+      "landing page",
+      "homepage copy",
+      "hero section",
+      "headline",
+      "call to action",
+      "claims register",
+      "social proof",
+      "testimonials",
+      "comparison page",
+      "conversion",
+      "FAQ",
+      "substantiation"
+    ],
+    "body": "## Decision\nA visitor asks, in this order: What is it? Is it for me? Does it work? What does it cost? What can go wrong? What do I do now? Answer in that order, and stop when they are answered.\n\nAt the top stand one sentence with the result, one line with how and for whom, a real picture of the product, and one button that names what happens (\"Download for Windows, 80 MB\"). A second button of equal weight halves the first.\n\nKeep a register of claims beside the text. Each has its sentence, its proof, a date and somebody who checked it. In the United States a firm needs a reasonable basis before it makes a claim, and other countries have similar rules. It also makes the page better: \"Opens a 2 GB log in 3 s on a laptop from 2022\" sells more than \"blazing fast\".\n\n## Alternatives\n- **A long page** suits a product that is dear or unknown. The order stays the same, with more proof in the middle.\n- **A page per group or per rival** is worth it as soon as you can fill it with facts of its own. Swapping the name isn't enough.\n- **The store page as the landing page** is fine for a game. Don't build two that disagree.\n\n## Worked example\n```js\nconst BIG = /\\b(best|fastest|easiest|safest|leading|only|first|most \\w+|unlimited|guaranteed?|100%|never|always|secure|private|better than|faster than|instantly)\\b/i;\nconst NUMBER = /\\d[\\d.,]*\\s?(%|x\\b|times\\b|ms\\b|seconds?\\b|minutes?\\b|hours?\\b|users\\b|customers\\b|teams\\b|stars?\\b)/i;\n\nconst sentences = (text) =>\n  text\n    .split(/(?<=[.!?])\\s+|\\n+/)\n    .map((s) => s.trim())\n    .filter(Boolean);\nconst plain = (s) => s.toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();\n\n/** `register`: [{ says, proof, checkedOn, goodForDays }]. Sentences that promise something and have no valid row. */\nexport function unproven(page, register, today) {\n  const rows = new Map(register.map((r) => [plain(r.says), r]));\n  return sentences(page)\n    .filter((s) => BIG.test(s) || NUMBER.test(s))\n    .flatMap((s) => {\n      const r = rows.get(plain(s));\n      if (!r?.proof?.trim()) return [`no proof: ${s}`];\n      const age = (Date.parse(today) - Date.parse(r.checkedOn)) / 86_400_000;\n      return !(age <= (r.goodForDays ?? 180)) ? [`too old: ${s}`] : [];\n    });\n}\n\n/** `page`: { headline, buttons: [{ text, main }], blocks: ['what', ...] }. */\nexport function pageProblems({ headline, buttons, blocks }) {\n  const order = ['what', 'who', 'proof', 'price', 'risk', 'action'];\n  const say = order.filter((b) => !blocks.includes(b)).map((b) => `nothing answers: ${b}`);\n  const places = order.map((b) => blocks.indexOf(b)).filter((i) => i >= 0);\n  if (places.some((p, i) => i && p < places[i - 1])) say.push('the answers come in another order than the questions');\n  if (headline.split(/\\s+/).length > 12) say.push('the headline is too long');\n  if (new Set(buttons.filter((b) => b.main).map((b) => b.text)).size !== 1) say.push('needs exactly one main action');\n  for (const b of buttons) if (/^(submit|click here|learn more|get started)$/i.test(b.text)) say.push(`empty button: ${b.text}`);\n  return say;\n}\n```\n\nA word list only finds the usual suspects. A picture that shows a feature which doesn't exist is a claim too, and only a person sees it.\n\n## Failure modes\n- The headline is a mood (\"Reimagine your workflow\"). Put the thing and its result there.\n- Quotes from customers are invented, bought without a notice, or years old. Use a real name with written consent, or none.\n- \"No tracking\" stands on a page that loads four trackers. Open it with the network panel and look.\n- The comparison table with a rival shows last year's version. Put a date and a link beside each row.\n- Every sentence comes in threes and could be about any product. Read it aloud, and delete what you wouldn't say to a person.\n\n## Checks\n- `unproven` returns 0 sentences in the build of the site.\n- Show the first screen for 5 s to 5 people: 4 can say what it is and what the button does.\n- On a phone of 360 pixels, headline, picture and button are seen without scrolling.\n- 1 step from the button to the download or the form, with 0 surprises about the price.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://www.ftc.gov/legal-library/browse/ftc-policy-statement-regarding-advertising-substantiation",
+      "https://www.ftc.gov/business-guidance/resources/ftcs-endorsement-guides",
+      "https://www.w3.org/TR/WCAG22/"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/launch-counted-back-from-the-day",
+    "title": "A launch plan counted back from the day, with a gate before going public",
+    "summary": "Put reviews by stores, tests and material on a calendar backwards from launch, find out today what is already late, and decide by a list, not by mood.",
+    "when": "You set a release date, plan a launch on stores, press or communities, or a date is close and things are missing.",
+    "keywords": [
+      "launch plan",
+      "product launch",
+      "go to market",
+      "release date",
+      "launch checklist",
+      "press kit",
+      "wishlist",
+      "coming soon page",
+      "app review time",
+      "closed testing",
+      "go no-go",
+      "announcement"
+    ],
+    "body": "## Decision\nA launch is the day on which many people hear of something that already works. So the program is finished before, and the last two weeks belong to material, tests of the way to buy, and answers.\n\nCount back from the day with the waiting times of others, plus room for one refusal:\n\n- **Steam:** the page must be public for at least two weeks, and should be for months, since wishlists gather there. Send it in at least 7 working days before it goes up.\n- **Google Play:** a new personal account needs a closed test with 12 people for 14 days without a break before it may publish. A review can take a week or longer.\n- **Apple:** most reviews are done in a day or two. Plan a week. Set the release to \"by hand\".\n\nChoose one main place where your people already are, and prepare it well. Being everywhere on one day with the same text is noise, and many communities forbid it.\n\nWrite the conditions for \"no\" now, while nobody is tired: which faults stop it, who decides, and until when.\n\n## Alternatives\n- **A quiet release first**, the loud day two weeks later. Best for one person: real users find the faults before the press does.\n- **A date tied to an event**, such as a festival for demos, brings visitors and competition. Its deadlines come months ahead. Next Fest takes a game only once.\n- **No date, only \"when it's ready\"** is honest and costs the pull of a countdown. Use a season instead.\n\n## Worked example\n```js\nconst DAY = 86_400_000;\nconst iso = (ms) => new Date(ms).toISOString().slice(0, 10);\n\n/** So many days before a date. Working days skip Saturday, Sunday and the holidays given. */\nexport function before(date, days, { working = false, holidays = [] } = {}) {\n  let at = Date.parse(date);\n  if (Number.isNaN(at)) throw new Error(`not a date: ${date}`);\n  for (let left = days; left > 0; ) {\n    at -= DAY;\n    const weekday = new Date(at).getUTCDay();\n    if (!working || (weekday % 6 !== 0 && !holidays.includes(iso(at)))) left--;\n  }\n  return iso(at);\n}\n\n/** `steps`: { name: { days, working, leadsTo } }: takes so long and must end before `leadsTo` starts ('launch' = the day). */\nexport function countBack(launch, steps, { today, holidays = [] }) {\n  const start = {};\n  const from = (name, path = []) => {\n    if (name === 'launch') return launch;\n    if (path.includes(name)) throw new Error(`${name} waits for itself`);\n    const s = steps[name];\n    if (!s) throw new Error(`no step ${name}`);\n    return (start[name] ??= before(from(s.leadsTo ?? 'launch', [...path, name]), s.days, { ...s, holidays }));\n  };\n  return Object.keys(steps)\n    .map((name) => ({ name, latestStart: from(name), late: from(name) < today }))\n    .sort((a, b) => (a.latestStart < b.latestStart ? -1 : 1));\n}\n\n/** `gate`: [{ what, must, ok }]. Unknown counts as no. */\nexport function goOrNot(gate) {\n  const stops = gate.filter((g) => g.must && g.ok !== true).map((g) => g.what);\n  return { go: stops.length === 0, stops, accept: gate.filter((g) => !g.must && g.ok !== true).map((g) => g.what) };\n}\n```\n\n## Failure modes\n- The announcement goes out before anything can be tried, followed, wished for or bought. The interest is gone by the time there is.\n- Everything points to a server that has never seen a hundred people at once.\n- Prices, pictures and the name of the version differ between site, store and mail. Keep them in one file.\n- On the day, nobody has time for answers. Leave the calendar empty for 48 hours.\n- It is over after one day. Plan the second and third thing to tell now: a feature, a number, a story.\n\n## Checks\n- `countBack` shows 0 late steps on the day you tell anyone the date.\n- A stranger buys, installs and uses it from the public link in under 10 minutes, on 1 PC and 1 phone.\n- `goOrNot` is run 2 days before, and its stops are at 0.\n- Within 24 hours, 100% of questions have an answer.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://partner.steamgames.com/doc/store/coming_soon",
+      "https://partner.steamgames.com/doc/store/review_process",
+      "https://developer.apple.com/distribute/app-review/",
+      "https://support.google.com/googleplay/android-developer/answer/14151465",
+      "https://support.google.com/googleplay/android-developer/answer/9859751",
+      "https://partner.steamgames.com/doc/marketing/upcoming_events/nextfest"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/one-voice-and-logo-everywhere",
+    "title": "A small brand kit that keeps every page, post and video alike",
+    "summary": "One page with name, voice, logo rules, two fonts and a few colours, plus a check that reads every text before it goes out.",
+    "when": "Texts sound different on each page, the logo appears in five versions, or somebody else writes for the product.",
+    "keywords": [
+      "brand guidelines",
+      "brand voice",
+      "tone of voice",
+      "logo usage",
+      "style guide",
+      "copy check",
+      "brand colours",
+      "messaging",
+      "boilerplate",
+      "press kit",
+      "naming",
+      "consistency"
+    ],
+    "body": "## Decision\nA small product needs one page, not a book. It has six parts:\n\n1. The name as it is spelled, and one sentence on what it is.\n2. The voice, as three pairs: \"plain, not childish\", \"sure, not loud\", \"short, not curt\". Under each a good and a bad sentence from your own texts.\n3. Words you use and words you don't, with the reason.\n4. The logo: one for light ground, one for dark, one for a single colour, the free space around it, the smallest size.\n5. Two fonts and five colours, by task and not by mood. They live in one token file that the site, the app and the video templates read.\n6. Three finished samples: a post, a picture with text, the end of a video. People copy samples, and they skip rules.\n\nThen let a script read each text before it is published. It finds the mechanical faults, and a person judges the rest.\n\n## Alternatives\n- **No kit, one person writes all** works until the first helper comes. Collect samples from now on.\n- **A design firm** is worth it when the product has customers and a direction. Bring your interviews.\n- **A template from a design tool** is quick, and looks like everybody else who chose it.\n\n## Worked example\n```js\n/** `kit`: { name, wrongNames, avoid: { word: better }, longest, sayOnce }. */\nexport function readCopy(text, kit) {\n  const say = [];\n  const has = (w) => new RegExp(`(^|[^\\\\p{L}\\\\d])${w.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}(?![\\\\p{L}\\\\d])`, 'iu').test(text);\n  for (const w of kit.wrongNames ?? []) if (text.includes(w)) say.push(`${w}: write ${kit.name}`);\n  for (const [w, better] of Object.entries(kit.avoid ?? {}))\n    if (has(w)) say.push(`${w}: ${better ? `say \"${better}\"` : 'leave it out'}`);\n  const sentences = text.split(/(?<=[.!?])\\s+/).filter(Boolean);\n  for (const s of sentences) {\n    const n = s.split(/\\s+/).length;\n    if (n > (kit.longest ?? 25)) say.push(`${n} words in one sentence: ${s.slice(0, 40)}...`);\n  }\n  if ((text.match(/!/g) ?? []).length > 1) say.push('more than one exclamation mark');\n  const firsts = sentences.map((s) => s.split(/\\s+/)[0].toLowerCase());\n  if (firsts.some((w, i) => i > 1 && w === firsts[i - 1] && w === firsts[i - 2])) say.push('three sentences begin alike');\n  return say;\n}\n\nconst light = (hex) => {\n  const [r, g, b] = [1, 3, 5]\n    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)\n    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));\n  return 0.2126 * r + 0.7152 * g + 0.0722 * b;\n};\n/** Which version of the logo stands out more on this ground, and whether that is enough (3 to 1). */\nexport function logoOn(ground, versions) {\n  const rated = Object.entries(versions).map(([name, colour]) => {\n    const [a, b] = [light(ground), light(colour)].sort((x, y) => y - x);\n    return { name, contrast: (a + 0.05) / (b + 0.05) };\n  });\n  const best = rated.sort((a, b) => b.contrast - a.contrast)[0];\n  return { ...best, enough: best.contrast >= 3 };\n}\n```\n\n## Failure modes\n- The voice is described with \"friendly, professional, innovative\". Every firm says that, and nobody can write by it.\n- The list of forbidden words grows to two hundred. Nobody reads it. Keep those that really turn up.\n- The logo lies on a photo, and half of it vanishes. Put a plain area behind it, or take another photo.\n- A joke that fits a short video stands in a message on lost data. The voice stays and the mood changes.\n- The kit is a picture. Colours are read off with a tool and are all slightly wrong.\n\n## Checks\n- `readCopy` returns 0 lines for every text on the site and in the store.\n- 3 people sort 6 texts into \"ours\" and \"not ours\" and are right in at least 5.\n- `logoOn` is enough for 100% of the grounds you use.\n- Someone new makes a post from the page alone within 30 minutes, with at most 2 corrections.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": ["https://www.designtokens.org/tr/2025.10/format/", "https://www.w3.org/TR/WCAG22/"],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/position-against-what-they-use-now",
+    "title": "Positioning: say what you replace, for whom, and what only you can do",
+    "summary": "Interview people about the last time they had the problem, count what they use now, and build the one sentence of the product from what those things can't do.",
+    "when": "Nobody understands what the product is for, the pitch lists features, or you must decide whom to speak to first.",
+    "keywords": [
+      "positioning",
+      "value proposition",
+      "customer interviews",
+      "jobs to be done",
+      "competitive alternatives",
+      "target audience",
+      "messaging",
+      "differentiation",
+      "market category",
+      "elevator pitch",
+      "persona"
+    ],
+    "body": "## Decision\nPeople compare you with what they do today, and that is often a spreadsheet, an old script or nothing. So begin there, not with your features. April Dunford's order works well: the alternatives, what you have that they lack, what that is worth to somebody, who cares most about it, and only then the name of the market.\n\nTalk to five to eight people who had the problem in the last weeks. Ask what happened, in order: \"Tell me about the last time.\" What did you try? What did it cost you? What nearly stopped you from switching? Never ask \"would you use this?\", since a yes costs nothing.\n\nThen write one sentence: *For [who], who now [alternative] and are annoyed by [cost], [product] [does what], so that [result].* If a rival could sign it too, it isn't finished.\n\n## Alternatives\n- **Nobody uses it yet.** Treat the sentence as a guess with a date on which you look again, and talk to users of the alternatives.\n- **Sales already happen.** Then the last ten who bought and the last five who left tell more than new interviews.\n- **A summary by a language model** saves hours with long transcripts. Let it only quote, with the line, and read the quotes yourself. It smooths away the odd remark that mattered.\n\n## Worked example\n```js\n/** `talks`: [{ who, uses, pains: [], quotes: { pain: 'their words' } }]. Counts people, not mentions. */\nexport function whatTheyUse(talks) {\n  const count = (list) => {\n    const n = {};\n    for (const x of list) n[x] = (n[x] ?? 0) + 1;\n    return Object.entries(n).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));\n  };\n  return {\n    alternatives: count(talks.map((t) => t.uses)),\n    pains: count(talks.flatMap((t) => [...new Set(t.pains)].filter((p) => t.quotes?.[p]))),\n  };\n}\n\n/** `strengths`: [{ what, solves: pain, proof, alsoIn: [alternative] }]. What may carry the pitch, best first. */\nexport function pitchFrom(talks, strengths, least = 3) {\n  const { alternatives, pains } = whatTheyUse(talks);\n  const main = alternatives[0]?.[0];\n  const felt = Object.fromEntries(pains);\n  const why = (s) =>\n    (felt[s.solves] ?? 0) < least\n      ? `only ${felt[s.solves] ?? 0} people said it hurts`\n      : s.alsoIn.includes(main)\n        ? `${main} does it too`\n        : s.proof?.trim()\n          ? null\n          : 'no proof';\n  const good = strengths.filter((s) => !why(s)).sort((a, b) => felt[b.solves] - felt[a.solves]);\n  return {\n    against: main,\n    lead: good[0]?.what ?? null,\n    also: good.slice(1, 3).map((s) => s.what),\n    dropped: strengths.filter(why).map((s) => `${s.what}: ${why(s)}`),\n  };\n}\n```\n\n`dropped` is the useful half. Those points are true, and they don't belong on the first screen.\n\n## Failure modes\n- Friends and fans were asked. They are kind. Find people who owe you nothing.\n- The interviewer explains the product in minute two, and all later answers are polite.\n- \"For everyone who works with computers.\" Nobody feels spoken to. Choose the group with the strongest pain, and let the others come by themselves.\n- A new category is invented. People don't search for words that they have never heard.\n- The sentence is changed every week, so no channel ever shows whether it worked.\n\n## Checks\n- At least 5 talks have the date of the last time it happened, and 1 quote for each pain.\n- 3 people from the group read the sentence for 5 s and say in their own words what it does.\n- 3 rivals' names put into the sentence make it false.\n- `pitchFrom` has 1 lead. If it is empty, build or measure before writing.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://www.aprildunford.com/post/a-quickstart-guide-to-positioning",
+      "https://www.ftc.gov/legal-library/browse/ftc-policy-statement-regarding-advertising-substantiation"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/price-after-fees-and-tax",
+    "title": "What is left of a price after tax, fees and refunds",
+    "summary": "Work back from what you need to keep, compare sellers of record with plain card processing at your own price, and set country prices on purpose.",
+    "when": "You choose a price, a payment provider or a store, or wonder where the money of a sale went.",
+    "keywords": [
+      "pricing",
+      "payment fees",
+      "merchant of record",
+      "VAT",
+      "sales tax",
+      "app store commission",
+      "Stripe",
+      "Paddle",
+      "Gumroad",
+      "regional pricing",
+      "net revenue",
+      "margin",
+      "one time purchase"
+    ],
+    "body": "## Decision\nTwo prices exist: the one people see and the one that reaches you. In between lie sales tax, a share, a fixed amount per sale, refunds and exchange. The fixed amount decides at low prices: 0.50 on a sale of 3 is a sixth of it.\n\nSo write down what you need to keep per customer, work back to the shelf price, and round it to a price that looks normal. Sell yearly or in packs if the price is below about 10.\n\nDecide who is the seller. With a plain card processor you are, and you register and pay sales tax where your buyers live. A **merchant of record** sells in its own name and does that for a higher share. For one person who sells worldwide it's usually worth it.\n\nFees read on 2026-12-30, home cards in the United States:\n\n| Way | Share and fixed part | Tax done for you |\n| --- | --- | --- |\n| Stripe, cards | 2.9% + 0.30 | no |\n| Stripe Managed Payments | 3.5% on top of that | yes |\n| Paddle | 5% + 0.50 | yes |\n| Gumroad, own link | 10% + 0.50 | yes |\n| Apple, small business | 15% | yes |\n\nRules of the app stores in the EU and at Google changed in 2026 and differ by country and kind of sale. Read their page for your case. Lemon Squeezy takes no new sellers and closes on 31 March 2027.\n\n## Alternatives\n- **Price by what it is worth**, not by what it costs you. The sum here is the floor, and interviews show the ceiling.\n- **Once for ever** is easy to sell and has to pay for years of updates. Offer it at two to three yearly prices, or for the present major version.\n- **Free with a paid part** needs many users and low running costs.\n\n## Worked example\n```js\n/** What reaches you from one sale. `tax` is the rate inside the shelf price; `refunds` a share of sales. */\nexport function keep(price, { share, fixed = 0, tax = 0, refunds = 0, feeBack = false }) {\n  const beforeTax = price / (1 + tax);\n  const fee = price * share + fixed; // most charge on the full amount, with tax\n  return (1 - refunds) * (beforeTax - fee) - (feeBack ? 0 : refunds * fee);\n}\n\n/** The shelf price at which `wanted` is left. */\nexport function priceToKeep(wanted, way) {\n  const perUnit = keep(1, { ...way, fixed: 0 });\n  if (perUnit <= 0) throw new Error('nothing is ever left this way');\n  return (wanted - keep(0, way)) / perUnit;\n}\n\n/** The price at which two ways leave the same, or null if one is always better. */\nexport function evenAt(a, b) {\n  const slope = keep(1, { ...a, fixed: 0 }) - keep(1, { ...b, fixed: 0 });\n  const price = (keep(0, b) - keep(0, a)) / slope;\n  return Number.isFinite(price) && price > 0 ? price : null;\n}\n\n/** How many more sales a lower price needs to bring the same money. */\nexport const salesNeeded = (oldPrice, newPrice, way) => keep(oldPrice, way) / keep(newPrice, way);\n```\n\nOn a sale of 5 without tax, Stripe leaves 4.56, Paddle 4.25 and Gumroad 4.00. On 50 the three leave 48.25, 47.00 and 44.50. This compares fees only. Doing the taxes of forty countries yourself has a price too.\n\n## Failure modes\n- The European price is the American number with another sign. There the tax is inside, so a fifth is missing.\n- Half price \"to sell more\" needs more than twice the sales, since the fixed fee stays.\n- Prices for poorer countries are used from richer ones. Tie them to the country of the card, and limit how often it can change.\n- Disputes cost extra, often 15 or more each. A clear name on the card statement prevents many.\n- A price is raised for old customers without a word. Tell them a month ahead, or leave them where they are.\n\n## Checks\n- For your 3 most sold prices, `keep` is within 1% of a real payout line.\n- The fixed fee is under 10% of each price.\n- The page with each fee was opened within the last 90 days, and its date stands in the sheet.\n- 1 real purchase and 1 refund per way of paying, with your own card, before launch.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://stripe.com/pricing",
+      "https://support.stripe.com/questions/stripe-managed-payments-pricing-and-payment-methods",
+      "https://www.paddle.com/pricing",
+      "https://gumroad.com/pricing",
+      "https://developer.apple.com/app-store/small-business-program/",
+      "https://developer.apple.com/support/apps-in-the-eu",
+      "https://support.google.com/googleplay/android-developer/answer/112622",
+      "https://partner.steamgames.com/doc/store/pricing/currencies"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/retention-by-one-definition",
+    "title": "Retention and churn with one definition everybody uses",
+    "summary": "Choose what counts as active and which kind of retention you mean, leave out groups that aren't old enough, and look at money and customers apart.",
+    "when": "Two reports show different churn, growth hides that people leave, or you want to know if the product is needed.",
+    "keywords": [
+      "retention",
+      "churn",
+      "cohort analysis",
+      "day 7 retention",
+      "rolling retention",
+      "net revenue retention",
+      "NRR",
+      "GRR",
+      "active users",
+      "MRR",
+      "reactivation",
+      "retention curve"
+    ],
+    "body": "## Decision\nWrite one sentence for each number and put it above the chart. Most quarrels on retention are about words.\n\n1. **Active** means the job was done: a recipe cooked, a server connected. Opening the program isn't it.\n2. **On the day** (classic): active on exactly day 7. Good for daily habits. **From the day on** (rolling): active on day 7 or any later one. Good for things that people need now and then. It rises afterwards, so never compare a fresh number with an old one.\n3. **The rhythm fits the job.** A tax program is used once a year, and measuring its day 7 is pointless.\n\nLook at groups by the week they began. A growing product hides its leavers in the average. What you hope for is a curve that becomes flat: some people stay for good. If it runs to zero, more advertising only fills a leaking bucket.\n\nWith money, take two numbers. **Gross** counts only what was lost from last year's customers, and can't pass 100%. **Net** adds what the same customers pay more. Net alone can look splendid while a third leave.\n\n## Alternatives\n- **Talks with ten who left** explain the reason, which no table does. Do both.\n- **Reports of the stores or of an analytics tool** are quick. Each has its own definition: Google Analytics shows new users by day, for 42 days. Write it down beside the number.\n- **Money coming in** is enough for the first fifty customers. You know them by name.\n\n## Worked example\n```js\nconst DAY = 86_400_000;\nconst dayOf = (t) => Math.floor(Date.parse(t) / DAY);\n\n/** `people`: [{ began, active: [dates] }]. Null while somebody in the group isn't old enough. */\nexport function stayed(people, day, today, kind = 'on') {\n  const now = dayOf(today);\n  if (!people.length || people.some((p) => dayOf(p.began) + day >= now)) return null; // the day isn't over\n  const back = people.filter((p) =>\n    p.active.some((a) => {\n      const age = dayOf(a) - dayOf(p.began);\n      return kind === 'on' ? age === day : age >= day;\n    }),\n  );\n  return back.length / people.length;\n}\n\n/** Groups by the Monday of the week they began. */\nexport function byWeek(people) {\n  const weeks = {};\n  for (const p of people) {\n    const d = dayOf(p.began);\n    const monday = new Date((d - ((d + 3) % 7)) * DAY).toISOString().slice(0, 10);\n    (weeks[monday] ??= []).push(p);\n  }\n  return weeks;\n}\n\n/** Same customers, then and now: { customer: money per month }. New ones don't count at all. */\nexport function moneyKept(then, now) {\n  const start = Object.values(then).reduce((n, v) => n + v, 0);\n  if (!start) return null;\n  let [gross, net, left] = [0, 0, 0];\n  for (const [who, paid] of Object.entries(then)) {\n    const pays = now[who] ?? 0;\n    gross += Math.min(paid, pays);\n    net += pays;\n    if (!pays) left++;\n  }\n  return { gross: gross / start, net: net / start, customersLost: left / Object.keys(then).length };\n}\n```\n\n## Failure modes\n- The newest group is shown with its half week, and the line falls at the end each time. Show nothing until it is old enough.\n- Test accounts, your own team and robots are counted. They are very loyal.\n- Losing 5% a month sounds small. It is 46% in a year.\n- A failed card counts as a customer who left on purpose. Keep the two apart, since the cures differ.\n- A number from an article on another kind of product becomes the goal. Compare with your own last quarter.\n\n## Checks\n- 2 people work out last month's number from the raw rows and get the same, to 0.1%.\n- The definition stands within 1 line above every chart that shows it.\n- Groups with under 30 people are shown as counts and not as a share.\n- Each month, 5 people who left were asked why, in their own words.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": ["https://support.google.com/analytics/answer/11004084", "https://www.paddle.com/pricing"],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/store-page-that-shows-the-product",
+    "title": "Store pages: pictures that show the product, and tests that tell the truth",
+    "summary": "Give each store the exact sizes it asks for, let the first three pictures carry the story, obey the rules on text, and change one thing per test.",
+    "when": "You prepare or improve a page on Steam, the App Store or Google Play, or few visitors install.",
+    "keywords": [
+      "store listing",
+      "app store optimization",
+      "ASO",
+      "screenshots",
+      "capsule art",
+      "app icon",
+      "feature graphic",
+      "app preview",
+      "Steam page",
+      "custom product page",
+      "A/B test",
+      "wishlist",
+      "tags"
+    ],
+    "body": "## Decision\nMost people see an icon or a small picture, a name and one line. Then they look at two or three pictures and decide. So work from the small end: does the icon read at the size of a fingernail, and does the first picture show the product doing its main job?\n\nThe first three pictures are one story: the result, the way to it, what is special. A short line above each is fine on phones, in large type. It names the gain (\"Find any recipe in 2 s\") and not the feature.\n\nRules that catch people:\n\n- **Steam** wants only the game's own art, name and subtitle on its small pictures: no quotes, prizes, prices or \"out now\". A dated text is allowed as an override, for at most 14 days. Screenshots show the game, not concept art.\n- **Apple** wants the app in use, and no prices in names, icons or pictures.\n- **Google Play** takes 2 to 8 pictures for a phone, a wide graphic of 1,024 x 500 and an icon of 512.\n\n## Alternatives\n- **Pages for one audience.** Apple allows up to 70 extra pages, each with its own link. Send each advert to the page that continues it.\n- **Store tests** (up to three variants at Apple for 90 days, up to two at Google) are fair, since both are seen in the same weeks. Before and after isn't.\n- **Too few visitors for a test?** Under some hundred installs a month, show both to ten people instead.\n\n## Worked example\n```js\n/** Read on 2026-12-30. Open the store's page again before a release. */\nexport const STEAM = {\n  header: [920, 430],\n  small: [462, 174],\n  main: [1232, 706],\n  vertical: [748, 896],\n};\n\n/** `files`: { header: { width, height, words: [] }, screenshots: [...] }. `words`: all that can be read in it. */\nexport function steamProblems(files, { name, subtitle = '' }) {\n  const own = new Set(`${name} ${subtitle}`.toLowerCase().split(/\\s+/));\n  const say = [];\n  for (const [kind, [w, h]] of Object.entries(STEAM)) {\n    const f = files[kind];\n    if (!f) say.push(`${kind} is missing`);\n    else {\n      if (f.width !== w || f.height !== h) say.push(`${kind} is ${f.width} x ${f.height}, not ${w} x ${h}`);\n      const extra = f.words.filter((x) => !own.has(x.toLowerCase()));\n      if (extra.length) say.push(`${kind} has more than the name: ${extra.join(' ')}`);\n    }\n  }\n  const shots = files.screenshots ?? [];\n  if (shots.length < 5) say.push('fewer than 5 screenshots');\n  shots.forEach((s, i) => (s.width < 1920 || s.height < 1080) && say.push(`screenshot ${i + 1} is too small`));\n  return say;\n}\n\n/** How sure a difference is: z of two shares. Below about 2 it may be chance. */\nexport function difference(a, b) {\n  const [pa, pb] = [a.installs / a.visitors, b.installs / b.visitors];\n  const p = (a.installs + b.installs) / (a.visitors + b.visitors);\n  const z = (pb - pa) / Math.sqrt(p * (1 - p) * (1 / a.visitors + 1 / b.visitors));\n  return { better: pb / pa - 1, z, sure: Math.abs(z) >= 1.96 };\n}\n```\n\n## Failure modes\n- The first picture is a logo on a colour gradient. It tells nothing, on the most valuable place of the page.\n- Icon, first picture and text were changed at once. Installs rise, and nobody knows why.\n- The test was stopped on the first good day. Decide on the end before the start, with full weeks.\n- Pictures show made-up screens or an older version. That leads to refusals and to bad reviews.\n- Words were translated and the pictures were not. The page then speaks two languages.\n\n## Checks\n- `steamProblems`, or the same list for your store, returns 0 lines for each language.\n- At 120 pixels wide, 5 of 5 people read the name on the picture.\n- After 5 s on the page, 4 of 5 people say what one does in the product.\n- Each test has 1 change, a fixed end and a written guess. Its result counts only if `sure` is true.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://partner.steamgames.com/doc/store/assets/standard",
+      "https://partner.steamgames.com/doc/store/assets/rules",
+      "https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/",
+      "https://developer.apple.com/app-store/review/guidelines/",
+      "https://developer.apple.com/app-store/product-page-optimization/",
+      "https://support.google.com/googleplay/android-developer/answer/9866151",
+      "https://support.google.com/googleplay/android-developer/answer/12053285"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/where-customers-came-from",
+    "title": "Where customers came from, without following them around",
+    "summary": "Tag your own links in one spelling, count only what people agreed to, ask new customers directly, and read the two answers together.",
+    "when": "You want to know which video, post or partner brings customers, and the numbers of the platforms disagree.",
+    "keywords": [
+      "attribution",
+      "UTM parameters",
+      "referral source",
+      "consent mode",
+      "Global Privacy Control",
+      "cookie banner",
+      "first party analytics",
+      "campaign tracking",
+      "self reported attribution",
+      "direct traffic",
+      "privacy"
+    ],
+    "body": "## Decision\nNo system knows the truth. Somebody sees a video on a phone, asks a friend, and types your name on a PC a week later. The count says \"direct\". So collect two weak signals and put them side by side: the tag in your own links, and the answer of the new customer to \"Where did you first hear of us?\"\n\nGive all your links the same three tags: source (which place), medium (what kind), campaign (which occasion). Google Analytics treats capital and small letters as different things, so let a function build them and nobody type them.\n\nKeep the first source, not a history of the person. A word like `youtube` in the row of the order needs no cookie and no identity. Nothing about the person belongs into a link: no mail address, no name, no number.\n\nRespect a no. If the browser sends the Global Privacy Control signal, companies under California's law have to treat it as an objection to selling and sharing. The simplest way to do right everywhere is to load nothing for advertising in that case.\n\n## Alternatives\n- **Own code or own short address** for each partner (\"example.com/anna\"). It works in podcasts and videos, where nobody clicks.\n- **A pause as a test**: switch a channel off for two weeks and see what is missing. The clearest answer for large spending.\n- **Full tracking tools** show more detail and bring a banner, a contract and duties. For a small product, rarely worth it.\n\n## Worked example\n```js\nconst word = (s) =>\n  String(s)\n    .toLowerCase()\n    .trim()\n    .replace(/[^a-z0-9]+/g, '-')\n    .replace(/^-|-$/g, '');\nconst MEDIUMS = ['video', 'social', 'email', 'paid', 'partner', 'community', 'press'];\n\n/** The only place where tagged links are made. */\nexport function tagged(link, { source, medium, campaign }) {\n  if (!MEDIUMS.includes(medium)) throw new Error(`medium is one of ${MEDIUMS.join(', ')}`);\n  for (const [k, v] of Object.entries({ source, campaign })) {\n    if (!word(v ?? '')) throw new Error(`no ${k}`);\n    if (/@|\\d{6}/.test(v)) throw new Error(`${k} looks like a person`);\n  }\n  const url = new URL(link);\n  const tags = { utm_source: word(source), utm_medium: medium, utm_campaign: word(campaign) };\n  for (const [k, v] of Object.entries(tags)) url.searchParams.set(k, v);\n  return url.href;\n}\n\n/** What may be kept of a visit. `gpc`: the browser's signal. `agreed`: { analytics, ads } from the banner. */\nexport function mayKeep(address, { gpc = false, agreed = {} }) {\n  const q = new URL(address).searchParams;\n  return {\n    source: word(q.get('utm_source') ?? '') || 'unknown', // a word for the order, tied to nobody else\n    analytics: agreed.analytics === true,\n    ads: agreed.ads === true && !gpc,\n  };\n}\n\n/** `orders`: [{ source, said }]. Both answers in one table, and how often they agree. */\nexport function compare(orders) {\n  const rows = {};\n  let [both, same] = [0, 0];\n  for (const { source = 'unknown', said } of orders) {\n    (rows[source] ??= { link: 0, said: 0 }).link++;\n    if (!said) continue;\n    (rows[said] ??= { link: 0, said: 0 }).said++;\n    if (source !== 'unknown') [both, same] = [both + 1, same + (source === said)];\n  }\n  return { rows, agree: both ? same / both : null };\n}\n```\n\nA channel with many \"said\" and few \"link\" works by talk: videos, podcasts, friends. It is the one that gets cancelled by mistake.\n\nWhether a stored word needs consent depends on the country and on what else you store. Ask someone who knows the law there.\n\n## Failure modes\n- Links inside your own site carry tags. Each click then overwrites where the person came from.\n- `YouTube`, `youtube` and `yt` are three channels in the report.\n- The banner appears, and the scripts have loaded long before the answer.\n- \"How did you hear about us?\" has a list in fixed order, and the first entry wins. Shuffle it, and add a free field.\n- Two platforms each claim the same sale. Never add up their numbers.\n\n## Checks\n- 100% of links in posts, videos and mails come from `tagged`. Search the reports for spellings it doesn't make: 0.\n- With the privacy signal on, the network panel shows 0 requests to advertising firms.\n- At least 40% of new customers answer the question.\n- Once a month, orders in the bills and orders in the table differ by 0.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://support.google.com/analytics/answer/10917952",
+      "https://developers.google.com/tag-platform/security/concepts/consent-mode",
+      "https://oag.ca.gov/privacy/ccpa/gpc",
+      "https://w3c.github.io/gpc/"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/captions-people-can-follow",
+    "title": "Captions people can follow, written and checked as WebVTT",
+    "summary": "Break lines by sense, hold each caption long enough for its words, name important sounds, and check timing by script and wording by eye.",
+    "when": "A video or a game scene needs subtitles, or automatic captions are wrong, too fast or cover something.",
+    "keywords": [
+      "captions",
+      "subtitles",
+      "WebVTT",
+      "SRT",
+      "reading speed",
+      "characters per second",
+      "transcript",
+      "deaf",
+      "hard of hearing",
+      "WCAG 1.2.2",
+      "burned in",
+      "translation"
+    ],
+    "body": "## Decision\nStart from the script or a machine transcript, and correct names, numbers and product words by hand. Then cut it into captions where the sentence breathes, not where the line is full. \"Open the / settings\" is harder to read than \"Open / the settings\".\n\nLimits that hold for most adults: two lines, about 42 characters in each for a wide picture, 20 characters a second. For an upright video, about 25 characters and up to three lines. The BBC works with 160 to 180 words a minute.\n\nCaptions are for people who don't hear. So write what matters and isn't said: who speaks when nobody is seen, [door slams], [tense music]. Subtitles for another language may leave that out, captions may not.\n\nDeliver a separate file wherever the player can show one. People can then switch it off, enlarge it, search it, and you can correct a word without a new export.\n\n## Alternatives\n- **Burned into the picture** is needed where feeds play without sound and carry no caption file. Keep the text file all the same.\n- **Word by word, coloured** draws the eye in short clips and tires in long ones. It can't be read ahead.\n- **Automatic captions alone** are a draft. The missing \"not\" is always the one that counted.\n\n## Worked example\n```js\n/** Lines of at most `most` characters, broken after punctuation or before small words where it can be. */\nexport function breakLines(text, most = 42) {\n  const words = text.trim().split(/\\s+/);\n  const whole = words.join(' ');\n  if (whole.length <= most) return [whole];\n  const options = words.slice(1).map((_, i) => {\n    const two = [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')];\n    const sense = /[.,;:!?]$/.test(words[i]) ? -12 : /^(and|but|or|because|when|with|to|in|on|for)$/.test(words[i + 1]) ? -6 : 0;\n    const bad = /^(a|an|the|my|your|of|to|and)$/i.test(words[i]) ? 12 : 0;\n    return { two, cost: Math.abs(two[0].length - two[1].length) + sense + bad };\n  });\n  const fits = options.filter((o) => o.two.every((l) => l.length <= most));\n  if (!fits.length) throw new Error(`too long for one caption: ${whole}`);\n  return fits.sort((a, b) => a.cost - b.cost)[0].two;\n}\n\n/** `cues`: [{ from, to, text }] in seconds, text with line breaks. */\nexport function captionProblems(cues, { most = 42, lines = 2, perSecond = 20, shortest = 1, length = Infinity } = {}) {\n  return cues.flatMap((c, i) => {\n    const say = [];\n    const rows = c.text.split('\\n');\n    const time = c.to - c.from;\n    if (rows.length > lines) say.push('too many lines');\n    if (rows.some((r) => r.length > most)) say.push('a line is too long');\n    if (time < shortest) say.push('too short');\n    else if (c.text.replace(/\\n/g, ' ').length / time > perSecond) say.push('too fast');\n    if (c.from < (cues[i - 1]?.to ?? 0)) say.push('overlaps the one before');\n    if (c.to > length) say.push('ends after the video');\n    return say.map((s) => `${i + 1}: ${s}`);\n  });\n}\n\nconst stamp = (s) => {\n  const ms = Math.round(s * 1000);\n  const two = (n) => String(Math.floor(n)).padStart(2, '0');\n  return `${two(ms / 3600000)}:${two((ms / 60000) % 60)}:${two((ms / 1000) % 60)}.${String(ms % 1000).padStart(3, '0')}`;\n};\nconst safe = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nexport const toVtt = (cues) =>\n  `WEBVTT\\n\\n${cues.map((c) => `${stamp(c.from)} --> ${stamp(c.to)}\\n${safe(c.text)}\\n`).join('\\n')}`;\n```\n\n## Failure modes\n- Text is pressed to the word, and nobody can keep up. Shorten the sentence a little and keep its sense.\n- The caption lies on the button that is being explained. Move that one caption up.\n- White letters on a white screen. Give them a dark box, since a thin outline isn't enough on busy pictures.\n- A cut was made after captioning, and all later ones are half a second late. Shift them, and check the last one first.\n- The translation is a third longer and breaks the limits. Run the same check for each language.\n\n## Checks\n- `captionProblems` returns 0 lines for each language and version.\n- 10 captions picked at random begin within 0.2 s of the voice.\n- Names, numbers and commands: 100% checked against the script by a person.\n- 3 people watch without sound and can answer 3 questions on the content.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/",
+      "https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide",
+      "https://w3c.github.io/webvtt/",
+      "https://www.w3.org/TR/WCAG22/"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/images-with-the-right-colour-and-size",
+    "title": "Deliver images with the right colour, size and weight",
+    "summary": "Convert to the right colour space instead of only labelling it, shrink in linear light, and let a script read the finished file before it goes out.",
+    "when": "Colours change between the editor, the browser and a store, thumbnails look dark, or an upload is refused.",
+    "keywords": [
+      "colour space",
+      "sRGB",
+      "Display P3",
+      "ICC profile",
+      "PNG",
+      "JPEG",
+      "export settings",
+      "resize",
+      "linear light",
+      "alpha",
+      "file size",
+      "thumbnail",
+      "screenshot"
+    ],
+    "body": "## Decision\nKeep a master with layers in the largest size, and make every delivery from it with a script. Nobody edits a delivered file.\n\nFor screens in general, deliver sRGB and say so in the file. A wide space such as Display P3 is worth it for photos on your own page, with the profile embedded. **Converting** changes the numbers so that the colour stays. **Assigning** a profile keeps the numbers and changes the colour. Mixing up the two is the usual reason for loud or dull pictures.\n\nA PNG can carry several hints on colour. Readers follow the first they understand in the order cICP, iCCP, sRGB, then gAMA and cHRM. Two that disagree show one picture on your machine and another elsewhere.\n\nShrink in linear light. A fine black and white pattern is as bright as the grey 188, and not as 128.\n\n## Alternatives\n- **JPEG, WebP or AVIF** for photos on the web, PNG for flat graphics and for stores that ask for it. SVG for marks and simple icons.\n- **Letting the store or the CDN resize** is less work and cuts where it likes. Give the small sizes yourself, with less on them.\n- **Print** needs the printer's own profile and a proof on paper. A script can't replace that.\n\n## Worked example\n```js\nconst SIGNATURE = '89504e470d0a1a0a';\n\n/** Size, transparency and colour hints of a PNG, read from the file and not from its name. */\nexport function readPng(bytes) {\n  const b = Buffer.from(bytes);\n  if (b.subarray(0, 8).toString('hex') !== SIGNATURE) throw new Error('not a PNG');\n  const chunks = [];\n  for (let at = 8; at + 8 <= b.length; at += 12 + b.readUInt32BE(at)) chunks.push(b.toString('latin1', at + 4, at + 8));\n  if (chunks.at(-1) !== 'IEND') throw new Error('cut off');\n  const hints = ['cICP', 'iCCP', 'sRGB', 'gAMA'].filter((c) => chunks.includes(c));\n  return {\n    width: b.readUInt32BE(16),\n    height: b.readUInt32BE(20),\n    alpha: [4, 6].includes(b[25]) || chunks.includes('tRNS'),\n    colour: hints[0] ?? 'says nothing',\n    bytes: b.length,\n  };\n}\n\n/** `rule`: { width, height, maxBytes, alpha, colour }. What isn't in the rule isn't asked. */\nexport const refuse = (file, rule) => [\n  ...(rule.width && (file.width !== rule.width || file.height !== rule.height)\n    ? [`${file.width} x ${file.height} instead of ${rule.width} x ${rule.height}`]\n    : []),\n  ...(rule.maxBytes && file.bytes > rule.maxBytes ? [`${file.bytes} bytes, ${rule.maxBytes} allowed`] : []),\n  ...(rule.alpha === false && file.alpha ? ['has transparency'] : []),\n  ...(rule.colour && file.colour !== rule.colour ? [`colour: ${file.colour}`] : []),\n];\n\nconst toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);\nconst toSrgb = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);\n/** The one pixel that several become. Clear pixels must not bleed their hidden colour into it. */\nexport function melt(pixels) {\n  const alpha = pixels.reduce((n, p) => n + p[3], 0);\n  if (!alpha) return [0, 0, 0, 0];\n  const mix = [0, 1, 2].map((c) => pixels.reduce((n, p) => n + toLinear(p[c] / 255) * p[3], 0) / alpha);\n  return [...mix.map((v) => Math.round(toSrgb(v) * 255)), Math.round(alpha / pixels.length)];\n}\n```\n\n## Failure modes\n- A light rim around a cut-out figure on dark ground: the clear pixels were white underneath, and the shrinking mixed them in.\n- An image was enlarged to reach the asked size. It passes the check and looks soft. Compare with the size of the master as well.\n- The screenshot of a wide-gamut screen has that screen's profile. The store drops it and all looks grey.\n- The small version is the large one, only smaller. Below about 200 pixels, leave out text and keep one subject.\n- Pictures carry the place where they were taken or the author's name in their metadata. Strip it from everything public.\n\n## Checks\n- `refuse` returns 0 lines for each file, with the rule copied from the store's own page and its date.\n- On 2 screens (a phone and a PC), the brand colour of a test picture looks alike and measures the same after the upload.\n- The smallest version is recognised by 3 of 3 people from half a metre away.\n- 0 files with a location, a user name or a path in the metadata.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://www.w3.org/TR/png-3/",
+      "https://support.google.com/googleplay/android-developer/answer/9866151",
+      "https://partner.steamgames.com/doc/store/assets/standard"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/loudness-measured-not-guessed",
+    "title": "Loudness measured the way platforms do it",
+    "summary": "Measure the whole mix in LUFS with gates, set it once by a fixed gain to the target of the place, and leave room for peaks.",
+    "when": "A video, podcast, trailer or game is too quiet or too loud next to others, or a platform turns it down.",
+    "keywords": [
+      "loudness",
+      "LUFS",
+      "LKFS",
+      "BS.1770",
+      "EBU R 128",
+      "true peak",
+      "dBTP",
+      "normalization",
+      "ebur128",
+      "loudnorm",
+      "mastering level",
+      "dialogue level"
+    ],
+    "body": "## Decision\nPeaks say nothing on how loud something feels. LUFS does: it weighs the tones as ears do, cuts the piece into blocks of 0.4 s, and leaves out silence. So measure in LUFS over the whole piece, then turn the whole piece up or down by one number. That is all \"normalising\" should do.\n\nTake the target from the place where it will be heard:\n\n| Place | Whole piece | Highest true peak |\n| --- | --- | --- |\n| Radio and TV in Europe (EBU R 128) | -23 | -1 |\n| Apple Podcasts | -16, give or take 1 | -1 |\n| Spotify | -14 | -1, or -2 if the master is louder |\n\nYouTube gives no such number on the pages read for this guide. Many producers use -14 there. Treat it as a habit, not as a rule.\n\nIf the peak doesn't fit after the change, use a limiter for a decibel or two. If it needs six, mix again.\n\n## Alternatives\n- **Measuring only the speech** suits films and talks with loud effects. Say which way you measured, since the numbers differ.\n- **Levelling while it plays** helps live streams. On finished work it pumps: quiet parts swell up.\n- **Games** have no fixed length. Measure half an hour of usual play, and set voices first, then the rest around them.\n\n## Worked example\n```js\n// The two filters of BS.1770 for 48,000 samples a second: a lift for high tones, then a cut for low ones.\nconst FILTERS = [\n  { b: [1.53512485958697, -2.69169618940638, 1.19839281085285], a: [-1.69065929318241, 0.73248077421585] },\n  { b: [1, -2, 1], a: [-1.99004745483398, 0.99007225036621] },\n];\nconst weigh = (samples) =>\n  FILTERS.reduce((input, { b, a }) => {\n    const out = new Float64Array(input.length);\n    let [x1, x2, y1, y2] = [0, 0, 0, 0];\n    for (let i = 0; i < input.length; i++) {\n      const x = input[i];\n      out[i] = b[0] * x + b[1] * x1 + b[2] * x2 - a[0] * y1 - a[1] * y2;\n      [x2, x1, y2, y1] = [x1, x, y1, out[i]];\n    }\n    return out;\n  }, samples);\n\nconst toLufs = (power) => -0.691 + 10 * Math.log10(power);\nconst mean = (list) => list.reduce((n, v) => n + v, 0) / list.length;\n\n/** Whole-piece loudness of mono or stereo at 48 kHz, samples from -1 to 1. */\nexport function loudness(channels) {\n  const block = 19200; // 0.4 s, a new one every 0.1 s\n  const heard = channels.map(weigh);\n  const powers = [];\n  for (let at = 0; at + block <= heard[0].length; at += block / 4) {\n    let sum = 0;\n    for (const c of heard) for (let i = at; i < at + block; i++) sum += c[i] * c[i];\n    powers.push(sum / block);\n  }\n  const loud = powers.filter((p) => toLufs(p) > -70); // silence\n  if (!loud.length) return -Infinity;\n  const line = toLufs(mean(loud)) - 10; // pauses\n  return toLufs(mean(loud.filter((p) => toLufs(p) > line)));\n}\n\n/** One gain for the whole piece, and whether the peak still fits. */\nexport function gainFor({ lufs, peakDb }, { target, peak }) {\n  const gain = target - lufs;\n  return { gain, over: Math.max(0, peakDb + gain - peak) };\n}\n```\n\nffmpeg measures the same, with the true peak between the samples as well:\n\n```sh\nffmpeg -nostats -i mix.wav -af ebur128=peak=true -f null -\n```\n\n## Failure modes\n- Each clip is levelled on its own, and whispers are as loud as explosions. Set the whole mix.\n- The highest sample is at -0.1, and after the upload it crackles. Compression raises peaks, so leave 1 decibel or more.\n- One value was made for mono and one for stereo. The same voice on both channels measures 3 higher than on one.\n- A master at -8 \"to be louder\" is turned down by the platform, and only the squashed sound stays.\n- The mix was made on headphones. Listen once on a phone speaker, where bass is gone.\n\n## Checks\n- The meter gives -23.0 within 0.1 for a stereo tone of 1,000 Hz at -23 dBFS and 20 s length, which is the first test case of EBU Tech 3341.\n- The delivered file, measured again after encoding, is within 0.5 of the target.\n- The true peak is at or below the limit in 100% of files.\n- Between two videos of the same series there is less than 1 LU.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://tech.ebu.ch/docs/r/r128.pdf",
+      "https://tech.ebu.ch/docs/tech/tech3341.pdf",
+      "https://www.itu.int/rec/R-REC-BS.1770/en",
+      "https://support.spotify.com/us/artists/article/loudness-normalization/",
+      "https://podcasters.apple.com/support/893-audio-requirements",
+      "https://ffmpeg.org/ffmpeg-filters.html"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/music-that-loops-and-has-papers",
+    "title": "Music that loops without a click, comes in layers, and has its papers",
+    "summary": "Cut loops on whole bars counted in samples, export all layers with equal length, and file the licence and receipt before the track is used.",
+    "when": "You put music under a game, app or video, ask a composer or a generator for it, or hear a gap at the loop.",
+    "keywords": [
+      "music loop",
+      "seamless loop",
+      "stems",
+      "BPM",
+      "bars",
+      "crossfade",
+      "adaptive music",
+      "Ogg",
+      "gapless",
+      "music licence",
+      "Content ID",
+      "royalty free",
+      "composer brief"
+    ],
+    "body": "## Decision\nTell the maker how it will be used before a note exists: how long it plays, where it loops, how many layers, what must stay free for voices, and which feeling it starts and ends with. \"Epic, 2 minutes\" gives a trailer track that can't loop.\n\nA loop is a whole number of bars, counted in samples. At 48,000 samples a second, 120 beats a minute and four beats a bar, a bar has exactly 96,000. At 130 it has 88,615.38, so take four bars or more and round once at the end, never bar by bar.\n\nDeliver loops as WAV, FLAC or Ogg. MP3 adds a little silence at both ends. Let the echo of the last bar run into the first: render the piece twice in a row and cut out the second round.\n\nFor music that follows the action, export layers with equal length and equal start. Play all of them together all the time, and change only how loud each one is.\n\n## Alternatives\n- **Intro plus loop** as two files, or one with a loop start mark, for pieces with a real beginning. Godot reads a start mark in Ogg and MP3, but an end mark only in WAV.\n- **Jumping between pieces** at the next bar suits changes of place better than layers do.\n- **A library with clear terms** is the quickest safe way for a video. Check for \"also in paid adverts\" and \"for games\".\n- **A generator** is quick for ideas. Rights hang on the plan: with Suno's free plan the company owns the songs, and use for business isn't allowed.\n\n## Worked example\n```js\nexport const samplesPerBar = ({ rate = 48000, bpm, beats = 4 }) => (rate * 60 * beats) / bpm;\n\n/** Where to cut, and how far the rounding is off, in milliseconds. */\nexport function loopLength({ rate = 48000, bpm, beats = 4, bars }) {\n  const exact = samplesPerBar({ rate, bpm, beats }) * bars;\n  return { samples: Math.round(exact), offMs: (Math.abs(exact - Math.round(exact)) / rate) * 1000 };\n}\n\n/** Take the second round out of a piece that was rendered twice: its start holds the echo of the first. */\nexport function secondRound(twice, length) {\n  if (twice.length < 2 * length) throw new Error('render two full rounds');\n  return twice.slice(length, 2 * length);\n}\n\n/** Size of the jump at the seam, compared with the usual step inside the piece. Above about 4 it clicks. */\nexport function seam(loop) {\n  const steps = Array.from(loop.slice(1), (v, i) => Math.abs(v - loop[i])).sort((a, b) => a - b);\n  const usual = steps[Math.floor(steps.length * 0.95)] || 1e-6;\n  return Math.abs(loop[0] - loop.at(-1)) / usual;\n}\n\n/** Two pieces that are not related, one fading into the other with even loudness. `at` from 0 to 1. */\nexport const crossfade = (at) => [Math.cos((at * Math.PI) / 2), Math.sin((at * Math.PI) / 2)];\n\n/** Layers that can be played together, and papers without which a track stays out. */\nexport function trackProblems({ layers, papers }) {\n  const say = [];\n  if (new Set(layers.map((l) => `${l.samples}/${l.rate}`)).size > 1) say.push('layers differ in length or rate');\n  for (const p of ['maker', 'licence', 'receipt', 'allowedUses', 'dateOfTerms']) if (!String(papers?.[p] ?? '').trim()) say.push(`no ${p}`);\n  return say;\n}\n```\n\n## Failure modes\n- The loop is fine in the editor and has a gap in the game, because the file was turned into MP3 on import.\n- Layers are started when they are needed, a few milliseconds late. They sound like an echo. Start all at once, silent.\n- After ten minutes people switch the music off. The hook is too catchy for something that repeats every 40 s. Go longer, with less melody.\n- A track that was paid for gets a claim on YouTube, since the seller put it into Content ID. Keep the licence text and the receipt ready for the dispute.\n- Players stream the game and lose their sound. Offer a switch \"no licensed music\", and make it true.\n\n## Checks\n- `seam` is under 4 for each loop, and nobody of 3 listeners finds the place in 5 rounds.\n- `trackProblems` returns 0 lines for every track in the build.\n- After 30 minutes of looped play, all layers are still within 1 sample.\n- Voices stay clear with the music at its default level: 5 of 5 lines are repeated correctly.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_audio_samples.html",
+      "https://help.suno.com/en/articles/2746945",
+      "https://elevenlabs.io/music-terms",
+      "https://support.google.com/youtube/answer/2797370"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/one-look-across-a-set",
+    "title": "A set of images that looks like one hand made it",
+    "summary": "Fix the look in a short written brief with approved references, choose small and cheap first, and measure new pictures against the approved ones.",
+    "when": "You need several icons, scenes, portraits or key art pictures, drawn or generated, that belong together.",
+    "keywords": [
+      "art direction",
+      "image generation",
+      "style consistency",
+      "reference images",
+      "style guide",
+      "key art",
+      "illustration set",
+      "prompt template",
+      "seed",
+      "inpainting",
+      "batch review"
+    ],
+    "body": "## Decision\nWrite the look down before making the first real picture, on one page: what it is for, where the light comes from, five colours, how thick lines are, how near the camera stands, how much is in the background, and three things that must never appear. Beside it lie three to five approved pictures. They decide in a dispute, not the words.\n\nThen go from cheap to dear:\n\n1. Twenty small drafts, only for idea and arrangement. Pick with the set lying side by side at the size it will be shown.\n2. One finished picture to the end, with all corrections. It becomes the main reference.\n3. The rest, each made with the same brief, the same references, the same model version and the same size.\n4. Repairs by hand or in a masked area. Don't roll the whole picture again for one bad finger.\n\nLettering and logos are placed afterwards with real fonts. Then they are sharp, spelled right, and can be translated.\n\n## Alternatives\n- **One illustrator** gives the most even set and clear rights. Ask about price and time first, often it's nearer than people think.\n- **A bought icon or picture set** is right for ordinary things. Nobody remembers your settings icon.\n- **Training a small add-on model** on your own pictures helps from about a hundred pictures up, if you own all of those you train on.\n\n## Worked example\n```js\nconst clamp = (v) => Math.min(1, Math.max(0, v));\n\n/** Four plain numbers for a picture: how light, how much contrast, how colourful, how warm. */\nexport function print(rgba) {\n  const n = rgba.length / 4;\n  let [light, square, colour, warm] = [0, 0, 0, 0];\n  for (let i = 0; i < rgba.length; i += 4) {\n    const [r, g, b] = [rgba[i] / 255, rgba[i + 1] / 255, rgba[i + 2] / 255];\n    const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;\n    light += l;\n    square += l * l;\n    colour += Math.max(r, g, b) - Math.min(r, g, b);\n    warm += r - b;\n  }\n  const mean = light / n;\n  return { light: mean, contrast: Math.sqrt(clamp(square / n - mean * mean)), colour: colour / n, warm: warm / n };\n}\n\n/** How far a new picture is from the approved ones. The approved ones set the limits themselves. */\nexport function strays(picture, approved, slack = 0.05) {\n  return Object.keys(picture).filter((k) => {\n    const all = approved.map((p) => p[k]);\n    return picture[k] < Math.min(...all) - slack || picture[k] > Math.max(...all) + slack;\n  });\n}\n\n/** One wording for the whole set. Only the subject changes. */\nexport function brief({ subject, look }) {\n  const parts = ['use', 'light', 'colours', 'line', 'camera', 'background', 'never'];\n  const empty = parts.filter((p) => !look[p]?.length);\n  if (!subject || empty.length) throw new Error(`missing: ${subject ? empty.join(', ') : 'subject'}`);\n  return [subject, ...parts.map((p) => `${p}: ${[look[p]].flat().join(', ')}`)].join('. ');\n}\n```\n\nThe numbers catch a picture that is too dark or too blue at once. They know nothing about hands, faces or taste.\n\n## Failure modes\n- Each picture is judged alone and is good. Side by side they come from six different games.\n- The service changed the model behind the same name in the middle of the set. Write down the exact version, and finish a set in one go.\n- A living artist's name stands in the brief. Describe light, line and colour instead.\n- Details nobody asked for: a sixth finger, letters that say nothing, a watermark. Look at 200%.\n- The character is described again each time. Use the approved picture as input, in several views.\n\n## Checks\n- All pictures stand on 1 sheet at the size of use. A person who doesn't know the project names no odd one out.\n- `strays` is empty, or the exception is written down with 1 reason.\n- 100% of pictures have their brief, references, version and repairs stored beside them.\n- At 200%, 0 false letters, hands or doubled edges.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+      "https://www.w3.org/TR/png-3/",
+      "https://www.copyright.gov/ai/"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/one-master-many-versions",
+    "title": "One video master, and versions a script has checked",
+    "summary": "Keep a high quality master, make each version from it with a written command, and read the finished file for size, rate, colour, sound and fast start.",
+    "when": "A video goes to several places, an upload is refused or looks bad after it, or the sound drifts.",
+    "keywords": [
+      "video export",
+      "ffmpeg",
+      "ffprobe",
+      "H.264",
+      "codec",
+      "bitrate",
+      "frame rate",
+      "faststart",
+      "BT.709",
+      "aspect ratio",
+      "app preview",
+      "encoding",
+      "ProRes",
+      "video compression"
+    ],
+    "body": "## Decision\nThe master has the full size, the rate it was recorded with, little compression, and picture and sound of the same length. All versions come from it. Never from another version: each lossy step adds dirt.\n\nEach place gets a small rule file with the numbers from its own page, the address and the date it was read. A script makes the version, and a second one reads the result. The export dialog's promise isn't proof.\n\nA safe common version for the web is H.264 with 4:2:0 colour, BT.709, a fixed frame rate, AAC sound at 48 kHz, and the index at the front of the file, so playing starts before all is loaded.\n\nScreen recorders often write a changing frame rate. Turn it into a fixed one before cutting, or the sound drifts.\n\n## Alternatives\n- **Newer codecs** (H.265, AV1) make smaller files. Offer them beside H.264, not in its place.\n- **Letting the platform convert** is what happens anyway. Give it a better file than the viewer will get.\n- **An animated GIF** is large and has 256 colours. A short silent video loop is smaller and better.\n\n## Worked example\n```sh\nffmpeg -i master.mov -vf \"scale=1920:1080:flags=lanczos,fps=60,format=yuv420p\" -c:v libx264 -preset slow -crf 18 \\\n  -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:a aac -b:a 256k -ar 48000 -movflags +faststart web.mp4\nffprobe -v error -show_streams -show_format -of json web.mp4 > web.json\n```\n\n```js\nconst rate = (text) => {\n  const [a, b = 1] = String(text).split('/').map(Number);\n  return a / b;\n};\n\n/** `probe` is what ffprobe wrote. `rule`: { sizes, fps, seconds, codec, maxBytes, sound }. */\nexport function wrongWith(probe, rule) {\n  const video = probe.streams.find((s) => s.codec_type === 'video');\n  const audio = probe.streams.find((s) => s.codec_type === 'audio');\n  if (!video) return ['no picture'];\n  const say = [];\n  const turned = Math.abs(video.side_data_list?.find((d) => d.rotation)?.rotation ?? 0) % 180 === 90;\n  const size = turned ? `${video.height}x${video.width}` : `${video.width}x${video.height}`;\n  if (rule.sizes && !rule.sizes.includes(size)) say.push(`size ${size}`);\n  const fps = rate(video.avg_frame_rate);\n  if (rule.fps && !rule.fps.some((f) => Math.abs(f - fps) < 0.01)) say.push(`${fps.toFixed(2)} frames a second`);\n  if (Math.abs(rate(video.r_frame_rate) - fps) > 0.01) say.push('the frame rate changes');\n  const seconds = Number(probe.format.duration);\n  if (rule.seconds && (seconds < rule.seconds[0] || seconds > rule.seconds[1])) say.push(`${seconds} s long`);\n  if (rule.codec && video.codec_name !== rule.codec) say.push(`codec ${video.codec_name}`);\n  if (video.pix_fmt !== 'yuv420p') say.push(`pixels ${video.pix_fmt}`);\n  if (video.color_space !== 'bt709') say.push(`colour ${video.color_space ?? 'not stated'}`);\n  if (rule.maxBytes && Number(probe.format.size) > rule.maxBytes) say.push('too large');\n  if (rule.sound && !audio) say.push('no sound');\n  if (audio && audio.sample_rate !== '48000') say.push(`sound at ${audio.sample_rate}`);\n  if (audio && Math.abs(audio.duration - video.duration) > 0.1) say.push('picture and sound differ in length');\n  return say;\n}\n\n/** True when the index (moov) lies before the pictures (mdat), so playing can start at once. */\nexport function startsFast(bytes) {\n  const b = Buffer.from(bytes);\n  for (let at = 0; at + 8 <= b.length; ) {\n    const kind = b.toString('latin1', at + 4, at + 8);\n    if (kind === 'moov') return true;\n    if (kind === 'mdat') return false;\n    const size = b.readUInt32BE(at);\n    at += size === 1 ? Number(b.readBigUInt64BE(at + 8)) : size || b.length;\n  }\n  return false;\n}\n```\n\nNumbers read on 2026-12-30: an Apple app preview runs 15 to 30 s at up to 30 frames a second and 500 MB. YouTube asks for the recorded rate, and about 8 Mbit/s for 1080p, or 12 at high rates. Steam takes up to 1920 x 1080 at 30 or 60, from 5 Mbit/s up.\n\n## Failure modes\n- Colours got paler. The file says nothing about its colour space, and each player guesses. Convert and label.\n- A 60 fps recording is put into a 30 fps timeline with blending, and text shows ghosts. Drop every second frame instead.\n- The vertical version was made by cropping the middle. The button that matters is outside.\n- The first frame is black, and the platform takes it as the preview picture. Start with a good frame, and upload a picture as well.\n- The file was checked, then exported once more \"with one small change\". Check the very file that goes up, by its hash.\n\n## Checks\n- `wrongWith` returns 0 lines and `startsFast` is true for every version.\n- Watch each version once in full on the device it is for: 1 phone, 1 PC, with and without sound.\n- At a clap or click near the end, sound and picture are at most 40 ms apart.\n- Versions can be made again from the master with 1 command.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://support.google.com/youtube/answer/1722171",
+      "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications/",
+      "https://partner.steamgames.com/doc/store/trailer",
+      "https://ffmpeg.org/ffprobe.html",
+      "https://ffmpeg.org/ffmpeg-filters.html"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/paid-generations-kept-and-counted",
+    "title": "Paid image, video and sound jobs that run once and are kept",
+    "summary": "Give each wish a key before calling the service, never repeat a job whose fate is unknown, stop at a budget, and save the file before its link ends.",
+    "when": "A script or an agent orders images, video, music or 3D from a paid service.",
+    "keywords": [
+      "generation API",
+      "image API",
+      "video API",
+      "job queue",
+      "idempotency",
+      "polling",
+      "budget cap",
+      "expiring URL",
+      "provider adapter",
+      "model deprecation",
+      "retry policy",
+      "asset archive"
+    ],
+    "body": "## Decision\nWrite the wish down first, then send it. The wish has a key made from everything that decides the result: model with its exact version, text, input files by hash, size, seed, and which take it is. If the key is known, nothing is sent. \"Another try\" is a new take with a number, so it is always on purpose.\n\nIf the line breaks while sending, you don't know whether it was ordered. That state has its own name, and no program may repeat it. Look into the service's list of jobs, or let a person decide.\n\nAdd up what is running and what is done before each order, and stop at the limit. A script in a loop spends money faster than a mail can warn you.\n\nAs soon as a job is done, fetch the file, store it under its hash, and note the receipt: model, price, date, terms. Links end. Runway's do after 24 to 48 hours.\n\nKeep the vendor behind one small adapter. OpenAI's video interface was closed in September 2026 without a successor. Shot lists, texts and references have to outlive that.\n\n## Alternatives\n- **By hand in the web app** is fine for under twenty pieces. Download at once and fill in the same list.\n- **A model on your own machine** has no bill per piece and no closing date. It has a licence, a graphics card and your time.\n- **A broker with many models** saves adapters and adds a second party whose terms count too.\n\n## Worked example\n```js\nimport { createHash } from 'node:crypto';\n\nconst hash = (data) => createHash('sha256').update(data).digest('hex');\nexport const wishKey = ({ model, text, inputs = [], options = {}, take = 1 }) => {\n  const sorted = Object.entries(options).sort(([a], [b]) => (a < b ? -1 : 1));\n  return hash(JSON.stringify([model, text, inputs, sorted, take])).slice(0, 24);\n};\n\n/** Money is a finite number, 0 or more. A missing price is unknown and not free: 0 has to be written down. */\nconst money = (value, what) => {\n  if (!Number.isFinite(value) || value < 0) throw new Error(`${what} is not an amount: ${value}`);\n  return value;\n};\n\n/** `store` is a Map here and a table in real life. `api`: { order, look, fetch }. */\nexport function makeDesk({ api, store, files, budget }) {\n  money(budget, 'the budget');\n  const spent = () =>\n    [...store.values()].reduce((n, r) => {\n      const price = money(r.price, `the stored price of ${r.key}`); // one bad row would make every sum NaN\n      return n + (r.state === 'refused' ? 0 : price);\n    }, 0);\n  return {\n    spent,\n    async order(wish) {\n      money(wish.price, 'the price');\n      const key = wishKey(wish);\n      if (store.has(key)) return store.get(key); // known, whatever became of it\n      if (spent() + wish.price > budget) throw new Error('this would go over the budget');\n      const row = { key, model: wish.model, price: wish.price, state: 'sending' };\n      store.set(key, row); // before the call, so a crash leaves a trace\n      try {\n        row.job = await api.order(wish, key);\n        row.state = 'running';\n      } catch (e) {\n        row.state = e.status >= 400 && e.status < 500 ? 'refused' : 'unknown';\n      }\n      return row;\n    },\n    /** Ask now and then. Safe to call twice, and after a restart. */\n    async collect(key) {\n      const row = store.get(key);\n      if (row?.state !== 'running') return row;\n      const now = await api.look(row.job);\n      if (now.state === 'failed') Object.assign(row, { state: 'failed', reason: now.reason });\n      if (now.state === 'done') {\n        const bytes = await api.fetch(now.link); // throws: the row stays 'running' and is asked again\n        const name = hash(bytes);\n        files.set(name, bytes);\n        Object.assign(row, { state: 'kept', file: name, at: now.at });\n      }\n      return row;\n    },\n  };\n}\n```\n\nA refusal with 429 means \"later\". It was not ordered, so `refused` rows with that reason may be sent again after a pause. A failure because of the content isn't given back by some services, and gives the same answer the next time.\n\n## Failure modes\n- After a restart, every row in \"sending\" is sent again. Treat it as \"unknown\".\n- A price is missing. The sum becomes NaN, no comparison with NaN is ever true, and the limit is gone. Refuse to order.\n- The key holds the time or a random number, so nothing is ever recognised.\n- The result was looked at in the browser and never saved. The project needs it in March.\n- The name \"latest\" hides a new version, and half of the set looks different.\n- Prices in the code are from spring. Compare the sum with the service's own bill each week.\n\n## Checks\n- Run the same list twice: the second run places 0 orders.\n- Cut the network during an order: 1 row is \"unknown\", and 0 are repeated by the program.\n- With a budget for 5 pieces, the sixth is stopped before it is sent. So are 3 bad prices: none, NaN and -1.\n- 100% of kept files open from your own storage, and their hash is still the same.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://docs.dev.runwayml.com/errors/task-failures/",
+      "https://docs.dev.runwayml.com/assets/outputs/",
+      "https://developers.openai.com/api/docs/deprecations",
+      "https://docs.meshy.ai/en/api/asset-retention"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/product-demo-that-shows-the-product",
+    "title": "A product video that shows the real product and can be read on a phone",
+    "summary": "Plan it as a shot list around one job done from start to finish, with real screens, enlarged details, enough time to read, and a proof for each claim.",
+    "when": "You make a launch video, a feature clip, a short for social feeds or a trailer for an app.",
+    "keywords": [
+      "product video",
+      "demo video",
+      "app trailer",
+      "shot list",
+      "storyboard",
+      "screen recording",
+      "hook",
+      "safe area",
+      "vertical video",
+      "captions",
+      "call to action",
+      "launch video",
+      "short video"
+    ],
+    "body": "## Decision\nOne video tells one job: someone has a problem, the product solves it, the result is on the screen. Start with the result or with the moment of trouble, in the first two seconds, with the real product in the picture. A logo at the start is the usual way to lose people.\n\nWrite the shot list as a table before recording: seconds, what is seen, what is read, what is heard, and what proves it. Then record the real program at double size with a clean demo account, and cut in close. A whole desktop window on a phone is grey noise: text of 14 pixels in a window 1,920 wide becomes 3 points high. Show the part where something happens, and enlarge it.\n\nGive text time: about 0.3 s per word, and never under one second. One thought at a time. Assume no sound: everything important is seen or written. Music and clicks make it better, not understandable.\n\nEnd with one sentence on what to do next, and hold it for two seconds.\n\n## Alternatives\n- **Screens rebuilt in code** (as components in a video tool) stay sharp at every zoom and can be translated. They have to match the real thing, or you show a product that doesn't exist.\n- **A plain recording with a voice** is right for help pages, and quick to renew after a change.\n- **Generated film scenes** can set a mood for a second. Don't use them for the product itself, its results or its customers.\n- **A silent loop** of 6 to 10 s on the landing page often does more than a minute with a play button.\n\n## Worked example\n```js\n/** How much to enlarge a recording so that its text can be read on a phone held upright. */\nexport const zoomFor = ({ textPx, recordedWidth, phoneWidth = 390, wanted = 11 }) =>\n  Math.max(1, wanted / ((textPx * phoneWidth) / recordedWidth));\n\nexport const readingTime = (words) => Math.max(1, words.trim().split(/\\s+/).filter(Boolean).length * 0.3);\n\n/** `shots`: [{ from, to, shows: 'product'|'title'|'person'|'end', text, claim, proof, box }], in seconds. */\nexport function reviewShots(shots, { length, free }) {\n  const say = [];\n  const first = shots.find((s) => s.shows === 'product');\n  if (!first || first.from > 2) say.push('the product comes too late');\n  if (shots.at(-1)?.shows !== 'end' || shots.at(-1).to - shots.at(-1).from < 2) say.push('no time for the last sentence');\n  if (Math.abs(shots.at(-1)?.to - length) > 0.05) say.push('the shots do not fill the length');\n  shots.forEach((s, i) => {\n    if (i && Math.abs(s.from - shots[i - 1].to) > 0.05) say.push(`gap or overlap before shot ${i + 1}`);\n    if (s.text && s.to - s.from < readingTime(s.text)) say.push(`shot ${i + 1}: too short to read`);\n    if (s.claim && !s.proof?.trim()) say.push(`shot ${i + 1}: \"${s.claim}\" has no proof`);\n    // Boxes as shares of the picture: { left, top, right, bottom }. `free` is what the app leaves uncovered.\n    if (s.text && s.box && free)\n      if (s.box.left < free.left || s.box.top < free.top || s.box.right > free.right || s.box.bottom > free.bottom)\n        say.push(`shot ${i + 1}: text lies under the buttons of the app`);\n  });\n  const product = shots.filter((s) => s.shows === 'product').reduce((n, s) => n + s.to - s.from, 0);\n  if (product < length * 0.6) say.push('less than 60% shows the product');\n  return say;\n}\n```\n\nAn outline that works for 20 s: trouble or result (2 s), the one action (5), close on the detail that others lack (5), the result with its number (5), the end (3). The covered areas differ by app, format and length of the caption, so take the current template of the app instead of a number from an article. The 2 s, the 60% and the 11 points are starting values of this guide.\n\n## Failure modes\n- A list of eight features, 2 s each. Nobody can repeat one. Make eight clips.\n- \"Fastest\", \"most secure\", \"better than X\" with nothing behind it. Show the measurement, the version and the date, or show the work and let people judge.\n- Real names, hosts, mails or notifications are in the recording. Use a made-up account, and look at every frame of the final cut.\n- Movement everywhere: zoom, slide, glow and cursor at once. One thing moves, then it rests.\n- The vertical version is the wide one with bars. Cut it anew from the same shots.\n- A paid or gifted voice praises the product, and nobody says so. The notice belongs into the video itself.\n\n## Checks\n- `reviewShots` returns 0 lines for the final cut, with times from the real file.\n- Without sound, on a phone at arm's length, 4 of 5 people who don't know the product say what it does.\n- Those 5 are asked at second 3 what is being shown. At least 3 name the job.\n- Every frame with a screen in it shows the released version, with 0 real customer data.\n- Nothing flashes more than 3 times in a second.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://ads.tiktok.com/resources/help/article/tiktok-auction-in-feed-ads",
+      "https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/",
+      "https://www.ftc.gov/business-guidance/resources/ftcs-endorsement-guides",
+      "https://www.w3.org/TR/WCAG22/",
+      "https://partner.steamgames.com/doc/store/trailer"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/rights-ledger-for-every-asset",
+    "title": "A rights list for every picture, sound and model you ship",
+    "summary": "Keep one line per file with its origin, licence, proof and uses, let the build refuse files without one, and make credits and AI notices from it.",
+    "when": "You use bought, free or generated media in something public, or have to answer who owns a picture.",
+    "keywords": [
+      "asset licence",
+      "rights management",
+      "attribution",
+      "Creative Commons",
+      "CC BY",
+      "AI disclosure",
+      "C2PA",
+      "Content Credentials",
+      "EU AI Act Article 50",
+      "copyright",
+      "provenance",
+      "credits page"
+    ],
+    "body": "## Decision\nWrite the line when the file arrives. A year later nobody finds the page again, and the licence on it has changed. One line has: the file with its hash, who made it, from where, which licence with a saved copy, what was paid, which uses are allowed, and whether a machine made it, with name and version.\n\nThe build compares the list with the folder. A file without a line stops it, and so does a use that the licence doesn't cover.\n\nNotes on machine-made work belong into the same line, since every place asks something else:\n\n- **EU:** Article 50 of the AI Act has applied since 2 August 2026. Makers of the tools mark the output in a machine-readable way. Whoever publishes a deepfake says so, with a lighter form for clearly artistic work.\n- **YouTube** asks for a mark on realistic altered or made-up scenes. **Steam** asks in its survey about content that players see or that is made while they play.\n- **United States:** the Copyright Office says a text prompt alone gives no authorship. What a person chose, arranged or changed can be protected, case by case.\n\nThis guide isn't legal advice. For a large sum or a real person's face, ask a lawyer.\n\n## Alternatives\n- **A spreadsheet** is fine below about a hundred files. Check it by script all the same.\n- **One supplier for everything**, with one contract, spares the reading. Keep that contract as the proof for each line.\n- **Content Credentials (C2PA)** carry the origin inside the file, signed. Many platforms and tools strip them, so they add to the list and don't replace it.\n\n## Worked example\n```js\nimport { isDeepStrictEqual } from 'node:util';\n\n/** What common licences ask for. Anything else has to be written out in the line itself. */\nexport const LICENCES = {\n  'CC0-1.0': { commercial: true, change: true, credit: false },\n  'CC-BY-4.0': { commercial: true, change: true, credit: true },\n  'CC-BY-SA-4.0': { commercial: true, change: true, credit: true, sameLicence: true },\n  'CC-BY-NC-4.0': { commercial: false, change: true, credit: true },\n  'CC-BY-ND-4.0': { commercial: true, change: false, credit: true },\n  own: { commercial: true, change: true, credit: false },\n};\n\nconst told = (value) => typeof value === 'string' && value.trim() !== ''; // spaces are no answer\nconst termsOf = (r) => r.terms ?? (Object.hasOwn(LICENCES, r.licence) ? LICENCES[r.licence] : undefined);\n\n/**\n * `files`: { path: hash }. `list`: rows. `use`: { commercial, change, closed }, what you intend. What isn't said there\n * counts as yes. `changed` in a row: it was edited already. `proof` and `consent` say where the paper lies.\n * Empty means the build may go on.\n */\nexport function rightsProblems(files, list, use) {\n  return Object.entries(files).flatMap(([path, hash]) => {\n    const [r, ...more] = list.filter((row) => row.path === path);\n    if (!r) return [`${path}: not in the list`];\n    if (more.some((row) => !isDeepStrictEqual(row, r))) return [`${path}: two lines that disagree`];\n    const terms = termsOf(r);\n    if (['commercial', 'change', 'credit'].some((k) => typeof terms?.[k] !== 'boolean'))\n      return [`${path}: nobody wrote down what ${r.licence} allows`];\n    const say = [];\n    if (!told(hash) || r.hash !== hash) say.push('changed since it was listed');\n    if (use.commercial !== false && !terms.commercial) say.push('not for products');\n    if ((use.change !== false || r.changed) && !terms.change) say.push('must not be changed');\n    if (terms.sameLicence && use.closed !== false) say.push('would pass its licence on');\n    if (terms.credit && ![r.title, r.maker, r.link].every(told)) say.push('credit is incomplete');\n    if (r.licence !== 'own' && !told(r.proof)) say.push('no proof saved');\n    if (r.machine && !(told(r.machine.model) && told(r.machine.plan))) say.push('model or plan is missing');\n    if (r.person && !told(r.consent)) say.push('shows a real person without consent');\n    return say.map((s) => `${path}: ${s}`);\n  });\n}\n\nexport function credits(list) {\n  const lines = list\n    .filter((r) => termsOf(r)?.credit)\n    .map((r) => `\"${r.title}\" by ${r.maker}, ${r.licence}, ${r.link}${r.changed ? ', changed' : ''}`);\n  return [...new Set(lines)].sort();\n}\n```\n\n## Failure modes\n- \"Found on the internet\" and \"royalty free\" are written as the licence. The first is none, and the second says nothing on what is allowed.\n- The font is free on a desktop and costs money inside an app.\n- A freelancer was paid, and no contract hands over the rights. In many countries they stay with the maker.\n- A sound from a \"CC0\" collection was uploaded by somebody who didn't own it. Prefer makers you can write to.\n- The same file stands in the list twice, once free and once not, and the script reads only the last line.\n- The file was edited, the old hash stands in the list, and nobody knows whether changing was allowed.\n\n## Checks\n- `rightsProblems` stops the build at 1 unknown file: try it with one on purpose.\n- The credits page is made from the list, with 0 lines typed by hand.\n- 5 files picked at random: their proof opens within 2 minutes.\n- For each place where you publish, 1 person has answered its questions on machine-made content, with the date.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://creativecommons.org/cc-licenses/",
+      "https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-50",
+      "https://www.copyright.gov/ai/",
+      "https://support.google.com/youtube/answer/14328491",
+      "https://partner.steamgames.com/doc/gettingstarted/contentsurvey"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/media-production/sound-effects-in-layers",
+    "title": "Sound effects built in layers, in sync, and never twice the same",
+    "summary": "Build a sound from attack, body and tail, make variations that don't repeat, put them on the frame, and check the sum before it clips.",
+    "when": "Clicks, hits, steps or transitions in a game, an app or a video sound thin, repeat like a machine gun, or come late.",
+    "keywords": [
+      "sound effects",
+      "SFX",
+      "foley",
+      "layering",
+      "variation",
+      "round robin",
+      "pitch shift",
+      "audio sync",
+      "transient",
+      "clipping",
+      "UI sound",
+      "whoosh",
+      "sound library"
+    ],
+    "body": "## Decision\nTake a sound apart by time. The first 30 ms say what touched what (attack). The next part says how big it is (body). The rest says where you are (tail). Find or record one good layer for each, cut away the tones that the others already bring, and line up the attacks to the sample.\n\nMake variations of what is heard often: at least four recordings of a step or a shot, with a small random change of pitch and loudness. Never play the same one twice in a row. Leave the pitch of tuned interface sounds alone.\n\nIn a video, the attack lands on the frame of the contact. In a program it starts with the press, not when the animation ends. A file with 20 ms of silence at the front is a late sound for ever.\n\nLess is more: one clear sound for one event. An app needs perhaps five, all quiet, with a switch to turn them off.\n\n## Alternatives\n- **Recording it yourself** with a phone in a wardrobe gives sounds that nobody else has, with no licence to read.\n- **Libraries** are quickest. On Freesound each file has its own licence, and \"noncommercial\" ones are out for a product.\n- **Generators** are good for raw layers and odd textures. Cut the attack yourself, since it is often soft.\n- **Made by the program while it runs** (oscillators, noise) weighs nothing and never repeats. Good for wind, engines and simple interface tones.\n\n## Worked example\n```js\nconst db = (v) => 10 ** (v / 20);\n\n/** First sample louder than a tenth of the peak: that is where the sound starts for the ear. */\nexport function attackAt(samples, share = 0.1) {\n  const peak = samples.reduce((m, v) => Math.max(m, Math.abs(v)), 0);\n  return peak ? samples.findIndex((v) => Math.abs(v) >= peak * share) : -1;\n}\n\n/** Layers on top of each other with their attacks lined up. `layers`: [{ samples, gainDb }]. */\nexport function stack(layers) {\n  const starts = layers.map((l) => attackAt(l.samples));\n  if (starts.includes(-1)) throw new Error('a silent layer');\n  const front = Math.max(...starts);\n  const out = new Float64Array(Math.max(...layers.map((l, i) => front - starts[i] + l.samples.length)));\n  layers.forEach((l, i) => l.samples.forEach((v, k) => (out[front - starts[i] + k] += v * db(l.gainDb ?? 0))));\n  const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 0);\n  return { samples: out, peak, clips: peak > 1 };\n}\n\n/** Another one each time: no repeat, and all are heard before the bag is filled again. */\nexport function makeBag(count, random = Math.random) {\n  let bag = [];\n  let last = -1;\n  return ({ semitones = 1, decibels = 1.5 } = {}) => {\n    if (!bag.length) {\n      bag = Array.from({ length: count }, (_, i) => i);\n      for (let i = count - 1; i > 0; i--) {\n        const k = Math.floor(random() * (i + 1));\n        [bag[i], bag[k]] = [bag[k], bag[i]];\n      }\n      if (count > 1 && bag.at(-1) === last) bag.unshift(bag.pop());\n    }\n    last = bag.pop();\n    const spread = (n) => (random() * 2 - 1) * n;\n    return { index: last, speed: 2 ** (spread(semitones) / 12), gain: db(spread(decibels)) };\n  };\n}\n\n/** Where the file has to start on the timeline so that its attack falls on the frame. */\nexport const placeOnFrame = (frame, fps, attack, rate = 48000) => frame / fps - attack / rate;\n```\n\n## Failure modes\n- Three layers are all full of bass and hide each other. Give each one its own range.\n- Ten coins at once are ten times the peak. Limit how many play, and make later ones quieter.\n- Layers in stereo that cancel out: on a phone with one speaker the sound is gone. Listen in mono.\n- Every movement in a video has its whoosh. After ten seconds nobody hears them. Keep them for the turns of the story.\n- The sound pack was free \"for videos\", and now it is in a game. Read which uses are allowed.\n\n## Checks\n- In 100 steps in a row, 0 equal neighbours.\n- `attackAt` is under 5 ms for each file that answers a press.\n- The loudest moment of play stays below -1 dBTP with everything going at once.\n- In the video, 5 contacts are off by at most 1 frame.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://www.itu.int/rec/R-REC-BS.1770/en",
+      "https://freesound.org/help/faq/",
+      "https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_audio_samples.html"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "game/animation/one-rig-for-every-clip",
+    "title": "One character rig that every clip can drive",
+    "summary": "Fix the rest pose, the bone names and the weights before animating, so that bought, captured and generated clips fit all characters.",
+    "when": "Clips from a library twist the arms, shoulders collapse, or each new character needs its own animations.",
+    "keywords": [
+      "skeleton",
+      "rigging",
+      "retargeting",
+      "bone map",
+      "T-pose",
+      "A-pose",
+      "skin weights",
+      "bone influences",
+      "humanoid",
+      "root motion",
+      "mocap",
+      "animation clips"
+    ],
+    "body": "## Decision\nChoose one skeleton for all people in the game: names, parents, rest pose and direction. Other body shapes get other lengths, never another structure. A cape, a tail or a weapon hangs on extra bones that clips don't need to know.\n\nRotations in a clip count from the rest pose. A clip made for arms straight out (T) and played on arms at 45 degrees (A) is 45 degrees off in every frame. So match the rest pose before you match names. Godot's humanoid profile wants a T-pose facing +Z, and Unity's humanoid Avatar wants a T-pose as well.\n\nLimit each point of the skin to four bones. That is what one set in glTF holds, and what many engines and phones calculate.\n\nTest the rig with ugly poses before anyone animates: arms up, deep squat, fist, head turned to the shoulder.\n\n## Alternatives\n- **Automatic rigging** from a service or program is fine for people of usual shape in the background. Check fingers, shoulders and hips by hand.\n- **Retargeting while the game runs** saves memory and costs time in each frame. For a fixed cast, write the fitted clips into files.\n- **An own skeleton per creature** is right as soon as it has other legs. Don't press a spider into a human map.\n\n## Worked example\n```js\n/** Keep the strongest bones of a point and make their weights add up to 1. */\nexport function fourStrongest(weights, most = 4) {\n  const kept = weights\n    .filter((w) => w.weight > 0)\n    .sort((a, b) => b.weight - a.weight)\n    .slice(0, most);\n  const sum = kept.reduce((n, w) => n + w.weight, 0);\n  if (!sum) throw new Error('a point that no bone moves');\n  return kept.map((w) => ({ bone: w.bone, weight: w.weight / sum }));\n}\n\n/** `map`: our bone name to theirs. Says what stands in the way of using the clip. */\nexport function mapProblems(needed, map, theirBones) {\n  const used = Object.values(map);\n  return [\n    ...needed.filter((b) => !map[b]).map((b) => `${b} has no partner`),\n    ...needed.filter((b) => map[b] && !theirBones.includes(map[b])).map((b) => `${map[b]} does not exist`),\n    ...used.filter((b, i) => used.indexOf(b) !== i).map((b) => `${b} is used twice`),\n  ];\n}\n\n/** Degrees between the same bone in two rest poses, each given as the direction it points. */\nexport function restPoseOff(a, b) {\n  const dot = a.reduce((n, v, i) => n + v * b[i], 0) / (Math.hypot(...a) * Math.hypot(...b));\n  return (Math.acos(Math.min(1, Math.max(-1, dot))) * 180) / Math.PI;\n}\n\n/** The hips carry the walk. Scale their path by leg length, or short characters slide. */\nexport const scalePath = (path, theirHips, ourHips) => path.map((p) => p.map((v) => (v * ourHips) / theirHips));\n```\n\n## Failure modes\n- A forearm looks like a twisted sweet wrapper. All the turn sits in one joint. Add a twist bone that takes half.\n- The character stands 90 degrees wrong. The exporter turned the root and the clip turns it again. Apply all turns in the file first.\n- Hands no longer meet on a two-handed sword, since arms differ in length. Pull them to grip points after the clip has played.\n- Weights were cut down to four by the import and nobody looked. Elbows flicker. Cut them yourself and look at the ugly poses.\n- The camera shows an empty screen although the character is there: its bounds stayed at the rest pose. Enlarge them to hold the widest clip.\n\n## Checks\n- `mapProblems` is empty for all 3 kinds of clips: your own, bought and captured.\n- Upper arm and thigh are less than 5 degrees off between the rest poses.\n- 100% of points have at most 4 bones, with weights that add up to 1 within 0.001.\n- The tallest and the shortest character play the same 5 clips, and no foot slides more than 3 cm while it stands.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/retargeting_3d_skeletons.html",
+      "https://docs.unity3d.com/6000.2/Documentation/Manual/ConfiguringtheAvatar.html",
+      "https://dev.epicgames.com/documentation/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine",
+      "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "game/asset-pipeline/baked-maps-that-match-the-engine",
+    "title": "Baked normal and packed maps that look the same in every engine",
+    "summary": "Bake detail into a normal map with the right green channel, pack occlusion, roughness and metalness into one linear picture, and leave enough margin for the small mips.",
+    "when": "A baked model looks dented, seams show from far away, or metal looks like plastic after the import.",
+    "keywords": [
+      "normal map",
+      "baking",
+      "tangent space",
+      "green channel",
+      "ORM texture",
+      "roughness",
+      "metallic",
+      "ambient occlusion",
+      "sRGB",
+      "linear",
+      "UV margin",
+      "mipmap bleeding",
+      "cage"
+    ],
+    "body": "## Decision\nSettle three things before the first bake, and write them next to the export preset.\n\n1. **Which way is green.** glTF, Blender, Godot, Unity and Roblox expect green to point up (+Y, \"OpenGL\"). Unreal expects it down (-Y, \"DirectX\"). One picture can't be right for both, so name files `_n_gl` or `_n_dx`, or keep +Y as the master and turn green round at the import.\n2. **Which pictures are colours.** Base colour and glow are stored as sRGB. Normal, roughness, metalness and occlusion are measurements and stay linear.\n3. **What sits in which channel.** glTF reads occlusion from red, roughness from green and metalness from blue. One file instead of three saves two texture reads.\n\nBake with a cage, or with an extrusion a little larger than the biggest gap between the detailed and the simple mesh. Triangulate the simple mesh before baking, and export those same triangles. Tangents that the exporter leaves out are worked out with MikkTSpace, so bake with that too.\n\n## Alternatives\n- **No bake, only a tiling material** suits walls and floors, and costs nothing for each new object.\n- **Real geometry on edges** (bevels with weighted normals) reads better than a bake on large hard shapes. It costs triangles.\n- **Separate grey maps** are easier to repaint by hand. Pack them in the export script, never by hand.\n\n## Worked example\n```js\n/** Baked for the other convention: turn green round. Doing it twice gives the first picture back. */\nexport const flipGreen = (rgba) => rgba.map((v, i) => (i % 4 === 1 ? 255 - v : v));\n\n/** Three grey pictures into one, in the channels glTF reads. */\nexport function packOrm(occlusion, roughness, metalness) {\n  const from = [occlusion, roughness, metalness];\n  if (new Set(from.map((p) => p.length)).size !== 1) throw new Error('the pictures differ in size');\n  return Uint8Array.from({ length: occlusion.length * 4 }, (_, i) => (i % 4 === 3 ? 255 : from[i % 4][i >> 2]));\n}\n\n/** What the numbers of a tangent space normal map give away. */\nexport function normalProblems(rgba) {\n  const pixels = rgba.length / 4;\n  let [wrongLength, inward] = [0, 0];\n  for (let i = 0; i < rgba.length; i += 4) {\n    const [x, y, z] = [0, 1, 2].map((k) => rgba[i + k] / 127.5 - 1);\n    if (Math.abs(Math.hypot(x, y, z) - 1) > 0.1) wrongLength++;\n    if (z < 0) inward++;\n  }\n  const found = [];\n  if (wrongLength / pixels > 0.01) found.push('lengths are off: treated as a colour somewhere');\n  if (inward / pixels > 0.01) found.push('points inwards: object space, or the cage was too small');\n  return found;\n}\n\n/** Pixels between two islands, so that one is left on each side in the smallest mip people see. */\nexport const gapFor = (size, smallestSeen) => Math.max(2, (2 * size) / smallestSeen);\n```\n\nThe numbers can't tell +Y from -Y: both are valid pictures. Only light can. Bake one round bump into a test tile, light it from above in the engine, and look whether its upper side is bright.\n\n## Failure modes\n- The normal map was imported as a colour. Surfaces look soft and lean to one side. Set it to linear or \"normal map\" in the import.\n- Mirrored halves share one island and a seam runs down the middle of the face. Bake with the mirrored half moved exactly one tile aside, and keep the seam off the centre.\n- Dark lines appear only at a distance: neighbours bleed into each other in the small mips. Widen the gap and fill it with the island's own colour.\n- Occlusion is multiplied into the base colour and also sits in the packed map, so corners go black twice.\n- Someone paints over a normal map as if it were a photo. Combine two of them with a blend made for normals, then make every length 1 again.\n\n## Checks\n- `normalProblems` finds 0 problems in each normal map of the build.\n- The test tile with the bump is lit from above in every target engine: 1 screenshot each, bright on the upper side.\n- From the furthest distance of play, 0 dark seams on a white test material.\n- A packed map has 1 channel each for occlusion, roughness and metalness, and is marked linear.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html",
+      "https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_images.html",
+      "https://docs.blender.org/manual/en/5.2/addons/scene_gltf2.html",
+      "https://docs.blender.org/manual/en/latest/render/cycles/baking.html",
+      "https://experienceleague.adobe.com/en/docs/substance-3d/bakers/common-questions/what-is-the-difference-between-the-opengl-and-directx-normal-format"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "game/asset-pipeline/generated-models-worth-keeping",
+    "title": "Generated 3D models: what a kept one costs, and whether you may ship it",
+    "summary": "Count the cost per accepted model with repair time and rejects, read the licence for each country you sell in, and save the file before the service deletes it.",
+    "when": "You choose between 3D generators, plan many models with one, or want to sell a game that contains them.",
+    "keywords": [
+      "text to 3D",
+      "image to 3D",
+      "Tripo",
+      "Meshy",
+      "Hunyuan3D",
+      "TRELLIS",
+      "generated asset",
+      "licence",
+      "commercial rights",
+      "cost per asset",
+      "credits",
+      "retention",
+      "acceptance"
+    ],
+    "body": "## Decision\nCompare generators by the price of a model that you kept, not by the price of a try. Most of that price is a person's time for cleaning up. So run the same ten real briefs through each candidate, with the same limit on tries, and write down tries, minutes of repair and the reason for each reject.\n\nThen read the licence that belongs to your plan, on the day you pay, and keep a copy. Three questions decide it: may this plan be used in a product, in which countries, and what happens to files you made after you stop paying.\n\nUse generated meshes first where a mistake costs little: stones, crates, props in the background, blockouts. Heroes, hands and faces and all that bends need a person's topology.\n\n## Alternatives\nWhat public pages said on 2026-12-30. Prices and models change within weeks.\n\n- **Tripo and Meshy** are hosted and quick. Meshy's API listed 20 credits for a mesh and 30 with a texture for its version 7.5, and deletes API models after 3 days on usual plans. Their terms pages could not be read by a program that day, so read them yourself.\n- **TRELLIS.2** is under MIT and asks for an NVIDIA card with at least 24 GB. Some libraries it uses have licences of their own.\n- **Hunyuan3D 2.1** can be downloaded, and its licence leaves out the EU, the United Kingdom and South Korea, also for what it makes. A game sold worldwide is sold there.\n- **Bought or free scans** are often cheaper for ordinary things, and their papers are clear.\n\n## Worked example\n```js\n/** What one kept model costs. `tries` counts all of them, rejects as well. */\nexport function costPerKept({ tries, kept, priceOfTry, minutesOfRepair, hourly }) {\n  if (!kept) return Infinity;\n  return (tries * priceOfTry + (minutesOfRepair / 60) * hourly) / kept;\n}\n\n/** Why a model can't be in the release. An empty list means yes. */\nexport function whyNotShip(model, release, today) {\n  const why = [];\n  if (!model.licence) return ['no licence on file'];\n  if (!model.licence.commercial) why.push('the plan it was made on is not for products');\n  if (!model.licence.notIn) why.push('nobody noted where it is not allowed');\n  const barred = release.countries.filter((c) => (model.licence.notIn ?? []).includes(c));\n  if (barred.length) why.push(`not allowed in ${barred.join(', ')}`);\n  if (!model.licence.copySaved) why.push('no copy of the terms of that day');\n  if (!model.inputsOwned) why.push('made from a picture that is not ours');\n  if (!model.file) why.push(model.linkEnds <= today ? 'the link ran out, the file is gone' : 'only a link, download it');\n  if (!model.acceptedBy?.trim()) why.push('nobody looked at it');\n  return why;\n}\n```\n\nAn example with made-up numbers: 40 tries at 0.40 are 16. Ten kept models with 15 minutes of repair each, at 40 an hour, are 100. The generator is 14% of the cost, so one that is twice as dear and halves the repair wins easily.\n\n## Failure modes\n- The trial was made with pictures from the maker's gallery. Use your own briefs, with the ugly ones.\n- Models were made on a free plan and the plan was bought later. The rights usually follow the plan at the time of making.\n- Only a link was stored. A week later it answers 404.\n- A brief names a brand, an artist or a character from a film. The result may be too close to it, whatever the plan allows.\n- The version behind a name was changed. The set no longer matches. Store the exact model name with each file.\n\n## Checks\n- `whyNotShip` is empty for 100% of generated models in the build.\n- Each candidate had the same 10 briefs and at most 4 tries for each.\n- The share kept, the minutes of repair and the cost per kept model are written down before more than 50 are ordered.\n- 1 file opened again from your own storage, not from the service, after 7 days.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://docs.meshy.ai/en/api/pricing",
+      "https://github.com/microsoft/TRELLIS.2",
+      "https://raw.githubusercontent.com/Tencent-Hunyuan/Hunyuan3D-2.1/main/LICENSE",
+      "https://docs.meshy.ai/en/api/asset-retention"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "game/asset-pipeline/levels-of-detail-by-screen-size",
+    "title": "Levels of detail that switch by size on screen, without popping",
+    "summary": "Choose the mesh by how tall it is on screen, not by distance, add slack so it can't flicker, and spend triangles where there are pixels for them.",
+    "when": "Far objects cost too much, details pop in view, or a mesh flickers between two versions.",
+    "keywords": [
+      "LOD",
+      "level of detail",
+      "screen size",
+      "hysteresis",
+      "popping",
+      "triangle density",
+      "impostor",
+      "HLOD",
+      "visibility range",
+      "mesh simplification",
+      "draw calls"
+    ],
+    "body": "## Decision\nSwitch by the share of the screen's height that the object fills. Distance alone goes wrong as soon as somebody zooms, changes the field of view or scales the object. Unity's LOD Group works with that share already. Godot's automatic mesh LOD works with an error in pixels, and its visibility ranges with metres plus a margin.\n\nGive each switch some slack. The object goes to the simpler mesh a little below the line and comes back a little above it. Without that, somebody standing right on the line sees it flicker.\n\nStart with three meshes: full, about half, about a tenth, and then nothing at all. Decide by picture whether the step can be seen at the size where it happens. That is the only test that counts.\n\n## Alternatives\n- **Virtual geometry** such as Nanite makes most of this automatic on strong hardware. Look up which platforms, materials and see-through surfaces it covers before counting on it.\n- **A flat picture that faces the camera** is cheapest for trees at the horizon. It shows when people fly or lean in a headset.\n- **Merging a whole far block into one mesh** saves draws, which simpler single meshes don't. Use it for buildings that never move.\n\n## Worked example\n```js\n/** Share of the screen's height, 1 = fills it. `fov` is the vertical one, in degrees. */\nexport const shareOfScreen = (height, distance, fov) =>\n  distance > 0 ? height / (2 * distance * Math.tan((fov * Math.PI) / 360)) : Infinity;\n\n/** `starts`: the share from which each mesh is used, from full to simplest. Past the last one nothing is drawn. */\nexport function pickLevel(share, starts, current, slack = 0.1) {\n  const at = starts.findIndex((s) => share >= s);\n  const wanted = at < 0 ? starts.length : at;\n  if (current === undefined || wanted === current) return wanted;\n  const line = wanted > current ? starts[current] * (1 - slack) : starts[current - 1] * (1 + slack);\n  return (wanted > current ? share < line : share >= line) ? wanted : current;\n}\n\n/** Pixels behind one visible triangle. Below about 4 you pay for shapes nobody can see. */\nexport const pixelsPerTriangle = (share, screenHeight, triangles) =>\n  (Math.min(share, 1) * screenHeight) ** 2 / (triangles / 2);\n\n/** What a view costs, with `things` as [{ share, triangles: [full, half, tenth], starts }]. */\nexport const trianglesInView = (things) =>\n  things.reduce((sum, t) => sum + (t.triangles[pickLevel(t.share, t.starts)] ?? 0), 0);\n```\n\nThe 4 pixels are a starting value of this guide, not a rule from a maker. Small triangles hurt because a graphics chip shades in blocks of 2 by 2 pixels.\n\n## Failure modes\n- The simplified mesh has other materials. The colour jumps although the shape hardly does. Share one material and one atlas.\n- The outline breaks first: thin arms, antennas and railings vanish. Keep the outline and drop the inside.\n- The shadow uses the full mesh although the picture shows the simplest. Shadows need levels too.\n- In split screen or a mirror two cameras want different meshes. Let the larger share win.\n- Levels are made for everything, also for a cup with 200 triangles. Each one costs memory and a file to maintain.\n\n## Checks\n- Walk back and forth over each line for 10 s: at most 1 switch per crossing.\n- In the busiest view, less than 10% of objects have under 4 pixels per triangle.\n- Show 5 people the switch in a video at play speed. At most 1 of them can point to it.\n- With the zoom of the strongest scope, 0 objects show the simplest mesh in the centre.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://docs.godotengine.org/en/stable/tutorials/3d/visibility_ranges.html",
+      "https://docs.godotengine.org/en/stable/tutorials/3d/mesh_lod.html",
+      "https://docs.unity3d.com/6000.2/Documentation/Manual/class-LODGroup.html"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "game/asset-pipeline/what-survives-the-export",
+    "title": "Find out what a GLB file lost before the engine shows it",
+    "summary": "Read the exported GLB itself, compare it with what the receiver supports, and refuse files whose compression, clips, bones or pictures won't arrive.",
+    "when": "A model looks right in Blender and arrives white, invisible from behind, frozen or not at all.",
+    "keywords": [
+      "glTF",
+      "GLB",
+      "export",
+      "Blender export",
+      "Draco",
+      "meshopt",
+      "KTX2",
+      "extensionsRequired",
+      "double sided",
+      "animation clips",
+      "skin weights",
+      "import error"
+    ],
+    "body": "## Decision\nThe scene in the 3D program is not what you ship. The file is. So read the file in the build and compare it with a short list of what the receiver can do.\n\nWhat a GLB carries well: meshes, one metal and roughness material, bones, morph targets and clips. What stays behind: noise and mix nodes, modifiers that weren't applied, particles, constraints, and most light settings. Blender's exporter reads the Principled shader and plain picture nodes. Bake the rest into pictures first.\n\nThe most important field is `extensionsRequired`. A reader that lacks one of those must not load the file. Compression with Draco or meshopt lands there, so switch it on only after the target has loaded one compressed file.\n\n## Alternatives\n- **The Khronos validator** checks a file against the standard. Run it too: it finds broken files, and it doesn't know your engine.\n- **Opening `.blend` files directly** in the engine saves a step for a small team. Every machine and the build server then need the same Blender.\n- **USD** fits film and large scenes with many authors. For a single game model it brings more than it helps.\n\n## Worked example\n```js\n/** The JSON part of a GLB file. */\nexport function readGlb(bytes) {\n  const b = Buffer.from(bytes);\n  if (b.length < 20 || b.readUInt32LE(0) !== 0x46546c67) throw new Error('not a GLB file');\n  if (b.readUInt32LE(4) !== 2) throw new Error(`version ${b.readUInt32LE(4)}`);\n  if (b.readUInt32LE(8) !== b.length) throw new Error('cut off, or something was added');\n  if (b.readUInt32LE(16) !== 0x4e4f534a) throw new Error('no JSON at the start');\n  return JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString('utf8'));\n}\n\n/** `target`: { extensions: [], clips: [], boneSets: 1 }, written once for each engine you ship to. */\nexport function lostOnTheWay(gltf, target) {\n  const found = [];\n  for (const name of gltf.extensionsRequired ?? [])\n    if (!target.extensions.includes(name)) found.push(`needs ${name}`);\n  const clips = (gltf.animations ?? []).map((a) => a.name);\n  for (const name of target.clips ?? []) if (!clips.includes(name)) found.push(`no clip ${name}`);\n  for (const mesh of gltf.meshes ?? [])\n    for (const part of mesh.primitives) {\n      const has = part.attributes;\n      const look = gltf.materials?.[part.material];\n      if (!look) found.push(`${mesh.name} has no material`);\n      const pictures = JSON.stringify(look ?? {}).includes('Texture\"');\n      if (pictures && has.TEXCOORD_0 === undefined) found.push(`${mesh.name} has pictures and no UVs`);\n      if (has[`JOINTS_${target.boneSets ?? 1}`] !== undefined) found.push(`${mesh.name} has too many bones a point`);\n    }\n  for (const image of gltf.images ?? [])\n    if (image.uri && !image.uri.startsWith('data:')) found.push(`${image.uri} is a file beside it`);\n  for (const node of gltf.nodes ?? [])\n    if ((node.scale ?? [1, 1, 1]).some((s) => s <= 0)) found.push(`${node.name} is mirrored or flat`);\n  return found;\n}\n\n/** Materials drawn from both sides. Not wrong, but each should be on purpose. */\nexport const drawnTwice = (gltf) => (gltf.materials ?? []).filter((m) => m.doubleSided).map((m) => m.name);\n```\n\n`drawnTwice` is a list to read, since Blender leaves back faces on unless culling was set in the material. Godot turns that into a material without culling.\n\n## Failure modes\n- A leaf vanishes from one side: single faces with culling on. Give it a back or mark just that material.\n- Only one of twelve clips arrives. The others weren't tied to an action strip or were filtered at the export. List the wanted names in the check.\n- The file opens in the browser viewer and fails in the game. The viewer knows more extensions than your reader.\n- Pictures are missing on the other PC only, because the file names them beside itself instead of holding them.\n- The exporter was updated and nobody noticed. Keep its version in the build log, and export one known model again after each update.\n\n## Checks\n- `lostOnTheWay` returns 0 lines for every GLB in the build.\n- 1 reference model with a skin, 2 clips and a see-through part is exported and compared by picture after each update of the program.\n- The Khronos validator reports 0 errors. Warnings are read once and noted.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html",
+      "https://docs.blender.org/manual/en/5.2/addons/scene_gltf2.html",
+      "https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/available_formats.html"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "game/release/port-plan-by-what-blocks",
+    "title": "Plan a port by what blocks the rest, not by what is easy",
+    "summary": "Write the port as tasks with what they wait for, work out the longest chain, and start with the parts that others give you or that can end the plan.",
+    "when": "You plan to bring a PC game to a console, handheld or headset and need an order and an honest date.",
+    "keywords": [
+      "port",
+      "console port",
+      "critical path",
+      "schedule",
+      "dependencies",
+      "certification",
+      "dev kit",
+      "middleware",
+      "platform access",
+      "risk",
+      "estimate",
+      "Godot console"
+    ],
+    "body": "## Decision\nSort the work by two questions. How much waits for it? And who decides when it is done? Access to a platform, a test kit, age ratings, a console version of a plugin: other people decide those, and money doesn't make them faster. They start on the first day, side by side with work on the PC.\n\nNext comes whatever could end the plan. Load the heaviest level on the weakest target with grey boxes for art. If memory or processor time is missing by a factor of three, you need another game, not tuning.\n\nMake it work with a pad, on a sofa and with the console's save rules on the PC first. That is most of a port, and it needs no kit.\n\nTell people a date only after a build has gone through the platform's own test tool once.\n\n## Alternatives\n- **A porting studio** has kits, access and experience. You still need someone who answers its questions each day, and you maintain two versions later.\n- **One platform first** and the rest after its launch. The usual choice for up to five people.\n- **Waiting for the engine.** Godot announced free console tools in December 2026, to be handed out some time in 2027 to licensed developers. Until then a company sells ports. Don't put someone else's \"some time\" into your own date.\n\n## Worked example\n```js\n/** `tasks`: { name: { days, after: [], theirs } }. `theirs` = somebody outside decides when it ends. */\nexport function planPort(tasks) {\n  const done = {};\n  const busy = new Set();\n  const end = (name) => {\n    if (done[name]) return done[name];\n    const t = tasks[name];\n    if (!t) throw new Error(`no task ${name}`);\n    if (busy.has(name)) throw new Error(`${name} waits for itself`);\n    busy.add(name);\n    const before = (t.after ?? []).map((n) => ({ n, end: end(n).end }));\n    const last = before.sort((a, b) => b.end - a.end)[0];\n    done[name] = { start: last?.end ?? 0, end: (last?.end ?? 0) + t.days, waitsFor: last?.n };\n    return done[name];\n  };\n  for (const name of Object.keys(tasks)) end(name);\n\n  const chain = [];\n  let at = Object.keys(done).sort((a, b) => done[b].end - done[a].end)[0];\n  for (; at; at = done[at].waitsFor) chain.unshift(at);\n\n  const blocks = (name) => {\n    const all = new Set();\n    const add = (n) =>\n      Object.keys(tasks)\n        .filter((k) => (tasks[k].after ?? []).includes(n) && !all.has(k))\n        .forEach((k) => (all.add(k), add(k)));\n    add(name);\n    return all.size;\n  };\n  const startable = Object.keys(tasks).filter((n) => !(tasks[n].after ?? []).length);\n  const first = startable.sort(\n    (a, b) => Number(!!tasks[b].theirs) - Number(!!tasks[a].theirs) || blocks(b) - blocks(a),\n  );\n  return { days: Math.max(...Object.values(done).map((d) => d.end)), chain, first, times: done };\n}\n```\n\n`chain` is the only part where a saved day saves a day. A second programmer on anything outside it changes nothing.\n\n## Failure modes\n- The plan starts with \"optimise graphics\", because that is fun. The plugin for the online service has no console version, and it comes to light in month five.\n- A kit is on its way for eight weeks. Order it before the work that needs it.\n- Each estimate is the best case. Use what the last similar thing really took.\n- Certification counts as one day. Plan for at least one failed round, with the repair and the queue again.\n- The port is a branch that lives for a year. Merge every week, with platform code in one folder behind one interface.\n\n## Checks\n- 100% of plugins and libraries have a line with \"runs on the target\", \"replaced\" or \"removed\", with a link as proof.\n- The heaviest level runs on the weakest target within the first 20% of the planned days.\n- All tasks marked `theirs` were started in week 1.\n- After each month, compare days planned and days needed. Above 1.5 times, plan again and tell people.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://godotengine.org/consoles/",
+      "https://godotengine.org/article/godot-foundation-receives-donation-of-console-porting-technology-from-w4-games/",
+      "https://learn.microsoft.com/en-us/gaming/gdk/docs/store/policies/console/console-certification-requirements-and-tests?view=gdk-2610",
+      "https://learn.microsoft.com/en-us/gaming/gdk/"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "game/release/suspend-resume-and-changing-users",
+    "title": "Console suspend, resume, lost pads and changed users in one place",
+    "summary": "Keep every reason to pause in one set, save before the system stops you, and check user, pad and network again on return.",
+    "when": "You port to a console or handheld, or a game breaks after sleep, a dead controller, or another person signing in.",
+    "keywords": [
+      "suspend",
+      "resume",
+      "sleep",
+      "quick resume",
+      "controller disconnect",
+      "sign out",
+      "user change",
+      "connection lost",
+      "certification",
+      "Xbox",
+      "GDK",
+      "handheld",
+      "pause"
+    ],
+    "body": "## Decision\nThe system can stop your game at any moment, and it may come back an hour or a week later with another person holding another pad. Treat it as a normal state of the game.\n\nPut all reasons for standing still into one set. The game runs only while it is empty. Each reason is removed by its own cure and by nothing else: a returned network doesn't cure a missing pad.\n\nWhen the system says \"suspend\", write what you need to go on and return at once. Long work was done before, at checkpoints. On resume, look at everything again, because no event was sent for what changed while you slept.\n\nMicrosoft publishes its rules. Xbox consoles suspend a game when they go to standby, or after 10 minutes in which it isn't in front. Afterwards it has to go on without a restart, a crash or lost progress. It may show a prompt or go back to an earlier menu.\n\n## Alternatives\n- **Go back to the title on every resume** is simple and allowed as long as no progress is lost. Players of long games dislike it.\n- **Freeze the whole state in memory** needs nothing from you, until a server session has ended. Only for offline games.\n- **Sony and Nintendo** publish their rules to registered developers alone. This guide can't quote them. Get access early and compare the lists.\n\n## Worked example\n```js\nexport function makeSession({ save, user, pad, online = false }) {\n  const why = new Set();\n  let last; // time of the last frame\n  const s = {\n    why,\n    user,\n    running: () => why.size === 0,\n    suspend() {\n      why.add('asleep');\n      save('suspend');\n    },\n    /** `world` is asked now, not remembered: { user, pads, network }. */\n    resume(world) {\n      why.delete('asleep');\n      last = undefined;\n      if (world.user !== s.user) why.add('user');\n      if (!world.pads.includes(pad)) why.add('pad');\n      if (online && !world.network) why.add('network');\n      why.add('ready'); // nobody is thrown into a fight\n    },\n    padLost: (id) => id === pad && why.add('pad'),\n    padBack(id, holder) {\n      if (holder !== s.user) return false; // somebody else's\n      pad = id;\n      why.delete('pad');\n      return true;\n    },\n    /** An offline game says nothing about the network. */\n    network(up) {\n      if (up) why.delete('network');\n      else if (online) why.add('network');\n    },\n    /** Another person: their own save, from the menu. */\n    takeUser(id) {\n      const same = id === s.user;\n      s.user = id;\n      why.delete('user');\n      return same ? 'go on' : 'load their save';\n    },\n    ready: () => why.delete('ready'),\n    /** Seconds to simulate. Never the hours in between. */\n    step(now) {\n      const dt = last === undefined ? 0 : Math.min(now - last, 0.1);\n      last = now;\n      return why.size ? 0 : dt;\n    },\n  };\n  return s;\n}\n```\n\n## Failure modes\n- The first frame after a week has a step of 600,000 seconds. Everything falls through the floor and all timers ring.\n- A daily reward counts with the clock of the device. Take time from the server, or accept that people turn it.\n- The message \"connection lost\" shows up in a game that needs none. On Xbox that fails the test.\n- The save goes to the profile that is signed in now, not to the one who played. Tie each save to the user who started.\n- Sound, vibration or a video goes on while the picture stands still. Hang them on the same `running`.\n\n## Checks\n- Suspend in 5 places: loading, saving, a cutscene, a fight and an online match. Each time it goes on with no lost progress.\n- Pull the battery out of the pad in each of the same 5 places. A prompt appears within 1 s, and only the same person's pad closes it.\n- Sleep for 8 hours, once with the network gone on waking, and once with another user.\n- `step` never returns more than 0.1.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://learn.microsoft.com/en-us/gaming/gdk/docs/store/policies/console/console-certification-requirements-and-tests?view=gdk-2610",
+      "https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/user/player-identity-xuser?view=gdk-2610"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/augmented-reality/glasses-that-only-add-light",
+    "title": "Interfaces for see-through glasses that can only add light",
+    "summary": "Black is invisible on optical glasses, so design with bright marks on nothing, work out the contrast against daylight, and light as few pixels as you can.",
+    "when": "You design for display glasses or optical AR, or an app from a headset with cameras looks washed out on them.",
+    "keywords": [
+      "AI glasses",
+      "display glasses",
+      "optical see-through",
+      "additive display",
+      "contrast",
+      "Jetpack Compose Glimmer",
+      "glanceable",
+      "legibility outdoors",
+      "dark theme",
+      "power",
+      "AR glasses"
+    ],
+    "body": "## Decision\nA phone screen or a headset with cameras replaces what is behind it. Optical glasses can't. They add light to the world, so black shows nothing at all, and a dark grey panel is a faint fog. A shadow can't be drawn.\n\nTurn the design round. The mark itself carries the light: large bright letters and thick lines on nothing. Android's guide for its glasses asks for black surfaces, for a contrast in tone of 70 between front and back, and for few lit pixels, since bright areas heat the display. Green takes the least power and blue the most.\n\nShow one thing at a time, for as long as a glance. Whoever wears it is walking, talking or driving a bicycle. If a sentence can be spoken instead, speak it.\n\n## Alternatives\n- **Headsets with cameras** show real shadows and dark panels. Keep two themes from one set of tokens instead of one that fits neither.\n- **Glasses without a display** need only voice and sound. Many ideas for glasses are served by that, and it costs far less battery.\n- **The phone** stays the place for lists, settings and typing. Hand over to it with one tap.\n\n## Worked example\n```js\nconst linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);\n/** 0 for black, 1 for white. */\nexport const luminance = ([r, g, b]) =>\n  0.2126 * linear(r / 255) + 0.7152 * linear(g / 255) + 0.0722 * linear(b / 255);\n\n/** What the eye gets: the world, plus whatever the display adds. All in candela per square metre. */\nexport const contrastSeen = (front, back, { world, display }) =>\n  (world + display * luminance(front)) / (world + display * luminance(back));\n\n/** The brightest surroundings in which a mark still has the wanted contrast. */\nexport const worldLimit = (front, back, display, wanted = 3) =>\n  (display * (luminance(front) - wanted * luminance(back))) / (wanted - 1);\n\n/** Share of the display that is lit, weighted by brightness. `rgba` with four values a pixel. */\nexport function litShare(rgba) {\n  let sum = 0;\n  for (let i = 0; i < rgba.length; i += 4) sum += luminance([rgba[i], rgba[i + 1], rgba[i + 2]]);\n  return sum / (rgba.length / 4);\n}\n```\n\nWith a made-up display of 1,000 candela: white on nothing has a contrast of 11 in a room with 100, and of 1.2 in front of a sunlit wall with 5,000. No choice of colour repairs the second case. Tinted lenses, a spoken hint or patience do.\n\n## Failure modes\n- The design was judged on a monitor with a black page. Put it over photos of a street, snow and a white office with the blend mode \"screen\", which only adds.\n- White text sits on a white panel for \"contrast\". Both glow and it can't be read.\n- An app panel is moved over from a headset with cameras: a large bright block in the middle of the way.\n- Thin letters vanish first. Go up in weight before going up in size.\n- A hint waits for a tap while the hands hold a steering bar. Let it go away by itself.\n\n## Checks\n- Laid over 4 photos (street, sky, office, night) with \"screen\", each text is read aloud without a mistake by 3 people.\n- `litShare` is under 0.1 for every screen that stays longer than 5 s.\n- No message has more than 1 thought or 10 words.\n- On a real pair, outdoors at noon and indoors: 2 photos through the lens. Not tried for this guide.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://developer.android.com/design/ui/ai-glasses/guides/styles/color",
+      "https://developer.android.com/design/ui/ai-glasses",
+      "https://developer.android.com/develop/xr/jetpack-xr-sdk/glimmer"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/headset-testing/what-a-simulator-cannot-sign-off",
+    "title": "What a headset simulator can prove, and what needs the real device",
+    "summary": "Tie every claim about an XR app to the kind of evidence it needs, the build and the device, so that nothing is signed off on a PC that only a head can judge.",
+    "when": "You have a simulator and no headset, plan which devices to buy or borrow, or decide if an XR build may be released.",
+    "keywords": [
+      "XR simulator",
+      "emulator",
+      "Android XR emulator",
+      "visionOS simulator",
+      "Meta XR Simulator",
+      "PS VR2 PC adapter",
+      "test matrix",
+      "evidence",
+      "device lab",
+      "release sign-off",
+      "OpenXR"
+    ],
+    "body": "## Decision\nA simulator plays the interface of a headset, not its body. It answers \"does the program ask the right questions in the right order?\" It can't answer \"is it fast, sharp, warm or pleasant?\"\n\nWrite each promise of the app as a claim, and beside it the weakest evidence that would settle it. A release needs each claim settled by evidence of that kind or a stronger one, from this build. Everything else is open, and the list says so.\n\nWhat the makers say about their own tools, read on 2026-12-30:\n\n| Tool | Good for | Not for |\n| --- | --- | --- |\n| Meta XR Simulator | OpenXR calls, several headset profiles, made-up rooms | it does not emulate the hardware, so no speed or heat |\n| Android XR Emulator | native Jetpack XR apps | apps from Unity, Godot, Unreal or plain OpenXR |\n| PS VR2 on a PC | how the lenses look, basic input | HDR, eye tracking, adaptive triggers, headset rumble, and all of the console |\n\n## Alternatives\n- **Borrow or rent** a device for the last two weeks if it is a second platform. Remote farms show pictures, never comfort.\n- **A tester who owns one** is worth more than a drawer of devices without batteries. Write down which device and system version they have.\n- **Don't promise the platform.** \"Not tested on it\" on the store page is better than a refund.\n\n## Worked example\n```js\nconst RANK = { reading: 0, unit: 1, simulator: 2, device: 3, people: 4 };\n\n/** What each kind of claim needs at least. */\nexport const NEEDS = {\n  flow: 'simulator', // menus, focus, permissions, order of calls\n  layout: 'simulator',\n  speed: 'device', // frame rate, heat, battery, loading\n  tracking: 'device', // hands in bad light, lost controllers, room edges\n  optics: 'device', // sharp text, black levels, see-through colours\n  comfort: 'people',\n  reach: 'people',\n};\n\n/** `evidence`: [{ claim, kind, device, build, passed }]. Returns what still stands between you and the release. */\nexport function openClaims(claims, evidence, { build, devices }) {\n  return claims.flatMap(({ name, about }) => {\n    const need = NEEDS[about];\n    if (!need) throw new Error(`${name}: what is ${about}?`);\n    const real = RANK[need] >= RANK.device;\n    return (real ? devices : ['any']).flatMap((device) => {\n      const mine = evidence.filter((e) => e.claim === name && (!real || e.device === device));\n      const now = mine.filter((e) => e.build === build && RANK[e.kind] >= RANK[need]);\n      if (now.some((e) => !e.passed)) return [`${name} on ${device}: failed`];\n      if (now.length) return [];\n      const weak = mine.some((e) => e.build === build) ? `only weaker evidence than ${need}` : `no ${need} test of this build`;\n      return [`${name} on ${device}: ${weak}`];\n    });\n  });\n}\n```\n\n## Failure modes\n- \"Works in the simulator\" is written into the release notes as \"supports the device\".\n- The PC draws the scene in 2 ms, and the headset needs 20.\n- Simulated hands are always seen. Real joints come and go, so the platform has a flag for each: read it, and keep the last good pose for a moment.\n- The device was tested in March, and the system was updated in May. Note the version of the system with each result.\n- Everybody who tests has worn headsets for years. New people get sick first.\n\n## Checks\n- `openClaims` returns 0 lines for each device named on the store page, or the page says \"not tested\" for it.\n- 1 session of 20 minutes on each device with the release build, not a debug one.\n- Hands are tried in 3 kinds of light: bright, dim, and with a window behind.\n- 5 new people judge comfort, and their answers are kept with the build number.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://developer.android.com/develop/xr/jetpack-xr-sdk/run/create-avds/xr-headsets-glasses",
+      "https://developers.meta.com/vr/documentation/native/xrsim-intro/",
+      "https://direct.playstation.com/en-us/buy-accessories/playstationvr2-pc-adapter",
+      "https://developer.apple.com/documentation/arkit/handskeleton/joint/istracked"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/input-mapping/one-build-many-headsets",
+    "title": "One XR build for many headsets: ask what is there, then choose",
+    "summary": "Read the features, refresh rates and tracked joints of the running device at the start, and take a planned step down for whatever is missing.",
+    "when": "An OpenXR app has to run on more than one headset, or crashes where an extension, a rate or a hand joint is missing.",
+    "keywords": [
+      "OpenXR extensions",
+      "capability check",
+      "refresh rate",
+      "XR_FB_display_refresh_rate",
+      "fallback",
+      "hand tracking",
+      "isTracked",
+      "passthrough",
+      "eye tracking",
+      "device support"
+    ],
+    "body": "## Decision\nNever ask \"which headset is this?\" Ask \"what can it do?\" Names change every autumn, and a system update adds or removes features on the same device.\n\nSplit what you use into three lists. **Needed**: without it the app says so kindly and ends. **Better with it**: each has a named step down. **Never assumed**: speed, room size, number of hands.\n\nAsk three times. Before creating the session, for extensions. After it, for what the system really grants: a headset may support hands while the person has switched them off. And in every frame, for whether a pose is valid at this moment.\n\nTake the refresh rate from the list the runtime offers. Asking for a rate that isn't in it is an error, and the best one is the highest that your worst scene holds.\n\n## Alternatives\n- **One build per store** lets you leave out unused libraries and permissions. Stores check permissions, so a common build must ask only for what this device uses.\n- **The engine's own layer** (Unity's XR packages, Godot's OpenXR plugins) hides much of this. It won't invent the step down for you.\n- **A list of known devices** is fine for defaults of quality, as long as an unknown one gets the careful set.\n\n## Worked example\n```js\n/** `wishes`: [{ name, needs: [extension], otherwise }]. No `otherwise` means it can't do without. */\nexport function negotiate(wishes, offered, granted = () => true) {\n  const have = new Set(offered);\n  const use = {};\n  const missing = [];\n  for (const { name, needs, otherwise } of wishes) {\n    if (needs.every((n) => have.has(n)) && granted(name)) use[name] = 'full';\n    else if (otherwise) use[name] = otherwise;\n    else missing.push(name);\n  }\n  return { use, missing, start: missing.length === 0 };\n}\n\n/** The highest offered rate whose frame holds the slowest measured one, with a fifth to spare. */\nexport function pickRate(offered, slowestMs, spare = 0.2) {\n  const rates = [...offered].sort((a, b) => a - b);\n  if (!rates.length) return null; // the runtime has no such list: keep what it does\n  return rates.filter((hz) => (1000 / hz) * (1 - spare) >= slowestMs).at(-1) ?? rates[0];\n}\n\n/** A joint that is lost stays where it was for a moment, then is given up. It never jumps to zero. */\nexport function makeJoint(holdMs = 250) {\n  let last = null;\n  let seen = -Infinity;\n  return (pose, now) => {\n    if (pose?.valid) [last, seen] = [pose.at, now];\n    if (last && now - seen <= holdMs) return { at: last, sure: seen === now };\n    return null; // let go politely: end the grab, hide the hand\n  };\n}\n```\n\n## Failure modes\n- A lost joint reads (0, 0, 0). The hand flies to the floor and pulls the grabbed thing along. Read the valid flag before the pose.\n- The app asks for camera and eye permission at the start on devices that have neither.\n- Missing colour passthrough leaves the player in front of black. The step down is a plain virtual room.\n- An extension was still a vendor's own last year and now is part of the core under another name. Check for both.\n- Only the best headset was tried. Bugs live in the step down that nobody has seen.\n\n## Checks\n- Run with 0 optional extensions offered (the simulator or a layer can hide them). The app starts, and each feature shows its step down.\n- `pickRate` gives a rate from the list in 100% of cases, also when the scene is too slow for all.\n- Hide one hand behind your back for 5 s while holding something. It is dropped once, near where it was.\n- Each store page names the same needed features as the list in the code: 0 differences.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html",
+      "https://developer.apple.com/documentation/arkit/handskeleton/joint/istracked"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  },
+  {
+    "id": "vr/standalone-performance/half-rate-with-motion-vectors",
+    "title": "SpaceWarp in VR: when half the frames are enough, and how to feed it",
+    "summary": "Decide if a scene may run at half rate, give every moving thing a true motion vector, and turn it off for cuts and teleports.",
+    "when": "A Quest game misses its frame rate and Application SpaceWarp is the way out, or its picture tears, ghosts and wobbles.",
+    "keywords": [
+      "Application SpaceWarp",
+      "AppSW",
+      "motion vectors",
+      "half rate",
+      "frame synthesis",
+      "reprojection",
+      "ghosting",
+      "XR_FB_space_warp",
+      "appSpaceDeltaPose",
+      "Quest performance",
+      "transparency"
+    ],
+    "body": "## Decision\nWith Application SpaceWarp the game draws every second picture and the headset makes the ones between. Meta names up to 70% more computing time for the app. The price is one more pass for motion and depth, faults around moving edges, and hands that follow later.\n\nFirst bring the scene near its budget without it. Use it for what is heavy by nature, such as a wide battle, and not to hide a wasteful one. Meta's store rule counts it: 60 frames a second at least, or 30 real ones while it is on.\n\nIt stands or falls with the motion vectors. Each vector says where a point was in the last picture, in screen coordinates. A thing that moves through its shader, like grass or a flag, needs the same movement in the motion pass, with the old time. Otherwise it says \"I stood still\" and tears.\n\nOnly solid things belong in that pass. Smoke, glass and glitter take the motion of what is behind them.\n\n## Alternatives\n- **Lower resolution or stronger foveation** loses sharpness and keeps hands quick. Better for games about aiming and catching.\n- **Reprojection by the system** happens anyway if a frame is late. It handles only the turning of the head well. It's a net, not a plan.\n- **A lower refresh rate** all the time, such as 72 Hz, is the first thing to try.\n\n## Worked example\n```js\nconst turn = (m, [x, y, z]) =>\n  [0, 1, 2, 3].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12]); // column major, as graphics cards do\nconst onScreen = (m, p) => {\n  const [x, y, z, w] = turn(m, p);\n  return [x / w, y / w, z / w];\n};\n\n/** Where the point is now minus where it was. Both matrices are projection * view * model of their own frame. */\nexport function motionVector(point, now, before, pointBefore = point) {\n  const [a, b] = [onScreen(now, point), onScreen(before, pointBefore)];\n  return a.map((v, i) => v - b[i]);\n}\n\n/** Half rate or not, asked once per frame. */\nexport function makeWarpSwitch({ hz = 72, on = 0.95, off = 0.7, calm = 72 } = {}) {\n  const full = 1000 / hz;\n  let warp = false;\n  let good = 0;\n  return ({ gpuMs, cut = false, handsBusy = false }) => {\n    if (cut) return { warp, extrapolate: false }; // teleport or camera cut: nothing to guess from\n    const wants = gpuMs > full * on && !handsBusy;\n    good = gpuMs < full * off || handsBusy ? good + 1 : 0;\n    if (wants) [warp, good] = [true, 0];\n    else if (warp && good >= calm) [warp, good] = [false, 0];\n    return { warp, extrapolate: warp };\n  };\n}\n```\n\nThe limits 0.95, 0.7 and 72 calm frames are starting values of this guide. They exist so that it doesn't switch to and fro in a busy moment. Many games decide by scene instead, which is easier to test.\n\n## Failure modes\n- Motion is drawn with another camera or size than the picture. All edges swim. Use the same matrices for both passes.\n- An object that has just appeared has no old place. Give it its present one, so its vector is zero.\n- Bones are updated, and the old bones aren't kept. Arms ghost. Store last frame's matrices for skinned meshes.\n- After a teleport one picture is stretched over the whole view. Leave out the made-up frame there.\n- Materials from the store look fine and tear in the headset, since their shaders have no motion pass.\n\n## Checks\n- A test scene with a cube that moves, one that turns, a flag and a hand: 0 torn edges in 10 s of recording from the headset.\n- For a point that moves 0.1 across the screen, `motionVector` gives 0.1 and not 0.05 or -0.1.\n- 10 teleports in a row show 0 stretched frames.\n- Real frames never fall below 30 a second for 20 minutes in the worst scene, measured on the oldest headset you support.\n- Proof: tests/unit/depth-production.test.ts runs the JavaScript above as it stands here.",
+    "sources": [
+      "https://developers.meta.com/vr/documentation/unity/unity-asw/",
+      "https://developers.meta.com/vr/documentation/native/android/mobile-asw/",
+      "https://developers.meta.com/vr/resources/vrc-quest-performance-1/",
+      "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html"
+    ],
+    "reviewed": "2026-12-30",
+    "evidence": "tested"
+  }
+]

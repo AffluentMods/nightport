@@ -402,6 +402,7 @@ export const GUIDE: GuideGroup[] = [
           'Press the arrow beside **New chat**, choose **Team**, then **Team with a lead**. Or right-click a folder and choose **Set up a team**.',
           'Say what it should finish, pick the project folder, who leads, and what each of the others does: builder, tester, designer, security reviewer or writer.',
           'With **Show me the plan first** the lead writes the list of tasks and waits. Read it over the message box, write to the lead to change it, then press **Start building**.',
+          "During an assigned task, Nightport checks routine tool requests against the lead's current permission mode. Builders in Plan or Accept edits keep those restrictions. Answer outstanding requests above the lead's message box or in **Needs you**.",
           "The lead checks each result and sends back what isn't right.",
           "Follow it on the project's **Crew** page: pick the project at the top left, then **Crew**.",
         ],

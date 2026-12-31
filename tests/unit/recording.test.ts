@@ -280,12 +280,304 @@ describe('paths with spaces, quotes and doubled backslashes', () => {
       '/opt/' + 'word '.repeat(40_000),
       '/a b '.repeat(40_000),
       '/a b\n'.repeat(40_000),
+      win('alice.smith') + ' jones'.repeat(40_000),
+      '/home/' + 'a.b '.repeat(40_000),
+      '/home/a.b c'.repeat(20_000),
+      (BS + BS + 'nas.lan' + BS + 'a.b c' + BS).repeat(10_000),
+      (BS + BS + 'x' + BS + 'sam doe ').repeat(20_000),
+      (win('sam doe') + ', ').repeat(20_000),
+      win('sam ') + 'a'.repeat(200_000),
+      win('sam') + ' '.repeat(100_000),
+      win('sam') + ' and'.repeat(40_000),
+      win('sam') + ' ('.repeat(40_000),
+      win('sam') + ' ' + '.'.repeat(100_000),
+      'smb://x/' + 'sam doe '.repeat(40_000),
+      'file:///'.repeat(20_000),
     ];
     for (const t of long) {
       const at = performance.now();
       hide(t);
       expect(performance.now() - at, t.slice(0, 12)).toBeLessThan(1500);
     }
+  });
+});
+
+describe('names with a dot in them', () => {
+  const levels = ['strict', 'layout'] as const;
+  const at = (level: 'strict' | 'layout') => new Redactor(state({ level }));
+  const real = /alice|smith|jones|private|\.lan\b/i;
+  const share = [BS + BS + 'nas.lan', 'alice.smith'].join(BS);
+
+  it.each([
+    ['a person, at the end', win('alice.smith')],
+    ['a person, with a slash after', win('alice.smith') + BS],
+    ['a person, on the way', win('alice.smith', 'plan.md')],
+    ['a home folder', home('alice.smith')],
+    ['a home folder on the way', home('alice.smith', 'plan.md')],
+    ['a Mac', ['', 'Users', 'alice.smith'].join('/')],
+    ['a Mac volume', '/Volumes/alice.smith'],
+    ['from WSL', ['', 'mnt', 'c', 'Users', 'alice.smith', 'plan.md'].join('/')],
+    ['old Windows', ['C:', 'Documents and Settings', 'alice.smith'].join(BS)],
+    ['a share', share],
+    ['a share, on the way', [share, 'plan.md'].join(BS)],
+    ['a share with slashes', '//nas.lan/alice.smith'],
+    ['a share as an address', 'smb://nas.lan/alice.smith'],
+    ['a file address', 'file://nas.lan/alice.smith/plan.md'],
+    ['a computer alone', 'smb://nas.lan'],
+    ['a folder further in', ['D:', 'clients', 'alice.smith', 'plan.md'].join(BS)],
+    ['a folder from the project', 'clients/alice.smith/plan.md'],
+    ['a dot and a space', win('alice.smith jones', 'plan.md')],
+    ['a dot and a space at the end', win('Alice.Smith Jones')],
+    ['a share with a dot and a space', [BS + BS + 'nas.lan', 'alice.smith jones', 'plan.md'].join(BS)],
+  ])('%s: neither half is left, alone or in a sentence', (_name, where) => {
+    for (const level of levels) {
+      const r = at(level);
+      const alone = r.path(where);
+      expect(alone).not.toMatch(real);
+      expect(alone.endsWith('.md')).toBe(where.endsWith('.md'));
+      // Its shape stays: as many slashes, of the same kind.
+      expect(alone.replace(/[^\\/]/g, '')).toBe(where.replace(/[^\\/]/g, ''));
+      if (where.startsWith('clients')) continue;
+      const doubled = where.split(BS).join(BS + BS);
+      for (const text of [
+        `Could not read ${where}`,
+        `Could not read ${where}, try again.`,
+        `Could not read "${where}".`,
+        `Could not read ${doubled}`,
+        JSON.stringify({ path: where }),
+      ]) {
+        expect(r.text(text), text).not.toMatch(real);
+        expect(r.text(text).startsWith(text.slice(0, 8))).toBe(true);
+      }
+      const off = new Redactor(state({ on: false, level }));
+      expect(off.path(where)).toBe(where);
+      expect(off.text(`Could not read ${where}`)).toBe(`Could not read ${where}`);
+    }
+  });
+
+  it('a folder known to be one loses what is after its dot; a file keeps its type', () => {
+    for (const level of levels) {
+      const r = at(level);
+      const folder = ['D:', 'work', 'client.smith'].join(BS);
+      expect(r.path(folder, true)).not.toMatch(/client|smith/);
+      expect(r.path('plan.md')).toMatch(/\.md$/);
+      expect(r.path('src/App.test.tsx')).toMatch(/^src\/.+\.tsx$/);
+      expect(r.path('.gitignore')).not.toContain('gitignore');
+      expect(new Redactor(state({ on: false })).path(folder, true)).toBe(folder);
+    }
+  });
+
+  it('a command after such a name can still be read', () => {
+    for (const level of levels) {
+      const r = at(level);
+      expect(r.text(`del ${win('alice.smith', 'a.txt')} --force`)).toMatch(/^del C:\S+\.txt --force$/);
+      expect(r.text(`cd ${win('alice.smith')} && npm test`)).toMatch(/^cd C:\S+ && npm test$/);
+      expect(r.text(`cd ${home('alice.smith')}; rm -rf build`)).toMatch(/^cd \S+; rm -rf build$/);
+      expect(r.text(`${win('alice.smith')} is locked`)).toMatch(/ is locked$/);
+    }
+  });
+});
+
+describe("a person's or a share's name at the end of a path, not quoted", () => {
+  const levels = ['strict', 'layout'] as const;
+  const at = (level: 'strict' | 'layout') => new Redactor(state({ level }));
+  const off = new Redactor(state({ on: false }));
+  const slashes = (name: string) => ['', name, ''].join('/');
+  const users = win('');
+  const wordsOf = (name: string) => name.split(/[ .'(),&-]+/).filter((w) => w.length > 1);
+
+  // The phone app's cases (redactor_review_test.dart): the root, the name, and what is said after it.
+  const ends: [string, string, string][] = [
+    [users, 'sam doe', ''],
+    [users, 'Alice van Smith', ''],
+    [users, 'alice.smith Jones', ''],
+    [users, 'alice van der berg smith', ' failed'],
+    [users, 'Sam J. Doe', ' is locked'],
+    [users, 'J. Doe', ' is locked'],
+    [users, "sean o'neil", ' because it is locked'],
+    [users, "sean o'neil", "'s folder"],
+    [users, 'sam  doe', ' D:\\'],
+    [users, 'sam doe', ' (locked)'],
+    [users.split(BS).join(BS + BS), 'sam doe', ' was not found'],
+    ['C:\\Documents and Settings\\', 'sam doe', ', then stopped'],
+    [slashes('home'), 'sam doe', ''],
+    [slashes('home'), 'sam doe', ' --verbose'],
+    [slashes('Users'), 'alice van smith', ' && npm test'],
+    ['file:///C:/Users/', 'sam doe', ' and stopped'],
+    ['\\\\nas.private\\', 'alice.smith', ''],
+    ['\\\\nas.private\\', 'private share', ''],
+    ['\\\\nas.private\\', 'private share', ' is offline'],
+    ['\\\\nas.private\\', 'Bank of America', '.'],
+    ['\\\\nas.private\\', 'Research and Payroll', ' /s /q'],
+    ['\\\\\\\\nas.private\\\\', 'private share', ' -Force'],
+    ['//nas.private/', 'private share', ' cannot be reached'],
+    ['smb://nas.private/', 'alice.smith', ' needs a password'],
+    ['smb://nas.private/', 'private share', ''],
+    ['/Volumes/', 'private share', ' is full'],
+    // Joined shares, with no capitals.
+    ['\\\\nas.private\\', 'sales and marketing', ''],
+    ['\\\\nas.private\\', 'research and development', ' is offline'],
+    ['\\\\nas.private\\', 'sales and marketing', ' and stopped'],
+    ['\\\\nas.private\\', 'sales and marketing', ' because it is locked'],
+    ['\\\\nas.private\\', 'research & development', ' && npm test'],
+    ['\\\\nas.private\\', 'sales, marketing and finance', ' /s /q'],
+    ['\\\\nas.private\\', 'plans for clients', ' --force'],
+    ['\\\\nas.private\\', 'sales - north', ' was refused'],
+    ['\\\\nas.private\\', 'finance (north region)', ' is full'],
+    ['\\\\\\\\nas.private\\\\', 'sales and marketing', '.'],
+    ['smb://nas.private/', 'sales or marketing', ' cannot be reached'],
+    ['/Volumes/', 'sales and marketing', ': denied'],
+    // The surname first, and surnames that are everyday words.
+    [users, 'Doe, Jane', ''],
+    [users, 'doe, jane', ' is locked'],
+    [users, 'van Smith, Jane A.', ' was not found'],
+    [users, 'john may', ''],
+    [users, 'john may', '.'],
+    [users, 'john may', ' --verbose'],
+    [users, 'john may', ' is locked'],
+    [users, 'john will', ' && npm test'],
+    [users, 'May, John', ' failed'],
+    [users, 'Doe, Will', ', then stopped'],
+    [slashes('home'), 'john read', ' failed'],
+    [slashes('home'), 'kim so', ''],
+    [slashes('home'), 'kim so', ' is locked'],
+    // A computer with a name of one letter.
+    ['\\\\x\\', 'alice.smith', ''],
+    ['\\\\x\\', 'alice.smith jones', ' is offline'],
+    ['\\\\x\\', 'sales and marketing', ' && npm test'],
+    ['\\\\\\\\x\\\\', 'alice.smith', '.'],
+    ['\\\\\\\\x\\\\', 'private share', ' -Force'],
+    ['//x/', 'alice.smith', ''],
+    ['//x/', 'private share', ' /s /q'],
+    ['smb://x/', 'alice.smith jones', ''],
+    [users, 'alice.smith jones', ''],
+    [users, 'alice.smith jones', '; rm -rf build'],
+    [users, 'alice.smith jones', ' | sort'],
+    [slashes('home'), 'alice.smith jones', ' && npm test'],
+    [slashes('home'), 'sam doe', ';rm -rf build'],
+    [users, 'sam doe', '&del plan.txt'],
+    [users, 'sam doe', ' & netsh advfirewall reset'],
+    [users, 'sam & lee', ' is locked'],
+    [users, 'sam & lee', ''],
+    ['\\\\x\\', 'sam & lee', ' failed'],
+    [users, 'sam doe', ' & Remove-Item plan'],
+    [users, 'sam doe', ' rm -rf build'],
+    [users, 'sam doe', ' --out D:\\'],
+  ];
+
+  it.each(ends)('%s%s%s', (root, name, rest) => {
+    const said = `Failed on ${root}${name}${rest}`;
+    for (const level of levels) {
+      const r = at(level);
+      const out = r.text(said);
+      expect(out.startsWith('Failed on ')).toBe(true);
+      expect(out.endsWith(rest), out).toBe(true);
+      const masked = out.slice(0, out.length - rest.length);
+      for (const word of wordsOf(name)) expect(masked).not.toMatch(new RegExp(`\\b${word}\\b`));
+      expect(masked).not.toContain('private');
+      expect(r.path(root + name)).not.toContain(wordsOf(name).at(-1));
+    }
+    expect(off.text(said)).toBe(said);
+    expect(off.path(root + name)).toBe(root + name);
+  });
+
+  it('files below such a name keep their type, and what follows stays', () => {
+    for (const [said, rest] of [
+      [String.raw`\\nas.private\private share\plan.docx today`, '.docx today'],
+      [String.raw`\\nas.private\share\q3 plan.docx today`, '.docx today'],
+      [String.raw`\\x\alice.smith\plan.docx today`, '.docx today'],
+      [String.raw`\\x\alice.smith jones\q3 plan.docx today`, '.docx today'],
+      [String.raw`\\\\x\\alice.smith\\plan.docx today`, '.docx today'],
+      ['//x/alice.smith/plan.docx today', '.docx today'],
+      ['smb://nas.private/private share/plan.md --force', '.md --force'],
+      [`${win('sam doe', 'plan.txt')} because it is open`, '.txt because it is open'],
+      [String.raw`\\nas\sales and marketing\plan.docx today`, '.docx today'],
+      [String.raw`\\nas\research & development\q3 plan.docx today`, '.docx today'],
+      [String.raw`\\nas\sales, marketing and finance\plan.docx today`, '.docx today'],
+      [`${win('Doe, Jane', 'plan.docx')} today`, '.docx today'],
+      [`${win('van Smith, Jane', 'plan.docx')} today`, '.docx today'],
+    ] as const)
+      for (const level of levels) {
+        const out = at(level).text(`Failed on ${said}`);
+        expect(out.endsWith(rest), out).toBe(true);
+        expect(out).not.toMatch(
+          /nas|private|share|sam|doe|jane|smith|alice|jones|sales|market|finance|research|develop|plan|q3/i,
+        );
+        expect(off.text(said)).toBe(said);
+      }
+    for (const level of levels) {
+      const two = at(level).text(String.raw`Compare \\x\alpha beta with \\y\gamma delta`);
+      expect(two).toContain(String.raw` with \\`);
+      expect(two).not.toMatch(/alpha|beta|gamma|delta\b(?<=\\delta)/);
+    }
+  });
+
+  it('a sentence or a command that clearly goes on stays readable', () => {
+    for (const level of levels)
+      for (const root of [users, slashes('home'), String.raw`\\nas` + BS, String.raw`\\x` + BS, 'smb://nas/'])
+        for (const rest of [
+          ' may be locked',
+          ' will not open',
+          ' can be deleted',
+          " isn't there",
+          " can't be opened",
+          ' and then stopped',
+          ', and it failed',
+          ', it is locked',
+          ', Then it stopped',
+          ', please try again',
+          ' or the server is offline',
+          ' to the other drive',
+          ' for reading',
+          ' with error 5',
+          ' - not found',
+          ' (not found)',
+          ' & del plan.txt',
+          ' to D:' + BS,
+          ' D:' + BS,
+          ' /s /q',
+          ' "again"',
+          '\nnext line',
+        ]) {
+          const out = at(level).text(`Failed on ${root}sam${rest}`);
+          expect(out.endsWith(rest), `${rest} => ${out}`).toBe(true);
+          expect(out).not.toContain('sam');
+        }
+  });
+
+  it('a "home" or "users" folder inside a project holds files, which keep their type', () => {
+    for (const level of levels) {
+      const r = at(level);
+      const both = ['src/home/plan.ts', 'src/users/plan.ts'];
+      expect(r.text(`npx vitest run ${both.join(' ')} --run`)).toMatch(/^npx vitest run src\S+\.ts src\S+\.ts --run$/);
+      expect(r.text('open src/home/plan.tsx carefully')).toMatch(/^open src\/home\/\S+\.tsx carefully$/);
+      for (const p of both) expect(r.path(p)).toMatch(/\.ts$/);
+    }
+  });
+
+  it('a folder with the name of a command is masked in a path of one word each', () => {
+    for (const level of levels) {
+      expect(at(level).text(String.raw`Saved to D:\deploy\build`)).not.toMatch(/deploy|build/);
+      expect(at(level).text('Saved to /srv/deploy/build')).not.toMatch(/deploy|build/);
+    }
+  });
+
+  it('a name in a copy of a Users folder is one too', () => {
+    for (const level of levels)
+      for (const said of ['D:/copy/Users/alice.smith jones/plan.md', '/mnt/d/Users/alice.smith jones/plan.md'])
+        expect(at(level).text(`Read ${said} today`)).toMatch(/^(?!.*(?:alice|smith|jones|plan)).*\.md today$/);
+  });
+
+  it('one letter after two backslashes is a computer only where a share follows', () => {
+    for (const t of [
+      String.raw`grep "\\d+\\w" a`,
+      String.raw`grep -E "\\bx\\b" a`,
+      String.raw`split on \\n or \\t`,
+      String.raw`a\\b\c`,
+      'cmd /c dir /s /q',
+      'robocopy /E /MIR',
+    ])
+      for (const level of levels) expect(at(level).text(t)).toBe(t);
   });
 });
 

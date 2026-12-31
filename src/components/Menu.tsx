@@ -18,7 +18,24 @@ export interface MenuItem {
   /** A line above this item. */
   separatorBefore?: boolean;
   testId?: string;
+  secondary?: boolean;
   run(): void;
+}
+
+// Keep secondary actions one step away in both the pointer and button menus.
+export function useMenuPage(items: MenuItem[]) {
+  const [more, setMore] = useState(false);
+  const secondary = items.filter((i) => i.secondary);
+  const expanded = more && secondary.length > 0;
+  const toggle: MenuItem = expanded
+    ? { id: 'page-back', label: 'Back', icon: 'chevronLeft', run: () => setMore(false) }
+    : { id: 'page-more', label: 'More actions', hint: '\u203a', run: () => setMore(true) };
+  const visible = !secondary.length
+    ? items
+    : expanded
+      ? [toggle, ...secondary]
+      : [...items.filter((i) => !i.secondary), toggle];
+  return { visible, expanded, toggle, reset: () => setMore(false) };
 }
 
 interface Props {
@@ -37,9 +54,11 @@ export function Menu({ label, items, children, className, testId, align = 'end' 
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const { visible, expanded, toggle, reset } = useMenuPage(items);
   const list = useRef<HTMLUListElement>(null);
 
   const close = (focusButton = true) => {
+    reset();
     setOpen(false);
     setPos(null);
     if (focusButton) button.current?.focus();
@@ -54,13 +73,13 @@ export function Menu({ label, items, children, className, testId, align = 'end' 
     const top = below + m.height > window.innerHeight - 8 ? Math.max(8, b.top - 4 - m.height) : below;
     const left = align === 'end' ? b.right - m.width : b.left;
     setPos({ top, left: Math.min(Math.max(8, left), window.innerWidth - m.width - 8) });
-  }, [open, align]);
+  }, [open, align, expanded]);
 
   // Focus goes to the first item once it's placed: while it's hidden for measuring, it can't take focus.
   const placed = pos !== null;
   useLayoutEffect(() => {
     if (open && placed) list.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-  }, [open, placed]);
+  }, [open, placed, expanded]);
 
   useEffect(() => {
     if (!open) return;
@@ -92,7 +111,9 @@ export function Menu({ label, items, children, className, testId, align = 'end' 
     const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => buttons[(n + buttons.length) % buttons.length]?.focus();
-    if (e.key === 'ArrowDown') go(i + 1);
+    if (expanded && (e.key === 'ArrowLeft' || e.key === 'Escape')) reset();
+    else if (!expanded && e.key === 'ArrowRight' && visible[i] === toggle) toggle.run();
+    else if (e.key === 'ArrowDown') go(i + 1);
     else if (e.key === 'ArrowUp') go(i - 1);
     else if (e.key === 'Home') go(0);
     else if (e.key === 'End') go(buttons.length - 1);
@@ -127,7 +148,7 @@ export function Menu({ label, items, children, className, testId, align = 'end' 
           style={pos ? { top: pos.top, left: pos.left } : { visibility: 'hidden' }}
           onKeyDown={onKeyDown}
         >
-          {items.map((item) => (
+          {visible.map((item) => (
             <li key={item.id} role="none" className={item.separatorBefore ? 'menu-separator' : undefined}>
               <button
                 type="button"
@@ -135,6 +156,7 @@ export function Menu({ label, items, children, className, testId, align = 'end' 
                 className={`menu-item ${item.danger ? 'danger' : ''}`}
                 disabled={item.disabled}
                 onClick={() => {
+                  if (item === toggle) return item.run();
                   close();
                   item.run();
                 }}

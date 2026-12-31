@@ -340,6 +340,39 @@ export function GameStudioDialog({
   );
   const previewMatchesInputs = Boolean(preview && !loading && loadedKey === currentInputsKey && preview.mode === mode);
 
+  // A preview can drop a proposed specialist when an existing chat fills its job.
+  // Recheck the remaining choices before enabling Apply, just as Refresh would.
+  const retriedInputs = useRef<string | null>(null);
+  useEffect(() => {
+    if (previewMatchesInputs || !preview) {
+      retriedInputs.current = null;
+      return;
+    }
+    if (loading || busy || applied || rolledBack || coordinatorRef.current?.isPending()) return;
+    if (retriedInputs.current === currentInputsKey) return;
+    retriedInputs.current = currentInputsKey;
+    void loadPreviewNow(
+      mode,
+      assignmentsEdited.current ? assignments : undefined,
+      activeCreateSeats,
+      true,
+      explicitWorkspaces,
+    );
+  }, [
+    previewMatchesInputs,
+    preview,
+    loading,
+    busy,
+    applied,
+    rolledBack,
+    currentInputsKey,
+    loadPreviewNow,
+    mode,
+    assignments,
+    activeCreateSeats,
+    explicitWorkspaces,
+  ]);
+
   const { supported: supportedChanges, unsupported: unsupportedChanges } = useMemo(
     () => partitionChanges(preview?.changes ?? []),
     [preview],

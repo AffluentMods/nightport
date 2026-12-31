@@ -11,6 +11,7 @@
 //                bytes(id, last, data)                        a download's bytes, after its answer
 //                { event }                                    one line of the event stream
 // It is made only when there is a relay address and a sign-in to give it. No Electron imports.
+import type { ComputersFront } from '../computers/service';
 import type { Devices } from '../remote/devices';
 import { LinkError, type EventSink, type LinkCall, type LinkCore } from './core';
 import { encodeBytes, encodeJson, type Inner } from './frame';
@@ -37,6 +38,8 @@ export interface RelayFrontDeps {
   pcKey: KeyPair;
   core: LinkCore;
   devices: Devices;
+  /** My other PCs that may read this one: a lane of theirs only reads the workspace. Left out: they get none. */
+  computers?: ComputersFront;
   log: { info(e: string, d?: Record<string, unknown>): void; warn(e: string, d?: Record<string, unknown>): void };
   /** Tests: a stand-in socket and timers. */
   connect?(url: string): RelaySocket;
@@ -63,6 +66,7 @@ interface Incoming {
 export class RelayFront {
   readonly client: RelayClient;
   private readonly offRevoke: () => void;
+  private readonly offComputers: (() => void) | undefined;
   /** Each phone's open event stream over the relay: what closes it. */
   private readonly streams = new Map<string, () => void>();
   private readonly uploads = new Map<string, Map<number, Incoming>>();
@@ -73,9 +77,12 @@ export class RelayFront {
       pcId: d.pcId,
       token: d.token,
       pcKey: d.pcKey,
-      identityKey: (deviceId) => d.devices.identityKey(deviceId),
+      identityKey: (id) => d.devices.identityKey(id) ?? d.computers?.identityKey(id) ?? null,
+      isPhone: (id) => d.devices.has(id),
       // Checked as the home-network link checks a key, and counted against this phone's id.
       checkDeviceKey: (deviceId, key) => {
+        // Another PC has no such key. Its first sealed message only opens if it holds its identity key.
+        if (this.isComputer(deviceId)) return key === deviceId;
         try {
           d.core.authenticateDevice(deviceId, key);
           return true;
@@ -95,6 +102,12 @@ export class RelayFront {
       this.forget(deviceId);
       this.client.revoke(deviceId);
     });
+    this.offComputers = d.computers?.onRevoke((id) => this.client.revoke(id));
+  }
+
+  /** A PC that may read this one now, and no phone. */
+  private isComputer(id: string): boolean {
+    return !this.d.devices.has(id) && Boolean(this.d.computers?.identityKey(id));
   }
 
   start(): void {
@@ -110,6 +123,7 @@ export class RelayFront {
   dispose(): void {
     this.stop();
     this.offRevoke();
+    this.offComputers?.();
   }
 
   status(): RelayStatus {
@@ -145,11 +159,25 @@ export class RelayFront {
   }
 
   private onMessage(deviceId: string, inner: Inner, reply: (message: Uint8Array) => void): void {
+    if (!this.d.devices.has(deviceId)) return void this.computer(deviceId, inner, reply);
     if (inner.kind === 'bytes') return this.piece(deviceId, inner.id, inner.last, inner.data);
     const m = (inner.value && typeof inner.value === 'object' ? inner.value : {}) as Record<string, unknown>;
     if (typeof m.method === 'string' && typeof m.path === 'string') return void this.call(deviceId, m, reply);
     if ('since' in m) return this.watch(deviceId, m.since);
     // Anything else is not part of the protocol: ignored, as unknown kinds are.
+  }
+
+  /** One question from another PC of mine, answered on its lane. It never reaches the phone's calls. */
+  private async computer(id: string, inner: Inner, reply: (message: Uint8Array) => void): Promise<void> {
+    if (inner.kind !== 'json' || !inner.value || typeof inner.value !== 'object' || !this.d.computers) return;
+    const m = inner.value as Record<string, unknown>;
+    if (typeof m.method !== 'string' || typeof m.path !== 'string') return;
+    const r = await this.d.computers.onLane(id, m.method, m.path, m.body ?? null);
+    try {
+      reply(encodeJson({ id: typeof m.id === 'number' ? m.id : null, status: r.status, body: r.body }));
+    } catch (e) {
+      this.d.log.warn('relay_reply_failed', { error: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   // ---- Calls ----

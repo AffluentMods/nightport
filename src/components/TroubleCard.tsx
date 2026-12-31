@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatTrouble, ProviderId } from '../../electron/shared/types';
 import { dayAndTime } from '../../electron/shared/schedule-words';
 import type { Answerer } from '../answerers';
@@ -37,9 +37,12 @@ export function TroubleCard({
   /** The AIs that can answer on this PC: one that isn't installed is no way on. */
   const [ready, setReady] = useState<Set<ProviderId> | null>(null);
   const [busy, setBusy] = useState(false);
+  const asked = useRef(0);
   const load = useCallback(() => {
+    // Reading a plan takes seconds: only the newest answer counts.
+    const n = ++asked.current;
     unwrap(api.chats.trouble({ chatId }))
-      .then(setTrouble)
+      .then((t) => n === asked.current && setTrouble(t))
       .catch(() => undefined);
   }, [chatId]);
   useEffect(() => {

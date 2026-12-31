@@ -3,7 +3,7 @@
 // it. A read takes up to four ids and gives their text within one budget, with a ref for what didn't
 // fit. Word search on this PC: no model, no network, nothing kept. Pure.
 import { WORKSPACE_IDS, type WorkspaceId } from '../shared/workspace';
-import { wordsOf } from '../skills/match';
+import { stem, wordsOf } from '../skills/match';
 import {
   bundledKnowledge,
   canSee,
@@ -25,7 +25,7 @@ import {
   type KnowledgeTopicsArgs,
 } from './catalog';
 import { ASKED } from './asked';
-import { EVERYDAY, FILLER } from './everyday';
+import { EVERYDAY, FILLER, KINDS } from './everyday';
 import type { Evidence, KnowledgeEntry } from './schema';
 
 export const SEARCH_DEFAULT = 5;
@@ -47,14 +47,17 @@ const NAMES: [RegExp, string][] = [
   [/(?<![\p{L}\p{N}])\.net(?![\p{L}\p{N}])/giu, ' dotnet '],
 ];
 
-/** A text's words in their plain form; a name like DataStoreService counts whole and as its parts. */
-function tokens(text: string): string[] {
+/** A text with those names as words, and with names like DataStoreService once more in their parts. */
+function readable(text: string): string {
   let t = text;
-  for (const [from, to] of NAMES) t = t.replace(from, to);
+  if (/[+#.]/.test(t)) for (const [from, to] of NAMES) t = t.replace(from, to);
+  if (!/\p{Ll}\p{Lu}/u.test(t)) return t;
   const parts = (t.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => /\p{Ll}\p{Lu}/u.test(w));
-  const split = parts.map((p) => p.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ')).join(' ');
-  return wordsOf(split ? `${t} ${split}` : t);
+  return `${t} ${parts.map((p) => p.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ')).join(' ')}`;
 }
+
+/** A text's words in their plain form; a name like DataStoreService counts whole and as its parts. */
+const tokens = (text: string): string[] => wordsOf(readable(text));
 
 const COMMON = new Set(
   wordsOf(
@@ -225,14 +228,17 @@ function sectionsOf(body: string): Section[] {
 
 // --- The index ---------------------------------------------------------------------------------
 
-interface Posting {
-  doc: number;
-  weight: number;
-  /**
-   * How far finding it answers for that word: all the way when the entry says it is about it, less when it
-   * is one of the words people use for it, least when it only passes in its body.
-   */
-  cover: number;
+/**
+ * Where each word is found, side by side in plain arrays: millions of characters give a million places, and an object
+ * for each would take ten times the memory. The places of word n are from[n] up to from[n + 1].
+ */
+interface Postings {
+  from: Uint32Array;
+  doc: Uint32Array;
+  weight: Float32Array;
+  sentenceWeight: Float32Array;
+  /** Which part of the entry says it: a place in COVERS. */
+  part: Uint8Array;
 }
 interface Doc {
   entry: KnowledgeEntry;
@@ -244,13 +250,25 @@ interface Doc {
 }
 interface Index {
   docs: Doc[];
-  words: Map<string, Posting[]>;
+  /** Each word's number in the postings. */
+  words: Map<string, number>;
+  postings: Postings;
   /** Every word in order, to find the ones that start with a given one. */
   sorted: string[];
 }
 
 const WEIGHTS = { title: 6, keywords: 10, when: 4, topic: 4, asked: 10, summary: 6 };
-const COVER = { own: 1, asked: 0.9, body: 0.4 };
+/**
+ * How far finding a word answers for it: all the way when the entry says it is about it, less when it is one of
+ * the words people use for it, least when it only passes in its body.
+ */
+const COVERS = [1, 0.9, 0.4] as const;
+const [OWN, EVERYDAY_WORD, IN_BODY] = [0, 1, 2];
+/**
+ * How much more weight a match needs before it counts almost whole. In a sentence most words are there by chance,
+ * so a word that several parts of an entry agree on should stand out more than in a short technical query.
+ */
+const HALF = { sentence: 8, keywords: 4 };
 /** What a match by everyday words alone is worth as a sign that the entry really is about it: it may be a guess. */
 const GUESS = 0.5;
 /** From here on a search says it has an answer, and not only something that touches on it. */
@@ -263,58 +281,110 @@ const INDEXES = { all: new WeakMap<KnowledgeCatalog, Index>(), open: new WeakMap
 
 function indexOf(catalog: KnowledgeCatalog, access: KnowledgeAccess): Index {
   const kept = access.allowRoblox === true ? INDEXES.all : INDEXES.open;
-  const known = kept.get(catalog);
-  if (known) return known;
+  const ready = kept.get(catalog);
+  if (ready) return ready;
   const entries = [...catalog.entries.values()].filter((e) => canSee(e, access));
-  const bodies = entries.map((e) => tokens(e.body));
+  const words = new Map<string, number>();
+  const numberOf = (word: string): number => {
+    let n = words.get(word);
+    if (n === undefined) words.set(word, (n = words.size));
+    return n;
+  };
+  // A library says the same few thousand words over and over, so each is put in its plain form once. This and
+  // `tokens` must find the same words.
+  const known = new Map<string, number>();
+  const numbers = (text: string): Uint32Array => {
+    const found =
+      readable(text)
+        .toLowerCase()
+        .replace(/['\u2019]/g, '')
+        .match(/[\p{L}\p{N}]+/gu) ?? [];
+    const out = new Uint32Array(found.length);
+    for (let i = 0; i < found.length; i++) {
+      const w = found[i]!;
+      let n = known.get(w);
+      if (n === undefined) known.set(w, (n = numberOf(stem(w))));
+      out[i] = n;
+    }
+    return out;
+  };
+  const bodies = entries.map((e) => numbers(e.body));
   const average = bodies.reduce((n, b) => n + b.length, 0) / (bodies.length || 1) || 1;
-  const words = new Map<string, Posting[]>();
+  // How often the guide at hand says each word.
+  const times = new Uint32Array(words.size);
+  // As they are found: guide by guide. They are put in order of their words at the end.
+  const found = { word: [] as number[], weight: [] as number[], sentenceWeight: [] as number[], part: [] as number[] };
+  const ends: number[] = [];
   const docs = entries.map((entry, doc): Doc => {
-    const strong = new Map<string, number>();
+    const strong = new Map<number, number>();
     const add = (text: string, weight: number) => {
       const list = tokens(text);
       // A field counts a word once: saying it five times doesn't make an entry fit better.
-      for (const w of new Set(list)) strong.set(w, (strong.get(w) ?? 0) + weight);
-      return list.join(' ');
+      for (const w of new Set(list.map(numberOf))) strong.set(w, (strong.get(w) ?? 0) + weight);
+      return list;
     };
     const [, topic, slug] = entry.id.split('/');
-    const head = [
-      add(entry.title, WEIGHTS.title),
-      add(entry.keywords.join(' '), WEIGHTS.keywords),
-      add(entry.when, WEIGHTS.when),
-    ].join(' | ');
+    const title = add(entry.title, WEIGHTS.title);
+    const keywords = add(entry.keywords.join(' '), WEIGHTS.keywords);
+    const head = [title, keywords, add(entry.when, WEIGHTS.when)].map((l) => l.join(' ')).join(' | ');
     add(`${topic} ${slug}`, WEIGHTS.topic);
     add(entry.summary, WEIGHTS.summary);
     // Only an entry this caller may see gets here, so its everyday words stay as closed as itself.
     const own = new Set(strong.keys());
-    add(ASKED[entry.id] ?? '', WEIGHTS.asked);
-    const body = new Map<string, number>();
-    for (const w of bodies[doc]!) body.set(w, (body.get(w) ?? 0) + 1);
+    const everyday = new Set(add(ASKED[entry.id] ?? '', WEIGHTS.asked).map(numberOf));
+    for (const w of bodies[doc]!) times[w]!++;
     const long = 0.4 + (0.6 * bodies[doc]!.length) / average;
-    for (const w of new Set([...strong.keys(), ...body.keys()])) {
-      const n = body.get(w) ?? 0;
-      const posting = {
-        doc,
-        weight: (strong.get(w) ?? 0) + (2 * n) / (n + long),
-        cover: own.has(w) ? COVER.own : strong.has(w) ? COVER.asked : COVER.body,
-      };
-      const list = words.get(w);
-      if (list) list.push(posting);
-      else words.set(w, [posting]);
-    }
+    const place = (w: number) => {
+      const n = times[w] ?? 0;
+      times[w] = 0;
+      const field = strong.get(w) ?? 0;
+      const bodyWeight = n / (n + long);
+      found.word.push(w);
+      // A technical term in the body is often the point of the guide; in a long question it is as often there by chance.
+      found.weight.push(field + 5 * bodyWeight);
+      found.sentenceWeight.push(field + bodyWeight / 2 + (everyday.has(w) ? WEIGHTS.asked : 0));
+      found.part.push(own.has(w) ? OWN : strong.has(w) ? EVERYDAY_WORD : IN_BODY);
+    };
+    for (const w of strong.keys()) place(w);
+    for (const w of bodies[doc]!) if (times[w]) place(w);
+    ends.push(found.word.length);
     const heads = sectionsOf(entry.body).map((s) => s.title);
     const intents = new Set(INTENTS.filter((i) => heads.some((h) => i.heads.test(h))).map((i) => i.intent));
-    return {
-      entry,
-      keywords: new Set(tokens(entry.keywords.join(' '))),
-      workspace: workspaceOf(entry),
-      head: ` ${head} `,
-      intents,
-    };
+    return { entry, keywords: new Set(keywords), workspace: workspaceOf(entry), head: ` ${head} `, intents };
   });
-  const index = { docs, words, sorted: [...words.keys()].sort() };
+  const index = { docs, words, postings: inOrder(found, ends, words.size), sorted: [...words.keys()].sort() };
   kept.set(catalog, index);
   return index;
+}
+
+/** The places of all words, those of one word together and in the order of the guides. */
+function inOrder(
+  found: Record<'word' | 'weight' | 'sentenceWeight' | 'part', number[]>,
+  ends: readonly number[],
+  words: number,
+): Postings {
+  const size = found.word.length;
+  const from = new Uint32Array(words + 1);
+  for (const w of found.word) from[w + 1]!++;
+  for (let w = 0; w < words; w++) from[w + 1]! += from[w]!;
+  const out: Postings = {
+    from,
+    doc: new Uint32Array(size),
+    weight: new Float32Array(size),
+    sentenceWeight: new Float32Array(size),
+    part: new Uint8Array(size),
+  };
+  const next = from.slice();
+  let doc = 0;
+  for (let i = 0; i < size; i++) {
+    while (i >= ends[doc]!) doc++;
+    const at = next[found.word[i]!]!++;
+    out.doc[at] = doc;
+    out.weight[at] = found.weight[i]!;
+    out.sentenceWeight[at] = found.sentenceWeight[i]!;
+    out.part[at] = found.part[i]!;
+  }
+  return out;
 }
 
 /** The index's words that start with this one ("auth" finds "authentication"), a few at most. */
@@ -332,8 +402,16 @@ function startingWith(sorted: readonly string[], word: string): string[] {
   return out;
 }
 
-/** How much finding what a plain word means counts, next to finding the word itself. */
-const MEANT = 0.7;
+/** How much finding what a plain word means counts, next to finding the word itself: it may be meant as it was said. */
+const MEANT = 0.5;
+
+/** The kinds of work a question names itself ("in my VR game"), by their words in plain form. */
+const NAMED = KINDS.map(([said, kinds]) => ({ said: new Set(wordsOf(said)), kinds }));
+/** What it counts that a question names the kind of work a guide is for. */
+const NAMES_IT = 0.6;
+/** What it counts, at most, that the other guides found are for the same kind of work, and among how many. */
+const AGREES = 0.5;
+const AGREE_AMONG = 30;
 
 // --- Search ------------------------------------------------------------------------------------
 
@@ -441,16 +519,26 @@ export function searchKnowledge(
   const typed = new Map<string, string>();
   for (const w of raw.split(/\s+/)) for (const t of tokens(w)) if (!typed.has(t)) typed.set(t, w);
   const all = tokens(raw);
+  // Count typed words before splitting technical identifiers into smaller tokens.
+  const sentence = raw.split(/\s+/).length > 5 && all.some((w) => COMMON.has(w) || ASKING.has(w));
   const means = meanings(all);
   const said = [...new Set(all)].filter((w) => !COMMON.has(w) || means.has(w));
   const about = said.filter((w) => !ASKING.has(w) || means.has(w));
   const asked = (about.length ? about : said).slice(0, QUERY_WORDS);
   if (!asked.length) return none('Say what you want to know in a few words.');
 
-  const score = new Float64Array(index.docs.length);
-  const covered = new Float64Array(index.docs.length);
-  const sure = new Float64Array(index.docs.length);
-  const strong = new Uint8Array(index.docs.length);
+  const size = index.docs.length;
+  const score = new Float64Array(size);
+  const covered = new Float64Array(size);
+  const sure = new Float64Array(size);
+  const strong = new Uint8Array(size);
+  // What one word gives each guide, and which guides those are. Used again for the next word.
+  const gains = new Float64Array(size);
+  const covers = new Float64Array(size);
+  const sures = new Float64Array(size);
+  const { from, doc: docOf, part, weight, sentenceWeight } = index.postings;
+  const weights = sentence ? sentenceWeight : weight;
+  const half = sentence ? HALF.sentence : HALF.keywords;
   const matched = new Set<string>();
   const missing: string[] = [];
   let whole = 0;
@@ -458,44 +546,49 @@ export function searchKnowledge(
   for (const word of asked) {
     const forms = new Map<string, number>([[word, 1]]);
     for (const same of ALIASES.get(word) ?? []) forms.set(same, 0.7);
-    for (const other of means.get(word) ?? []) if (!forms.has(other)) forms.set(other, MEANT);
+    const plain = means.get(word);
+    for (const other of plain ?? []) if (!forms.has(other)) forms.set(other, MEANT);
     if (word.length >= 4) for (const w of startingWith(index.sorted, word)) if (!forms.has(w)) forms.set(w, 0.6);
     // Only a word that finds nothing at all is taken for a typing mistake.
     if (word.length >= 5 && ![...forms.keys()].some((f) => index.words.has(f)))
       for (const w of index.sorted) if (nearly(word, w)) forms.set(w, 0.6);
-    const plain = means.get(word);
-    const best = new Map<number, { gain: number; cover: number; sure: number }>();
-    for (const [form, worth] of forms)
-      for (const p of index.words.get(form) ?? []) {
-        if (!open[p.doc]) continue;
-        matched.add(form);
-        const gain = (worth * p.weight) / (p.weight + 4);
-        const cover = worth * p.cover;
-        const guessed = p.cover === COVER.asked || (worth === MEANT && plain?.has(form));
-        const surely = guessed ? Math.min(GUESS, cover) : cover;
-        const b = best.get(p.doc);
-        best.set(p.doc, {
-          gain: Math.max(gain, b?.gain ?? 0),
-          cover: Math.max(cover, b?.cover ?? 0),
-          sure: Math.max(surely, b?.sure ?? 0),
-        });
+    const hit: number[] = [];
+    for (const [form, worth] of forms) {
+      const n = index.words.get(form);
+      if (n === undefined) continue;
+      const guess = form !== word && plain?.has(form);
+      let any = false;
+      for (let at = from[n]!; at < from[n + 1]!; at++) {
+        const doc = docOf[at]!;
+        if (!open[doc]) continue;
+        any = true;
+        const cover = worth * COVERS[part[at]!]!;
+        if (!covers[doc]) hit.push(doc);
+        gains[doc] = Math.max(gains[doc]!, (worth * weights[at]!) / (weights[at]! + half));
+        covers[doc] = Math.max(covers[doc]!, cover);
+        sures[doc] = Math.max(sures[doc]!, guess || part[at] === EVERYDAY_WORD ? Math.min(GUESS, cover) : cover);
       }
-    const rare = Math.log(1 + (count - best.size + 0.5) / (best.size + 0.5)) + 0.2;
+      if (any) matched.add(form);
+    }
+    const seen = hit.length;
     // A rare word says more about which entry is meant; every word says something about how much of
     // the question is answered. One that no entry has weighs as much as one that a single entry has.
+    // The rarest word is as often an odd choice of words as the subject, so it leads by less than its rarity.
+    const rarity = Math.log(1 + (count - seen + 0.5) / (seen + 0.5));
+    const rare = (rarity + 0.6) ** 0.6;
     const little = LITTLE.has(word) && !means.has(word) ? 0.35 : 1;
-    const full = 1 + Math.log(1 + (count + 0.5) / (Math.max(1, best.size) + 0.5)) / 2;
+    const full = 1 + Math.log(1 + (count + 0.5) / (Math.max(1, seen) + 0.5)) / 2;
     const share = little * full;
     whole += share;
     // How sure an answer is goes by every word: one that says little may still be what makes it another question.
     wholeSure += full;
-    if (!best.size)
-      missing.push(clip((typed.get(word) ?? word).replace(/^[^\p{L}\p{N}.]+|[^\p{L}\p{N}+#]+$/gu, ''), 40));
-    for (const [doc, b] of best) {
-      score[doc]! += little * rare * b.gain;
-      covered[doc]! += share * b.cover;
-      sure[doc]! += full * b.sure;
-      if (b.sure > 0.5) strong[doc]!++;
+    if (!seen) missing.push(clip((typed.get(word) ?? word).replace(/^[^\p{L}\p{N}.]+|[^\p{L}\p{N}+#]+$/gu, ''), 40));
+    for (const doc of hit) {
+      score[doc]! += little * rare * gains[doc]!;
+      covered[doc]! += share * covers[doc]!;
+      sure[doc]! += full * sures[doc]!;
+      if (sures[doc]! > 0.5) strong[doc]!++;
+      gains[doc] = covers[doc] = sures[doc] = 0;
     }
   }
 
@@ -511,20 +604,21 @@ export function searchKnowledge(
     let f = 0.5 + 0.5 * cover;
     if (asked.length <= 5) {
       const terms = d.keywords;
-      f *= 1 + 0.3 * asked.filter((word) => terms.has(word)).length;
+      f *= 1 + 0.08 * asked.filter((word) => terms.has(word)).length;
     }
     // Short technical queries often match a guide's explicit keyword phrase.
     if (asked.length <= 5 && d.entry.keywords.some((k) => k.toLowerCase() === raw.toLowerCase())) f *= 2;
     f *= 1 + 0.2 * Math.min(3, pairs.filter((p) => d.head.includes(p)).length);
     if (intents.some((i) => d.intents.has(i))) f *= 1.05;
     if (own.size && !workspace) {
-      // Prefer target-specific advice when multiple terms support it.
+      // Prefer target-specific advice when multiple terms support it. A little: what holds for any game is often the answer.
       const target = related.has('game') && strong[doc]! >= 2;
-      f *= own.has(d.workspace) ? (target ? 2 : 1) : related.has(d.workspace) ? 0.65 : 0.35;
+      f *= own.has(d.workspace) ? (target ? 1.25 : 1) : related.has(d.workspace) ? 0.65 : 0.35;
     }
     f *= AGE_FACTOR[freshnessOf(d.entry.reviewed, now)] * EVIDENCE_FACTOR[d.entry.evidence];
     ranked.push({ doc, score: s * f, cover });
   });
+  if (!own.size && !workspace) byKind(index, ranked, all);
   ranked.sort((a, b) => b.score - a.score || (index.docs[a.doc]!.entry.id < index.docs[b.doc]!.entry.id ? -1 : 1));
   const kept = ranked.filter((r) => r.score >= (ranked[0]?.score ?? 0) * 0.2);
   if (!kept.length)
@@ -564,6 +658,29 @@ export function searchKnowledge(
     };
   }
   return { kind: 'search', query, hits, total: kept.length, gap };
+}
+
+/**
+ * When nobody said what kind of work a question is about, two things tell: that it names one, and that most of what
+ * fits it is for one. Guides of that kind go up; nothing goes away.
+ */
+function byKind(index: Index, ranked: { doc: number; score: number }[], words: readonly string[]): void {
+  const said = NAMED.filter((n) => words.some((w) => n.said.has(w))).map((n) => n.kinds);
+  // The narrower name counts: a VR game is no game for any device.
+  const wide = (kinds: readonly WorkspaceId[]) =>
+    said.some((other) => other.length < kinds.length && other.every((k) => kinds.includes(k)));
+  const named = new Set(said.filter((kinds) => !wide(kinds)).flat());
+  const fits = new Map<WorkspaceId, number>();
+  let all = 0;
+  for (const { doc, score } of [...ranked].sort((a, b) => b.score - a.score || a.doc - b.doc).slice(0, AGREE_AMONG)) {
+    const kind = index.docs[doc]!.workspace;
+    fits.set(kind, (fits.get(kind) ?? 0) + score);
+    all += score;
+  }
+  for (const r of ranked) {
+    const kind = index.docs[r.doc]!.workspace;
+    r.score *= (1 + (AGREES * (fits.get(kind) ?? 0)) / all) * (named.has(kind) ? 1 + NAMES_IT : 1);
+  }
 }
 
 /** Topics to look at when a search finds little: those of what was found, or else the chat's own. */
@@ -650,10 +767,18 @@ export interface KnowledgeRead {
 
 const REF = /^([a-z0-9/-]+)(?:#([^\s#@]+))?(?:@(\d{1,9}))?$/;
 
+/** A part of an entry that was asked for: its body from `from` up to `to`. */
+interface Wanted {
+  entry: KnowledgeEntry;
+  from: number;
+  to: number;
+  section: Section | null;
+  sections: Section[];
+}
+
 /**
  * Up to four entries by their ids. An id may name one section (id#section), and may go on from a
- * place in the text (the `next` of an earlier read). All share one budget; what a short entry
- * doesn't use goes to the ones after it.
+ * place in the text (the `next` of an earlier read). All share one budget, see shareOut.
  */
 export function readKnowledge(
   catalog: KnowledgeCatalog,
@@ -663,7 +788,7 @@ export function readKnowledge(
 ): KnowledgeRead {
   const refs = [...new Set(args.ids.map((i) => i.trim()).filter(Boolean))];
   const out: KnowledgeRead = { kind: 'read', entries: [], notRead: [] };
-  const found: { entry: KnowledgeEntry; from: number; to: number; section: Section | null; sections: Section[] }[] = [];
+  const found: Wanted[] = [];
   for (const ref of refs.slice(0, READ_MAX)) {
     const skip = (reason: string) => out.notRead.push({ ref: clip(ref, 200), reason });
     const m = REF.exec(ref);
@@ -690,10 +815,9 @@ export function readKnowledge(
     out.notRead.push({ ref: clip(ref, 200), reason: `One read gives ${READ_MAX} at most. Ask for this one next.` });
   if (over.length > 10) out.notRead.push({ ref: `${over.length - 10} more`, reason: 'Too many at once.' });
 
-  let left = READ_MAX_CHARS;
+  const ends = shareOut(found);
   found.forEach(({ entry, from, to, section, sections }, i) => {
-    const end = cutAt(entry.body, from, to, Math.floor(left / (found.length - i)));
-    left -= end - from;
+    const end = ends[i]!;
     const whole = from === 0 && end === entry.body.length;
     const base = section ? `${entry.id}#${section.slug}` : entry.id;
     out.entries.push({
@@ -719,11 +843,46 @@ export function readKnowledge(
   return out;
 }
 
+/**
+ * Where each part stops, so that all fit in one read. Each first keeps half of an even share, or its whole first section
+ * where that is longer and still fits in an even share. Then as many as possible come whole, those that lack the least
+ * first. What is left goes to the ones that are cut, and those stop at the end of a section where that isn't too early.
+ */
+function shareOut(found: readonly Wanted[]): number[] {
+  if (found.length < 2) return found.map((w) => cutAt(w.entry.body, w.from, w.to, READ_MAX_CHARS));
+  const even = Math.floor(READ_MAX_CHARS / found.length);
+  const parts = found.map((w) => {
+    const length = w.to - w.from;
+    const first = (w.sections.find((s) => s.from > w.from && s.from < w.to)?.from ?? w.from) - w.from;
+    return { w, length, got: Math.min(length, Math.max(Math.floor(even / 2), first <= even ? first : 0)) };
+  });
+  let left = READ_MAX_CHARS - parts.reduce((sum, p) => sum + p.got, 0);
+  const give = (p: (typeof parts)[number], much: number) => {
+    p.got += much;
+    left -= much;
+  };
+  const lacks = (p: (typeof parts)[number]) => p.length - p.got;
+  for (const p of [...parts].sort((a, b) => lacks(a) - lacks(b))) if (lacks(p) <= left) give(p, lacks(p));
+  const cut = parts.filter((p) => lacks(p) > 0);
+  cut.forEach((p, k) => give(p, tidyCut(p.w, p.got + Math.floor(left / (cut.length - k))) - p.got));
+  // Stopping early leaves something over: enough, at times, for one more section.
+  for (const p of cut) give(p, Math.max(0, tidyCut(p.w, p.got + left) - p.got));
+  return parts.map((p) => p.w.from + p.got);
+}
+
+/** How much of a part to give within `room`: up to the end of its last whole section, unless that wastes over half. */
+function tidyCut({ entry, from, to, sections }: Wanted, room: number): number {
+  if (to - from <= room) return to - from;
+  const last = sections.findLast((s) => s.from >= from + room / 2 && s.from <= from + room);
+  return (last?.from ?? cutAt(entry.body, from, to, room)) - from;
+}
+
 /** Where to stop within `room`: at the end, else between two paragraphs, else at a line, else anywhere. */
 function cutAt(body: string, from: number, to: number, room: number): number {
   if (to - from <= room) return to;
   const max = from + room;
-  let fence = false;
+  // A read that goes on may begin inside a block of code.
+  let fence = (body.slice(0, from).match(/^ {0,3}(?:`{3}|~{3})/gm)?.length ?? 0) % 2 === 1;
   let blank = 0;
   let line = 0;
   for (let at = from; at < max; at = line) {

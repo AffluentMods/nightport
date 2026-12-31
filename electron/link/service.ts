@@ -36,17 +36,19 @@ import type {
   UiEvent,
 } from '../shared/types';
 import { EFFORT_LEVELS, PROVIDER_NAMES } from '../shared/types';
-import { leadOfProject } from '../shared/project-lead';
 import type { StudioStatus } from '../shared/game-studio';
 import type { RelayView } from '../shared/types';
 import type { Connection, Crew, ModelProfile } from '../shared/profiles';
 import { activityWords, toolWords } from '../shared/activity-words';
 import { costWords, planWord, windowShort, windowTitle } from '../shared/usage-words';
 import { UserError } from '../store/repo';
+import type { SnapshotCache } from '../computers/cache';
+import { Computers } from '../computers/service';
 import { Devices, LINK_KEY_LAPSE_MS, type Device } from '../remote/devices';
 import { pcAddresses } from '../remote/wire';
 import { fingerprintOf, makeLinkCert, type LinkCert } from './cert';
 import { BROADCAST_CHATS, LINK_API_VERSION, LinkCore, type LinkApi, type LinkFile } from './core';
+import { resolveLead } from './lead';
 import { generateKeyPair, keyPairFrom, type KeyPair } from './noise';
 import { RelayFront } from './relay-front';
 import type { RelaySocket, RelayStatus } from './relay';
@@ -220,7 +222,16 @@ export interface LinkServiceDeps {
     /** Tests only: a fixed identity key. Left out, the PC's own (kept in the OS's encrypted storage) is used. */
     pcKey?: KeyPair;
     connect?(url: string): RelaySocket;
+    /** Tests only, until the relay service allows it: my other PCs may use the relay too. */
+    computers?: boolean;
   };
+  /** Keeps what my other PCs showed, encrypted, for when they are off. */
+  computersCache?: SnapshotCache;
+  /** For tests: this PC's name. */
+  pcName?: string;
+  /** For tests: how often another PC is read, and the waits after a failure. */
+  computersEveryMs?: number;
+  computersWaitsMs?: number[];
   /** For tests. */
   interfaces?: () => ReturnType<typeof os.networkInterfaces>;
   port?: number;
@@ -288,7 +299,11 @@ export class LinkService {
    * service: the HTTPS server is one front for it, and a relay will be another.
    */
   readonly core: LinkCore;
+  /** My other PCs: who may read this one's workspace, and those this one reads (electron/computers). */
+  readonly computers: Computers;
   private server: LinkServer | null = null;
+  /** Whether the server that runs serves phones, or only my other PCs. */
+  private servesPhones = false;
   /** Whether a relay is serving the core, so events are published with the HTTPS server off. */
   private relayOn = false;
   /** Permission requests still open, by request id, for what `permission-resolved` must say. */
@@ -347,6 +362,30 @@ export class LinkService {
         deps.changed?.();
       },
     });
+    this.computers = new Computers({
+      settings: deps.settings,
+      log: deps.log,
+      notify: deps.notify,
+      changed: () => deps.changed?.(),
+      pcId: () => this.pcId(),
+      pcName: () => this.pcName(),
+      identity: () => this.identity(),
+      place: () =>
+        this.server?.listening
+          ? { hosts: this.where().hosts, port: this.port, fingerprint: this.cert().fingerprint }
+          : null,
+      problem: () => this.problem ?? this.where().problem,
+      apply: () => this.apply(),
+      snapshot: {
+        run: (channel, input) => this.run(channel, input),
+        appVersion: deps.appVersion,
+        hidden: (chatId) => deps.isTemp?.(chatId) === true,
+      },
+      ...(deps.computersCache ? { cache: deps.computersCache } : {}),
+      ...(deps.relay?.computers ? { relay: deps.relay } : {}),
+      ...(deps.computersEveryMs ? { readEveryMs: deps.computersEveryMs } : {}),
+      ...(deps.computersWaitsMs ? { waitsMs: deps.computersWaitsMs } : {}),
+    });
   }
 
   /** Whether anything can reach the core: the link is on, or a relay is. */
@@ -378,6 +417,7 @@ export class LinkService {
         pcKey: r.pcKey ?? this.identity(),
         core: this.core,
         devices: this.devices,
+        ...(r.computers ? { computers: this.computers } : {}),
         log: this.deps.log,
         ...(r.connect ? { connect: r.connect } : {}),
       });
@@ -505,7 +545,7 @@ export class LinkService {
   }
 
   private pcName(): string {
-    return os.hostname().slice(0, 60) || 'This PC';
+    return (this.deps.pcName ?? os.hostname()).slice(0, 60) || 'This PC';
   }
 
   /** Where to listen, and what the phone is told to try. LAN first, then Tailscale. */
@@ -536,8 +576,8 @@ export class LinkService {
     const w = this.where();
     return {
       enabled: s.enabled,
-      listening: this.server?.listening ?? false,
-      host: this.host,
+      listening: s.enabled && (this.server?.listening ?? false),
+      host: s.enabled ? this.host : null,
       port: this.port,
       hosts: w.hosts,
       addresses: pcAddresses(this.interfaces()),
@@ -561,25 +601,28 @@ export class LinkService {
   private async applyNow(): Promise<void> {
     const s = this.settings();
     const w = this.where();
+    // My other PCs come to the same server, with phones or without them.
+    const serve = s.enabled || this.computers.sharing;
+    this.computers.start();
     this.enabledNow = s.enabled;
     if (s.enabled) this.core.start();
     else if (!this.relayOn) {
       this.core.stop();
       this.stopTelling();
     }
-    if (!s.enabled || !w.host) {
+    if (!serve || !w.host) {
       await this.stopServer();
       this.host = null;
-      this.problem = s.enabled ? w.problem : null;
+      this.problem = serve ? w.problem : null;
       this.stopTimers();
-      if (s.enabled) {
-        this.startRecheck();
-        this.startHuddleWatch();
-      }
+      if (serve) this.startRecheck();
+      if (s.enabled) this.startHuddleWatch();
       return;
     }
-    if (this.server?.listening && this.host === w.host) return;
+    if (this.server?.listening && this.host === w.host && this.servesPhones === s.enabled) return;
     await this.stopServer();
+    if (!s.enabled) this.stopTimers();
+    this.servesPhones = s.enabled;
     this.server = new LinkServer({
       cert: this.cert(),
       devices: this.devices,
@@ -588,6 +631,8 @@ export class LinkService {
       pcName: () => this.pcName(),
       pcId: () => this.pcId(),
       core: this.core,
+      computers: this.computers,
+      phones: s.enabled,
     });
     try {
       this.port = await this.server.listen(w.host, this.deps.port ?? DEFAULT_LINK_PORT);
@@ -605,7 +650,7 @@ export class LinkService {
       this.deps.log.warn('link_listen_failed', { host: w.host, code: code ?? String(e) });
     }
     this.startRecheck();
-    this.startHuddleWatch();
+    if (s.enabled) this.startHuddleWatch();
   }
 
   private startRecheck(): void {
@@ -679,6 +724,7 @@ export class LinkService {
   }
 
   async close(): Promise<void> {
+    this.computers.stop();
     this.stopTimers();
     this.stopTelling();
     this.relayFront?.dispose();
@@ -1139,16 +1185,13 @@ export class LinkService {
       try {
         // Archived chats and those that are only there for a while are not in this list.
         const chats = await this.run<Chat[]>('chats:list', { projectId: p.id });
-        let lead = leadOfProject(p, chats, teams, null);
-        // Nobody picked, and no team: the one its workspace setup made, when there is one.
-        if (!lead && chats.length > 1) {
-          studios ??= this.run<StudioStatus[]>('gameStudio:statuses').catch(() => [] as StudioStatus[]);
-          const made = (await studios)
-            .find((x) => x.projectId === p.id)
-            ?.members.find((m) => m.roleId === 'studio-lead');
-          lead = leadOfProject(p, chats, teams, made?.chatId);
-        }
-        if (lead) leads.set(p.id, str(lead.id));
+        const lead = await resolveLead(
+          p,
+          chats,
+          teams,
+          () => (studios ??= this.run<StudioStatus[]>('gameStudio:statuses').catch(() => [] as StudioStatus[])),
+        );
+        if (lead !== null) leads.set(p.id, str(lead));
       } catch {
         // This project's row opens its list.
       }

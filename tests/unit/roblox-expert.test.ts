@@ -1,6 +1,6 @@
 // The Roblox knowledge pack: that every entry can be used, says where it comes from, claims no more than was run, and
 // repeats neither another entry nor one of the Roblox cards. The Luau in it is tested by its own tests under
-// tests/qa/knowledge-roblox/tests, which run here too when the Roblox tools are on this computer.
+// tests/unit/knowledge/roblox/tests, which run here too when the Roblox tools are on this computer.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,8 +10,9 @@ import { WORKSPACE_IDS } from '../../electron/shared/workspace';
 const ROOT = join(__dirname, '../..');
 const PACK = join(ROOT, 'electron/knowledge/packs/roblox.json');
 const LAB = join(ROOT, 'tests/qa/knowledge-roblox');
+const CODE = join(ROOT, 'tests/unit/knowledge/roblox');
 const CARDS = join(ROOT, 'electron/roblox/vault-template');
-// The published source leaves tests/qa out: what needs the lab is skipped there.
+// The published source leaves tests/qa out: only making the pack anew is skipped there.
 const hasLab = existsSync(LAB);
 
 interface Entry {
@@ -28,7 +29,7 @@ interface Entry {
 
 const entries = JSON.parse(readFileSync(PACK, 'utf8')) as Entry[];
 const prose = (body: string) => body.replace(/```[\s\S]*?```/g, ' ');
-const luau = (dir: string) => readdirSync(join(LAB, dir)).filter((f) => f.endsWith('.luau'));
+const luau = (dir: string) => readdirSync(join(CODE, dir)).filter((f) => f.endsWith('.luau'));
 
 /** Runs of `size` words, for finding text that is there twice. */
 function runs(text: string, size: number): Set<string> {
@@ -150,11 +151,10 @@ describe('the Roblox knowledge pack', () => {
     for (const e of entries) {
       const proof = e.body.slice(e.body.indexOf('## Proof and gaps'));
       expect(proof, e.id).toMatch(/\bnot (run|proven)|nothing (here )?was/i);
-      const named = /tests\/qa\/knowledge-roblox\/tests\/[a-z]+\.test\.luau/.exec(proof)?.[0];
+      const named = /tests\/unit\/knowledge\/roblox\/tests\/[a-z]+\.test\.luau/.exec(proof)?.[0];
       expect(Boolean(named), e.id).toBe(e.evidence === 'tested');
       if (!named) continue;
       expect(proof, e.id).toContain('plain Luau');
-      if (!hasLab) continue;
       const test = readFileSync(join(ROOT, named), 'utf8');
       const modules = [...e.body.matchAll(/^## Reference module: (\w+)$/gm)].map((m) => m[1]!);
       if (!modules.length) expect(e.id).toBe('roblox/reference-implementations/a-fight-in-one-test');
@@ -229,8 +229,8 @@ describe('the Roblox knowledge pack', () => {
   });
 });
 
-describe.skipIf(!hasLab)('the Luau behind the pack', () => {
-  it('is in the pack word for word: the pack is built from what is tested', async () => {
+describe('the Luau behind the pack', () => {
+  it.skipIf(!hasLab)('is in the pack word for word: the pack is built from what is tested', async () => {
     const { buildPack } = (await import(
       /* @vite-ignore */ `file://${join(LAB, 'build.mjs').replaceAll('\\', '/')}`
     )) as {
@@ -242,7 +242,7 @@ describe.skipIf(!hasLab)('the Luau behind the pack', () => {
   it('is used: each module has an entry and a test, each adapter an entry', () => {
     const bodies = entries.map((e) => e.body).join('\n');
     const tests = luau('tests')
-      .map((f) => readFileSync(join(LAB, 'tests', f), 'utf8'))
+      .map((f) => readFileSync(join(CODE, 'tests', f), 'utf8'))
       .join('\n');
     for (const f of luau('modules')) {
       const name = f.replace('.luau', '');
@@ -254,7 +254,7 @@ describe.skipIf(!hasLab)('the Luau behind the pack', () => {
 
   it('knows no engine, clock or chance in its modules, so that a test can replay them', () => {
     for (const f of luau('modules')) {
-      const code = readFileSync(join(LAB, 'modules', f), 'utf8').replace(/--.*$/gm, '');
+      const code = readFileSync(join(CODE, 'modules', f), 'utf8').replace(/--.*$/gm, '');
       expect(code, f).toMatch(/^\s*local /);
       expect(code, f).not.toMatch(
         /\b(game|workspace|task|os|script)\s*[.:]|\bmath\.random|\bInstance\.new|\brequire\(/,
@@ -266,7 +266,7 @@ describe.skipIf(!hasLab)('the Luau behind the pack', () => {
   const tools = join(process.env.LOCALAPPDATA ?? '', 'AffluentLabs/roblox-tools');
   const real = process.env.NIGHTPORT_REAL_ROBLOX_TOOLS === '1' && existsSync(join(tools, 'luau.exe'));
   const run = (exe: string, args: string[]) => {
-    const r = spawnSync(join(tools, exe), args, { cwd: LAB, encoding: 'utf8', windowsHide: true });
+    const r = spawnSync(join(tools, exe), args, { cwd: CODE, encoding: 'utf8', windowsHide: true });
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
   };
 

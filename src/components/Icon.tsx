@@ -6,6 +6,7 @@ import { useIsClaudeWork } from '../workAccount';
 // assets). Icons sit next to text labels; an icon alone always has an aria-label on its button.
 
 const PATHS = {
+  pin: 'M8 3h8l-1 8 4 4H5l4-4zM12 15v7',
   plus: 'M12 5v14M5 12h14',
   chevronRight: 'M9 6l6 6-6 6',
   chevronLeft: 'M15 6l-6 6 6 6',

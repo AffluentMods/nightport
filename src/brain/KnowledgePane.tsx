@@ -110,6 +110,9 @@ export function KnowledgePane({
     // In a narrow window a topic's guides are under the list it was picked from.
     else mainRef.current?.querySelector('[data-guide]')?.scrollIntoView({ block: 'nearest' });
   }, []);
+  useEffect(() => {
+    if (!guide && !place && !query.trim() && cameFrom.current) settled();
+  }, [guide, place, query, settled]);
   const toggle = (id: WorkspaceId) =>
     setOpen((cur) => {
       const next = new Set(cur);
@@ -227,6 +230,19 @@ export function KnowledgePane({
           </nav>
 
           <div className="kn-main" ref={mainRef} data-testid="knowledge-main">
+            {place && !guide && !asked && (
+              <button
+                className="ghost small kn-back"
+                data-testid="knowledge-explore"
+                onClick={() => {
+                  setPlace(null);
+                  searchRef.current?.focus();
+                }}
+              >
+                <Icon name="chevronLeft" size={14} />
+                Explore topics
+              </button>
+            )}
             {guide ? (
               <Guide
                 key={guide}
@@ -254,7 +270,7 @@ export function KnowledgePane({
                 onShown={settled}
               />
             ) : (
-              map && <Start />
+              map && <Start map={map} onPick={pick} onRead={read} />
             )}
           </div>
         </div>
@@ -263,20 +279,93 @@ export function KnowledgePane({
   );
 }
 
-/** Nothing picked yet: how to go about it, and what the marks on a guide mean. */
-function Start() {
+/** Pick from the permitted map only. No guide bodies are loaded until requested. */
+function Start({ map, onPick, onRead }: { map: KnowledgeMap; onRead(id: string): void; onPick(place: Place): void }) {
+  const [compact, setCompact] = useState(false);
+  const topics = map.workspaces.flatMap((w) =>
+    w.topics.map((t) => ({ ...t, workspace: w.id, title: w.title, own: w.own })),
+  );
+  const featured = topics.filter((t) => t.workspace === 'web' && ['ui', 'accessibility', 'testing'].includes(t.topic));
+  const suggested = map.workspaces
+    .flatMap((w) => w.topics.slice(0, w.own ? 3 : 1).map((t) => ({ ...t, workspace: w.id, title: w.title })))
+    .filter((t) => !featured.some((f) => f.workspace === t.workspace && f.topic === t.topic))
+    .slice(0, 6);
   return (
     <div className="kn-start" data-testid="knowledge-start">
-      <h2>Pick a topic, or search</h2>
-      <p>Each guide helps you decide, shows a worked example and says how to check the result.</p>
-      <dl>
-        <dt>Tested</dt>
-        <dd>It was run, and the result is on record.</dd>
-        <dt>From its sources, not run</dt>
-        <dd>It was checked against the pages it names, but not tried out.</dd>
-        <dt>Draft, not checked</dt>
-        <dd>Look it up before you rely on it.</dd>
-      </dl>
+      {featured.length > 0 && (
+        <section className="kn-lab">
+          <div className="kn-demo" aria-hidden="true">
+            <div className={compact ? 'kn-device compact' : 'kn-device'}>
+              <div className="kn-bar">
+                <i />
+                <i />
+                <i />
+              </div>
+              <div className="kn-wire">
+                <div />
+                <div />
+                <div />
+              </div>
+            </div>
+          </div>
+          <div className="kn-caption">
+            <button
+              className="secondary small"
+              aria-pressed={compact}
+              onClick={() => setCompact(!compact)}
+              data-testid="knowledge-resize"
+            >
+              Narrow preview
+            </button>
+            <h2>Design for smaller screens</h2>
+            <p>
+              {compact
+                ? 'Stack the panels in reading order. Keep the primary action within reach.'
+                : 'Try a narrower window to see how a two-column layout can fit a phone.'}
+            </p>
+            <div className="kn-links">
+              {featured.map((t) => (
+                <button
+                  className="ghost small"
+                  key={t.topic}
+                  onClick={() => onPick({ workspace: t.workspace, topic: t.topic })}
+                >
+                  {topicTitle(t.topic)} <Icon name="arrowRight" size={13} />
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+      {map.workspaces.some((w) => w.id === 'web') && <ContrastDemo onRead={onRead} />}
+      {suggested.length > 0 && (
+        <>
+          <h2>Explore topics</h2>
+          <div className="kn-picks">
+            {suggested.map((t) => (
+              <button key={t.workspace + t.topic} onClick={() => onPick({ workspace: t.workspace, topic: t.topic })}>
+                <span>
+                  <small>{t.title}</small>
+                  {topicTitle(t.topic)}
+                </span>
+                <Count n={t.entries} />
+                <Icon name="chevronRight" size={14} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <details>
+        <summary>How to read the evidence labels</summary>
+        <dl>
+          <dt>Tested</dt>
+          <dd>Check the guide for which examples ran and which checks still need a device or service.</dd>
+          <dt>From its sources, not run</dt>
+          <dd>The guide was checked against its sources.</dd>
+          <dt>Draft, not checked</dt>
+          <dd>Verify the advice before relying on it.</dd>
+        </dl>
+      </details>
     </div>
   );
 }
@@ -365,3 +454,58 @@ const Count = ({ n }: { n: number }) => (
     <span className="kn-said"> {n === 1 ? 'guide' : 'guides'}</span>
   </span>
 );
+
+/** WCAG relative luminance for an opaque sRGB gray on white. */
+function ContrastDemo({ onRead }: { onRead(id: string): void }) {
+  const [gray, setGray] = useState(118);
+  const channel = gray / 255;
+  const luminance = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  const ratio = 1.05 / (luminance + 0.05);
+  const hex = '#' + gray.toString(16).padStart(2, '0').repeat(3);
+  return (
+    <section className="kn-lab" data-testid="knowledge-contrast">
+      <div className="kn-demo" aria-hidden="true">
+        <div className="kn-swatch" style={{ color: hex }}>
+          <strong>Aa</strong>
+          <span>Read the fine print</span>
+        </div>
+      </div>
+      <div className="kn-caption">
+        <h2>Try text contrast</h2>
+        <label className="kn-tone">
+          Gray on white
+          <input
+            type="range"
+            min="0"
+            max="255"
+            value={gray}
+            aria-valuetext={hex}
+            onChange={(e) => setGray(e.currentTarget.valueAsNumber)}
+          />
+          <code>{hex}</code>
+        </label>
+        <p>
+          <output>
+            {ratio.toFixed(3)}:1 &middot; {ratio >= 4.5 ? 'Meets' : 'Below'} WCAG AA for normal text
+          </output>
+        </p>
+        <div className="kn-links">
+          <button
+            className="ghost small"
+            data-guide="web/color/steps-by-contrast"
+            onClick={() => onRead('web/color/steps-by-contrast')}
+          >
+            Build a color scale <Icon name="arrowRight" size={13} />
+          </button>
+          <button
+            className="ghost small"
+            data-guide="web/contrast/text-on-pictures-and-glass"
+            onClick={() => onRead('web/contrast/text-on-pictures-and-glass')}
+          >
+            Text over images <Icon name="arrowRight" size={13} />
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}

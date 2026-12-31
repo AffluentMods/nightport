@@ -26,13 +26,11 @@ export function planBackAt(plan: PlanUsage | null, now = Date.now()): number | n
 }
 
 /** How the message that carries a chat on begins; what it is known by among the chat's reminders. */
-const GO_ON = 'Your plan is back.';
+const GO_ON = 'Your plan is back. Carry on with what you were doing when it ran out.';
 export const isGoOn = (text: string): boolean => text.startsWith(GO_ON);
 
 /** What the chat gets once its plan is back, with my last message in case it never arrived. */
 export function goOnText(lastWords: string | null): string {
   const said = lastWords?.trim().slice(0, 1200);
-  return `${GO_ON} Carry on with what you were doing when it ran out.${
-    said ? ` My last message, in case it didn't reach you:\n\n${said}` : ''
-  }`;
+  return `${GO_ON}${said ? ` My last message, in case it didn't reach you:\n\n${said}` : ''}`;
 }

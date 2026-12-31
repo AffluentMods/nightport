@@ -1,5 +1,23 @@
 [
   {
+    "version": "1.7.3",
+    "date": "2026-12-30",
+    "items": [
+      "Finish active work before switching AI. Ctrl-click chats or Shift-click a range, then right-click to edit names, accounts, models and effort together.",
+      "Right-click a tab to edit one chat. More actions keeps the sidebar menu short.",
+      "Pin tabs to protect them from bulk closing. Drag tabs to reorder them or move a chat to another project from its menu.",
+      "Open the new Focus view on Home to keep your prompt and pending decisions in reach.",
+      "See project leads, builders and messages in Workspace. Pair another PC for a read-only view of its workspace.",
+      "Checks now flags missing, partial and outdated results before you sign off.",
+      "Browse 519 development guides across 13 workspace types, including optional Roblox guides. Try interactive layout and contrast examples.",
+      "Long offline dictations can start transcribing during pauses while you speak.",
+      "Browser tasks stay in a tab group in your existing window. Select the tab yourself for screenshots and element picking.",
+      "Switching accounts with the same AI keeps your model and effort. The previous account's usage warning and restart reminder no longer follow you.",
+      "An empty model list can be retried without leaving the chat. Late replies no longer replace another AI's model list.",
+      "Long account and model names stay inside the bulk editor."
+    ]
+  },
+  {
     "version": "1.6.0",
     "date": "2026-12-30",
     "items": [

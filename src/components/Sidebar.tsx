@@ -1,4 +1,7 @@
+import { BulkChats } from './BulkChats';
+import { isRemote } from '../remote/bridge';
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { Select } from './Select';
 import type { Crew } from '../../electron/shared/profiles';
 import type { Chat, Project, ProjectFolder, ProviderId, Schedule, HuddleSummary } from '../../electron/shared/types';
 import { FOLDER_COLORS } from '../../electron/shared/types';
@@ -27,7 +30,14 @@ import {
   rowsOfHuddle,
   type ProjectRow,
 } from '../project-rows';
-import { openProjectRow, OPEN_PROJECTS_KEY, useKeptIds, useSidebarView } from '../sidebar-view';
+import {
+  openProjectRow,
+  OPEN_PROJECTS_KEY,
+  useProjectNames,
+  setProjectName,
+  useKeptIds,
+  useSidebarView,
+} from '../sidebar-view';
 import './project-rows.css';
 
 /** Drag payloads: a project or a folder, by id. */
@@ -164,6 +174,7 @@ interface Props {
   onDeleteFolder(folder: ProjectFolder): void;
   onToggleFolder(folder: ProjectFolder): void;
   /** Files a chat in a folder of mine, or (null) takes it out. Where it works doesn't change. */
+  onMoveProjectChat?(chat: Chat, projectId: number): void;
   onMoveChat(chat: Chat, folderId: number | null): void;
   /** My schedules, by their chat. */
   schedules?: Map<number, Schedule>;
@@ -220,6 +231,8 @@ export function mainProjectOf(chats: readonly Chat[]): number | null {
 }
 
 interface RowTools {
+  picked: ReadonlySet<number>;
+  leadByProject: ReadonlyMap<number, number>;
   openMenu(e: React.MouseEvent | React.KeyboardEvent, label: string, items: MenuItem[]): void;
   chatMenu(chat: Chat): MenuItem[];
   renamingChat: number | null;
@@ -382,15 +395,13 @@ function ChatRow({
   words,
   label,
   tag,
-  fixed = false,
 }: {
   chat: Chat;
   selected: boolean;
   activity?: ChatActivity;
   /** A quiet word after its name: "Lead", or the folder of mine it is in. */
   tag?: string;
-  /** Under its project, where there is nowhere to drag it to. */
-  fixed?: boolean;
+
   /** Say what it's doing in a word too ("Working", "Needs you", "Idle"), as project mode's agent list does. */
   words?: boolean;
   /** Shown instead of the title: project mode names an agent by role and model ("Builder · Claude"). */
@@ -413,21 +424,23 @@ function ChatRow({
   const schedule = rows.scheduleOf(chat.id);
   return (
     <div
-      className={`row chat-line ${selected ? 'selected' : ''} ${slot?.at ? `drop-${slot.at}` : ''} ${schedule ? 'schedule-line' : ''}`}
-      draggable={!fixed}
-      onDragStart={fixed ? undefined : (e) => lift(e, CHAT_DRAG, chat.id)}
+      className={`row chat-line ${rows.picked.has(chat.id) ? 'batch-picked' : ''} ${selected ? 'selected' : ''} ${slot?.at ? `drop-${slot.at}` : ''} ${schedule ? 'schedule-line' : ''}`}
+      draggable
+      onDragStart={(e) => lift(e, CHAT_DRAG, chat.id)}
       {...slot?.props}
     >
       <button
         type="button"
         className={`row-main chat-row ${selected ? 'selected' : ''}`}
+        data-batch-chat={chat.id}
+        aria-pressed={rows.picked.size ? rows.picked.has(chat.id) : undefined}
         aria-current={selected ? 'page' : undefined}
         aria-haspopup="menu"
         onContextMenu={menu}
         onKeyDown={(e) => {
           if (isMenuKey(e)) menu(e);
         }}
-        title={`${r.name(chat.title)}\n${providerLabel} chat${chat.branch ? ` on branch ${r.name(chat.branch)}` : ''}${note ? `\nWorks in ${r.name(note)}` : ''}\n${fixed ? '' : 'Drag it onto a folder to file it. '}Right-click for more.`}
+        title={`${r.name(chat.title)}\n${providerLabel} chat${chat.branch ? ` on branch ${r.name(chat.branch)}` : ''}${note ? `\nWorks in ${r.name(note)}` : ''}\nCtrl-click to select chats. Shift-click for a range. Right-click for more.`}
         onClick={onOpen}
         data-testid={note === undefined ? `chat-${chat.id}` : undefined}
       >
@@ -805,6 +818,12 @@ function ChatFolder({
   };
   const open = !f.collapsed;
   const some = (k: 'busy' | 'waiting' | 'unseen' | 'background') => inside.some((c) => activity[c.id]?.[k]);
+  // In folder view a lead represents its project only when it is in this folder.
+  const insideIds = new Set(inside.map((c) => c.id));
+  const unread = inside.some((c) => {
+    const lead = rows.leadByProject.get(c.projectId);
+    return activity[c.id]?.unseen && (!lead || !insideIds.has(lead) || c.id === lead);
+  });
   const working = inside.filter((c) => activity[c.id]?.busy).length;
   const current = inside.some((c) => c.id === selectedChatId);
   const { crews, edition, profileById } = useProfilesStore();
@@ -1014,7 +1033,7 @@ function ChatFolder({
                   title="A chat here has subagents or commands running in the background"
                   aria-label="A chat here has subagents or commands running in the background"
                 />
-              ) : working === 0 && !open && some('unseen') ? (
+              ) : working === 0 && !open && unread ? (
                 <span
                   className="dot unseen"
                   title="A chat here finished while you were elsewhere"
@@ -1110,7 +1129,9 @@ function ProjectGroup({
   onOpenHuddle,
   onDeleteHuddle,
   onPlace,
+  onDropChat,
 }: {
+  onDropChat?(id: number): void;
   row: ProjectRow;
   /** Its chats that fit the filter; without one, all but the snoozed ones. */
   shown: Chat[];
@@ -1142,7 +1163,7 @@ function ProjectGroup({
   const waiting = shown.filter((c) => activity[c.id]?.waiting);
   const working = shown.filter((c) => activity[c.id]?.busy).length;
   const background = shown.some((c) => activity[c.id]?.background);
-  const unseen = shown.filter((c) => activity[c.id]?.unseen && c.id !== selectedChatId).length;
+  const unseen = lead && lead.id !== selectedChatId && activity[lead.id]?.unseen;
   const wide = open || forced;
   const mine = shown.some((c) => c.id === selectedChatId);
   // Closed, the open chat still shows under it unless it is the one that leads, and so does one I rename.
@@ -1152,10 +1173,11 @@ function ProjectGroup({
   const rooms = huddles.filter((h) => wide || h.status === 'running' || h.ready || h.id === selectedHuddleId);
   const selected = !wide && lead !== null && lead.id === selectedChatId;
   const slot = useSlot(
-    [PROJECT_DRAG],
-    (_t, e) => half(e),
-    (_t, id, w) => {
-      if (id !== project.id) onPlace(id, w);
+    onDropChat ? [PROJECT_DRAG, CHAT_DRAG] : [PROJECT_DRAG],
+    (type, e) => (type === CHAT_DRAG ? 'into' : half(e)),
+    (type, id, w) => {
+      if (type === CHAT_DRAG) onDropChat?.(id);
+      else if (id !== project.id) onPlace(id, w);
     },
   );
   const names = [row.name, project.name, ...row.folders.map((f) => f.name)];
@@ -1175,11 +1197,6 @@ function ProjectGroup({
       className={`folder-group project-group ${slot.at ? `drop-${slot.at}` : ''}`}
       data-testid={`project-${project.id}`}
       {...slot.props}
-      onDragOver={(e) => {
-        // A chat isn't filed on a project's row: it stops here, so the list under it doesn't take it out of its folder.
-        if (e.dataTransfer.types.includes(CHAT_DRAG)) e.stopPropagation();
-        else slot.props.onDragOver(e);
-      }}
     >
       <div
         className={`row folder-row project-line ${selected ? 'selected' : ''} ${mine && !selected ? 'is-current' : ''} ${working ? 'is-working' : ''}`}
@@ -1230,11 +1247,12 @@ function ProjectGroup({
                 title="A chat here has subagents or commands running in the background"
                 aria-label="A chat here has subagents or commands running in the background"
               />
-            ) : unseen ? (
+            ) : null}
+            {unseen ? (
               <span
                 className="dot unseen"
-                title={`${unseen} ${unseen === 1 ? 'chat' : 'chats'} here finished while you were elsewhere`}
-                aria-label={`${unseen} finished, not opened yet`}
+                title={several ? 'Unread reply from the lead' : 'Unread reply'}
+                aria-label={several ? 'Unread reply from the lead' : 'Unread reply'}
                 data-testid={`project-unseen-${project.id}`}
               />
             ) : null}
@@ -1278,7 +1296,6 @@ function ProjectGroup({
                 chat={c}
                 label={labelOf(c)}
                 tag={tagOf(c)}
-                fixed
                 selected={selectedChatId === c.id}
                 activity={activity[c.id]}
                 onOpen={() => onOpenChat(c.id)}
@@ -1654,6 +1671,7 @@ export function Sidebar(props: Props) {
   const all = Object.values(props.chats).flat();
   const [renaming, setRenaming] = useState<number | null>(null);
   const [renamingChat, setRenamingChat] = useState<number | null>(null);
+  const [moving, setMoving] = useState<{ chat: Chat; to: number | null } | null>(null);
   const [renamingProject, setRenamingProject] = useState<number | null>(null);
   // Recording mode: a rename box would show the real name, so any open one is put away.
   const recordingOn = r.on;
@@ -1675,6 +1693,7 @@ export function Sidebar(props: Props) {
   const togglePin = (id: number) =>
     setPinnedIds(pinnedFolders.has(id) ? pinnedIds.filter((x) => x !== id) : [...pinnedIds, id]);
   const { chats, schedules, studioStatuses } = props;
+  const projectNames = useProjectNames();
   const everyRow = useMemo(
     () =>
       projectRows({
@@ -1686,8 +1705,8 @@ export function Sidebar(props: Props) {
         pinnedFolders,
         order: projectOrder,
         alone: (c) => schedules?.has(c.id) ?? false,
-      }),
-    [projects, folders, chats, teams, studioStatuses, pinnedFolders, projectOrder, schedules],
+      }).map((row) => ({ ...row, name: projectNames.get(row.project.id) ?? row.name })),
+    [projects, folders, chats, teams, studioStatuses, pinnedFolders, projectOrder, schedules, projectNames],
   );
   const context = useContextMenu();
   /** What a chat's menu has about its project: opening it, and who leads. */
@@ -1721,7 +1740,47 @@ export function Sidebar(props: Props) {
         : []),
     ];
   };
+  const [picked, setPicked] = useState(new Set<number>());
+  const [editing, setEditing] = useState<Chat[] | null>(null);
+  const anchor = useRef<HTMLElement | null>(null);
+  const available = new Map([...pinned.starred, ...pinned.recent, ...all].map((c) => [c.id, c]));
+  const chosen = [...picked].flatMap((id) => available.get(id) ?? []);
+  const clearSelection = () => {
+    setPicked(new Set());
+    anchor.current = null;
+  };
+  const selectRow = (event: React.MouseEvent<HTMLElement>) => {
+    if (isRemote || editing) return;
+    const row = (event.target as HTMLElement).closest<HTMLElement>('[data-batch-chat]');
+    if (!row) return;
+    const toggle = event.ctrlKey || event.metaKey;
+    if (!toggle && !event.shiftKey) {
+      clearSelection();
+      anchor.current = row;
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const id = Number(row.dataset.batchChat);
+    const next = toggle ? new Set(picked) : new Set<number>();
+    const visible = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-batch-chat]')).filter(
+      (el) => el.getClientRects().length,
+    );
+    const start = anchor.current ? visible.indexOf(anchor.current) : -1;
+    const end = visible.indexOf(row);
+    if (event.shiftKey && start >= 0 && end >= 0) {
+      for (const el of visible.slice(Math.min(start, end), Math.max(start, end) + 1))
+        next.add(Number(el.dataset.batchChat));
+    } else {
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      anchor.current = row;
+    }
+    setPicked(next);
+  };
   const rows: RowTools = {
+    picked,
+    leadByProject: new Map(everyRow.flatMap((row) => (row.lead ? [[row.project.id, row.lead.id] as const] : []))),
     openMenu: context.open,
     scheduleOf: (id) => props.schedules?.get(id),
     renamingChat,
@@ -1729,144 +1788,169 @@ export function Sidebar(props: Props) {
       setRenamingChat(null);
       if (title && title !== chat.title) props.onChatAction(chat, 'rename', title);
     },
-    chatMenu: (c) => [
-      {
-        id: 'open',
-        label: 'Open',
-        icon: 'chevronRight',
-        testId: 'chat-menu-open',
-        run: () => props.onOpenChat(c.id),
-      },
-      ...leadItems(c),
-      {
-        id: 'rename',
-        label: 'Rename',
-        hint: r.on ? RENAME_LOCKED : undefined,
-        icon: 'pencil',
-        disabled: r.on,
-        testId: 'chat-menu-rename',
-        run: () => {
-          if (r.on) return;
-          const f = folders.find((x) => x.id === c.listFolderId);
-          if (f?.collapsed && outside(c)) props.onToggleFolder(f);
-          setRenamingChat(c.id);
+    chatMenu: (c) => {
+      const group = picked.has(c.id) && chosen.length > 1;
+      const edit: MenuItem = {
+        id: 'edit',
+        label: group ? `Edit ${chosen.length} chats` : 'Edit chat',
+        icon: 'settings',
+        testId: 'chat-menu-edit',
+        run: () => setEditing(group ? chosen : [c]),
+      };
+      if (group) return [edit, { id: 'clear', label: 'Clear selection', run: clearSelection }];
+      const items: MenuItem[] = [
+        {
+          id: 'open',
+          label: 'Open',
+          icon: 'chevronRight',
+          testId: 'chat-menu-open',
+          run: () => props.onOpenChat(c.id),
         },
-      },
-      {
-        id: 'star',
-        label: c.starred ? 'Remove from Favorites' : 'Add to Favorites',
-        icon: 'star',
-        testId: 'chat-menu-star',
-        run: () => props.onChatAction(c, c.starred ? 'unstar' : 'star'),
-      },
-      {
-        id: 'folder',
-        label: 'Show its files',
-        icon: 'folder',
-        testId: 'chat-menu-folder',
-        run: () => props.onChatAction(c, 'reveal'),
-      },
-      {
-        id: 'split',
-        label: 'Open in split view',
-        icon: 'panel',
-        testId: 'chat-menu-split',
-        run: () => props.onChatAction(c, 'split'),
-      },
-      ...(isChatSnoozed(c, activity[c.id])
-        ? [
-            {
-              id: 'unsnooze',
-              label: 'Wake from snooze',
-              hint: c.snoozedUntil ? formatSnoozeUntil(c.snoozedUntil) : undefined,
-              icon: 'clock' as const,
-              testId: 'chat-menu-unsnooze',
-              run: () => props.onChatAction(c, 'unsnooze'),
-            },
-          ]
-        : [
-            {
-              id: 'snooze-1h',
-              label: 'Snooze 1 hour',
-              icon: 'clock' as const,
-              testId: 'chat-menu-snooze-1h',
-              run: () => props.onChatAction(c, 'snooze1h'),
-            },
-            {
-              id: 'snooze-tomorrow',
-              label: 'Snooze until tomorrow 9 AM',
-              icon: 'clock' as const,
-              testId: 'chat-menu-snooze-tomorrow',
-              run: () => props.onChatAction(c, 'snoozeTomorrow'),
-            },
-          ]),
-      {
-        id: 'sleep',
-        label: 'Put to sleep',
-        hint: activity[c.id]?.busy ? 'working' : 'frees memory',
-        disabled: Boolean(activity[c.id]?.busy || (activity[c.id]?.waiting ?? 0) > 0),
-        icon: 'pause',
-        testId: 'chat-menu-sleep',
-        run: () => props.onChatAction(c, 'sleep'),
-      },
-      ...((c.provider === 'claude' || c.provider === 'codex' || c.provider === 'gemini' || c.provider === 'api') &&
-      !c.helperOf &&
-      props.onHuddleChat
-        ? [
-            {
-              id: 'huddle',
-              label: 'Huddle',
-              icon: 'opinion' as const,
-              testId: 'chat-menu-huddle',
-              run: () => props.onHuddleChat?.(c),
-            },
-          ]
-        : []),
-      ...(props.onDistillChat
-        ? [
-            {
-              id: 'distill',
-              label: 'Save what it learned as a note',
-              icon: 'notes' as const,
-              testId: 'chat-menu-distill',
-              run: () => props.onDistillChat?.(c),
-            },
-          ]
-        : []),
-      {
-        id: 'new-here',
-        label: `New chat in ${r.name(projectName(c.projectId)) || 'this folder'}`,
-        icon: 'plus',
-        separatorBefore: true,
-        testId: 'chat-menu-new-here',
-        run: () =>
-          props.onNewChat(c.projectId, false, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
-      },
-      {
-        id: 'worktree',
-        label: 'New worktree chat here',
-        icon: 'branch',
-        testId: 'chat-menu-worktree',
-        run: () =>
-          props.onNewChat(c.projectId, true, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
-      },
-      {
-        id: 'archive',
-        label: 'Archive',
-        icon: 'archive',
-        separatorBefore: true,
-        testId: 'chat-menu-archive',
-        run: () => props.onChatAction(c, 'archive'),
-      },
-      {
-        id: 'delete',
-        label: 'Delete',
-        icon: 'trash',
-        danger: true,
-        testId: 'chat-menu-delete',
-        run: () => props.onChatAction(c, 'delete'),
-      },
-    ],
+        ...(!isRemote ? [edit] : []),
+        ...leadItems(c),
+        ...(props.onMoveProjectChat
+          ? [
+              {
+                id: 'move-project',
+                label: 'Move to project...',
+                icon: 'folder' as const,
+                testId: 'chat-menu-move-project',
+                run: () => setMoving({ chat: c, to: null }),
+              },
+            ]
+          : []),
+        {
+          id: 'rename',
+          label: 'Rename',
+          hint: r.on ? RENAME_LOCKED : undefined,
+          icon: 'pencil',
+          disabled: r.on,
+          testId: 'chat-menu-rename',
+          run: () => {
+            if (r.on) return;
+            const f = folders.find((x) => x.id === c.listFolderId);
+            if (f?.collapsed && outside(c)) props.onToggleFolder(f);
+            setRenamingChat(c.id);
+          },
+        },
+        {
+          id: 'star',
+          label: c.starred ? 'Remove from Favorites' : 'Add to Favorites',
+          icon: 'star',
+          testId: 'chat-menu-star',
+          run: () => props.onChatAction(c, c.starred ? 'unstar' : 'star'),
+        },
+        {
+          id: 'folder',
+          label: 'Show its files',
+          icon: 'folder',
+          testId: 'chat-menu-folder',
+          run: () => props.onChatAction(c, 'reveal'),
+        },
+        {
+          id: 'split',
+          label: 'Open in split view',
+          icon: 'panel',
+          testId: 'chat-menu-split',
+          run: () => props.onChatAction(c, 'split'),
+        },
+        ...(isChatSnoozed(c, activity[c.id])
+          ? [
+              {
+                id: 'unsnooze',
+                label: 'Wake from snooze',
+                hint: c.snoozedUntil ? formatSnoozeUntil(c.snoozedUntil) : undefined,
+                icon: 'clock' as const,
+                testId: 'chat-menu-unsnooze',
+                run: () => props.onChatAction(c, 'unsnooze'),
+              },
+            ]
+          : [
+              {
+                id: 'snooze-1h',
+                label: 'Snooze 1 hour',
+                icon: 'clock' as const,
+                testId: 'chat-menu-snooze-1h',
+                run: () => props.onChatAction(c, 'snooze1h'),
+              },
+              {
+                id: 'snooze-tomorrow',
+                label: 'Snooze until tomorrow 9 AM',
+                icon: 'clock' as const,
+                testId: 'chat-menu-snooze-tomorrow',
+                run: () => props.onChatAction(c, 'snoozeTomorrow'),
+              },
+            ]),
+        {
+          id: 'sleep',
+          label: 'Put to sleep',
+          hint: activity[c.id]?.busy ? 'working' : 'frees memory',
+          disabled: Boolean(activity[c.id]?.busy || (activity[c.id]?.waiting ?? 0) > 0),
+          icon: 'pause',
+          testId: 'chat-menu-sleep',
+          run: () => props.onChatAction(c, 'sleep'),
+        },
+        ...((c.provider === 'claude' || c.provider === 'codex' || c.provider === 'gemini' || c.provider === 'api') &&
+        !c.helperOf &&
+        props.onHuddleChat
+          ? [
+              {
+                id: 'huddle',
+                label: 'Huddle',
+                icon: 'opinion' as const,
+                testId: 'chat-menu-huddle',
+                run: () => props.onHuddleChat?.(c),
+              },
+            ]
+          : []),
+        ...(props.onDistillChat
+          ? [
+              {
+                id: 'distill',
+                label: 'Save what it learned as a note',
+                icon: 'notes' as const,
+                testId: 'chat-menu-distill',
+                run: () => props.onDistillChat?.(c),
+              },
+            ]
+          : []),
+        {
+          id: 'new-here',
+          label: `New chat in ${r.name(projectName(c.projectId)) || 'this folder'}`,
+          icon: 'plus',
+          separatorBefore: true,
+          testId: 'chat-menu-new-here',
+          run: () =>
+            props.onNewChat(c.projectId, false, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
+        },
+        {
+          id: 'worktree',
+          label: 'New worktree chat here',
+          icon: 'branch',
+          testId: 'chat-menu-worktree',
+          run: () =>
+            props.onNewChat(c.projectId, true, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
+        },
+        {
+          id: 'archive',
+          label: 'Archive',
+          icon: 'archive',
+          separatorBefore: true,
+          testId: 'chat-menu-archive',
+          run: () => props.onChatAction(c, 'archive'),
+        },
+        {
+          id: 'delete',
+          label: 'Delete',
+          icon: 'trash',
+          danger: true,
+          testId: 'chat-menu-delete',
+          run: () => props.onChatAction(c, 'delete'),
+        },
+      ];
+      const main = ['open', 'edit', 'rename', 'star', 'split', 'huddle', 'unsnooze', 'archive'];
+      return items.map((item) => (main.includes(item.id) ? item : { ...item, secondary: true }));
+    },
   };
   const projectName = (id: number) => projects.find((p) => p.id === id)?.name ?? '';
   // The list, as Claude's: my folders and the chats not in one, by their latest message.
@@ -2082,29 +2166,25 @@ export function Sidebar(props: Props) {
             },
           ]
         : []),
-      ...(row.named
-        ? [
-            {
-              id: 'rename',
-              label: 'Rename',
-              hint: r.on ? RENAME_LOCKED : undefined,
-              icon: 'pencil' as const,
-              separatorBefore: true,
-              disabled: r.on,
-              testId: 'project-menu-rename',
-              run: () => {
-                if (!r.on) setRenamingProject(id);
-              },
-            },
-          ]
-        : []),
+      {
+        id: 'rename',
+        label: 'Rename',
+        hint: r.on ? RENAME_LOCKED : undefined,
+        icon: 'pencil' as const,
+        separatorBefore: true,
+        disabled: r.on,
+        testId: 'project-menu-rename',
+        run: () => {
+          if (!r.on) setRenamingProject(id);
+        },
+      },
       ...(props.onPinProject
         ? [
             {
               id: 'pin',
               label: row.pinned ? 'Unpin from the top' : 'Pin to the top',
               icon: 'star' as const,
-              separatorBefore: !row.named,
+              separatorBefore: false,
               testId: 'project-menu-pin',
               run: () => pinRow(row),
             },
@@ -2118,12 +2198,56 @@ export function Sidebar(props: Props) {
   const scopeRow = scope && everyRow.find((e) => e.project.id === scope.project.id);
   const scopeLead = scopeRow && scopeRow.chats.length > 1 ? (scopeRow.lead?.id ?? null) : null;
   return (
-    <nav className="sidebar" data-testid="sidebar" aria-label="Projects and chats">
+    <nav
+      onClickCapture={selectRow}
+      onKeyDownCapture={(e) => {
+        if (!editing && e.key === 'Escape' && picked.size && !(e.target as HTMLElement).closest('[role=menu]'))
+          clearSelection();
+      }}
+      className="sidebar"
+      data-testid="sidebar"
+      aria-label="Projects and chats"
+    >
       {context.menu}
+      {moving && props.onMoveProjectChat && (
+        <MoveChatDialog
+          chat={moving.chat}
+          initial={moving.to}
+          projects={projects}
+          cancel={() => setMoving(null)}
+          move={(id) => {
+            setMoving(null);
+            props.onMoveProjectChat?.(moving.chat, id);
+          }}
+        />
+      )}
       {props.top}
+      {chosen.length > 0 && (
+        <div className="batch-bar">
+          <button className="primary small" data-testid="bulk-edit" onClick={() => setEditing(chosen)}>
+            Edit {chosen.length} selected
+          </button>
+          <button className="secondary small" onClick={clearSelection}>
+            Clear
+          </button>
+        </div>
+      )}
+      {editing && (
+        <BulkChats
+          chats={editing}
+          busy={(id) => !!(activity[id]?.busy || activity[id]?.background || activity[id]?.waiting)}
+          close={(done) => {
+            setEditing(null);
+            if (done) clearSelection();
+          }}
+        />
+      )}
       {scope ? (
         <ScopedBody
-          scope={scope}
+          scope={{
+            ...scope,
+            project: { ...scope.project, name: projectNames.get(scope.project.id) ?? scope.project.name },
+          }}
           chats={all
             .filter((c) => c.projectId === scope.project.id)
             .sort((a, b) => Number(b.id === scopeLead) - Number(a.id === scopeLead) || byActivity(a, b))}
@@ -2376,13 +2500,24 @@ export function Sidebar(props: Props) {
                       renaming={renamingProject === row.project.id}
                       onRenamed={(name) => {
                         setRenamingProject(null);
-                        if (name && row.named && name !== row.named.name) props.onRenameFolder(row.named, name);
+                        if (!name || r.on || name === row.name) return;
+                        if (row.named && !projectNames.has(row.project.id)) props.onRenameFolder(row.named, name);
+                        else
+                          setProjectName(row.project.id, name === (row.named?.name ?? row.project.name) ? null : name);
                       }}
                       onToggle={() => toggleProject(row.project.id)}
                       onOpenChat={props.onOpenChat}
                       onFocus={() => props.onFocusProject?.(row.project.id)}
                       onOpenHuddle={(h) => props.onOpenHuddle?.(h)}
                       onDeleteHuddle={props.onDeleteHuddle}
+                      onDropChat={
+                        props.onMoveProjectChat
+                          ? (id) => {
+                              const c = all.find((x) => x.id === id);
+                              if (c && c.projectId !== row.project.id) setMoving({ chat: c, to: row.project.id });
+                            }
+                          : undefined
+                      }
                       onPlace={(id, where) => placeProject(id, row.project.id, where)}
                     />
                   </Fragment>
@@ -2742,5 +2877,90 @@ function FolderColorPicker({ folder, onPick }: { folder: ProjectFolder; onPick(c
         Random
       </button>
     </div>
+  );
+}
+
+function MoveChatDialog({
+  chat,
+  initial,
+  projects,
+  cancel,
+  move,
+}: {
+  chat: Chat;
+  initial: number | null;
+  projects: Project[];
+  cancel(): void;
+  move(id: number): void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const r = useRedactor();
+  const [to, setTo] = useState(initial);
+  const options = projects.filter((p) => p.id !== chat.projectId);
+  const target = options.find((p) => p.id === to);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="palette-backdrop confirm-backdrop"
+      aria-labelledby="move-chat-title"
+      onCancel={cancel}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) cancel();
+      }}
+    >
+      <div className="confirm">
+        <h2 id="move-chat-title">Move {r.name(chat.title)} to another project?</h2>
+        {options.length ? (
+          <label>
+            Destination project
+            <Select
+              data-testid="move-chat-target"
+              style={{ display: 'block', width: '100%' }}
+              value={target?.id ?? ''}
+              onChange={(e) => setTo(Number(e.target.value))}
+            >
+              <option value="" disabled>
+                Choose a project...
+              </option>
+              {options.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {r.name(p.name)} ({r.path(p.path)})
+                </option>
+              ))}
+            </Select>
+          </label>
+        ) : (
+          <p>Add another project first.</p>
+        )}
+        {target && (
+          <p className="mono" style={{ overflowWrap: 'anywhere' }}>
+            {r.path(target.path)}
+          </p>
+        )}
+        <p>
+          The chat keeps its history and model. Its next message starts a fresh session in the selected folder with
+          permissions reset to Ask first. Project files stay where they are.
+        </p>
+        {chat.listFolderId !== null && <p>The chat also leaves its current sidebar folder.</p>}
+        <div className="confirm-actions">
+          <button type="button" className="secondary" onClick={cancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            data-testid="move-chat-confirm"
+            disabled={!target}
+            onClick={() => target && move(target.id)}
+          >
+            Move chat
+          </button>
+        </div>
+      </div>
+    </dialog>
   );
 }

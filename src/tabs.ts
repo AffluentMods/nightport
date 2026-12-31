@@ -7,15 +7,22 @@ interface Live {
   has(id: number): boolean;
 }
 
-/** One more tab, last. Past the limit one goes: first one whose chat is gone, then the oldest not on screen. */
-export function addTab(ids: readonly number[], id: number, live: Live, onScreen: readonly number[] = []): number[] {
+/** One more tab, last. Only unpinned tabs count toward the limit. Past the limit one goes: first one whose chat is gone, then the oldest not on screen. */
+export function addTab(
+  ids: readonly number[],
+  id: number,
+  live: Live,
+  onScreen: readonly number[] = [],
+  pins: ReadonlySet<number> = new Set(),
+): number[] {
   if (ids.includes(id)) return [...ids];
   const next = [...ids, id];
-  while (next.length > MAX_TABS) {
-    const free = (x: number) => x !== id && !onScreen.includes(x);
+  while (next.filter((x) => !pins.has(x)).length > MAX_TABS) {
+    const free = (x: number) => x !== id && !pins.has(x) && !onScreen.includes(x);
     const gone = next.findIndex((x) => free(x) && !live.has(x));
     const at = gone >= 0 ? gone : next.findIndex(free);
-    next.splice(Math.max(0, at), 1);
+    if (at < 0) break;
+    next.splice(at, 1);
   }
   return next;
 }
@@ -52,4 +59,14 @@ export function pairAfterLeaving(pair: ChatPair, gone: Live): ChatPair {
 export function takeClosed(closed: readonly number[], open: readonly number[], live: Live): [number | null, number[]] {
   const at = closed.findIndex((id) => live.has(id) && !open.includes(id));
   return at < 0 ? [null, []] : [closed[at]!, closed.slice(at + 1)];
+}
+
+export function moveTab(ids: number[], from: number, to: number): number[] {
+  const a = ids.indexOf(from);
+  const b = ids.indexOf(to);
+  if (a < 0 || b < 0 || a === b) return ids;
+  const next = [...ids];
+  next.splice(a, 1);
+  next.splice(b, 0, from);
+  return next;
 }

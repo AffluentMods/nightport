@@ -510,7 +510,10 @@ export class CodexProvider implements Provider {
         if (this.modelList?.list === list) this.modelList = null;
       });
     }
-    return this.modelList.list.catch(() => []);
+    const pending = this.modelList;
+    const models = await pending.list.catch(() => []);
+    if (!models.length && this.modelList === pending) this.modelList = null;
+    return models;
   }
 
   /**

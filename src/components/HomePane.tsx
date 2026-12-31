@@ -1,4 +1,4 @@
-// Home: calm overview of what is running, what needs you, one place to start a chat, and the
+import { Harbor } from './Harbor';
 // chats you were last in. Restrained and flat, using only the app's own tokens from src/styles.css.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from 'react';
 import type {
@@ -32,6 +32,7 @@ import { topicLine } from './project-waiting';
 import { useCardGuard } from './useCardGuard';
 import { WhatsNewCard, WhatsNewDialog } from './WhatsNewDialog';
 import './home.css';
+import './workspace-map.css';
 import { Select } from './Select';
 
 interface Props {
@@ -58,6 +59,8 @@ interface Props {
   onHideTour?(): void;
   onSearch(): void;
   onOpenChat(id: number): void;
+  /** Opens the Workspace page: the teams, and what the chats tell each other. */
+  onOpenWorkspace?(): void;
   onOpenNotes(): void;
   onOpenApprovals(): void;
   /** The huddles waiting for me, and the way into one. */
@@ -338,6 +341,7 @@ export default function HomePane({
   onTour,
   onHideTour,
   onOpenChat,
+  onOpenWorkspace,
   onOpenNotes,
   onOpenApprovals,
   huddles,
@@ -362,6 +366,22 @@ export default function HomePane({
   const [prompt, setPrompt] = useDraft('nightport:draft:home');
   const [getStartedHidden, setGetStartedHidden] = useState(getStartedDone);
   const [starting, setStarting] = useState(false);
+  const [focus, setFocus] = useState(() => {
+    try {
+      return localStorage.getItem('nightport.home.focus') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleFocus = () => {
+    setOnly(null);
+    setFocus(!focus);
+    try {
+      localStorage.setItem('nightport.home.focus', focus ? '0' : '1');
+    } catch {
+      /* Session only. */
+    }
+  };
   const [only, setOnly] = useState<number | null>(null);
   const promptBox = useRef<HTMLTextAreaElement>(null);
   const [pickedProject, setPickedProject] = useState<string | null>(null);
@@ -629,82 +649,164 @@ export default function HomePane({
   };
 
   return (
-    <section className="hm-pane" data-testid="home" aria-label="Home">
+    <section className={focus ? 'hm-pane hm-focus' : 'hm-pane'} data-testid="home" aria-label="Home">
       <div className="hm-inner hm-grid">
-        <div className="hm-main">
-          <div className="hm-hero">
-            <header className="hm-head">
-              <h1>
-                {projects.length === 0 && chats.length === 0
-                  ? 'Start a chat, or add a project'
-                  : homeGreeting(new Date().getHours())}
-              </h1>
-              <p className="hm-lead" data-testid="home-summary">
-                {summary.needLink && (
-                  <>
-                    <button
-                      type="button"
-                      className="hm-lead-link"
-                      onClick={onOpenApprovals}
-                      data-testid="home-needs-link"
-                    >
-                      {summary.needLink}
-                    </button>{' '}
-                  </>
-                )}
-                {summary.tail}
-              </p>
-              {lately.length > 1 && (
-                <div className="hm-projects" role="group" aria-label="Show">
-                  {[null, ...lately].map((id) => (
-                    <button
-                      key={id ?? 'all'}
-                      type="button"
-                      aria-pressed={shownProject === id}
-                      onClick={() => setOnly(id)}
-                      data-testid={`home-show-${id ?? 'all'}`}
-                    >
-                      {id === null ? 'All projects' : r.name(projectName(id))}
-                    </button>
-                  ))}
-                </div>
+        <div className="hm-hero">
+          <header className="hm-head">
+            <Harbor working={working} asking={asking} />
+            <h1>
+              {projects.length === 0 && chats.length === 0
+                ? 'Start a chat, or add a project'
+                : homeGreeting(new Date().getHours())}
+            </h1>
+            <p className="hm-lead" data-testid="home-summary">
+              {summary.needLink && (
+                <>
+                  <button
+                    type="button"
+                    className="hm-lead-link"
+                    onClick={onOpenApprovals}
+                    data-testid="home-needs-link"
+                  >
+                    {summary.needLink}
+                  </button>{' '}
+                </>
               )}
-            </header>
-
-            {onOpenGetStarted && work !== null && chats.length === 0 && !getStartedHidden && (
-              <div className="hm-getstarted" data-testid="home-get-started">
-                <Icon name="sparkle" size={16} />
-                <span className="hm-getstarted-text">
-                  <strong>New here? Get started in two minutes.</strong>
-                  <span>Tell Nightport what you already have, and it sets up who does what.</span>
+              {summary.tail}
+            </p>
+            <button
+              type="button"
+              className="hm-mode"
+              aria-pressed={focus}
+              onClick={toggleFocus}
+              data-testid="home-focus"
+              title="Simplify Home to the prompt and decisions that need you"
+            >
+              {focus ? 'Show full Home' : 'Focus view'}
+            </button>
+            {onOpenWorkspace && chats.length > 0 && (
+              <button
+                type="button"
+                className="hm-workspace"
+                onClick={onOpenWorkspace}
+                title="Your teams, who is working, and what the chats tell each other"
+                data-testid="home-workspace"
+              >
+                <span>
+                  <Icon name="users" size={14} /> Workspace
                 </span>
-                <button type="button" className="small" onClick={onOpenGetStarted} data-testid="home-get-started-open">
-                  Get started
-                </button>
+              </button>
+            )}
+          </header>
+
+          <div className="hm-start" data-testid="home-start">
+            <label htmlFor={promptId} className="visually-hidden">
+              What do you want to work on?
+            </label>
+            <textarea
+              id={promptId}
+              ref={promptBox}
+              value={prompt}
+              placeholder="What do you want to work on?"
+              disabled={starting}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && prompt.trim()) {
+                  e.preventDefault();
+                  void startChat();
+                }
+              }}
+              data-testid="home-prompt"
+            />
+            <div className="hm-start-bar">
+              {projects.length > 0 ? (
+                <label className="hm-picker">
+                  <Icon name="folder" size={14} />
+                  <span className="visually-hidden">Project</span>
+                  <Select
+                    value={activeProjectValue}
+                    disabled={starting}
+                    onChange={(e) => {
+                      if (e.target.value !== 'add') return setPickedProject(e.target.value);
+                      e.target.value = activeProjectValue;
+                      onAddProject((id) => setPickedProject(String(id)));
+                    }}
+                    data-testid="home-project-select"
+                  >
+                    <option value="">No project</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {r.name(p.name)}
+                      </option>
+                    ))}
+                    <option value="add">Add a project folder...</option>
+                  </Select>
+                </label>
+              ) : (
                 <button
                   type="button"
-                  className="ghost icon-only"
-                  aria-label="Hide Get started"
-                  onClick={() => {
-                    markGetStartedDone();
-                    setGetStartedHidden(true);
-                  }}
-                  data-testid="home-get-started-hide"
+                  className="secondary small"
+                  onClick={() => onAddProject((id) => setPickedProject(String(id)))}
+                  data-testid="home-add-project"
                 >
-                  <Icon name="x" size={14} />
+                  <Icon name="folder" size={14} />
+                  Add project
                 </button>
-              </div>
-            )}
+              )}
 
+              {modelOptions.length > 0 && (
+                <label className="hm-picker">
+                  <span className={dotClass(activeProvider)} aria-hidden="true" />
+                  <span className="visually-hidden">Model</span>
+                  <Select
+                    value={activeModel}
+                    disabled={starting}
+                    onChange={(e) => setPickedModel(e.target.value)}
+                    data-testid="home-model-select"
+                  >
+                    {modelOptions.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              )}
+
+              <span className="hm-spacer" />
+
+              <button
+                type="button"
+                className="primary"
+                disabled={starting}
+                onClick={() => void startChat()}
+                data-testid="home-new-chat"
+              >
+                {starting ? 'Starting...' : 'Start chat'}
+              </button>
+            </div>
+          </div>
+          <div className="hm-starters" role="group" aria-label="Start with a skill">
+            {STARTERS.map((s) => (
+              <button
+                key={s.skill}
+                type="button"
+                className="hm-link"
+                title={`Starts your message with /${s.skill}`}
+                disabled={starting}
+                onClick={() => startWith(s.skill)}
+                data-testid={`home-skill-${s.skill}`}
+              >
+                {s.label}
+              </button>
+            ))}
+            <button type="button" className="hm-link" onClick={onOpenSkills} data-testid="home-skills">
+              All skills
+            </button>
             {onTour && work !== null && (getStartedHidden || chats.length > 0) && (
-              <div className="hm-getstarted" data-testid="home-tour">
-                <Icon name="book" size={16} />
-                <span className="hm-getstarted-text">
-                  <strong>See where everything is</strong>
-                  <span>A one minute tour of this window. It stays in Help for later.</span>
-                </span>
-                <button type="button" className="small" onClick={onTour} data-testid="home-tour-start">
-                  Take the tour
+              <div className="hm-tour" data-testid="home-tour">
+                <button type="button" className="hm-link" onClick={onTour} data-testid="home-tour-start">
+                  <Icon name="book" size={14} /> Take the tour
                 </button>
                 <button
                   type="button"
@@ -717,122 +819,57 @@ export default function HomePane({
                 </button>
               </div>
             )}
-
-            {whatsNewEntry && (
-              <WhatsNewCard
-                entry={whatsNewEntry}
-                onShowAll={() => setWhatsNewDialogOpen(true)}
-                onDismiss={dismissWhatsNew}
-              />
-            )}
-
-            <div className="hm-start" data-testid="home-start">
-              <label htmlFor={promptId} className="visually-hidden">
-                What do you want to work on?
-              </label>
-              <textarea
-                id={promptId}
-                ref={promptBox}
-                value={prompt}
-                placeholder="What do you want to work on?"
-                disabled={starting}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && prompt.trim()) {
-                    e.preventDefault();
-                    void startChat();
-                  }
+          </div>
+          {onOpenGetStarted && work !== null && chats.length === 0 && !getStartedHidden && (
+            <div className="hm-getstarted" data-testid="home-get-started">
+              <Icon name="sparkle" size={16} />
+              <span className="hm-getstarted-text">
+                <strong>New here? Get started in two minutes.</strong>
+                <span>Tell Nightport what you already have, and it sets up who does what.</span>
+              </span>
+              <button type="button" className="small" onClick={onOpenGetStarted} data-testid="home-get-started-open">
+                Get started
+              </button>
+              <button
+                type="button"
+                className="ghost icon-only"
+                aria-label="Hide Get started"
+                onClick={() => {
+                  markGetStartedDone();
+                  setGetStartedHidden(true);
                 }}
-                data-testid="home-prompt"
-              />
-              <div className="hm-start-bar">
-                {projects.length > 0 ? (
-                  <label className="hm-picker">
-                    <Icon name="folder" size={14} />
-                    <span className="visually-hidden">Project</span>
-                    <Select
-                      value={activeProjectValue}
-                      disabled={starting}
-                      onChange={(e) => {
-                        if (e.target.value !== 'add') return setPickedProject(e.target.value);
-                        e.target.value = activeProjectValue;
-                        onAddProject((id) => setPickedProject(String(id)));
-                      }}
-                      data-testid="home-project-select"
-                    >
-                      <option value="">No project</option>
-                      {projects.map((p) => (
-                        <option key={p.id} value={String(p.id)}>
-                          {r.name(p.name)}
-                        </option>
-                      ))}
-                      <option value="add">Add a project folder...</option>
-                    </Select>
-                  </label>
-                ) : (
-                  <button
-                    type="button"
-                    className="secondary small"
-                    onClick={() => onAddProject((id) => setPickedProject(String(id)))}
-                    data-testid="home-add-project"
-                  >
-                    <Icon name="folder" size={14} />
-                    Add project
-                  </button>
-                )}
-
-                {modelOptions.length > 0 && (
-                  <label className="hm-picker">
-                    <span className={dotClass(activeProvider)} aria-hidden="true" />
-                    <span className="visually-hidden">Model</span>
-                    <Select
-                      value={activeModel}
-                      disabled={starting}
-                      onChange={(e) => setPickedModel(e.target.value)}
-                      data-testid="home-model-select"
-                    >
-                      {modelOptions.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                )}
-
-                <span className="hm-spacer" />
-
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={starting}
-                  onClick={() => void startChat()}
-                  data-testid="home-new-chat"
-                >
-                  {starting ? 'Starting...' : 'Start chat'}
-                </button>
-              </div>
-            </div>
-            <div className="hm-starters" role="group" aria-label="Start with a skill">
-              {STARTERS.map((s) => (
-                <button
-                  key={s.skill}
-                  type="button"
-                  className="hm-link"
-                  title={`Starts your message with /${s.skill}`}
-                  disabled={starting}
-                  onClick={() => startWith(s.skill)}
-                  data-testid={`home-skill-${s.skill}`}
-                >
-                  {s.label}
-                </button>
-              ))}
-              <button type="button" className="hm-link" onClick={onOpenSkills} data-testid="home-skills">
-                All skills
+                data-testid="home-get-started-hide"
+              >
+                <Icon name="x" size={14} />
               </button>
             </div>
-          </div>
+          )}
 
+          {whatsNewEntry && (
+            <WhatsNewCard
+              entry={whatsNewEntry}
+              onShowAll={() => setWhatsNewDialogOpen(true)}
+              onDismiss={dismissWhatsNew}
+            />
+          )}
+
+          {lately.length > 1 && (
+            <div className="hm-projects" role="group" aria-label="Show">
+              {[null, ...lately].map((id) => (
+                <button
+                  key={id ?? 'all'}
+                  type="button"
+                  aria-pressed={shownProject === id}
+                  onClick={() => setOnly(id)}
+                  data-testid={`home-show-${id ?? 'all'}`}
+                >
+                  {id === null ? 'All projects' : r.name(projectName(id))}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="hm-main">
           {needs.items.length > 0 && (
             <section className="hm-section" aria-label="Needs you" data-testid="home-needs-you">
               <div className="hm-section-head">
@@ -881,7 +918,7 @@ export default function HomePane({
             </section>
           )}
 
-          <section className="hm-section" aria-label="Pick up where you left off" data-testid="home-recent">
+          <section className="hm-section hm-recent" aria-label="Pick up where you left off" data-testid="home-recent">
             <div className="hm-section-head">
               <h2>Pick up where you left off</h2>
             </div>

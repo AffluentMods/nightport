@@ -6,6 +6,7 @@ import https from 'node:https';
 import type http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import type { Devices, DeviceInfo } from '../remote/devices';
+import type { ComputersFront } from '../computers/service';
 import type { LinkCert } from './cert';
 import {
   LINK_VERSION,
@@ -50,6 +51,10 @@ export interface LinkServerDeps {
   /** The last run's highest seq, if it was saved. */
   lastSeq?(): number;
   now?(): number;
+  /** My other PCs (electron/computers): two calls of their own, which no phone's key opens. Left out: none. */
+  computers?: Pick<ComputersFront, 'handle'>;
+  /** Whether phones are served too. False: only computers are, and a phone finds nothing here. */
+  phones?: boolean;
   /** The core to serve. Left out, the server makes its own and runs it while it listens. */
   core?: LinkCore;
 }
@@ -217,6 +222,13 @@ export class LinkServer {
       }
       path = url.pathname;
       if (!path.startsWith('/api/v1/')) throw notFound();
+      if (this.deps.computers && path.startsWith('/api/v1/computers/')) {
+        if (req.method !== 'POST') throw notFound();
+        const r = await this.deps.computers.handle(path, ip, await readJsonBody(req));
+        return this.send(res, r.status, r.body);
+      }
+      // As if nothing listened: any answer would tell a phone something about its pairing.
+      if (this.deps.phones === false) return void req.socket.destroy();
       if (path === '/api/v1/pair') {
         if (req.method !== 'POST') throw notFound();
         // Pairing is counted per address: there is no phone to count against yet.

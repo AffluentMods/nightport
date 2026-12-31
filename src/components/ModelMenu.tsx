@@ -41,6 +41,8 @@ type Side = 'effort' | 'more' | 'switch' | null;
 export function ModelPicker({
   providerName,
   models,
+  loadingModels,
+  onRetry,
   chosen,
   sessionModel,
   effort,
@@ -54,6 +56,8 @@ export function ModelPicker({
 }: {
   providerName: string;
   models: ModelOption[];
+  loadingModels: boolean;
+  onRetry(): void;
   /** The chat's own choice; null: the provider's default. */
   chosen: string | null;
   sessionModel: string | null;
@@ -100,6 +104,8 @@ export function ModelPicker({
           anchor={button.current}
           providerName={providerName}
           models={models}
+          loadingModels={loadingModels}
+          onRetry={onRetry}
           current={current}
           chosen={chosen}
           effort={effort}
@@ -124,6 +130,8 @@ function ModelMenu({
   anchor,
   providerName,
   models,
+  loadingModels,
+  onRetry,
   current,
   chosen,
   effort,
@@ -139,6 +147,8 @@ function ModelMenu({
   anchor: HTMLElement | null;
   providerName: string;
   models: ModelOption[];
+  loadingModels: boolean;
+  onRetry(): void;
   current: ModelOption | null;
   chosen: string | null;
   effort: EffortLevel | null;
@@ -182,7 +192,7 @@ function ModelMenu({
     if (!placed) return;
     const on = menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
     (on ?? menu.current?.querySelector<HTMLButtonElement>('button'))?.focus();
-  }, [placed]);
+  }, [placed, models]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -323,13 +333,29 @@ function ModelMenu({
         data-testid="model-menu"
       >
         <ul role="none">
-          {main.length === 0 && (
+          {models.length === 0 ? (
             <li role="none">
-              <button type="button" role="menuitemradio" aria-checked className="menu-item model-row" disabled>
-                <span className="menu-label">Default model</span>
-                <span className="menu-hint">{providerName} picks</span>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item model-row"
+                aria-disabled={loadingModels}
+                onClick={() => {
+                  if (!loadingModels) onRetry();
+                }}
+              >
+                <span className="menu-label">{loadingModels ? 'Loading models...' : 'Retry loading models'}</span>
               </button>
             </li>
+          ) : (
+            main.length === 0 && (
+              <li role="none">
+                <button type="button" role="menuitemradio" aria-checked className="menu-item model-row" disabled>
+                  <span className="menu-label">Default model</span>
+                  <span className="menu-hint">{providerName} picks</span>
+                </button>
+              </li>
+            )
           )}
           {main.map((m, i) => row(m, String(i + 1)))}
         </ul>

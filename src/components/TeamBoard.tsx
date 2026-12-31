@@ -1,7 +1,8 @@
 // A team at work (electron/chat/teams.ts): a strip over the message box of its chats, and its board on the
 // Crew page, where I pause it, change who is on it and end it.
-import { useState } from 'react';
-import type { Chat, Result, Team } from '../../electron/shared/types';
+import { useEffect, useState } from 'react';
+import { PermissionCard } from './PermissionCard';
+import type { PendingCards, Chat, Result, Team } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useModelChoices } from '../modelChoices';
 import { useRedactor } from '../recording';
@@ -224,6 +225,7 @@ export function TeamStrip({
   const n = team.builders.length;
   return (
     <div className="team-strip" data-testid="team-strip">
+      <BuilderRequests key={team.id} team={team} onOpenChat={onOpenChat} onError={onError} />
       <div className="team-strip-head">
         <Icon name="users" size={15} />
         <span className="team-strip-text">
@@ -503,5 +505,77 @@ export function TeamBoard({
         />
       </label>
     </section>
+  );
+}
+
+function BuilderRequests({
+  team,
+  onOpenChat,
+  onError,
+}: {
+  team: Team;
+  onOpenChat(id: number): void;
+  onError(message: string): void;
+}) {
+  const [cards, setCards] = useState<PendingCards[]>([]);
+  const [revision, refresh] = useState(0);
+  const modelName = useModelName();
+  const r = useRedactor();
+  const ids = team.builders.join(',');
+  useEffect(() => {
+    const members = new Set(ids.split(',').map(Number));
+    let serial = 0;
+    const load = () => {
+      const version = ++serial;
+      void unwrap(api.deliverables.pendingCards())
+        .then((rows) => {
+          if (version === serial) setCards(rows.filter((row) => members.has(row.chatId)));
+        })
+        .catch((e: unknown) => {
+          if (version === serial) onError(e instanceof Error ? e.message : String(e));
+        });
+    };
+    const off = api.chats.onEvent(({ chatId, event }) => {
+      if (
+        members.has(chatId) &&
+        (event.kind === 'permission' || event.kind === 'permission-resolved' || event.kind === 'busy')
+      )
+        load();
+    });
+    load();
+    return () => {
+      serial++;
+      off();
+    };
+  }, [ids, revision, onError]);
+  const pending = cards
+    .filter((c) => team.builders.includes(c.chatId) && c.projectId === team.projectId)
+    .flatMap((c) => c.pending.map((request) => ({ c, request })));
+  if (!pending.length) return null;
+  return (
+    <div className="team-requests" data-testid="team-requests">
+      <strong role="status">
+        {pending.length === 1
+          ? '1 builder request needs your approval'
+          : pending.length + ' builder requests need your approval'}
+      </strong>
+      {pending.map(({ c, request }) => (
+        <div key={c.chatId + ':' + request.requestId}>
+          <button className="ghost small" type="button" onClick={() => onOpenChat(c.chatId)}>
+            Open {r.name(c.chatTitle)} (chat {c.chatId})
+          </button>
+          <PermissionCard
+            request={request}
+            providerName={modelName(c)}
+            cwd={c.cwd}
+            onAnswer={(answer) => {
+              void unwrap(api.chats.answerPermission({ chatId: c.chatId, requestId: request.requestId, ...answer }))
+                .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+                .finally(() => refresh((n) => n + 1));
+            }}
+          />
+        </div>
+      ))}
+    </div>
   );
 }

@@ -434,8 +434,9 @@ export class LocalVoice {
     const args = [
       // Relative, so letters in my user name never have to pass through a code page.
       ...['-m', `../${MODEL_NAME}`],
-      // Without -otxt it prints nothing for sound on standard input.
-      ...['-f', '-', '-otxt', '-np', '-nt', '-ng'],
+      // Without -otxt it prints nothing for sound on standard input. It prints no times then. Never -nt: that
+      // makes it guess at each 30 seconds where the words end, and it leaves whole sentences out there.
+      ...['-f', '-', '-otxt', '-np', '-ng'],
       ...['-l', 'auto', '-t', String(threads)],
       ...['--prompt', whisperHint(words)],
     ];

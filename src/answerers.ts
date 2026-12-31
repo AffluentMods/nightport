@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import type { Chat, ProviderId } from '../electron/shared/types';
 import { useClaudeAccounts, useProviderAccounts } from './claudeAccounts';
 import { useProfilesStore } from './public-ui/profilesStore';
-import { useRedactor } from './recording';
+import { useRecording } from './recording';
 
 export interface Answerer {
   key: string;
@@ -19,7 +19,7 @@ export function useAnswerers(): Answerer[] {
   const claude = useClaudeAccounts();
   const accounts = useProviderAccounts();
   const { profiles } = useProfilesStore();
-  const r = useRedactor();
+  const { redactor: r, version } = useRecording();
   return useMemo(() => {
     const codex = accounts.filter((a) => a.provider === 'codex');
     return [
@@ -41,13 +41,18 @@ export function useAnswerers(): Answerer[] {
         : [{ key: 'codex', name: 'Codex', provider: 'codex' as const, codexAccount: null }]),
       { key: 'gemini', name: 'Gemini', provider: 'gemini' as const },
       { key: 'ollama', name: 'Ollama (on this PC)', provider: 'ollama' as const },
-      ...profiles.map((p) => ({ key: `profile-${p.id}`, name: p.name, provider: 'api' as const, profileId: p.id })),
+      ...profiles.map((p) => ({
+        key: `profile-${p.id}`,
+        name: r.name(p.name),
+        provider: 'api' as const,
+        profileId: p.id,
+      })),
     ];
-  }, [claude, accounts, profiles, r]);
+  }, [claude, accounts, profiles, r, version]);
 }
 
 /** Whether this is who answers the chat now. A profile chat changes profile in its own list. */
-export function isAnswering(a: Answerer, chat: Chat, all: readonly Answerer[]): boolean {
+export function isAnswering(a: Answerer, chat: Pick<Chat, 'provider' | 'claudeAccount' | 'codexAccount'>): boolean {
   if (a.provider !== chat.provider) return false;
   if (a.provider === 'api') return true;
   const same = (x: Answerer) =>
@@ -55,8 +60,8 @@ export function isAnswering(a: Answerer, chat: Chat, all: readonly Answerer[]): 
       ? (x.claudeAccount ?? null) === (chat.claudeAccount ?? null)
       : (x.codexAccount ?? null) === (chat.codexAccount ?? null);
   if (a.provider !== 'claude' && a.provider !== 'codex') return true;
-  // One stored under an account that's gone counts as the first of its kind.
-  return same(a) || !all.some((x) => x.provider === a.provider && same(x));
+  // A removed account must not hide every replacement from that provider.
+  return same(a);
 }
 
 const about = (n: number) =>

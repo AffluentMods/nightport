@@ -15,7 +15,7 @@ export const REPO_URL = 'https://github.com/AffluentMods/nightport';
  * The version of the code in that repository. While it is older than the app offered here, every
  * page that points at the source names it. Change it when newer source is published.
  */
-export const SOURCE_VERSION = '1.6.0';
+export const SOURCE_VERSION = '1.7.3';
 
 /** When the legal pages last changed. */
 export const LEGAL_UPDATED = '30 December 2026';

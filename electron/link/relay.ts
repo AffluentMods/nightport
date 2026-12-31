@@ -56,6 +56,8 @@ export interface RelayDeps {
   checkDeviceKey(deviceId: string, key: string): boolean;
   /** One whole inner message from a checked phone; `reply` sends one back on its lane. */
   onMessage(deviceId: string, inner: Inner, reply: (message: Uint8Array) => void): void;
+  /** False for a lane that isn't a phone's (another PC of mine): it isn't counted as one. */
+  isPhone?(deviceId: string): boolean;
   /** A phone's lane ended (gone, dropped, replaced or socket closed), so streams and uploads can free up. */
   onLaneClosed?(deviceId: string): void;
   log: Pick<Logger, 'info' | 'warn'>;
@@ -94,7 +96,7 @@ export class RelayClient {
   constructor(private readonly d: RelayDeps) {}
 
   status(): RelayStatus {
-    const phones = [...this.lanes.values()].filter((l) => l.checked).length;
+    const phones = [...this.lanes.values()].filter((l) => l.checked && this.d.isPhone?.(l.deviceId) !== false).length;
     return { state: this.state, phones, reason: this.reason };
   }
 

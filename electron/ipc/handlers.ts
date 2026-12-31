@@ -254,6 +254,7 @@ import {
   skillText,
 } from '../skills/guide';
 import { robloxSkillProjects } from '../skills/project';
+import { localKnowledge } from '../knowledge/local';
 import { knowledgeAccess } from '../knowledge/chat';
 import { knowledgeFor } from '../knowledge/retrieve';
 import { BroadcastDispatcher } from '../chat/broadcast';
@@ -887,6 +888,33 @@ export function registerIpc(deps: IpcDeps): {
     return chat;
   });
 
+  handle('chats:moveProject', ({ chatId, from, projectId }) => {
+    const chat = store.getChat(chatId);
+    if (chat.projectId !== from || projectId === from || !store.listChats(from).some((c) => c.id === chatId))
+      throw new UserError('The chat changed. Open it and choose the project again.');
+    store.getProject(projectId);
+    if (chat.worktreePath || chat.branch) throw new UserError('A worktree chat stays with its working copy.');
+    if (teams.of(chatId)) throw new UserError('Take this chat off its team in Crew before moving it.');
+    if (chat.helperOf || store.helpersOf(chatId).length || chat.groupId)
+      throw new UserError('A helper or comparison chat stays with its group.');
+    if (huddleList.some((h) => h.state.status === 'running' && h.state.members.includes(chatId)))
+      throw new UserError('End the huddle before moving this chat.');
+    if (schedules.list().some((s) => s.chatId === chatId))
+      throw new UserError('Remove the schedule for this chat before moving it.');
+    if (deps.terminals.list(chatId).length) throw new UserError('Close the terminals in this chat before moving it.');
+    const next = chats.moveProject(chatId, projectId, () => {
+      const leads = pickedLeads();
+      if (leads[from] === chatId) {
+        delete leads[from];
+        store.setSetting(PROJECT_LEADS_KEY, leads);
+      }
+    });
+    followFolders([chatId]);
+    vault.writeProjectIndex(from);
+    vault.writeProjectIndex(projectId);
+    return next;
+  });
+
   handle('chats:retarget', ({ chatId, projectId, provider, claudeAccount, codexAccount }) => {
     const chat = store.getChat(chatId);
     if (chat.worktreePath) throw new UserError('A worktree chat stays in its worktree.');
@@ -928,12 +956,17 @@ export function registerIpc(deps: IpcDeps): {
     if (team) checkTeamAi(provider, team.leadChatId === chatId);
     const claude = provider === 'claude' && claudeAccount ? deps.claudeAccounts.get(claudeAccount) : null;
     const codex = provider === 'codex' && codexAccount ? deps.codexAccounts.get(codexAccount) : null;
-    return chats.switchTo(chatId, {
+    const was = planKey(store.getChat(chatId));
+    const next = chats.switchTo(chatId, {
       provider,
       claudeAccount: claude && !claude.isDefault ? claude.id : null,
       codexAccount: codex && !codex.isDefault ? codex.id : null,
       profileId: provider === 'api' && profileId ? deps.profiles.getProfile(profileId).id : null,
     });
+    // It waited for the plan it just left. Nothing is sent in its place: I say when it goes on.
+    if (planKey(next) !== was && stopGoingOn(chatId))
+      chats.note(chatId, 'It no longer waits for the old plan to come back. Send a message or try again to go on.');
+    return next;
   });
 
   handle('chats:setStarred', ({ id, starred }) => {
@@ -974,7 +1007,16 @@ export function registerIpc(deps: IpcDeps): {
     return null;
   });
   handle('chats:activity', () => chats.activity());
-  handle('chats:pinned', () => store.pinnedChats());
+  handle('chats:setTabPinned', ({ id, pinned }) => {
+    store.getChat(id);
+    const ids = store.getSetting<number[]>('chats.tabPins', []).filter((x) => x !== id);
+    if (pinned) ids.push(id);
+    store.setSetting('chats.tabPins', ids);
+    return ids;
+  });
+  handle('chats:pinned', (_, { remote }) =>
+    remote ? store.pinnedChats() : { ...store.pinnedChats(), tabPins: store.getSetting<number[]>('chats.tabPins', []) },
+  );
 
   handle('chats:list', ({ projectId }) => store.listChats(projectId));
 
@@ -2080,6 +2122,7 @@ export function registerIpc(deps: IpcDeps): {
     deps.crew.onGame = (chatId) => games.isGame(chatId);
     deps.crew.gameEngine = (chatId) => games.engineOf(chatId);
     deps.crew.teamNote = teamNoteFor;
+    deps.crew.taskLead = (chatId, item) => teams.taskLead(chatId, item);
     deps.crew.mayHuddle = (chatId) => teams.mayAskForIdeas(chatId);
   }
   // remind_me's store (sent by the schedules' tick below).
@@ -3413,8 +3456,10 @@ export function registerIpc(deps: IpcDeps): {
           );
         const list = reachable(from);
         const plan = await plansFor(list);
+        // As they are now: one may have moved to another account while the plans were read.
+        const now = list.map((c) => chatOrNull(c.id)).filter((c) => c !== null);
         return (
-          `Chats in ${scopeName(from)} (${list.length}):\n${list.map((c) => describeChat(c, from, plan(c))).join('\n')}` +
+          `Chats in ${scopeName(from)} (${now.length}):\n${now.map((c) => describeChat(c, from, plan(c))).join('\n')}` +
           othersLine(
             outside.map((c) => ({ place: placeOf(c) })),
             scopeName(from),
@@ -3904,25 +3949,45 @@ export function registerIpc(deps: IpcDeps): {
   // A chat whose last turn ended badly: what is wrong and, for a plan that is used up, when it is back and
   // whether it goes on by itself then (a reminder of mine in that chat, listed under Schedules).
   const PLANS: ProviderId[] = ['claude', 'codex', 'gemini'];
+  const goingOn = (chatId: number) => reminders.pending(chatId).filter((r) => r.mine && isGoOn(r.text));
+  /** Takes back a chat's wait for its plan, and nothing else it waits for. Whether there was one. */
+  const stopGoingOn = (chatId: number): boolean => {
+    const left = goingOn(chatId);
+    for (const r of left) reminders.remove(r.id);
+    if (left.length) deps.emitChat(chatId, { kind: 'schedules' });
+    return left.length > 0;
+  };
+  /** Whether the last thing in the chat is that its plan ran out. */
+  const limitStands = (chatId: number): boolean => {
+    const last = chats.recent(chatId, 1)[0];
+    return last?.author === 'app' && last.kind === 'error' && isUsageLimit(last.text);
+  };
   const troubleOf = async (chatId: number): Promise<ChatTrouble | null> => {
-    const c = store.getChat(chatId);
-    const last = chats.recent(c.id, 1)[0];
-    if (chats.isBusy(c.id) || !last || last.author !== 'app' || last.kind !== 'error') return null;
+    const c = chatOrNull(chatId);
+    const last = chats.recent(chatId, 1)[0];
+    if (!c || chats.isBusy(chatId) || !last || last.author !== 'app' || last.kind !== 'error') return null;
     if (!PLANS.includes(c.provider) || !isUsageLimit(last.text)) return { kind: 'stopped', backAt: null, goesOn: null };
-    const set = reminders.pending(c.id).find((r) => r.mine && isGoOn(r.text));
     const read = (fresh: boolean) =>
       planOf(c, fresh)
         .then((p) => planBackAt(planForModel(p, c.model)))
         .catch(() => null);
+    // The kept reading can be from before it ran out.
+    const backAt = (await read(false)) ?? (await read(true));
+    // Reading takes seconds: a chat that was switched, or went on, meanwhile is looked at again.
+    const now = chatOrNull(chatId);
+    if (!now || planKey(now) !== planKey(c) || now.model !== c.model || chats.recent(chatId, 1)[0]?.id !== last.id)
+      return troubleOf(chatId);
+    if (chats.isBusy(chatId)) return null;
+    const set = goingOn(chatId)[0];
     return {
       kind: 'plan',
-      // The kept reading can be from before it ran out.
-      backAt: (await read(false)) ?? (await read(true)),
+      backAt,
       goesOn: set ? { id: set.id, at: set.dueAt } : null,
     };
   };
   /** Sets the chat to go on a minute after its plan is back. */
   const goOnLater = (chatId: number, backAt: number) => {
+    if (goingOn(chatId).length) return;
     const mine = history
       .messages(chatId)
       .filter((m) => m.author === 'affluent' && !m.held)
@@ -3948,15 +4013,15 @@ export function registerIpc(deps: IpcDeps): {
       games.turnEnded(chatId, stopped);
       void (async () => {
         if (store.isTemp(chatId) || huddleOf(chatId) || deps.crew?.assistantChatId === chatId) return;
+        // "Stopped" is also a session that was only closed (an hour of rest, new settings): it still waits.
+        if (stopped && limitStands(chatId)) return;
         const t = stopped ? null : await troubleOf(chatId);
         if (t?.kind === 'plan') {
           if (!t.goesOn && t.backAt !== null && whenPlanEmpty(store) === 'wait') goOnLater(chatId, t.backAt);
           return;
         }
         // It answered, or I stopped it: nothing is left to go on with.
-        const left = reminders.pending(chatId).filter((r) => r.mine && isGoOn(r.text));
-        for (const r of left) reminders.remove(r.id);
-        if (left.length) deps.emitChat(chatId, { kind: 'schedules' });
+        stopGoingOn(chatId);
       })().catch((e: unknown) =>
         log.warn('goes_on_failed', { chatId, error: e instanceof Error ? e.message : String(e) }),
       );
@@ -6790,6 +6855,24 @@ export function registerIpc(deps: IpcDeps): {
   handle('link:relay', () =>
     deps.link ? deps.link.relayView() : { available: false, on: false, state: 'off' as const, phones: 0, reason: null },
   );
+  // My other PCs (electron/computers): one reads another's workspace tree after a yes there.
+  handle('computers:status', () => link().computers.status());
+  handle('computers:setSharing', ({ on }) => link().computers.setSharing(on));
+  handle('computers:invite', () => link().computers.invite());
+  handle('computers:cancelInvite', () => {
+    link().computers.cancelInvite();
+    return null;
+  });
+  handle('computers:approve', ({ id }) => link().computers.approve(id));
+  handle('computers:refuse', ({ id }) => link().computers.refuse(id));
+  handle('computers:removeReader', ({ id }) => link().computers.removeReader(id));
+  handle('computers:follow', async ({ link: line }) => {
+    const { computers } = link();
+    await computers.follow(line);
+    return computers.status();
+  });
+  handle('computers:unfollow', ({ id }) => link().computers.unfollow(id));
+  handle('computers:refresh', ({ id }) => link().computers.refresh(id));
   handle('link:setRelay', async ({ on }) => {
     if (on) {
       // The relay is free but needs the account, to know whose PC this is: said here in words, before
@@ -7482,9 +7565,9 @@ export function registerIpc(deps: IpcDeps): {
   // The built-in development knowledge, for the project in front (or none). Asked anew each time, so turning Roblox
   // support off, or another game in its folder, holds from the next look on.
   const knowledgeOf = (projectId: number | null) => {
-    if (projectId === null) return knowledgeFor(knowledgeAccess(deps.db, null));
+    if (projectId === null) return knowledgeFor(knowledgeAccess(deps.db, null), localKnowledge(deps.db));
     store.getProject(projectId); // says so when there is no such project
-    return knowledgeFor(knowledgeAccess(deps.db, { projectId }));
+    return knowledgeFor(knowledgeAccess(deps.db, { projectId }), localKnowledge(deps.db));
   };
   handle('knowledge:map', ({ projectId }) => knowledgeOf(projectId).map());
   handle('knowledge:topics', ({ projectId, ...args }) => knowledgeOf(projectId).topics(args));

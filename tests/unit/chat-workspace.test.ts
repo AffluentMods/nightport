@@ -130,16 +130,19 @@ describe('who answers', () => {
   const account = (p: ReturnType<typeof pane>) => all(p.who().children).find((n) => words(n) === 'Work')!;
 
   it("is beside the model; the account's name shows only when there are several", () => {
-    expect(words(pane().who().children)).toBe('Claude(Work)');
+    expect(words(pane().who().children)).toBe('Claude (Work) Switch account or AI');
     expect(account(pane()).props!.className).toBe('visually-hidden');
     page.accounts = [...page.accounts, { id: 'b', name: 'Home', isDefault: false }];
-    expect(account(pane()).props!.className).toBe('chat-who-account');
+    const menu = pane();
+    expect(account(menu).props!.className).toBe('chat-who-account');
+    expect(menu.who().testId).toBe('chat-who');
+    expect(menu.who().label).toContain('Switch account or AI. Claude (Work)');
   });
 
   it('is marked in the second chat of a split too, for the eye only', () => {
     const p = pane({ secondary: true });
-    expect(words(p.who().children)).toBe('Claude(Work)');
-    expect(p.who()['data-testid']).toBeUndefined();
+    expect(words(p.who().children)).toBe('Claude (Work) Switch account or AI');
+    expect(p.who().testId).toBeUndefined();
   });
 
   it('hides the names as soon as recording mode goes on, and shows them again after', () => {
@@ -152,12 +155,12 @@ describe('who answers', () => {
       p.props({});
     };
     turn(true);
-    expect(`${words(p.who().children)} ${String(p.who().title)}`).not.toContain('Work');
+    expect(`${words(p.who().children)} ${String(p.who().label)}`).not.toContain('Work');
     expect(JSON.stringify(p.find('chat-open-crew'), (k, v) => (k === '_owner' ? undefined : v))).not.toContain(
       'harbor-shop',
     );
     turn(false);
-    expect(words(p.who().children)).toBe('Claude(Work)');
+    expect(words(p.who().children)).toBe('Claude (Work) Switch account or AI');
   });
 });
 

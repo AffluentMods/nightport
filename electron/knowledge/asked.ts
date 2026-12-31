@@ -33,7 +33,7 @@ export const ASKED: Readonly<Record<string, string>> = {
   'ai/conversation-ux/stream-stop-retry':
     'chatbot chat reply typing cancel abort pressed keeps going ignores lost disappeared gone vanished message retype cut middle sentence error connection internet dropped regenerate resend frozen hangs spinner loading incomplete interrupted partial streaming words appear chatgpt like type wifi phone unfinished resume halt interrupt rewrite rambling unresponsive swallowed prompt continue paragraph blank impatient',
   'ai/cost-latency/cost-per-finished-task':
-    'expensive cheap cheaper money invoice tokens openai chatgpt claude api budget monthly spending spend euros dollars save reduce waits waiting seconds takes long forever speed bot chatbot support per customer request cache shorter smaller model profitable margin burn sometimes slowest exploding surprise pricey costly wasteful sluggish quicker overspending cent cents dollar customers subscription afford',
+    'expensive cheap cheaper money invoice tokens openai chatgpt claude api budget monthly spending spend euros dollars save reduce waits waiting seconds takes long forever speed bot chatbot support per customer request cache shorter smaller model profitable margin burn sometimes slowest exploding surprise pricey costly wasteful sluggish quicker overspending cent cents dollar customers subscription afford latency tail replies reply response responses delay delays minute minutes quick slow percentiles outliers',
   'ai/evaluation/compare-two-versions':
     'chatbot chatgpt improved improvement improve worse actually luck coincidence chance random old new before after test questions percent tweak side prove boss sure noise fluctuates every different results switch upgrade broke regressed examples decide numbers convinced feeling statistic measure bot upgraded worth fair measurable convince manager comparison rerun wobble fluke genuine regression afterwards newer',
   'ai/evaluation/first-attempt':
@@ -47,19 +47,19 @@ export const ASKED: Readonly<Record<string, string>> = {
   'ai/machine-learning/baseline-leakage':
     'predict forecast forecasting sales churn price stock demand customers excel spreadsheet history accuracy 99 percent suspicious perfect cheating cheat fake reality real world fails useless guess average last week same algorithm python students thesis future past information knew overfit memorized scikit weather house loan fraud wrong disappointing given known along answer',
   'ai/model-choice-fallback/pick-and-fall-back':
-    'chatgpt claude gemini gpt openai anthropic best cheap expensive switch another backup plan b offline unavailable overloaded error busy limit reached discontinued shut old removed deprecated replace replacement alternative vendor dependent stopped working today bot quality price decide suitable small big smart emergency crashed subscription competitor compete spare substitute mistral deepseek recommend migrate downtime pick enough outage dead switched company alternatives',
+    'chatgpt claude gemini gpt openai anthropic best cheap expensive switch another backup plan b offline unavailable overloaded error busy limit reached discontinued shut old removed deprecated replace replacement alternative vendor dependent stopped working today bot quality price decide suitable small big smart emergency crashed subscription competitor compete spare substitute mistral deepseek recommend migrate downtime pick enough outage dead switched company alternatives sunset retirement retiring retired notice email version shutdown provider support ends',
   'ai/monitoring/staged-rollout':
-    'release launch switch chatbot bot version gradually slowly few users first percent ten careful risk risky afraid scared break undo old revert rollback emergency brake automatically pilot trial beta testers part customers compare live friday safe safely silently alongside upgrade gpt update production complaints flag handful improved try everybody',
+    'release launch switch chatbot bot version gradually slowly few users first percent ten careful risk risky afraid scared break undo old revert rollback emergency brake automatically pilot trial beta testers part customers compare live friday safe safely silently alongside upgrade gpt update production complaints flag handful improved try everybody nonsense night updated automatic fallback recover',
   'ai/monitoring/traces-and-drift':
     'chatbot bot worse lately suddenly stupid dumber months ago since launched production watch check log logs history alert warning angry customers complained complaint silently wrong unnoticed find late weekly review support reason happened yesterday update openai track dashboard health degrade degrading robot declining dropped lazy rude silent spot recently noticing feedback unhappy checking helpdesk',
   'ai/privacy/redact-and-retain':
-    'gdpr privacy sensitive confidential addresses phone numbers email patients medical health bank anonymize anonymous blackout hide mask openai chatgpt sending stored saved forever long erase remove request right forgotten lawyer officer compliance history chats transcripts school students employees law allowed legal training third party month expire',
+    'gdpr privacy sensitive confidential addresses phone numbers email patients medical health bank anonymize anonymous blackout hide mask openai chatgpt sending stored saved forever long erase remove request right forgotten lawyer officer compliance history chats transcripts school students employees law allowed legal training third party month expire paste client letters names redact pii identifiers personal details private correspondence',
   'ai/prompt-design/versioned-prompts':
-    'instructions chatgpt bot chatbot assistant reworded sentence colleague tweaked changed words suddenly dumber strange replies text history track previous old restore undo go back copy paste notepad google doc placeholder blank variable missing name forgot tone support compare difference git broke phrasing personality rules overwritten accident mystery saved earlier marketing coworker rude longer shorter',
+    'instructions chatgpt bot chatbot assistant reworded sentence colleague tweaked changed words suddenly dumber strange replies text history track previous old restore undo go back copy paste notepad google doc placeholder blank variable missing name forgot tone support compare difference git broke phrasing personality rules overwritten accident mystery saved earlier marketing coworker rude longer shorter template brackets curly braces unfilled greeting greeted literal hello fields substitution merge',
   'ai/retrieval/chunk-rank-cite':
     'chatbot manual handbook pdf files ask question company policy faq page source quote quotes link reference made lies hallucinates exists unknown outdated text paragraph split pieces embedding footnote proof legal contract employee support reads whole upload relevant incorrect paperwork instructions leaflet chapter section citation sources fabricated bogus guesses intranet warranty recipe library',
   'ai/retrieval/permission-aware-search':
-    'chatbot private confidential secret salary colleague employee other company client sees seen saw shown visible leaked exposed files folder hr boss manager department clinic patient lawyer tenant login account rights restricted hidden not allowed forbidden intern internal documents sharepoint drive answers mixed strangers names breach gdpr wrong eyes',
+    'chatbot private confidential secret salary colleague employee other company client sees seen saw shown visible leaked exposed files folder hr boss manager department clinic patient lawyer tenant login account rights restricted hidden not allowed forbidden intern internal documents sharepoint drive answers mixed strangers names breach gdpr wrong eyes papers clients reading isolation permissions departments',
   'ai/retrieval/topic-routing':
     'chatbot assistant chatgpt documents notes folder wiki categories table contents index finds wrong right file prove worth useful helpful better worse tokens expensive cheaper compare before after test questions sort organize organise topics guides handbook lookup bigger grew slower actually help pointless overview sections picks page hundred opens',
   'ai/safety-injection/untrusted-text':
@@ -69,7 +69,7 @@ export const ASKED: Readonly<Record<string, string>> = {
   'backend/api/retry-safe-writes':
     'twice double duplicated clicked button again pressed submit bought charged payment customer same booking reservation ticket checkout shop internet cut connection dropped spinner loading answer hung resend sent message email repeated entry unsure went through happened phone train signal wifi tap impatient copies invoice server error',
   'backend/operations/canary-comparison':
-    'new version server deploy deployed deployment update gradually few percent users first errors slower since busy traffic coincidence blame undo revert go back decide stop alarm black friday website crash old alongside side small part risk risky production live numbers normal monitor cause shipped shipping buggy trouble graphs evening memory servers launch fault',
+    'new version server deploy deployed deployment update gradually few percent users first errors slower since busy traffic coincidence blame undo revert go back decide stop alarm black friday website crash old alongside side small part risk risky production live numbers normal monitor cause shipped shipping buggy trouble graphs evening memory servers launch fault pull threshold decision service online rollback acceptable',
   'custom/quality/acceptance-brief':
     'client customer vague unclear wish idea order freelancer contract agree agreement expectations misunderstanding argue argument scope creep never ends endless changes more finish complete checklist criteria requirements goal boss nice better homework assignment website test proof show start begin plan payment sign ready disagree disappointed promised deliver invoice handover milestone unhappy satisfied quote hire write booking',
   'custom/quality/unfinished-review':
@@ -81,9 +81,9 @@ export const ASKED: Readonly<Record<string, string>> = {
   'data/analytics-metrics/metric-definition':
     'kpi match mismatch marketing finance sales meeting argue argument correct truth boss report excel power bi tableau revenue conversion rate churn average percentages calculated differently formula customer count users logged monthly visitors meaning mean everyone version trust confusion single agree official figures contradictory conflicting disagree profit orders returning visitor spreadsheet investors department wording inconsistent',
   'data/cost-operations/cost-and-freshness':
-    'outdated yesterday last week dashboard updated frozen told customer snowflake bigquery databricks cloud expensive invoice money spending waste unused forgotten running nightly alerts emails ignored spam noise false alarm responsible maintains check success wrong shut delete monitoring silent monday morning meeting manager noticing pricey abandoned forgot overspending cheaper budget pager ringing freshness lagging',
+    'outdated yesterday last week dashboard updated frozen told customer snowflake bigquery databricks cloud expensive invoice money spending waste unused forgotten running nightly alerts emails ignored spam noise false alarm responsible maintains check success wrong shut delete monitoring silent monday morning meeting manager noticing pricey abandoned forgot overspending cheaper budget pager ringing freshness lagging numbers screen days old stale refresh delayed wall display',
   'data/governance-privacy/tags-and-erasure':
-    'gdpr privacy right forgotten request customer former employee remove copies backups spreadsheets salary wages phone sensitive confidential access allowed viewing rights permission hr personnel audit auditor lawyer legal officer protection origin source trace track stored lives tables unknown secret leak mask hide compliance fine snooping nosy payroll wipe birthday employees traces everyone',
+    'gdpr privacy right forgotten request customer former employee remove copies backups spreadsheets salary wages phone sensitive confidential access allowed viewing rights permission hr personnel audit auditor lawyer legal officer protection origin source trace track stored lives tables unknown secret leak mask hide compliance fine snooping nosy payroll wipe birthday employees traces everyone lineage provenance originally figure report reporting derived upstream originator',
   'data/ingestion/cursor-deletes':
     'sync synchronize synchronise import shop crm erp salesforce shopify database other program daily nightly removed cancelled customers show appear ghost zombie outdated missing records duplicate twice crashed interrupted halfway resume continue last time new everything again slow full export since updated api pull incremental mirror replicate warehouse stock erased leftover webshop fetch',
   'data/modelling/grain-and-history':
@@ -93,19 +93,19 @@ export const ASKED: Readonly<Record<string, string>> = {
   'data/orchestration/idempotent-backfill':
     'rerun twice doubled double sales script nightly night cron airflow scheduler server down weekend holiday skipped failed repeat repair past days weeks last history refill catch recalculate fix bug wrong old report delete first overwrite manually safely afraid press button date batch restarted twofold january holidays crashed outage redone replay overnight refilling accounting month mistake over redo correction',
   'data/pipelines/late-events':
-    'yesterday numbers changed sales report wrong twice doubled counted missing orders arrived afterwards tomorrow morning nightly night overnight rerun ran again redo recalculate day totals dashboard refund corrections stores offline cash register old days fix update chart manager confused daily import sync hours behind catch wait branches reported today incomplete',
+    'yesterday numbers changed sales report wrong twice doubled counted missing orders arrived afterwards tomorrow morning nightly night overnight rerun ran again redo recalculate day totals dashboard refund corrections stores offline cash register old days fix update chart manager confused daily import sync hours behind catch wait branches reported today incomplete shops changing figures figure arrives delayed sends send',
   'data/quality/contracts-quarantine':
     'excel csv file supplier vendor partner sends format missing blank weird values garbage dirty typo negative header changed telling dashboard broken customer noticed embarrassing check validate reject refuse import upload incomplete blame responsible fault agreement alarm warn earlier boss discovered nonsense date duplicates cleaning clean ruined letters price line',
   'data/reproducibility/run-manifest':
-    'excel python r script thesis research scientist paper study calculation repeat reproduce recreate colleague laptop mine updated library changed random last figure chart auditor asks calculated came lost forgotten file jupyter environment install professor reviewer experiment lab track documentation replicate rerun computer coworker student dataset spreadsheet settings mystery identical slightly upgraded dissertation publish archive',
+    'excel python r script thesis research scientist paper study calculation repeat reproduce recreate colleague laptop mine updated library changed random last figure chart auditor asks calculated came lost forgotten file jupyter environment install professor reviewer experiment lab track documentation replicate rerun computer coworker student dataset spreadsheet settings mystery identical slightly upgraded dissertation publish archive analysis answer different results disagreement notebook machine differs',
   'data/sql-performance/windows-and-fanout':
-    'database sum doubled much revenue duplicates duplicate joined orders payments two tables postgres mysql forever hangs index report newest most recent last purchase person group distinct count inflated times loading timeout faster speed optimize combine explain developer analyst excel add multiplied exaggerated twofold customers invoices spinning waiting totals products shop accountant',
+    'database sum doubled much revenue duplicates duplicate joined orders payments two tables postgres mysql forever hangs index report newest most recent last purchase person group distinct count inflated times loading timeout faster speed optimize combine explain developer analyst excel add multiplied exaggerated twofold customers invoices spinning waiting totals products shop accountant minutes bottleneck slow query profiling performance',
   'data/storage-formats/partition-and-snapshot':
-    'parquet csv folder s3 bucket cloud lake athena spark delta iceberg reading scan scanning everything whole takes forever bill huge gigabytes terabytes logs archive many merge combine compact date month sort organize halfway incomplete someone while broken file old version time travel cheaper faster storage',
+    'parquet csv folder s3 bucket cloud lake athena spark delta iceberg reading scan scanning everything whole takes forever bill huge gigabytes terabytes logs archive many merge combine compact date month sort organize halfway incomplete someone while broken file old version time travel cheaper faster storage opened export partial half lines saved writing consistency snapshot publish unfinished',
   'data/streaming/windows-watermarks':
     'realtime real-time counter clicks sensors devices phones offline sent afterwards delayed hour minute per zone clock timestamp dashboard mismatch lower higher missing doubled crash restarted kafka flink stream arrive order visitors temperature bus taxi games per-minute closed early long yesterday correct tracker wearable factory machines signal reconnect buffered midnight timezone tally undercount overcount scoreboard',
   'desktop/installer/upgrade-recovery':
-    'setup exe msi new release patch broke broken start launch opens crash older previous go back downgrade reinstall uninstall lost settings wiped gone customers program computer pc windows mac laptop half finished power cut restore backup undo auto updater corrupted file error message failed license office staff accounting download',
+    'setup exe msi new release patch broke broken start launch opens crash older previous go back downgrade reinstall uninstall lost settings wiped gone customers program computer pc windows mac laptop half finished power cut restore backup undo auto updater corrupted file error message failed license office staff accounting download halfway outage interrupted electricity pcs version corrupt',
   'desktop/ui/dialog-focus':
     'popup box preferences options screen typing types wrong place underneath background enter escape esc tab key close closes cancel ok button cursor disappears jumps mouse hand stuck trapped blind disabled hotkey ctrl accidentally triggers deletes saves main electron windows mac overlay prompt confirmation field highlight gone random program behaves arrow',
   'game/accessibility/redundant-cues':
@@ -113,19 +113,19 @@ export const ASKED: Readonly<Record<string, string>> = {
   'game/gameplay/fixed-step-motion':
     'fps faster slower speed fast computer slow pc laptop monitor 144hz 60 jump higher falls walls through clip character ball car jitter jittery stutter shaky bounce platformer unity godot friend plays differently gravity smooth lag tunnel floor bullet delta time vsync hitch teleports weird inconsistent drag window lurch catch jumps',
   'mobile-game/performance/thermal-budget':
-    'phone hot warm burning overheats overheating battery drain drains empties fast slow lag laggy choppy fps drops stutter later iphone android tablet hand kids long throttling dims screen starts fine then worse cool down graphics settings lower quality charger sweaty old device samsung quarter hour unplayable',
+    'phone hot warm burning overheats overheating battery drain drains empties fast slow lag laggy choppy fps drops stutter later iphone android tablet hand kids long throttling dims screen starts fine then worse cool down graphics settings lower quality charger sweaty old device samsung quarter hour unplayable slideshow sustained slowdown heats sessions matches match level rounds',
   'mobile/lifecycle/restore-drafts':
-    'typed text lost lose disappear disappeared empty blank phone iphone android tablet turn sideways rotate switch apps call incoming came back start retype message note comment unsaved closed kill killed swipe camera photo return save autosave remember half written survey signup report inspector field angry reopened battery',
+    'typed text lost lose disappear disappeared empty blank phone iphone android tablet turn sideways rotate switch apps call incoming came back start retype message note comment unsaved closed kill killed swipe camera photo return save autosave remember half written survey signup report inspector field angry reopened battery rotation orientation empties boxes filled disappears fields cleared reset blanks writing forgets switching background resume draft app multitasking',
   'roblox/animation/events-once':
     'sword swing punch damage double sometimes sound footstep effect particles early lag laggy slash keyframe signal trigger triggers moment exact timing sync synchronize missed skipped reload gun magazine kick enemy npc boss register count counts frames low fps nothing happens delayed fist whack smack axe pickaxe chop chopping blade impact slashing connects',
   'roblox/animation/feet-that-dont-slide':
     'sliding slides ice gliding floating moonwalk moonwalking skating legs shoes steps running walking sprint sprinting jog slow fast faster coil animation weird unnatural cartoon mismatch switch sudden jerk transition smooth blend animals horse monster npc zombie treadmill hover pace tempo limp shuffling ridiculous foot leg strides stride jogging floaty skates crouch tiptoe crazy silly speed',
   'roblox/animation/hand-contact':
-    'grab grabs door lever steering wheel pick picking hold holding reach reaching arm fingers floating air away weapon gun sword button press pull pulling rope ladder touch touches touching through object ik jerks jumps stuck glued let go release stop item cup unnatural robot stiff misaligned moves',
+    'grab grabs door lever steering wheel pick picking hold holding reach reaching arm fingers floating air away weapon gun sword button press pull pulling rope ladder touch touches touching through object ik jerks jumps stuck glued let go release stop item cup unnatural robot stiff misaligned moves chest opening sticks walk cancel interrupt animation pose',
   'roblox/animation/layers-and-respawn':
     'dance dancing sword swing gun hold reload standing breathing stuck frozen die died dying dead respawned reset broken arms tpose t-pose stiff overlapping overlaps override same time wave sit continues forever stops walking weird punch show invisible new avatar second life anymore arm waving holding sitting glitched glitchy limbs crouching reloading statue cheer',
   'roblox/art-direction/colors-that-read':
-    'bright neon rainbow eyes hurt ugly colour colourful dark brown gray lava trap traps enemy coins hidden visible invisible blends background contrast colorblind red green pick choose matching match scheme many busy distracting messy obby kids notice overlook highlight important objects theme pastel washed dull',
+    'bright neon rainbow eyes hurt ugly colour colourful dark brown gray lava trap traps enemy coins hidden visible invisible blends background contrast colorblind red green pick choose matching match scheme many busy distracting messy obby kids notice overlook highlight important objects theme pastel washed dull hazards tiles floor indistinguishable camouflage same scenery danger warning safe unsafe surfaces',
   'roblox/art-direction/one-page-of-style':
     'mismatch mismatched mixed different builders team free models toolbox marketplace ai generated meshes realistic cartoon low poly random thrown patchwork consistent look guide guideline agree everyone builds way reference example textures colors theme artist freelancer hired commission ugly belong uniform checklist sheet decide clash clashing coherent cohesive unify helper volunteers outfits buildings textured',
   'roblox/audio/a-mix-that-stays-clear':
@@ -153,7 +153,7 @@ export const ASKED: Readonly<Record<string, string>> = {
   'roblox/genre-racing/cars-that-steer-well':
     'car vehicle truck motorcycle kart driving handling handle steering wheel wheels turn turning corner curve drift drifting slippery ice tip roll rolls crash bounce bouncy jumps fly speed brakes braking engine lag laggy slow sluggish control uncontrollable realistic mario physics chassis seat offroad jeep bus',
   'roblox/genre-racing/laps-places-and-help':
-    'race car kart running track circuit checkpoint finish line winner won second position ranking leaderboard wrong switches flickers cheat cheating shortcut skip skipped round counted backwards reverse disconnected left boost rubber catch catching boring slow frustrating mario obby timer swimming horse unfair score shows racer racers racetrack overtake overtaking lapped slowest winning',
+    'race car kart running track circuit checkpoint finish line winner won second position ranking leaderboard wrong switches flickers cheat cheating shortcut skip skipped round counted backwards reverse disconnected left boost rubber catch catching boring slow frustrating mario obby timer swimming horse unfair score shows racer racers racetrack overtake overtaking lapped slowest winning 1st 2nd 3rd 4th standings passed passing display places',
   'roblox/genre-roleplay/a-town-with-roles':
     'city life rp job cop cops doctor hospital teacher school firefighter chef pizza robber criminal citizen brookhaven bloxburg family house uniform outfit team full queue waiting bored nothing boring standing purpose useless choose pick salary money shift disconnected rejoin kicked customer patient taken nurse mayor policeman pretend shopkeeper waiter mechanic bakery roles',
   'roblox/genre-survival/bases-that-come-back':
@@ -169,7 +169,7 @@ export const ASKED: Readonly<Record<string, string>> = {
   'roblox/movement/choose-a-controller':
     'walk walking running parkour climb climbing fly flying double jump slide sliding grapple wall-run swim custom physics speed hack hackers cheaters flyhack from scratch start beginning best decide switch rewrite regret script default ragdoll planet gravity ninja superhero spider animal monster skateboard replace built-in option compare',
   'roblox/movement/dash-and-jump-feel':
-    'platformer obby parkour ledge edge fell pressed button nothing happened ignored coyote buffer fps faster laptop phone distance different further shorter dodge roll sprint heavy floaty clunky sluggish delay laggy snappy smooth responsive tight controls lands landing miss missed frustrating unfair tap air boost slippery',
+    'platformer obby parkour ledge edge fell pressed button nothing happened ignored coyote buffer fps faster laptop phone distance different further shorter dodge roll sprint heavy floaty clunky sluggish delay laggy snappy smooth responsive tight controls lands landing miss missed frustrating unfair tap air boost slippery sidestep halfway tablet pc gaming inconsistent framerate speed',
   'roblox/multiplayer/reset-rehearsal':
     'restart match again friend joined joins middle leaves left rejoin disconnected died death twice coins reward paid stuck lobby start timer score old previous leftover points alone testing fine breaks broken bug minigame team winner never ends teleport dead spectator keeps weapon another person multi playing ghost dropout drops returns second',
   'roblox/npc-navigation/crowds-around-walls':
@@ -191,7 +191,7 @@ export const ASKED: Readonly<Record<string, string>> = {
   'roblox/procedural-worlds/build-without-hitches':
     'lag laggy lags stuck hang hangs stutter loading load slow spawn spawning generate generating generation rooms blocks parts thousand thousands houses trees forest minecraft infinite chunk chunks walking running faster fell floor missing holes hole wait gradually bit piece phone crash crashes timeout script exhausted smooth suddenly appear still stands maze waits pause',
   'roblox/procedural-worlds/city-blocks':
-    'buildings roads road city village generator generate downtown skyscraper suburb neighborhood neighbourhood park shop facing wrong way crooked overlap overlapping middle realistic natural messy chaotic boring repetitive identical square squares layout map tycoon simulator traffic intersection crossing sidewalk driveway district zones place automatic placed connected rows',
+    'buildings roads road city village generator generate downtown skyscraper suburb neighborhood neighbourhood park shop facing wrong way crooked overlap overlapping middle realistic natural messy chaotic boring repetitive identical square squares layout map tycoon simulator traffic intersection crossing sidewalk driveway district zones place automatic placed connected rows town believable bakery homes streets houses',
   'roblox/procedural-worlds/dungeon-with-locks':
     'maze labyrinth castle cave crypt room corridor hallway locked unreachable stuck impossible unsolvable unwinnable finish reach boss treasure chest generator roguelike roguelite short long boring backtrack backtracking shortcut puzzle level levels floor stairs beginning open opens blocked connected escape horror softlock layout trapped entrance passage passages secret lever gate mansion tomb exit begin beside',
   'roblox/procedural-worlds/terrain-with-shape':
@@ -211,23 +211,23 @@ export const ASKED: Readonly<Record<string, string>> = {
   'roblox/testing/what-a-round-leaves-behind':
     'leftover leftovers clean cleanup clear remove removed deleted disappear zombies monsters weapons items previous match last lag laggy hours memory leak ram crash restart restarting fresh first fine later worse worsens piling pile accumulate twice coin paid still playing sounds timer reset minigame lobby map destroy standing begins lingering',
   'saas/billing/subscription-events':
-    'paid payment pay customer stripe paypal charged double credit card declined expired monthly yearly plan membership member premium pro access lost still locked free cancelled refund upgrade downgrade invoice renew failed webhook notification missing wrong status gym newsletter course purchase resubscribe grace period month ended kept unlock',
+    'duplicate renewal billing events paid payment pay customer stripe paypal charged double credit card declined expired monthly yearly plan membership member premium pro access lost still locked free cancelled refund upgrade downgrade invoice renew failed webhook notification missing wrong status gym newsletter course purchase resubscribe grace period month ended kept unlock paying trial subscriber ends entitlement subscription activation',
   'tools/cli/automation-contract':
-    'terminal command prompt powershell bash batch script scripting text parse json print prints flag option arguments exit code error silent quiet spinner colors colour pipe nightly job cron github actions jenkins pipeline breaks broke hangs waits question input yes exe program run other reads admin sysadmin',
+    'terminal command prompt powershell bash batch script scripting text parse json print prints flag option arguments exit code error silent quiet spinner colors colour pipe nightly job cron github actions jenkins pipeline breaks broke hangs waits question input yes exe program run other reads admin sysadmin printed server build failed failure succeeded success successful automation output status',
   'vr/comfort/locomotion':
     'sick nausea nauseous dizzy motion sickness headache vomit quest goggles glasses oculus virtual reality walk walking turn turning snap smooth joystick thumbstick room sitting chair wheelchair stand height guardian boundary drift lost controllers hands blink vignette tunnel fall grandma visitors museum queasy stomach balance break uncomfortable',
   'web/accessibility/async-feedback':
     'blind visually impaired voiceover nvda jaws talkback reads aloud spoken voice nothing silent quiet talks constantly chatter much saved loading finished done message notification toast popup error form submit search cart added website button pressed happened unsure status upload progress jump cursor interrupted live sightless spoke chatty beep saving uploaded refresh',
   'web/accessibility/keyboard-occlusion':
-    'tabbing hidden covered covers underneath header menu top chat bubble widget popup see outline ring highlight field input typing phone pops overlaps overlap scroll page website form checkout mouse disabled consent footer sticks floating invisible blocked cursor selected link jump anchor title cut vanishes peek obscured buried blocking navbar toolbar arrow',
+    'tabbing hidden covered covers underneath header menu top chat bubble widget popup see outline ring highlight field input typing phone pops overlaps overlap scroll page website form checkout mouse disabled consent footer sticks floating invisible blocked cursor selected link jump anchor title cut vanishes peek obscured buried blocking navbar toolbar arrow letters pad box focus onscreen obscures keyboard keypad',
   'web/accessibility/touch-targets':
     'finger fingers thumb fat tap tapping press wrong accidentally mistake small tiny close together next phone tablet website icons calendar day pick misses missed bigger spacing space gap older elderly shaky hands trash bin deleted oops links row x click precise clumsy mobile annoying trembling',
   'web/performance/interaction-budget':
-    'lag laggy freeze freezes hangs stutter keyboard letters appear late click clicking nothing happens unresponsive search box list table rows dropdown website page chrome react jank janky choppy heavy laptop old checkbox button second waits internet fine snappy instant faster cpu fan stuck scrolling catalog',
+    'lag laggy freeze freezes hangs stutter keyboard letters appear late click clicking nothing happens unresponsive search box list table rows dropdown website page chrome react jank janky choppy heavy laptop old checkbox button second waits internet fine snappy instant faster cpu fan stuck scrolling catalog fingers lags server answers typing delayed input keystrokes immediately',
   'web/testing/visual-review':
-    'website different broken ugly shifted moved overlapping button text cut css style change broke another page nobody noticed picture pictures compare before after pixel image automatic automatically check green pass still wrong layout font colors spacing browser phone deploy client complained customer playwright flaky false alarm sloppy',
+    'website different broken ugly shifted moved overlapping button text cut css style change broke another page nobody noticed picture pictures compare before after pixel image automatic automatically check green pass still wrong layout font colors spacing browser phone deploy client complained customer playwright flaky false alarm sloppy headline header sits sitting overlap clipping clipped checks tests regression screenshots collision',
   'web/ui/responsive-reflow':
-    'phone mobile website site small screen iphone cut squished squeezed sideways swipe left right overflows wide fit tiny text letters bigger enlarge pinch german words overlapping menu columns stack table broken layout checkout contact booking window resize tablet half hidden submit unreachable desktop fine ugly shop',
+    'phone mobile website site small screen iphone cut squished squeezed sideways swipe left right overflows wide fit tiny text letters bigger enlarge pinch german words overlapping menu columns stack table broken layout checkout contact booking window resize tablet half hidden submit unreachable desktop fine ugly shop buttons long push side overflow translated translations labels wrapping wraps clipped',
   'game/accessibility/options-people-need-most':
     'deaf blind colours colors hard hearing accessibility colorblind audio cues captions subtitles remapping photosensitivity flashing difficulty hold toggle text size players disability play miss colour read option list planned options let more people readable need neither nor sound parts checks program plan these first level since they cheap dear later order many help controls every',
   'game/animation/feet-that-stay-on-the-ground':
@@ -273,73 +273,776 @@ export const ASKED: Readonly<Record<string, string>> = {
   'game/performance/read-frames-not-averages':
     'choppy stutters hitch profiler lag performance profiling frame time stutter p99 cpu bound gpu draw calls memory leak unreal insights game though average rate fine over budget grows level find out what makes frames slow changing anything look instead learn which side limit fix largest thing watch ten loads work milliseconds per second everything set',
   'game/playtesting/small-rounds-honest-numbers':
-    'random maze unreachable door seed playtest user research testers sample size feedback survey observation usability test confidence interval steam planning unsure many needed two people read same differently playtests few give honest answers question per round new players watch instead explaining say sure small number really write first find grapple room what answer changes plan',
+    'friends strangers opinions confused watching playtest user research testers sample size feedback survey observation usability test confidence interval steam planning unsure many needed two people read same differently playtests few give honest answers question per round new players watch instead explaining say sure small number really write first find grapple room what answer changes plan',
   'game/procedural-generation/dungeons-that-can-be-finished':
-    'grind inflation coins balance rewards procedural generation dungeon seed random roguelike solvable noise lock key level generator wave function collapse generated dungeons sometimes finished same gives another world platform everything feels alike levels always build way through first place where already reached own whole number source let separate solver judge thousand seeds construction checked something',
+    'random maze unreachable door seed procedural generation dungeon roguelike solvable noise lock key level generator wave function collapse generated dungeons sometimes finished same gives another world platform everything feels alike levels always build way through first place where already reached own whole number source let separate solver judge thousand seeds construction checked something',
   'game/progression-economy/simulate-before-shipping':
-    'release checklist rollback store review economy progression balance inflation sinks rewards difficulty simulation currency grind level curve players hoard money prices feel wrong progress stalls new reward break simulate list every source sink run thousand made through fixed seed tune until numbers match plan write down long things take minutes play find never way round',
+    'grind inflation coins balance rewards economy progression sinks difficulty simulation currency level curve players hoard money prices feel wrong progress stalls new reward break simulate list every source sink run thousand made through fixed seed tune until numbers match plan write down long things take minutes play find never way round',
   'game/release/gates-patches-and-ratings':
-    'corrupted progress lost backup recovery release launch steam store review age rating code signing installer patch size depot staged rollout crash rate day planning phone windows game patches far too big crashes some players gates small right papers plan back own waiting times sign build check much really downloads widen only while numbers hold count',
+    'release checklist rollback store review launch steam age rating code signing installer patch size depot staged rollout crash rate day planning phone windows game patches far too big crashes some players gates small right papers plan back own waiting times sign build check much really downloads widen only while numbers hold count',
   'game/save-systems/survive-a-crash':
-    'gamepad navigation stuck focus menu save game file corrupt crash power loss backup checksum migration version cloud autosave update read old saves progress lost between two devices files survive full disk write new check swap keep last good lift versions step never over only second flush current rename place any moment leaves whole carries lets',
+    'corrupted progress lost backup recovery save game file corrupt crash power loss checksum migration version cloud autosave update read old saves between two devices files survive full disk write new check swap keep last good lift versions step never over only second flush current rename place any moment leaves whole carries lets',
   'game/ui-hud/every-menu-by-controller':
-    'particles expensive smoke explosion fps hud menu controller navigation focus gamepad safe zone text size button glyphs steam deck scale gets lost unreadable handheld pictures don match device menus work sofa out places screen prove every reached reference floor show only what changes next near where eyes everything else appears press design first add mouse',
+    'gamepad navigation stuck focus menu hud controller safe zone text size button glyphs steam deck scale gets lost unreadable handheld pictures don match device menus work sofa out places screen prove every reached reference floor show only what changes next near where eyes everything else appears press design first add mouse',
   'game/vfx-shaders/effects-on-a-budget':
-    'download loading startup waiting storage vfx particles shader overdraw pooling soft transparency niagara graph fill rate stutter fights turn cloud frame drops effects screen first shot stutters shaders stay clear cheap give effect message take instances pool priorities count many times pixel drawn every answers question what happened where coming build three beats sign strong',
+    'particles expensive smoke explosion fps vfx shader overdraw pooling soft transparency niagara graph fill rate stutter fights turn cloud frame drops effects screen first shot stutters shaders stay clear cheap give effect message take instances pool priorities count many times pixel drawn every answers question what happened where coming build three beats sign strong',
   'mobile-game/app-size-loading/play-while-it-loads':
-    'cheap phones tier benchmark settings app size download asset delivery play background assets demand resources loading screen patch install conversion too big players leave second level isn there reached small first while rest loads put only minutes fetch next part once prove slow line needed list all content minute which sort what visit needs google',
+    'download loading startup waiting storage app size asset delivery play background assets demand resources screen patch install conversion too big players leave second level isn there reached small first while rest loads put only minutes fetch next part once prove slow line needed list all content minute which sort what visit needs google',
   'mobile-game/device-tiers/measure-dont-guess':
-    'incoming call background resume suspended device tier quality settings benchmark low end memory texture compression astc android fragmentation scalability crash loop mobile game runs badly cheap phones looks poor good ones list phone models kept levels measuring start short careful unknown step back never let level change rules make three ten tested decides textures since',
+    'cheap phones tier benchmark settings device quality low end memory texture compression astc android fragmentation scalability crash loop mobile game runs badly looks poor good ones list phone models kept levels measuring start short careful unknown step back never let level change rules make three ten tested decides textures since',
   'mobile-game/interruptions/a-call-in-the-middle':
-    'seasonal event rollback bad config interruption phone call incoming audio focus pause background app lifecycle reconnect notification resume locked screen comes while match running sound gone progress lost middle small state machine decides about simulation saving events any order they come treat normal three questions answered place simulate make saved alone stop once save stay',
+    'incoming call background resume suspended interruption phone audio focus pause app lifecycle reconnect notification locked screen comes while match running sound gone progress lost middle small state machine decides about simulation saving events any order they come treat normal three questions answered place simulate make saved alone stop once save stay',
   'mobile-game/live-operations/events-you-can-take-back':
-    'loot boxes purchases odds refund live ops operations remote config event feature flag kill switch server time balance season rollout running timed events changing without update wrong setting reached all players starts different times start taken back check new phone keep last good clock everything release store gets own type limits value built game bad',
+    'seasonal event rollback bad config live ops operations remote feature flag kill switch server time balance season rollout running timed events changing without update wrong setting reached all players starts different times start taken back check new phone keep last good clock everything release store gets own type limits value built game',
   'mobile-game/monetization-policy/honest-odds-and-safe-purchases':
-    'notch cutout tablet clipped buttons loot box gacha odds pity app purchase monetization store policy coppa children restore purchases receipts ads selling random items currency mobile game must shown somebody paid got nothing twice chests honest arrive exactly once show same table draws count rule give order know rules refunds ask first whether thing what',
+    'loot boxes purchases odds refund box gacha pity app purchase monetization store policy coppa children restore receipts ads selling random items currency mobile game must shown somebody paid got nothing twice chests honest arrive exactly once show same table draws count rule give order know rules refunds ask first whether thing what',
   'mobile-game/screen-fit/every-shape-of-screen':
-    'short sessions return daily commute safe area notch display cutout aspect ratio foldable tablet letterbox orientation hud layout resize covers button cuts picture wide phones see more others game every shape screen fair nothing cut off define part world everybody sees limit extra screens hang buttons three rectangles inside out core all players decides view',
+    'notch cutout tablet clipped buttons safe area display aspect ratio foldable letterbox orientation hud layout resize covers button cuts picture wide phones see more others game every shape screen fair nothing cut off define part world everybody sees limit extra screens hang three rectangles inside out core all players decides view',
   'mobile-game/session-design/short-visits-good-returns':
-    'hot warm phone overheating slows battery session length mobile game retention day offline progress resume notifications idle rewards onboarding first time experience players quit middle round don come back second change clock games short visits easy fits wait bus stop stopping costs nothing coming takes seconds away counted cheated plan three minute collect move five',
+    'short sessions return daily commute phone session length mobile game retention day offline progress resume notifications idle rewards onboarding first time experience players quit middle round don come back second change clock games visits easy fits wait bus stop stopping costs nothing coming takes seconds away counted cheated plan three minute collect move five',
   'mobile-game/thermal-battery/step-down-before-throttling':
-    'joystick thumb accidental taps thermal throttling hot phone warm battery frame rate headroom adaptive performance adpf sustained overheating mobile game gets slows down ten minutes empty short evening step ask system close lower thing early wait back slowly stays even half hour keep top speed gives heat away set target minute chips hard bad moment',
+    'hot warm phone overheating slows battery thermal throttling frame rate headroom adaptive performance adpf sustained mobile game gets down ten minutes empty short evening step ask system close lower thing early wait back slowly stays even half hour keep top speed gives heat away set target minute chips hard bad moment',
   'mobile-game/touch-controls/thumbs-and-floating-sticks':
-    'seated wheelchair reach handed captions touch controls thumbs buttons virtual joystick floating stick dead zone multitouch pointer aim assist haptics too far away lets jumps two fingers get mixed without looking put where thumb lands follow finger keep often used near check sizes program left side moves right looks acts appears large centre follows goes',
+    'joystick thumb accidental taps reach touch controls thumbs buttons virtual floating stick dead zone multitouch pointer aim assist haptics too far away lets jumps two fingers get mixed without looking put where lands follow finger keep often used near check sizes program left side moves right looks acts appears large centre follows goes',
   'vr/accessibility/seated-one-handed-and-heard':
-    'drifting anchors camera floats accessibility seated mode handed wheelchair captions subtitles height adjustment reach color mono audio xaur headset game must work controller deaf players people who raise their arms sit hand hear lift world lower eye make every action possible either place space test part itself asks more body flat left out default four',
+    'seated wheelchair reach handed captions accessibility mode subtitles height adjustment color mono audio xaur headset game must work controller deaf players people who raise their arms sit hand hear lift world lower eye make every action possible either place space test part itself asks more body flat left out default four',
   'vr/augmented-reality/things-that-stay-in-place':
-    'dizzy nausea sick teleport turning augmented reality mixed anchor drift tracking plane detection arcore arkit occlusion passthrough real room virtual object table drifts away objects jump corrects itself things there again tomorrow stay place tie near keep only offset correct small errors where nobody sees say honestly was lost device learns goes map points world',
+    'drifting anchors camera floats augmented reality mixed anchor drift tracking plane detection arcore arkit occlusion passthrough real room virtual object table drifts away objects jump corrects itself things there again tomorrow stay place tie near keep only offset correct small errors where nobody sees say honestly was lost device learns goes map points world',
   'vr/comfort-locomotion/turning-teleport-and-vignette':
-    'pickup drops slippery grabbing motion sickness sick dizzy comfort snap turn teleport locomotion vignette smooth movement vection headset camera seated people feel they while game reports choosing between turning moving without making never move head player steps around offer next narrow view world slides discomfort comes eyes see body doesn belongs shake forced look bobbing',
+    'dizzy nausea sick teleport turning motion sickness comfort snap turn locomotion vignette smooth movement vection headset camera seated people feel they while game reports choosing between moving without making never move head player steps around offer next narrow view world slides discomfort comes eyes see body doesn belongs shake forced look bobbing',
   'vr/hands-interactions/grabs-that-hold':
-    'headset tracking playback reproduce grab grabbing hand pinch throw objects slip two hands weight lost interaction poke controller out throws nowhere through things moment doesn let accident close early open late bridge short gaps keep grip where took speed last moments limits starts ends below limit flickers end about since tracked fingers noisy know what',
+    'pickup drops slippery grabbing tracking grab hand pinch throw objects slip two hands weight lost interaction poke controller out throws nowhere through things moment doesn let accident close early open late bridge short gaps keep grip where took speed last moments limits starts ends below limit flickers end about since tracked fingers noisy know what',
   'vr/headset-testing/replay-what-hands-did':
-    'controller bindings portability openxr testing simulator record replay automated test pose headset device regression plan grabbing pointing stopped working unnoticed putting every small edit takes too long bug shows tester only replaying what head hands did poses once play back any frame rate tests daily work keep human testers comfort three layers cheap dear code',
+    'headset tracking playback reproduce testing simulator record replay automated test pose device regression plan grabbing pointing stopped working unnoticed putting every small edit takes too long bug shows tester only replaying what head hands did poses once play back any frame rate tests daily work keep human testers comfort three layers cheap dear code',
   'vr/input-mapping/actions-instead-of-buttons':
-    'boundaries guardian walls collision openxr input action set interaction profile controller binding rebind trigger thumbstick left handed game only works headset controllers buttons two things once new comes out actions never seen name what player suggest kind check table program let runtime change think take teleport turn open menu application suggests bindings knows decides really',
+    'controller bindings portability openxr input action set interaction profile binding rebind trigger thumbstick left handed game only works headset controllers buttons two things once new comes out actions never seen name what player suggest kind check table program let runtime change think take teleport turn open menu application suggests knows decides really',
   'vr/play-space-safety/nothing-out-of-reach':
-    'personal space avatars harassment mute play guardian boundary room scale safety stationary recenter furniture passthrough reach small players hit walls content lies outside game work seated keep action inside people really read size swing put start front player never invite run plan smallest first standing spot arms length around larger gift makes better ask system',
+    'boundaries guardian walls collision space play boundary room scale safety stationary recenter furniture passthrough reach small players hit content lies outside game work seated keep action inside people really read size swing put start front player never invite run plan smallest first standing spot arms length around larger gift makes better ask system',
   'vr/social-presence/people-near-you':
-    'directional sound footsteps voices social avatar personal space bubble harassment mute block voice chat multiplayer pose compression building avatars shared room players get harassed remote hands look jerky people close enough never too fade out whoever comes near make move away send head small often show only what known about body person who stands feels',
+    'personal space avatars harassment mute social avatar bubble block voice chat multiplayer pose compression building shared room players get harassed remote hands look jerky people close enough never too fade out whoever comes near make move away send head small often show only what known about body person who stands feels',
   'vr/spatial-audio/sounds-with-a-place':
-    'blurry text panels reading distance spatial audio sound hrtf ambisonics occlusion attenuation reverb headphones mono source positional people tell where comes headset sounds stick head walls cut off point channel sources related filtering let level room soften slowly never only hint tells turn place must right give spatializer stereo file already direction put made mouth',
+    'directional sound footsteps voices distance spatial audio hrtf ambisonics occlusion attenuation reverb headphones mono source positional people tell where comes headset sounds stick head walls cut off point channel sources related filtering let level room soften slowly never only hint tells turn place must right give spatializer stereo file already direction put made mouth',
   'vr/spatial-ui/readable-at-any-distance':
-    'quest fps missed frames spikes panel text size legible angular degrees viewing distance ray pointer poke button menu world space canvas headset blurry too small menus hang face pointing buttons hard panels read any choose angle points put where eyes arms rest make targets large trembling hand needs what counts letter fills eye microsoft guide',
+    'blurry text panels reading distance panel size legible angular degrees viewing ray pointer poke button menu world space canvas headset too small menus hang face pointing buttons hard read any choose angle points put where eyes arms rest make targets large trembling hand needs what counts letter fills eye microsoft guide',
   'vr/standalone-performance/a-budget-for-every-frame':
-    'suspend resume removed headset standalone quest frame rate fps draw calls triangles foveated rendering msaa spacewarp performance dropped frames game drops runs well badly scene planned hold plan milliseconds draws view building measure device judge missed row 120 system takes share aim more about heat busy moment fit meta own starting numbers unity dated october',
+    'quest fps missed frames spikes headset standalone frame rate draw calls triangles foveated rendering msaa spacewarp performance dropped game drops runs well badly scene planned hold plan milliseconds draws view building measure device judge row 120 system takes share aim more about heat busy moment fit meta own starting numbers unity dated october',
   'vr/store-requirements/pause-focus-and-quit':
-    'floor too tall height reset store requirements quest vrc submission session state focus pause system menu headset removed recenter openxr steamvr preparing game build was refused runs behind what tests first start recentre follow states table hide hands ignore input without alone through list device most refusals about edges content put place tells focused all',
+    'suspend resume removed headset store requirements quest vrc submission session state focus pause system menu recenter openxr steamvr preparing game build was refused runs behind what tests first start recentre follow states table hide hands ignore input without alone through list device most refusals about edges content put place tells focused all',
   'vr/comfort-locomotion/where-the-floor-is':
-    'fuzzy menus overlays text tracking origin reference space stage local floor height wrong floating above recentre tracked head pose predicted display time xrlocateviews openxr players float sink view starts everything jumps recentring where zero pick purpose know which ones carry move scene moment runtime recentres means nothing without measured these choose always there near eyes',
+    'floor too tall height reset tracking origin reference space stage local wrong floating above recentre tracked head pose predicted display time xrlocateviews openxr players float sink view starts everything jumps recentring where zero pick purpose know which ones carry move scene moment runtime recentres means nothing without measured these choose always there near eyes',
   'vr/spatial-ui/sharp-panels-as-layers':
-    'transparent glass fillrate overdraw compositor layer stereo overlay quad sharp text blurry panel hud reticle video texture resolution pixels per degree ustereolayercomponent xrcompositionlayerquad shimmer headset softer shimmers panels show through walls hands layers hand reading reticles system count what costs keep space front free inside scene sampled twice eye picture again lens corrected goes straight',
+    'fuzzy menus overlays text compositor layer stereo overlay quad sharp blurry panel hud reticle video texture resolution pixels per degree ustereolayercomponent xrcompositionlayerquad shimmer headset softer shimmers panels show through walls hands layers hand reading reticles system count what costs keep space front free inside scene sampled twice eye picture again lens corrected goes straight',
   'vr/standalone-performance/see-through-surfaces-and-tiles':
-    'laser pointing wrong wrist orientation overdraw translucent transparency particles smoke foliage fill rate tile based gpu memory gmem post process msaa vulkan cpu bound frames drop near fire glass effect costs far more nobody knows limit extra passes headset find out what frame waits count often pixel painted keep work inside first draw nothing change',
+    'transparent glass fillrate overdraw translucent transparency particles smoke foliage fill rate tile based gpu memory gmem post process msaa vulkan cpu bound frames drop near fire effect costs far more nobody knows limit extra passes headset find out what frame waits count often pixel painted keep work inside first draw nothing change',
   'vr/input-mapping/hold-with-grip-point-with-aim':
-    'buzz rumble vibration feedback grip pose aim controller tilt pitch offset crooked barrel gun points laser pointer hold angle mirrored left hand calibration openxr tool too high low sits menu doesn leave where tools sit right point menus shoot along draw keep gives every two poses they answer questions thing held lies middle closed fist',
+    'laser pointing wrong wrist orientation grip pose aim controller tilt pitch offset crooked barrel gun points pointer hold angle mirrored left hand calibration openxr tool too high low sits menu doesn leave where tools sit right point menus shoot along draw keep gives every two poses they answer questions thing held lies middle closed fist',
   'vr/hands-interactions/short-pulses-that-mean-something':
-    'belt inventory waist bending haptics vibration rumble haptic feedback pulse amplitude frequency xrapplyhapticfeedback buzz feel touch controller off controllers all time touches hits same like nothing goes game was paused says something give event own short let important win never pile make work without any word keep small vocabulary tick hand reaches take firmer tap',
+    'buzz rumble vibration feedback haptics haptic pulse amplitude frequency xrapplyhapticfeedback feel touch controller off controllers all time touches hits same like nothing goes game was paused says something give event own short let important win never pile make work without any word keep small vocabulary tick hand reaches take firmer tap',
   'vr/hands-interactions/holsters-that-follow-the-body':
-    'docs outdated broken links standards holster belt chest slot inventory body slots backpack snap back heading yaw look down waist item lost duplicated turns every glance runs away somebody looks items vanish double let holsters belts stay guess head movement hold still while people around give exactly headset knows hands hips good slow faces where',
+    'belt inventory waist bending holster chest slot body slots backpack snap back heading yaw look down item lost duplicated turns every glance runs away somebody looks items vanish double let holsters belts stay guess head movement hold still while people around give exactly headset knows hands hips good slow faces where',
   'vr/official-sources/which-page-settles-it':
-    'undefined official source documentation reference citation dead link moved page openxr specification epic meta version limit vrc found claim needs two pages disagree which settles question current their edition what they don settle notice gone ask say says runtime must plug makes headsets store wants proof others all were read 2026 doesn poses spaces layers',
+    'docs outdated broken links standards official source documentation reference citation dead link moved page openxr specification epic meta version limit vrc found claim needs two pages disagree which settles question current their edition what they don settle notice gone ask say says runtime must plug makes headsets store wants proof others all were read 2026 doesn poses spaces layers',
+  'backend/api-design/add-never-break':
+    'endpoint design new field broke old app clients mobile version still calling remove rename parameter list too long pages next page results skip duplicate rows url naming json response error format message status codes v1 v2 public interface partners documentation swagger grpc backwards compatible deprecate sunset',
+  'backend/caching/one-load-for-many':
+    'redis memcached memory speed up repeated queries stale outdated data shown after update everything slow at once when expires cold start restart empty flood database hammered hit rate how long keep invalidate clear key someone elses cached page remember results same request many times',
+  'backend/cloud-containers/small-and-locked-down':
+    'docker image too big gigabytes slow build cache dockerfile best practice runs as root permission denied write file smaller base alpine distroless layers secret password inside scan finds holes vulnerabilities same differs reproduce kubernetes registry pull compose rebuild copy install packages',
+  'backend/cloud-cost/cost-of-one-customer':
+    'hosting bill doubled why so expensive aws azure google invoice spend money save cheaper unused servers forgotten price per user margin profit surprise charges budget warning limit monthly forecast who spends this traffic egress storage logs gpu idle reserved discount cut costs estimate',
+  'backend/cloud-delivery/build-once-promote-by-digest':
+    'deploy pipeline release process push to production works in staging but not live undo bad go back previous version quickly github actions build again different result which running small percent first automatic stop when errors rise friday approve gate ship continuous delivery hotfix',
+  'backend/cloud-identity-secrets/no-lasting-keys':
+    'get rid of permanent cloud keys in build pipeline aws key leaked on github what now change database password without downtime rotate secrets vault store api safely env variables permissions too broad admin star policy service account who has access expire renew credentials automatically token trust',
+  'backend/cloud-infrastructure-code/plan-that-guards-data':
+    'terraform apply deleted database by accident changed hand in console servers setup scripted repeat environment plan shows replace destroy recreate state locked lost file import existing resources pulumi cloudformation new region copy staging same as production drift differs who cloud settings',
+  'backend/cloud-networking/closed-by-default-certificates-by-robot':
+    'certificate expired site not secure warning browser https ssl renew automatically domain dns change takes long port open to internet database exposed firewall rules vpn private subnet admin page reachable public load balancer health traffic certbot lets encrypt wildcard cname ttl bastion ssh access',
+  'backend/cloud-orchestration/updates-without-dropped-requests':
+    'queue gets long more workers up pods restarting crash loop requests fail 502 during deploy rollout k8s cluster node goes down memory limit killed cpu throttled how many replicas scale automatically container health check drops connections terminating eviction upgrade serverless cold start helm yaml autoscaler hpa sigterm drain',
+  'backend/cloud-recovery/restore-drill':
+    'prove backups really work restore test lost data deleted table by mistake go back to yesterday server burned down region outage ransomware encrypted everything how much can we lose recover plan emergency who does what during copy offsite snapshot replica dump postmortem status page',
+  'backend/data-modelling/rules-the-database-refuses':
+    'design tables database structure which columns relationships one to many duplicate rows appear impossible values empty field orphan records bad data primary key uuid number id index slow entity diagram normalize json column store money dates two bookings overlap same time only active per user soft delete',
+  'backend/events-messaging/outbox-and-tolerant-readers':
+    'services talk to each other publish message lost after crash system never heard about order kafka rabbitmq sqs pubsub topic partition sequence out of sync between microservices notify asynchronous event format change old consumer breaks both database and broker write emit subscribe stream replay',
+  'backend/idempotency-retries/one-key-one-effect':
+    'clicked twice paid double network dropped did it go through send again safely repeat request timeout unsure whether happened same order created two times automatic retries storm made worse wait longer between attempts give up after how many tries key header response lost post submit',
+  'backend/observability/follow-one-request':
+    'which numbers wake somebody night pager alarm noise monitoring dashboard grafana prometheus why slow where time goes across services find cause outage logs search correlate id uptime percent reliable enough notified customers noticed first graph cpu alert fatigue on call latency errors debug production',
+  'backend/query-performance/plan-before-and-after':
+    'page takes seconds load report slow database cpu high sql forever missing index full table scan orm too many queries list hundred rows fired loop optimize speed search filter sort join timeouts connection limit reached pool exhausted grows with data explain analyze vacuum statistics',
+  'backend/resilience/answer-in-time-or-refuse':
+    'one slow service takes everything down cascading failure site crashes traffic spike rush black friday third party api not responding hangs forever wait too many connections queue grows stop server cleanly sigterm in progress requests cut off degrade fall back partial outage survive busy overloaded',
+  'backend/security/address-from-a-stranger':
+    'hacker attack user enters url server fetches image preview import from link internal network metadata localhost sql injection command shell uploads file path traversal vulnerability secure hole pentest exploit malicious sanitize escape dangerous dependency npm package hacked secrets leaked cross site redirect private ip',
+  'backend/testing/real-engine-honest-load':
+    'tests pass but production breaks mocks fake database how much traffic handle before benchmark requests per second users simulate load testing flaky sometimes fails random ci unit end to which kind coverage enough confidence safe release capacity peak limit postgres container test data',
+  'backend/transactions-concurrency/last-item-sold-once':
+    'two people bought same ticket seat moment negative stock inventory oversold balance wrong overwrite each others changes simultaneous edits race lock wait deadlock detected could not serialize retry double booking counter off by one read then write atomic commit rollback increment version conflict last',
+  'custom/architecture-decisions/written-down-and-enforced':
+    'write down why we chose this database framework pick between two options nobody remembers reason structure project folders layers spaghetti everything depends on split into services one big app or many diagram explain system to new people document choice reverse later enforce rules import forbidden coupling',
+  'custom/embedded-buses/sensor-that-comes-back':
+    'sensor stops answering on wire temperature reading stuck same value forever wrong numbers jump cable pulled out loose connection sda scl low hangs until power cycle unplug two devices address checksum driver datasheet baud rate noise long wires reset comes back alive',
+  'custom/embedded-connectivity/readings-kept-until-delivered':
+    'sensor data missing after internet outage gaps in graph readings arrive twice wrong time stamp clock off 1970 save measurements while offline upload later memory full which to throw away logger tracker batch send device history lost duplicate points daylight resend fill holes',
+  'custom/embedded-connectivity/reconnect-without-a-stampede':
+    'device does not reconnect after router restart offline until unplugged thousands come back same second server overloaded internet gone for hour drops connection randomly ble pairing phone setup smart home broker subscribe topic online status shows wrong lte signal weak iot fleet',
+  'custom/embedded-firmware/short-interrupts':
+    'microcontroller freezes randomly loses bytes serial interrupt handler too long tasks priority stack overflow arduino esp32 stm32 loop delay blocking hangs after hours timing jitter superloop or operating system thread queue between sensor main program c volatile shared variable corrupted hard fault',
+  'custom/embedded-memory/no-heap-after-start':
+    'runs out of ram after days device crashes malloc returns null fragmentation heap stack collide small chip kilobytes leak memory corrupted overwritten buffer overflow pointer freed twice static or dynamic allocate free reserve fixed size blocks linker map file safety critical',
+  'custom/embedded-power/battery-life-from-a-day':
+    'battery of my gadget lasts two days not month drains fast sleep wake up milliamps coin cell solar charge measure consumption saves energy radio on too long settings lost corrupted when empty low voltage dies resets cold turn off led standby years runtime estimate',
+  'custom/embedded-security/own-key-for-each-device':
+    'someone opened my product read out firmware stole key clone device default password admin same on all units jtag swd uart console locked factory production line certificate each unit stolen block one european law cra ce mark connected toy camera hacked report vulnerability support years',
+  'custom/embedded-testing/pc-first-then-the-board':
+    'test firmware without board on my pc simulate chip flashing every time slow manual testing automatic rig bug appears only after days button bounce fake emulator run in ci hardware loop relay power cycle debugger check microcontroller code driver stub simulator',
+  'custom/embedded-updates/two-slots-no-way-back':
+    'power is cut while gadget gets new firmware bricked dead after update over the air flash remotely fleet thousands devices failed halfway goes back to old version automatically signature check bootloader install wrong image hacker vulnerable downgrade battery low during esp32 stm32 field',
+  'custom/maintenance/pin-then-change':
+    'old code nobody understands afraid to touch it breaks no tests inherited project messy cleanup rewrite from scratch or fix gradually big upgrade framework version outdated spaghetti giant function split safely without breaking previous developer left undocumented improve replace module legacy step by',
+  'saas/audit-logs/log-nobody-can-rewrite':
+    'who changed this setting deleted record history of actions trace proof evidence auditor compliance iso soc admin did it when from which ip address log tampered altered edited activity feed security investigation blame suspicious export logs siem keep years immutable report viewed customer wants see changes',
+  'saas/authorization/role-table-as-test':
+    'who can see edit delete admin rights member viewer owner role permission user opens another persons page changing number url forbidden not allowed 403 staff support agent look into customer account impersonate hide button menu manager approve grant revoke privileges matrix restrict allow guest contractor rules',
+  'saas/email-notifications/unsubscribe-and-bounces':
+    'emails go to spam junk folder not received mail never arrives newsletter opt out stop sending me messages too many notifications mute settings push reminder digest weekly gmail yahoo outlook sender domain dns record blocked receipt confirmation bounced address wrong marketing list annoying transactional mailbox deliver',
+  'saas/feature-flags/safe-defaults-and-end-dates':
+    'turn feature off without deploying switch on for some users only beta testers percent slowly release new thing gradual hide unfinished code toggle old flags everywhere mess launch dark undo quickly disable broken button remote config service down default variant ab test group early access cleanup',
+  'saas/identity/links-that-work-once':
+    'store passwords hash salt user table forgot password reset link expired works twice log in out everywhere signed devices stolen laptop hacked account email invite colleague google microsoft company login okta saml passkey fingerprint two factor code sms remember me stay cookie session timeout register sign up verify change address locked username credentials magic',
+  'saas/onboarding-activation/time-to-first-result':
+    'new users leave after signing up never come back drop off trial signups quit first day welcome tour wizard checklist setup steps confusing getting started sample data conversion measure events tracking count people reach adoption retention engagement tutorial invite team empty screen dashboard which step lose metrics',
+  'saas/privacy-data-lifecycle/erase-and-export':
+    'delete my account erase remove all data about person customer asks forget them download copy information we hold gdpr ccpa request deadline month how long keep old records backups logs analytics third party anonymize personal details law compliance consent withdraw wipe clean up inactive users privacy regulator',
+  'saas/quotas-abuse/fair-share-per-tenant':
+    'one customer hogs everything slows others down too many requests bot scraper hammering api free accounts spam signups limit usage per plan heavy user import blocks queue throttle fair share monthly allowance exceeded cap flood attack block ip upgrade message wait seconds big client noisy',
+  'saas/subscription-billing/access-follows-the-invoice':
+    'customer paid but still locked out card declined expired charge failed monthly plan upgrade downgrade midway refund difference free trial ends cancel keeps getting charged invoice renew yearly seats pricing stripe unpaid grace period keep access until end money recurring payment overdue coupon',
+  'saas/webhooks/signed-ordered-once':
+    'payment provider calls my server url callback event arrives twice wrong order missing notifications fake request verify it really came from them stripe github slack signature mismatch raw body endpoint timeout retries old status overwrites newer send events to customers integration secret change hook ping',
+  'data/charts/honest-and-labelled':
+    'graph kind trend over time compare amounts curve misleading exaggerates difference axis numbers weird steps many lines spaghetti colors mean key labels overlap hole data straight line across missing blind description picture draw plot percent slices pie bars columns share legend scale trending excel diagram dots',
+  'data/dashboards/answer-first':
+    'home overview director status figures numbers tiles boxes arrow target red yesterday versus compared refreshed old charts glanceable figure arrange widgets grid holes empty corner report glance headline totals sales kpis percentage counters stats summary management manager weekly monthly metrics cards wall tv',
+  'desktop/density/roomy-or-compact':
+    'more lines visible at once too much scrolling wasted space squeeze tighter list spreadsheet like all day work tiny rows hard to click big monitor small laptop setting switch cozy cramped crowded fits screen letters cut off larger font grid finger touchscreen',
+  'desktop/graph-layout/trees-that-stay-put':
+    'diagram orgchart lines arrows between reports whom family parent children connected hierarchy spiderweb hairball tangled overlapping rearranges crossing lost place pan canvas flowchart pipeline visual live activity branches collapse org chart team tree draw links connect zoom siblings nodes mindmap genealogy wires network',
+  'desktop/workflows/panes-undo-and-drag':
+    'drag divider wider side panel sidebar remember sizes ctrl z mistake confirmation splitter confirm popup rows order mouse arrow keys right click menu three columns collapse hide double deleted accident bring faster edge resize reorder multiple select windows handle narrower',
+  'mobile/touch-workflows/gesture-plus-button':
+    'finger slide row delete archive mistake scroll sideways hold menu nobody knows hidden feature panel half drag one hand reach top tap register double press flick speed swipe swiping mail thumb gesture pull sheet dismiss undo long pinch card handed haptic edge',
+  'web/color/steps-by-contrast':
+    'nice colors go together shades lighter darker version logo complementary purple lighten same brightness washed neon garish dull colored black darken red blind tell apart gray warm cool generator hex percent mix brand tint hue pastel swatches picker saturated scheme',
+  'web/contrast/text-on-pictures-and-glass':
+    'caption photo unreadable overlay backdrop behind words translucent panel frosted blurry background selected keyboard outline vanishes windows theme glass yellow hover color fades dark enough shade gradient hero banner placeholder pale gray disabled wcag ratio white read text over image',
+  'web/design-tokens/modes-and-safe-renames':
+    'one place for all colors sizes shared between figma website app designer developer handoff keep same values sync rename variable without breaking others second brand white label compact variant export import json list of names old name still used remove safely version change',
+  'web/motion/quick-and-interruptible':
+    'feels sluggish slide open close drawer appears suddenly jerky stutter bounce smooth fade milliseconds slow annoying dizzy sick movement effects click jumps mid snappy swoosh move item hover grow slides animate animated curve quick speed abrupt shake wobble easing design',
+  'web/navigation/where-am-i':
+    'menu wayfinding findable page back section highlight selected item sidebar bar row three lines icon hidden more tabs fit lost inside deep folders path site structure organize pages rename group hamburger links levels which where top header breadcrumb trail design',
+  'web/spacing/closer-means-together':
+    'crowded messy close rhythm apart breathing room empty air between align unbalanced lined ugly labels belong offset fields uneven gaps random distances tidy sections separate blocks dividers pixels card inner outer crammed squeezed cluttered margins padding white space form design',
+  'web/typography/sizes-that-read-and-zoom':
+    'words letters too small tiny hard to read squint cramped lines long paragraph wide heading huge phone looks amateur which font pick bigger smaller bold numbers jump column align digits title wraps one word alone last row blurry gray reading comfortable body copy pixel rem em zoom browser enlarge',
+  'web/ui-states/empty-loading-failed':
+    'blank zero yet white flickers second spinning forever waiting bar retry skeleton message matches found filter clear search disconnected loaded begin placeholder gray bones shimmer empty list first results none loading failed arrive offline spinner loader screen error design layout',
+  'web/visual-hierarchy/one-thing-first':
+    'notice main button competing same loudness eye wanders priority bold bright colors busy overwhelming flat boring stands out draw attention important buried less noise calm several blue buttons press overview emphasis stand title loud focus weight cta prominent primary secondary',
+  'web/visual-quality/look-measure-fix':
+    'looks amateur unprofessional ugly prettier beautiful premium clean generic template aligned few pixels corners rounded shades slightly fix finish launch feedback judge appearance compare improve polish tidy cheap homemade sloppy screenshot inspect critique spacing inconsistent refine details visually styling pixel mismatch neat finished professional',
+  'tools/browser-extensions/a-page-cannot-give-orders':
+    'popup talk to background tab injected javascript forgets variables after thirty seconds stops hacked site trick addon steal delete send fake event listener never replies response undefined port closed async website call my validate who sent origin check worker goes sleep lost global loses data confirm',
+  'tools/browser-extensions/each-permission-has-a-reason':
+    'build addon chrome store rejected my submission read and change all your data on websites scary install dialog users uninstall disabled itself after update asks again accept justify why needs access tabs history cookies just current page click button toolbar privacy policy form collect nothing checkbox firefox edge',
+  'tools/build-automation/same-commit-same-bytes':
+    'hash changes every time although nothing changed different file each build machine why not identical two computers zip date inside proves download matches source code trust binary compare order random embedded username path compile twice same result mismatch rebuild release later',
+  'tools/build-automation/second-run-does-nothing':
+    'compile takes forever rebuild everything again every time even without changes wait pipeline slow make faster stale old output used although changed clean fixes it delete node modules strange depends timestamp skip unchanged only what needed monorepo ci minutes expensive cached wrong result',
+  'tools/cross-platform/names-that-work-everywhere':
+    'works on my machine fails linux build windows mac file not found uppercase lowercase import wrong folder accents umlaut space in username weird characters question marks whole shows changed git diff every line con nul cannot delete zip extracted overwrites colon backslash slash encoding',
+  'tools/cross-platform/run-programs-without-a-shell':
+    'call another program from script spaces in path break quotes escape filename semicolon ran dangerous rm executed npm not found windows spawn enoent hang never ends kill output cut off exec powershell bash differences run git command user typed text safe arguments',
+  'tools/documentation/samples-that-run':
+    'example from readme fails copy paste error outdated instructions nobody reads manual new users lost first steps write explain project help page structure keep in sync with code snippet broken since update forgot mention option getting started tested automatically markdown blocks',
+  'tools/editor-extensions/cheap-start-and-untrusted-folders':
+    'plugin for vscode makes opening slow lag startup write my own editor add on wakes up every time cursor windsurf open folder runs malicious repository code cloned stranger project executes linter local node modules trust prompt publish marketplace token expired stops working personal access activate only when needed',
+  'tools/editor-extensions/language-server-in-step':
+    'red underline wrong place shifted off by one emoji accents column stale errors remain after fixing completion suggestions behind typing add support own programming language neovim zed helix every editor hover jump definition parser server crashes document out sync line endings windows carriage return keeps old problems',
+  'tools/mcp-servers/refuse-with-a-useful-message':
+    'connect chatbot llm assistant to my app let ai use own database functions plugin agent calls wrong arguments keeps failing repeats answer too long fills context window tokens expose program as tools initialize handshake stopped working new version console log breaks json which are dangerous delete ask first',
+  'tools/mcp-servers/remote-server-behind-a-login':
+    'host tool server online for whole team url sign in login other peoples data guess id someone elses basket localhost attacked from browser website bearer pass through 401 403 session gone load balancer several instances sticky removed permissions scopes read write step up',
+  'tools/package-publishing/look-inside-the-packed-file':
+    'accidentally uploaded env password token to registry published wrong files forgot build folder empty module not found after installing works locally but package huge size tests included unpublish delete version what goes in check before release first time publishing tgz contents private code leaked map',
+  'tools/package-publishing/nobody-holds-the-publish-key':
+    'automatic release github actions npm token stolen hijacked maintainer malicious version pushed under my name secret expires january 2027 two factor approve before live sign prove where built from python wheel upload attack compromised dependency worm rotate credentials safe laptop',
+  'tools/sdk-design/first-call-and-typed-errors':
+    'write wrapper around our api so others program against easily package developers import hangs forever no response cancel request charged twice after retrying confusing exception message undefined which fields required autocomplete naming methods consistent quickstart five minutes readme paste get started key leaked printed log next page loop fetch results async await promise too many requests wait',
+  'tools/telemetry-consent/nothing-before-a-yes':
+    'does it phone home spying on users collect statistics which features used anonymous permission before sending turn off tracking command line tool legal europe allowed popup ask agree withdraw delete proxy shows requests secretly count installs know how many people crashes report without knowing',
+  'tools/versioning-compatibility/compare-the-public-surface':
+    'update broke everybody users library complain upgrade stopped working renamed function parameter argument optional became required what number should i give next release bump detect accidentally removed export remove enum value added field type changed old code compile dependents downstream consumers angry safe to rename signature diff automatically',
+  'tools/versioning-compatibility/deprecate-then-remove':
+    'get rid of legacy method without upsetting anyone phase out replace tell programmers stop using this strike through warning noise spam console how long keep supporting previous releases notice period announce end life drop support plugin authors still call remove safely eventually test real projects against',
+  'ai/agent-budgets/children-spend-from-one-purse':
+    'subagents subagent helpers children spawn nested budget cap ceiling credits dollars spending tokens limit shared purse overspend parallel calls reserve settle code interpreter sandbox uncounted tool recursion delegate orchestrator wall hard stop runaway bill fan allowance quota metering ledger expenditure descendants escalating',
+  'ai/agent-state/pause-resume-repeat-nothing':
+    'langgraph temporal checkpoint interrupt resume pause approval approve button clicked double human loop waits weekend monday crash restart continue mail twice duplicate side effect idempotent workflow persisted saved step deploy waiting parallel branches reducer durable execution long running persistence rehydrate suspended approver',
+  'ai/evaluation/gate-in-pull-requests':
+    'ci github action workflow pipeline pull request commit promptfoo deepeval inspect pytest regression block merge red build ignored nightly threshold passes cache timeout outage inconclusive prompt edited automatic check suite yaml cents estimate secrets fork contributor exit code evals merging checks scheduled',
+  'ai/evaluation/graders-that-cant-be-gamed':
+    'cheat cheating deleted removed failing test green hard coded expected output skipped assertions reward hacking shortcut hidden tests sandbox clean container reference solution empty patch impossible unsolvable broken benchmark swe suspicious perfect tampering special case loophole lookup grader verifier exploit gaming snapshot',
+  'ai/evaluation/once-or-every-time':
+    'flaky unreliable inconsistent yesterday prompt different result repeat repeated trials runs times attempts unattended unsupervised automation consistent consistency pass at k tau bench temperature zero streak failure rate confidence interval demo worked intermittently sporadic reliability retries variance nondeterministic luck sample dependable',
+  'ai/evaluation/read-a-leaderboard':
+    'leaderboard ranking rank top swe bench benchmark published public vendor claims contamination trained leaked harness scaffold elo arena votes score differ websites headline percent announcement saturated cost per solved compare models shortlist candidates marketing chart saturation overfitted livebench terminal swebench percentages',
+  'ai/parallel-agents/one-worktree-is-not-enough':
+    'worktree worktrees several coding agents simultaneously repo repository overwrite files vanished port already use database shared docker compose project branches merge conflict lock file package ownership who edits lanes isolation clone stash cleanup concurrently multiple parallel checkout env migrations collide simultaneous',
+  'ai/retrieval/know-when-to-say-nothing':
+    'hallucinate hallucination makes invents invented made up answer abstain abstention refuse refuses unknown unanswerable documents false premise agrees wrong claim confirm confidence cutoff overconfident admits missing facts rag chatbot insufficient passage back clarify nonexistent policy unsupported fabricated guesses bluffing groundedness',
+  'ai/retrieval/pick-embeddings-and-store':
+    'vector vectors pgvector qdrant pinecone milvus chroma weaviate sqlite faiss embedding embeddings dimensions hnsw index approximate nearest recall ram gigabytes texts hybrid keyword bm25 semantic fusion product codes exact mteb bright multilingual commercial license rerank postgres cosine similarity quantized halfvec reranker',
+  'ai/tool-connections/vet-a-tool-server':
+    'mcp server servers plugin connector extension install trust safe untrusted npx unpinned latest archived abandoned permissions read only scope oauth token passthrough poisoned description changed rug pull fingerprint community github marketplace session header stdio remote gateway third party secrets supplier vetting allowlist tampered',
+  'backend/api-contracts/stop-breaking-changes-in-review':
+    'partner integration broke clients incompatible backward compatible swagger openapi spec yaml diff field renamed removed optional mandatory required parameter enum value added generated sdk compile nullable null protobuf grpc number reused consumers endpoint response request schema linter merge blocked reviewer unnoticed older app versions contract published',
+  'backend/broker-choice/queue-log-or-table':
+    'kafka rabbitmq rabbit nats sqs redis streams broker queue topic partition consumer group background tasks worker message messages stuck backlog replay events ordering per customer poison retry dead letter offset retention skip locked jobs table overkill streaming pubsub several readers subscribers acknowledgement jetstream quorum',
+  'backend/cache-migration/move-keys-with-a-way-back':
+    'redis valkey dragonfly keydb elasticache memorystore switch replace engine sessions logged out scan dump restore rdb incompatible ttl expiry expiration lost dual write counters locks modules cutover empty warm hit rate downtime provider key value store memcached snapshot replicaof warmup rediss hash engines',
+  'backend/cloud-egress/find-the-cheapest-way-out':
+    'nat gateway egress outbound transfer charges gigabytes terabytes bandwidth aws invoice private subnet registry pulling images bucket s3 dynamodb download endpoint zones availability region internet network vpc fees processed cdn flow logs traffic route table networking peering firewall subnets eni ecr surcharge privatelink',
+  'backend/database-upgrades/rehearse-the-major-version':
+    'postgres postgresql mysql major upgrade migrate release dump restore pg downtime maintenance window planner statistics analyze extension incompatible jit compression md5 password radius logical slots rollback rehearsal staging clone slower queries regression cluster link mode mariadb collation reindex cutover optimizer defaults deprecated bloat',
+  'backend/hosting-choice/price-a-day-not-a-request':
+    'deploy vps serverless lambda functions container kubernetes cluster cloud run fargate heroku server rent monthly hosting provider idle nights quiet spikes peak cold start requests concurrency team startup side project cheapest api scale zero always on instance hourly comparison autoscaling traffic bursts kilobytes',
+  'backend/iac-engine-change/same-plan-in-both-tools':
+    'terraform opentofu tofu hashicorp ibm pulumi fork state file lineage serial backup plan apply infrastructure code servers recreate duplicate destroy lock provider registry encrypted encryption passphrase pipeline command replace tool alternative drift modules hcl tfstate tfvars workspace resources iac cdk',
+  'backend/read-replicas/read-your-own-writes':
+    'replica replicas lag behind seconds stale outdated value refresh reload edited profile disappears reappears vanished comment missing saved list second database copy reads offload scaling select reporting caught up replay position eventual consistency inconsistent flickers record created not found follower asynchronous',
+  'backend/runtime-lifecycle/upgrade-before-support-ends':
+    'unsupported outdated expired deprecated end life eol lts node python dotnet java golang php ruby interpreter language runtime security patches stopped maintained docker image tag floating latest jumped major calendar deadline auditor inventory successor release schedule years support ends distro vendor extended lifecycle roadmap',
+  'backend/telemetry-pipeline/limits-before-volume':
+    'datadog grafana prometheus opentelemetry otel collector cardinality metrics labels series ram memory exploded traces spans incomplete sampling tail head percent logs exported password token leaked redact monitoring bill volume dropped charts gaps observability costs agent sdk jaeger loki tempo histogram gauge timeseries',
+  'custom/embedded-standards/deviation-on-record':
+    'misra autosar cert c firmware automotive car medical machine functional safety static analyzer suppress deviation permit exception justify justification violation rule mandatory advisory required customer supplier audit legacy generated party coding standard pointer cast sign off polyspace pclint cppcheck ecu iso26262 violations',
+  'custom/infrastructure-licences/what-the-licence-forbids':
+    'license licence licensing legal lawyer commercial allowed forbidden sell resell hosted saas competitor open source copyleft agpl gpl sspl bsl busl mit apache redis terraform mongodb elastic localstack dragonfly free tier hobby processors cores publish obligation compliance relicensed fork proprietary clause noncommercial',
+  'custom/knowledge-audit/gates-not-an-average':
+    'wiki handbook documentation docs internal knowledge base articles pages coverage outdated stale maintained owner quarterly review audit score grade depth shallow beginner topics missing trap questions freshness replaced library measure average hides weighted expert sample confluence notion runbook taxonomy rubric curator contributors',
+  'custom/rules-and-standards/published-is-not-in-force':
+    'law regulation directive eu act gdpr accessibility iso nist wcag standard edition clause obligation applies force postponed deadline draft published superseded withdrawn annex scope certification certified console requirement confidential nda auditor legal mandatory transition contract compliance regulator amendment legislation enforcement harmonised',
+  'custom/supply-chain/which-shipped-version-has-it':
+    'log4j openssl xz cve vulnerability vulnerable library dependency transitive sbom vex scanner snyk trivy advisory exploited exploit epss cvss severity affected releases shipped customers artifact components inventory patch false positive reachable cyber resilience authority 24 hours package provenance attestation cisa kev dependabot grype',
+  'data/research-packages/hand-over-a-run':
+    'university lab publish dataset zip archive ro crate metadata json ld doi zenodo dvc auditor evidence proof reviewer external rerun replicate handover package bundle checksum hash sha256 licence creative commons outputs provenance institute deliver reproduce fair repository embargo citation archivist manifest deposit',
+  'custom/marketing/ads-with-a-stop-rule':
+    'should i pay for ads facebook tiktok google reddit how much money to start spent 100 dollars no sales when turn off campaign kill or scale expensive clicks what can per customer worth it small budget which video ad works better break even marketing wasted',
+  'custom/marketing/landing-page-where-every-claim-has-proof':
+    'website people bounce do not sign up download what to write on homepage above the fold hero ideas button text screenshot or video fake reviews allowed say better than competitor legally prove fastest most secure trust badges pricing page copywriting sounds like ai generic',
+  'custom/marketing/launch-counted-back-from-the-day':
+    'when should i announce my game app how early steam page product hunt hacker news reddit post what do need before launch day press embargo streamers keys apple review many days google play 12 testers 14 plan week by nobody noticed the second update',
+  'custom/marketing/one-voice-and-logo-everywhere':
+    'posts sound like a robot corporate buzzwords make writing human same tone on website and tiktok logo stretched wrong color dark background font for videos thumbnails product name spelled differently brand guide freelancer template small company describe personality words we never use',
+  'custom/marketing/position-against-what-they-use-now':
+    'how do i explain my app in one sentence who is customer why should people switch from the free tool competitor comparison nobody gets it tagline headline what makes us different questions to ask users before building niche too broad for everyone say about product story research',
+  'custom/marketing/price-after-fees-and-tax':
+    'how much should i charge for my app what do earn from a 5 dollar sale apple cut google percent steam cheap price fees eat everything monthly or yearly lifetime who pays vat europe sell digital product cheapest way raise prices poorer countries discount lemon squeezy alternative',
+  'custom/marketing/retention-by-one-definition':
+    'do people come back after first week subscribers cancelling every month what is a good churn rate calculate cohort table users uninstall one day monthly recurring revenue shrinking upgrade downgrade nrr formula d1 d7 d30 meaning product market fit curve flat',
+  'custom/marketing/store-page-that-shows-the-product':
+    'steam capsule size header image dimensions iphone screenshots requirements play store graphics which picture first more downloads from page views but no installs rejected text on award quotes sale banner test two icons one better keywords title subtitle description listing conversion preview',
+  'custom/marketing/where-customers-came-from':
+    'how did people find us track which post brought the sales links with utm analytics shows direct none do i need cookie banner without cookies gdpr california opt out signal numbers not match facebook says more than we had ask you hear about survey discount code podcast',
+  'custom/media-production/captions-people-can-follow':
+    'add subtitles to video text vanishes too quickly cannot read in time auto generated captions wrong names two lines how many characters per line srt file sound off silent autoplay viewers vertical lyrics hidden behind controls speaker music note accessibility law translate dub',
+  'custom/media-production/images-with-the-right-colour-and-size':
+    'colors look different on phone washed out after upload dull oversaturated png too big wrong size rejected transparent background black edges halo resize blurry small preview unreadable export for web print cmyk icon 512 screenshot dimensions convert color profile jpg webp compress',
+  'custom/media-production/loudness-measured-not-guessed':
+    'my video is quieter than others ads too loud volume jumps between clips how should it be spotify youtube apple podcast level minus 14 16 23 normalize audio clipping distortion after upload limiter ffmpeg measure same loudness for all sounds',
+  'custom/media-production/music-that-loops-and-has-papers':
+    'background music for my game loop has a gap click pop at the end repeats too obvious make it build up in battle layers fade tracks out of sync ai suno udio commercial use allowed copyright claim on youtube video muted streamers buy track composer contract mp3 silence',
+  'custom/media-production/one-look-across-a-set':
+    'pictures do not match each other same character looks different every time style drifts ai images consistent set of icons illustrations for my app game cards portraits prompt template how to describe reference picture pick best one redo hands faces wrong text in image',
+  'custom/media-production/one-master-many-versions':
+    'which export settings for youtube instagram app store preview rejected video file too large blurry after upload washed out colors choppy black bars vertical square version sound of sync does not start playing until fully loaded mp4 mov convert command 60 fps 30 variable frame rate screen recording',
+  'custom/media-production/paid-generations-kept-and-counted':
+    'charged twice for the same picture script ran again credits gone overnight generated video link expired 403 api shut down model removed sora runway veo elevenlabs batch job timed out did it work retry safely limit spending switch provider rate 429 save results automatically',
+  'custom/media-production/product-demo-that-shows-the-product':
+    'promo clip marketing video for my app looks boring amateur nobody watches till the end first seconds text too small on phone what to show how long tiktok reels youtube shorts landing page loop off features better than competitor record screen zoom cursor music voice over',
+  'custom/media-production/rights-ledger-for-every-asset':
+    'can i use this image font sound in my product where did we get file who made it copyright strike takedown letter credit author creative commons commercial non ai generated label required steam youtube disclose must say with proof of license receipt freelancer rights',
+  'custom/media-production/sound-effects-in-layers':
+    'button click sound cheap footsteps the same machine gun effect has no punch explosion weak whoosh for transition comes too late not matching picture where to find free sounds ai generated sfx loud when many at once distortion trailer hits sync beat',
+  'game/animation/one-rig-for-every-clip':
+    'animation looks broken on imported skeleton arms twisted mixamo clips different limbs clip through torso shoulders squash candy wrapper share animations between characters auto rig bones names mapping walk too fast short legs float above ground motion capture import humanoid',
+  'game/asset-pipeline/baked-maps-that-match-the-engine':
+    'bake details highpoly lowpoly sculpt bumps look inverted inside out light from wrong side seams lines on edges far away dark texture smeared shiny too rough metal grey plastic import substance blender unreal godot unity directx opengl flip y pack maps one picture padding islands',
+  'game/asset-pipeline/generated-models-worth-keeping':
+    'which ai 3d generator cheapest best can i sell models made with allowed commercial game steam europe uk plan rights ownership how much does one character cost api price per model keep files expire deleted download link retry bad results fix by hand self hosted weights graphics card',
+  'game/asset-pipeline/levels-of-detail-by-screen-size':
+    'far away trees cost too much triangles simplify model automatically pops in changes shape while walking flickering between versions distance settings zoom scope sniper fov lod group bias billboards crowd city many polygons cull small things disappear heavy scene objects mesh',
+  'game/asset-pipeline/what-survives-the-export':
+    'exported model wrong materials missing white pink textures gone animation only one clip import fails blank see through from behind holes inside faces looks fine in blender different game engine three js file not loading compressed procedural nodes lost scale negative mirrored',
+  'game/release/port-plan-by-what-blocks':
+    'bring my pc game to xbox playstation switch how long does it take where start what first who gives me devkit apply developer program plugin not supported on console publisher porting studio cost date promise deadline quest version from steam godot unity unreal export',
+  'game/release/suspend-resume-and-changing-users':
+    'console sleep mode wakes up broken black screen after standby game crashes when steam deck sleeps controller battery died nobody can press start other player signs in wrong save lost internet online match error message offline certification failed xr tests rest clock jump big delta',
+  'vr/augmented-reality/glasses-that-only-add-light':
+    'smart glasses app ui text not readable outside in the sun dark background invisible shadows do work colors washed out android xr how big notification navigation hint one line hud battery hot display too bright meta xreal eyewear lens daylight street',
+  'vr/headset-testing/what-a-simulator-cannot-sign-off':
+    'test vr without headset is emulator enough which should i buy for testing unity godot app does not run in android xr performance simulator real vision pro hand tracking working on device works psvr2 pc features missing sign off before launch',
+  'vr/input-mapping/one-build-many-headsets':
+    'same apk for quest pico vive android xr crash on other headset feature not supported check if device has eye tracking hand color passthrough set 90 hz 120 available hands disappear jump to zero joint invalid runtime version else name',
+  'vr/standalone-performance/half-rate-with-motion-vectors':
+    'spacewarp on or off ghosting behind hands wobbly edges stutter smearing double image grass shader moves without motion vector teleport glitch 36 fps 72 hz 45 feels ok save gpu time quest game too heavy extrapolated frames smoke glitter flicker',
+
+  'desktop/testing/packaged-app-in-a-spare-profile':
+    'automatic tests desktop real window click through installed exe build works machine dev mode broken only my own data overwritten deleted temporary folder separate throwaway account robot driver playwright electron before release smoke run restart upgrade fixture ci headless automate nightly profile end-to-end',
+  'desktop/accessibility/names-roles-and-reach':
+    'blind desktop program reader narrator nvda jaws voiceover orca says button only unlabeled unnamed custom drawn control windows mac contrast mode colors invisible keyboard without mouse tab order unreachable scaling cut law requirement audit wpf winforms qt native ui automation assistive announces',
+  'desktop/local-data/upgrade-all-or-nothing':
+    'sqlite database file data empty after update tables column added changed old structure computers saved entries history locked busy corrupt malformed copy backup before folder appdata synced onedrive dropbox network drive two windows killed process migrate migrating convert local journal wal schema records rows notes converting unreadable older-file',
+  'desktop/cross-platform-packaging/what-each-package-needs':
+    "linux ubuntu fedora mac windows installer download won't unidentified developer damaged move trash smartscreen warning signature certificate sign notarize apple silicon intel m1 universal flatpak snap appimage deb rpm wayland icon dock launcher glibc found dialog store distribute arch distro gatekeeper bundle rosetta sandboxing",
+  'desktop/process-security/message-gate':
+    'electron tauri webview web page inside desktop window reach disk run commands hacker script injected attacker malicious bridge preload expose function safe secure harden isolate sandboxed node renderer main process ipc channel validate untrusted html plugin local port token external links browser privileged escape-hatch',
+  'desktop/ui-patterns/commands-and-long-lists':
+    'keyboard shortcuts hotkeys ctrl command key conflict clash twice menu bar toolbar right click palette search thousands rows table grid scrolling jerky select several shift range copy excel like list drawing virtual ribbon standard mac windows convention rename delete spreadsheet undo reachable listview datagrid menus',
+  'desktop/auto-update/signed-and-never-older':
+    'updater automatic updates download program itself server hacked fake malicious swapped tampered signature key hash checksum trust old downgrade rollback gradually percentage everybody broke stuck prompt install channel beta feed squirrel electron-updater never patch silent feed-server interrupted background publisher mirror percent',
+  'desktop/native-integration/open-files-and-links':
+    'double click file explorer finder opens my extension associate default app own type icon context menu send right link launches custom scheme path spaces umlauts foreign letters copy instance startup boot autostart tray notification leftovers registry uninstall remove entries launching filetype handler',
+  'desktop/performance/start-and-memory-budget':
+    'slow opening takes ages seconds program launch splash loading ram memory grows climbs hours leak task manager gigabytes window freezes not responding working export import progress cancel worker background thread heavy electron startup sluggish profile measure faster hangs idle computer executable bloated boot-time',
+  'desktop/installers-signing/one-person-or-everyone':
+    'installer setup.exe administrator admin rights elevated school company locked colleague everyone just-me choose folder directory drive uninstaller remove removing leftovers leftover traces registry add-remove control-panel twice two copies duplicate program-files deletes documents photos startmenu shortcut desktop-icon portable wix nsis inno msix roaming intune daemon driver',
+  'mobile/permissions-privacy/ask-in-context':
+    'camera microphone location contacts photos access allow deny denied refused again popup ask permission too early start settings never only selected tracking privacy label questionnaire store form data collected sdk analytics advertising manifest gdpr delete account decline app grant prompt consent',
+  'mobile/navigation-layout/back-from-anywhere':
+    'back swipe closes app exits wrong screen notification opened link up bottom bar tabs drawer tablet ipad foldable fold landscape split stretched empty space two columns notch gesture status hit finger android iphone flutter react native screens stack navigate edge',
+  'mobile/secure-storage-auth/system-browser-sign-in':
+    'app login stay logged in signed out randomly again token stored where safe keep fingerprint face id unlock biometric google apple facebook oauth browser redirect returns refresh expired session steal stolen rooted jailbreak shared preferences encrypted keychain keystore secret api authenticate',
+  'mobile/background-work/checkpoints':
+    'app upload stops halfway sync minimized screen off locked phone kills android iphone battery saver optimization huawei xiaomi samsung overnight nightly schedule timer job never runs photos backup resume large file transfer wifi charging interrupted notification repeat worker fetch refresh upload-queue periodically hourly closing',
+  'mobile/device-testing/matrix-with-reasons':
+    'which phones test buy real device emulator simulator enough old android versions samsung xiaomi iphone small big tablet farm browserstack cheap weird cannot reproduce ui tests sometimes fail random rerun flaky appium maestro detox espresso sleep trust list coverage lab oneplus pixel motorola',
+  'mobile/performance/slow-frames-and-a-gate':
+    'slow start opening stutter stutters scrolling list choppy jerky frames dropped fps cheap laggy android flutter react native battery drain hot warm size megabytes splash seconds launch vitals benchmark release gets worse slower compared measure noise profile smooth images photos freeze jank hitch recyclerview',
+  'mobile/accessibility/large-text-and-spoken-order':
+    'biggest font size setting text cut overlap grandma eyesight glasses blind app talkback voiceover iphone android reads wrong order gibberish unlabeled icon swipe action hidden dynamic type huge letters large zoom dizzy motion sick animations reduce control flutter labels oversized accessibility-settings',
+  'mobile/store-release/staged-rollout':
+    'submit store google play review rejected refused publish gradually percentage stop percent rollback build higher signing key lost keystore upload target sdk level deadline testflight beta testers track phased wait approve guideline ship halt pause mobile appstore playstore resubmit reviewer',
+  'mobile/lifecycle-state/what-to-save-where':
+    'restarts turned autorotate landscape portrait rotating recreate recreated activity fragment viewmodel bundle singleton background minutes later reopened fresh beginning memory ram pressure spinner forever loading request duplicate submitted foldable unfold multitasking recents flipping flutter compose swiftui jetpack scroll position tab selected step wizard',
+  'mobile/in-app-purchases/grant-once-from-the-server':
+    'paid premium not unlocked bought pro charged purchase restore subscription canceled expired renew refund still access google play apple store receipt validate verify fake cracked pending cash family approval trial coins gems twice remove ads revenue sandbox storekit billing playstore appstore unlock',
+  'mobile/deep-links/parse-then-confirm':
+    'link browser instead of app installed whatsapp mail sms qr code share recipe invite friend tap chooser dialog which with universal domain verify website association file well-known android ios scheme parameters install store afterwards malicious trick url campaign referral scan clicking tapping redirecting invitation',
+  'mobile/push-notifications/right-account-right-screen':
+    "push notifications phone not arriving received missing late twice duplicate message alert signed logged gets someone else's other family shared tap opens instead order chat token firebase fcm apple apns ios android sound badge channel mute turn permission lock silent deliver previous-owner pushes vibrate tapping start-screen",
+  'web/security/strict-policy-and-post-check':
+    'website hacked script injected comment html steal session cookie attacker xss csrf forged form iframe clickjack embed content policy nonce inline blocked console refused execute cors error origin allow credentials fetch api pentest scanner samesite httponly protect cross xss-filter visitors markup',
+  'web/seo-metadata/one-address-one-head':
+    'google find ranking indexed not showing snippet title description preview facebook whatsapp linkedin twitter card duplicate content www slash deleted listed 404 redirect moved old url sitemap robots crawler bing rich stars schema social thumbnail visitors keywords tab sharing-preview engine',
+  'web/testing/wait-for-what-is-seen':
+    'automated browser tests website cypress selenium playwright jest vitest unit or end which kind how sleep wait timeout random fails sometimes passes locally ci mock fake api changed selector class broke refactor slow safari firefox coverage randomly webkit mocking runner chromium',
+  'web/rendering-state/late-answers-and-rollback':
+    'react vue svelte next flip search typing fast wrong order race like button jumps count twice instant optimistic undo failed save stale state out of sync useeffect hydration mismatch warning client render static ssr spa blank redux cache fetch loading overtaken flicker component reappears autocomplete suggestions',
+  'web/progressive-web-apps/offline-and-offered-update':
+    'website app install screen add offline internet no connection plane works pwa worker old version stuck cached never refresh reload available banner manifest icon wifi dead tab unregister cache storage desktop shell underground homescreen flight installable sw.js webapp standalone precache works-offline reload-button chrome',
+  'web/design-systems/tokens-in-two-themes':
+    'dark mode light theme switch colors colours grey shades inconsistent every screen different brand change once variables css tailwind figma palette style guide unreadable text background contrast night flash hex hardcoded components library consistent spacing states hover disabled rebrand logo font colour-scheme tint',
+  'web/accessibility/tabs-and-dialog-keys':
+    'tabs arrow keys modal dialog website keyboard trapped focus escape returns lost background tabbing behind announces role aria dropdown menu accordion combobox custom widget wcag audit failed lawsuit law compliant component build own div button native element space carousel toggle keypress wai widgets panels',
+  'web/responsive-layout/containers-and-picture-sizes':
+    'card sidebar column narrow wide breaks component different places container query breakpoint media css grid flexbox columns images too large blurry retina sharp phone loads desktop picture srcset scroll horizontal zoom 400 overflow tablet monitor ultrawide font grows clamp layout rows gap squeezed thumbnail resolution',
+  'web/performance/vitals-and-a-size-budget':
+    'website slow loading seconds speed insights lighthouse score red google hero image late jumps moves shifting ads banner fonts flash javascript bundle megabytes mobile visitors leave bounce first largest paint lcp cls budget grows each month cdn compress 3g sluggish kilobytes bandwidth big picture takes',
+  'web/internationalization/plurals-and-pseudo-language':
+    'translate translation french arabic hebrew chinese polish second language multilingual plural one item items number date format currency comma decimal right to left mirrored direction locale country strings hardcoded english untranslated forgotten file translators i18n umlaut sort alphabet names timezone japanese spanish swedish translators-file russian',
+  'web/semantic-html-forms/one-send-on-a-slow-network':
+    'order twice double click submitted orders button pressed impatient slow connection spinner checkout payment form duplicate booking lost typed empty error autofill browser fill address manager credit card keypad train retry contact registration timed refresh postcode buyer zipcode prefilled bank-card patience',
+  'roblox/economy-monetization/a-month-of-coins-on-paper':
+    'too much money rich players coins worthless expensive cheap grind boring nothing left buy shop finished week balancing numbers spreadsheet cost formula exponential growth reward daily casual hardcore earn faster slow upgrades simulator tune nobody buys anything millions rebalance reset prestige gold earning per hour inflation hoarding poor stuck next month weeks',
+  'roblox/economy-monetization/odds-people-can-check':
+    'chance percent rare pet hatch wheel spin rigged scam fair complaining display show rates sum hundred legendary secret lucky potion guaranteed after tries info button policy banned moderation rules opening case box unlock never get eggs crate believe true numbers jackpot dice roulette prize legal honest actual exact hidden increases tier mythic shows wrong listed',
+  'roblox/economy-monetization/pass-product-or-subscription':
+    'vip monthly forever once sell how much robux charge try before buying kept item after trial ended free rewards abuse lost perks still has cancelled renew expired double coins membership which one better season premium club access private area gamepass subscription payment removed permanently month recurring renewing benefits keep temporary supporter weekly',
+  'roblox/economy-monetization/receipts-that-arrive-twice':
+    'paid robux bought coins never came missing item charged twice double got nothing after buying crash rejoin purchase lost product shop payment stuck pending customer angry money gone gamepass gems pack server shut down again repeated deliver handler callback granted webhook spent wallet refund support disappeared delivered confirm transaction',
+  'roblox/economy-monetization/trades-a-crash-cant-split':
+    'duplicated pets copied twice glitch exploit left during lost sword disconnect one got both swapped last second changed offer scammed accept button inventory exchange friend give secure safe rollback hacker rejoin server crash pet steal vanish marketplace auction barter players dupe duping halfway cloned missing rare items returned',
+  'roblox/economy-monetization/videos-for-a-reward':
+    'watch advertisement earn money without robux free users button second chance continue double offline annoying popup commercial income dont spend not available ad never shows eligible requirements how often per day monetize kids watching reward clip publicity sponsor brands clips offering skip closed early lobby fail retry daily',
+  'roblox/economy-monetization/who-may-see-which-offer':
+    'belgium netherlands children kids allowed illegal gambling law countries blocked hide egg unavailable different price cheaper abroad vpn trade gift friend buy for someone banned region player under thirteen rules which players can cannot shop gdpr minor government teenager parents overseas location germany australia unknown verify restricted certain',
+  'roblox/genre-library/collecting-that-has-an-end':
+    'rolling luck pets eggs auras rare how many rolls until get one in thousand million last missing never complete album cards index book duplicate same again useless inventory full auto roll spin chance set grind forever pokedex sticker everything finished completed hundred lucky unlucky average expected months',
+  'roblox/genre-library/dress-up-votes-that-feel-fair':
+    'outfit clothes style show catwalk friends always win unfair one star trolls toxic judges points winner podium drawing building competition round theme everyone votes five low scores revenge tie leaves clothing fashionable wardrobe costume contestant rate rating judge popular nobody biased sabotage',
+  'roblox/genre-library/hidden-roles-without-leaks':
+    'murderer innocent sheriff knife gun who is it cheater esp sees exploit reveal never get chosen always same person unfair random turn chance leaves game stuck round ends seeker lobby spectate dead chat mystery traitor imposter secret guess suspect bodyguard detective hunter hunted props disguised wallhack peek leaving quits afk',
+  'roblox/genre-library/horror-that-lets-you-breathe':
+    'scary scare spooky dark ghost creature follows hides sound footsteps flashlight boring not frightening annoying dies constantly unfair hallway doors rooms night backrooms entity surprise loud screaming kids too much suspense terrifying nightmare haunted house stalker jump heartbeat tense calm relief numb predictable repetitive corridor flicker',
+  'roblox/genre-library/obby-jumps-by-numbers':
+    'how far can player jump studs blocks lava kill brick impossible hard easy mobile phone thumb stage levels skip cheat fly teleport finish winner speedrun respawn fall wide high climb wall jumping platformer distance fail fails falling checkpoint hop leap reach unreachable spinning tiny too',
+  'roblox/genre-library/tower-defense-waves':
+    'td towers placing upgrade zombies enemies walk path base lives health round too hard easy impossible lag many units strongest first last target dps corner spot map waves difficulty boss money per kill enemy defend turrets turret minions creeps attackers route shooting shoot survive economy cheap unbeatable placement',
+  'roblox/genre-library/tycoon-that-never-stalls':
+    'droppers buttons money machine upgrader collect cash pad build own restaurant hotel business store wait long boring first minutes quit rebirth prestige offline away income walls floors plot owner claim steps idle clicker conveyor earning passive empire shopkeeper customers mall theme park simulator sleeping logged expand',
+  'roblox/tooling/a-build-that-repeats':
+    'setup vscode folder files sync studio disappears deleted overwritten parts team friend computer works mine not same version old wrong place github backup source code repository start new project tools install compile clone export rojo git reproduce rebuild revert history merge teammates branch',
+  'roblox/tooling/a-store-that-fails-on-purpose':
+    'testing without opening studio fake pretend simulate outage error random lost data cant reproduce only happens live players sometimes run tests command line automatically catch save bug before release offline terminal datastore mock pretending faking breaks broken unreliable rare verify checks simulated crash twice',
+  'roblox/tooling/strict-types-and-a-short-list':
+    'red underline errors warnings hundreds typed annotations nonstrict turn off ignore autocomplete missing wrong nil crash convert old code legacy gradually step quality cleanup messy script unknown property method suppress typing typescript typings autocompletion refactor thousands squiggly squiggles silence silenced ignoring lazy',
+  'roblox/tooling/switches-for-a-live-game':
+    'turn off broken feature without publishing update shutdown servers change number live quickly emergency disable shop event start christmas midnight gradually some players test two versions undo mistake typo zero price hotfix setting toggle flag remotely toggles rollback enabling instantly restart restarting running holiday schedule tweak adjusting',
+  'roblox/tooling/which-check-finds-which-mistake':
+    'linting rules config warning error silent bug typo misspelled variable loop never runs condition wrong always false check code automatically before publish quality tool which one enough both setup standard library passes green mistakes scanner reviewer analyse analyze spelling missed overlooked nil wrongly validator formatter unnoticed',
+  'desktop/accessibility/a-conformance-report-without-guesses':
+    'vpat acr accessibility conformance report template fill write customer government school university tender procurement section 508 en 301 549 wcag desktop software app supports partially does not support applicable statement compliant certified test evidence screen reader keyboard who can sign',
+  'desktop/crash-diagnostics/a-report-the-person-can-read-first':
+    'support bundle logs log send customer user export diagnostics zip collect private data secret token password leaked redact scrub remove personal path username host email crash report consent see before sending safe what include local only no telemetry base64 encoded hidden',
+  'desktop/crash-diagnostics/what-is-in-this-dump':
+    'crash dump dmp minidump open read analyze analyse windbg visual studio symbols pdb stack trace addresses unknown module exception code access violation c0000005 share send private memory passwords inside full mini procdump localdumps debugger mcp assistant customer file offset faulting',
+  'desktop/framework-choice/rule-out-then-build-the-hard-part':
+    'which framework pick choose desktop app electron tauri winui wpf maui avalonia qt flutter native or web compare comparison better small fast memory size bundle chromium webview cross platform windows mac linux rewrite port licence cost support lifetime eol start new project stack',
+  'desktop/installer-tools/licence-and-upkeep-first':
+    'wix eula accept wix7015 maintenance fee osmf inno setup commercial license nsis velopack squirrel msi msix exe which installer tool build make create package compare choose auto update delta group policy intune company admin bundler free paid pay price rollout windows',
+  'desktop/installers-signing/what-a-windows-signature-buys':
+    'windows protected your pc unknown publisher smartscreen warning download exe sign signing signature certificate cert buy cost price cheap ev ov azure trusted artifact digicert sectigo reputation timestamp expire expired renew renewal token hsm ci signtool individual company store free open source',
+  'desktop/mac-release/notarized-stapled-or-stopped':
+    'mac macos notarize notarization notarytool invalid rejected accepted staple stapler ticket codesign sign gatekeeper damaged cannot be opened unidentified developer id hardened runtime dmg zip pkg timestamp entitlements task allow ci github actions credentials api key skipped silently log offline first launch electron',
+  'desktop/performance/what-a-frozen-window-waits-for':
+    'app freezes frozen freeze hang hangs hanging not responding stuck window ui thread blocked deadlock wait lock mutex slow seconds comes back unresponsive beachball spinning message loop procdump wpr etw trace recorder analyzer wpa record cpu zero idle network drive antivirus customer',
+  'desktop/release-pipeline/all-platforms-or-none':
+    'release pipeline workflow github actions matrix windows mac linux build upload draft publish assets missing file half incomplete broken update feed latest json yml overwrite race parallel jobs checksum hash version mismatch rerun again tag secrets signing minutes cost price runner macos expensive',
+  'desktop/system-webviews/one-page-three-engines':
+    'tauri white blank empty window screen linux nvidia wayland error 71 protocol webkit webkitgtk webview webview2 wkwebview safari looks different mac css javascript missing feature unsupported old macos version runtime install evergreen fixed flicker resize crash dmabuf compositing slow hardware acceleration',
+  'desktop/testing/clean-windows-in-a-minute':
+    'windows sandbox wsb clean fresh new machine pc computer without virtual test installer setup install uninstall missing dll runtime vcruntime works on my offline no internet network disable logon command mapped folder share results output exit code script automate automatic smoke',
+  'mobile/account-deletion/revoke-first-erase-last':
+    'delete account button app store play rejected guideline requirement in web link page data safety form sign with apple revoke token subscription still charged cancel deactivate erase remove user everything grace period undo confirm email how long keep invoices legal gdpr',
+  'mobile/assistant-tools/one-project-not-your-account':
+    'mcp server mobile xcode firebase flutter dart android adb simulator assistant agent coding tool connect setup safe permissions delete production deploy account credentials limit only read config json which tools allow phone emulator token crash logs test project rights command',
+  'mobile/device-testing/a-driver-and-a-device-bill':
+    'end to e2e ui test mobile app tool maestro appium detox patrol xcuitest espresso which choose real device simulator emulator farm cloud firebase lab aws browserstack price cost minutes flaky random fail retry rerun permission dialog system popup notification automate',
+  'mobile/framework-choice/count-what-is-really-shared':
+    'flutter react native kotlin multiplatform kmp compose swiftui jetpack expo capacitor which framework choose pick cross platform one codebase share code ios android rewrite migrate cost time team plugin package abandoned unmaintained upgrade best faster cheaper app start new worth it',
+  'mobile/native-libraries/ready-for-16-kb-pages':
+    'sixteen kilobyte 16kb 16 kb page pages size memory android phone native library libraries so file files elf align aligned alignment zipalign ndk gradle plugin crash start dlopen failed empty play console warning reject blocked update apk aab bundle flutter react unity sdk dependency prebuilt arm64 pixel emulator getconf',
+  'mobile/navigation-layout/content-under-the-bars':
+    'button hidden covered behind under navigation bar status notch cutout keyboard overlap edge to safe area insets padding android 15 16 target sdk 36 ios 26 liquid glass tab toolbar transparent gesture landscape tablet foldable rotate orientation bottom sheet floating scroll last item cut off',
+  'mobile/over-the-air/right-runtime-or-the-built-in-one':
+    'ota over the air update expo eas codepush javascript bundle without store review allowed rules apple google crash every start loop white screen rollback roll back embedded runtime version fingerprint mismatch native module missing gradual rollout percentage signed react hotfix',
+  'mobile/privacy-declarations/what-the-binary-says':
+    'privacy manifest xcprivacy itms 91053 missing api declaration required reason userdefaults file timestamp boot time disk space sdk third party label nutrition data safety form google play apple reject email what collect declare analytics tracking which framework fill answer upload warning scan',
+  'mobile/release-pipeline/one-build-from-test-to-store':
+    'build number version code already used upload failed testflight internal testing track promote production fastlane automate pipeline ci github actions codemagic bitrise mobile app release same artifact aab ipa slow expensive mac runner minutes order jobs hotfix store listing metadata tag',
+  'mobile/release-signing/keys-you-can-lose-and-keys-you-cannot':
+    'signing key keystore lost password forgot upload app android ios certificate provisioning profile expired renew fastlane match ci github actions build server secret store api p8 token jwt 401 unauthorized connect person left team rotate revoke stolen play reset backup',
+  'mobile/sync-choice/cache-outbox-or-engine':
+    'offline first sync engine choose powersync electric electricsql yjs crdt automerge own custom build buy local database sqlite cache queue outbox writes conflict multiple devices same user collaborate realtime edit text together no network connection plane field work how much needed',
+  'saas/identity/buy-sign-in-or-run-it':
+    'auth authentication provider choose clerk workos auth0 supabase firebase better login sign in buy build own price cost per user mau sso saml scim enterprise customer asks connection expensive free tier migrate away export passwords lock organisation b2b saas directory okta entra',
+  'saas/subscription-billing/move-subscriptions-without-charging-twice':
+    'move migrate switch payment provider subscriptions lemon squeezy closing shut down stripe paddle polar customers card details transfer export import again paypal double charged twice billing date price tax invoice notice email churn lose cutover cancel old new merchant renewal existing keep',
+  'saas/tenancy/row-policies-that-really-apply':
+    'rls row level security postgres supabase policy policies tenant isolation customers see other data leak multi shared table bypass owner superuser force with check using view invoker set local pooler pgbouncer slow index test forgot enable service role key database',
+  'web/agent-browser/a-profile-with-nothing-in-it':
+    'playwright mcp chrome devtools browser agent assistant automation safe logged in session cookies profile isolated my own accounts bank email prompt injection page instructions storage state test account allowed origins remote debugging port headless click buy delete screenshots website testing',
+  'web/component-foundation/copied-parts-are-yours':
+    'shadcn radix base ui headless mui library components choose own build native dialog popover select combobox menu tooltip accessible copy paste code update upstream changes diff behind outdated maintain dependency react design system start which one browser support baseline ready made',
+  'web/crawler-control/found-but-not-trained-on':
+    'robots txt block ai bots crawler crawlers scraping train training data model gpt chatgpt claude gemini perplexity google extended overview overviews answer quote snippet nosnippet noindex still shows search results hide page allow disallow wildcard rule wins staging private pdf header user agent token spider opt out',
+  'web/design-handoff/names-not-pixel-values':
+    'figma design handoff developer build from implement mcp assistant code connect variables tokens hex colour hard coded spacing pixel perfect does not match looks different missing states hover error empty loading dark mode mobile width component names mapping rate limit seat designer',
+  'web/edge-hosting/computing-costs-waiting-may-not':
+    'cloudflare workers vercel functions price cost bill compare cheaper cpu time active wall waiting streaming llm answers memory gb hour requests million free plan hobby limit exceeded 1102 edge serverless hosting website api much expensive spike bot traffic budget cap netlify',
+  'web/framework-choice/how-often-does-the-page-change':
+    'which web framework choose nextjs next astro sveltekit remix react router vite plain html static site ssr server side rendering spa blog docs shop dashboard marketing page fast javascript size hydration islands prerender regenerate support end version upgrade new website project',
+  'backend/backups/copy-a-live-sqlite-file':
+    'sqlite backup while running copy db file cp corrupted malformed disk image wal shm files missing recent data how safely live app small website self hosted nightly cron verify restore docker volume locked busy script every night good broken open check size',
+  'backend/backups/files-and-rows-together':
+    'backup database and uploads folder images attachments files bucket s3 match together missing after restore broken links orphan which first order dump rsync nextcloud wordpress photos consistent same time stop the app delete old safely pictures nightly snapshot mismatch mounted separately half',
+  'backend/backups/keep-thin-and-undeletable':
+    'how long keep backups daily weekly monthly delete old ones disk full retention policy ransomware hacker deletes encrypts protect immutable append only restic borg s3 object lock offsite prune forget safe homelab weeks months space cleanup thin rotate attacker key password second place',
+  'backend/backups/one-customers-rows-back':
+    'customer deleted their project by mistake restore only that one from backup without affecting others single tenant user undelete recover some rows table days ago everyone else kept working partial selective trash undo support request accidentally account client untouched accident put emptied',
+  'backend/backups/rewind-to-a-minute':
+    'restore postgres database to a point in time before accident deleted update without where yesterday undo wal archive logs missing gap base backup lose only minute instead of day rpo continuous small recover how rollback committed wrong query hour undone',
+  'backend/capacity/connections-across-copies':
+    'too many clients already connections database postgres mysql pool size how big limit exhausted timeout waiting for connection serverless lambda functions scale out more instances pgbouncer proxy idle deploy rollout crash slow remaining slots reserved refused exceeded scaling pooler containers replicas worked yesterday',
+  'backend/event-ordering/gaps-late-and-twice':
+    'events messages arrive out of order wrong late duplicate twice missing gap skipped cancelled before created status goes backwards kafka partition key sqs fifo per customer sequence number version consumer apply wait buffer resync stuck again same record newer older state',
+  'backend/event-ordering/read-changes-in-commit-order':
+    'polling table where id greater than last misses rows sometimes skipped record never processed outbox postgres sequence serial bigserial concurrent transactions commit later sync incremental export lost random hard to reproduce job worker load cursor read gap hole order several writers busy',
+  'backend/observability/alarm-on-silence':
+    'backup stopped weeks ago nobody noticed cron job silently failed did not run monitor scheduled task missing no alert when nothing happens heartbeat ping dead man switch who watches the monitoring server down email uptime cheap free script quiet expected late nightly report',
+  'backend/observability/log-budget':
+    'logs too expensive bill gigabytes per day disk full reduce log volume retention how long keep what to debug info noisy loop filled overnight sampling loki datadog cloudwatch journald cheap homelab health check lines drop limit storage growing save money delete older files',
+  'backend/queue-pressure/fair-turns-for-customers':
+    'one customer big import blocks everyone else waiting jobs queue fair multi tenant noisy neighbor hog all workers upload thousands others stuck priority paid plan small customers first round robin limit per account sqs shared wait hours biggest slows balance turn heavy',
+  'backend/queue-pressure/set-aside-and-send-back':
+    'dead letter queue full failed jobs messages poison stuck retry forever blocks others same error again reprocess replay resend safely after fixing bug what to do with old ones expire lost order wrong duplicates sqs rabbitmq table fix parked backlog bulk hundreds',
+  'backend/queue-pressure/when-is-the-backlog-gone':
+    'queue behind backlog piled up millions messages jobs waiting delayed catch how long until workers were down outage recover emails late add more old new first priority skip stale drop clear purge lag growing consumer slow kafka sqs rabbitmq estimate',
+  'backend/region-outage/move-once-and-fence':
+    'region down aws azure cloud outage data center offline switch to other failover when decide how dns ttl still going old server both active split writes lost standby disaster recovery plan small team one enough second copy datacenter location europe provider hosting',
+  'backend/region-outage/sort-out-the-lost-writes':
+    'failover happened old server back online now what switch failback both have different data missing orders last minutes lost writes merge two databases diverged resync primary standby after outage reconcile safely return original region split sides compare copy customers rewind duplicate numbers',
+  'backend/small-host/power-cut-shutdown-order':
+    'power outage electricity cut battery backup ups apc homelab nas shut down automatically safely before empty order servers storage first last corrupted after blackout did not turn back on again restart boot nut synology proxmox runtime minutes unplug test off',
+  'backend/small-host/room-for-one-more':
+    'homelab home lab server mini pc nas proxmox vm container docker how many more fit ram memory full cpu slow swapping oom killed disk space runs out when buy bigger second machine capacity headroom enough upgrade virtual machines services one box nuc overloaded sluggish',
+  'backend/small-host/two-nodes-and-a-vote':
+    'two servers cluster homelab proxmox failover automatic high availability ha second node takes over split brain both running same vm quorum lost read only cannot start witness raspberry pi third vote tie breaker fence stonith shared storage corrupted mini pcs restart majority',
+  'mobile/offline-sync/clocks-you-cant-trust':
+    'wrong time on phone clock skew newer change overwritten by older edit device timestamp cannot trust order of changes offline sync which is later lamport vector hybrid logical future date always wins timezone hour ahead behind newest set manually conflict tablet',
+  'mobile/offline-sync/deletes-that-stay-deleted':
+    'deleted items come back reappear zombie after sync old phone tablet offline for months delete on one device still other tombstone how long keep flag full resync first cursor expired notes todo app multi undelete removed item comes gone resurrected again synced',
+  'mobile/offline-sync/merge-field-by-field':
+    'two people edited same record offline conflict which one wins lost changes overwrite merge fields automatically keep both tags list quantity counter form crm notes field app screen last write bad three way combine automatic choose version colleague users time device',
+  'saas/entitlements/one-purchase-one-grant':
+    'one time purchase lifetime license credits pack tokens buy once give access granted twice double paid but did not get webhook and success page both balance wrong negative spend expire top up wallet prepaid usage database table design refund licence',
+  'saas/entitlements/refunds-and-disputes':
+    'customer refunded still has access remove license after refund chargeback dispute stripe won lost partial credits already used failed pending account locked wrongly restore google play voided app store webhook handling bank card money back switched off again reopen paid once lifetime',
+  'saas/webhooks/find-what-never-arrived':
+    'webhook endpoint was down missed events stripe github how to replay resend recover payments not recorded customers paid but nothing happened disabled wrong secret 500 errors catch up list 30 days reconcile compare nightly lost skipped notification weekend repair poll gap',
+  'saas/webhooks/send-to-customers':
+    'build webhooks for my own api send events to customers url sign secret retry failed delivery how many times disable endpoint internal ip localhost metadata ssrf security timeout redirect log resend button integration zapier notify signature slow receiver address outgoing notifications receive',
+  'custom/media-production/description-that-fits-the-gaps':
+    'audio description describe blind cannot see screen reader video accessible accessibility wcag aa narrator says look here on text silent demo tutorial trailer pauses between dialogue gap fit voice extra track pause speech overlap words room too long shorten sighted visual only shown captions',
+  'custom/media-production/flashing-counted-in-frames':
+    'flash flashing flashes strobe epilepsy seizure warning trailer explosion lightning glitch effect fast cuts flicker safe per second test check video red muzzle fire blink blinking screen photosensitive rule dangerous legal broadcast tv youtube steam twitch camera shake harding pulse dizzy',
+  'custom/media-production/image-sequences-that-resume':
+    'render rendering animation video crashed crash halfway start again resume continue frames frame missing gap sequence png images into mp4 ffmpeg colours shifted different short jumps stutter overnight power cut several computers join interrupted broken corrupt unfinished numbered encode exr h264 shorter',
+  'custom/media-production/transcript-and-player-for-everyone':
+    'transcript text of video captions vtt convert to html page website embed player controls keyboard autoplay background loop hero stop pause button deaf search engine speakers names jump time track tag subtitles webvtt srt accessible tab focus mute muted read along written version',
+  'game/animation/fewer-keys-with-a-measured-error':
+    'animation file size too big clips memory shrink compress compression keys keyframes remove reduce jitter shaking wobble fingers feet swim slide after import bake 30 fps 60 curves simplify tolerance linear interpolation mocap megabytes tremble curve optimise thin out foot contact sliding',
+  'game/generated-models/known-size-and-floor':
+    'glb wrong size huge tiny giant scale metres centimetres floating above ground sunk half in floor lying on its side facing sideways way rotate forward pivot origin centre bottom fix automatically script batch different sources height gltf bounding box upright tilt',
+  'game/generated-models/low-poly-request-within-limits':
+    'tripo meshy api request settings parameters face limit target count low poly generate generated model image to 3d quad quads triangles error 400 refused rejected credits wasted million faces heavy which version p1 p2 smart topology t2 t3 budget prompt parameter order',
+  'game/generated-models/rig-service-there-and-back':
+    'auto rig automatic rigging service skeleton tripo meshy walk animation task failed expired link download gone 404 pending running stuck resume after crash pay twice limit faces mixamo unreal bones wrong direction came back different retarget character creature id delete kept',
+  'game/lighting/lightmap-size-before-baking':
+    'bake baking light baked lightmap lightmaps hours overnight slow huge memory resolution texels per metre blotchy spots leaking dark corner probe probes moving character does not match room static dynamic realtime mixed vr mobile indoor texel sheets unwrap lamp gi occlusion patch',
+  'game/lighting/lights-in-real-units':
+    'light lights brightness lamp bulb sun strength units lux lumen candela watt watts blender export too bright blown out dark exposure ev indoor outdoor numbers realistic real values candle street torch spot godot unity unreal intensity power photometric daylight moon overexposed',
+  'game/lighting/same-colours-as-in-blender':
+    'looks different blender engine colours colors washed out pale dull contrast saturated render viewport vs game export agx filmic standard aces tone mapping tonemap logo brand red wrong exact match screenshot product shop curve display colour hue desaturated paler contrasty neutral',
+  'game/materials/base-colour-and-metal-in-range':
+    'material looks wrong too dark bright black white glowing plastic metal grey colour color albedo base value range check pbr physically based roughness metallic shadows painted baked in light texture generated ai noon night scene inconsistent coal snow gold rust calibrate',
+  'game/materials/ktx2-for-each-map':
+    'ktx ktx2 basis universal webp png jpeg glb textures web browser three babylon compress smaller download gpu memory etc1s uastc which normal map blocky blocks artifacts colours wrong washed dark command line tool convert transcode supercompressed decoder wasm loader mipmap',
+  'game/materials/leaves-that-keep-their-edges':
+    'leaves leaf tree trees foliage grass hair fence wire disappear vanish bald thin far away distance flicker shimmer transparent transparency sorting order white rim halo outline around dark edge cutout mask blend alpha holes bush plant sorted strands scissor mip bare',
+  'game/materials/texture-memory-before-painting':
+    'texture textures memory vram gpu ram out of crash loading phone mobile 4k 2k 8k size budget how much megabytes png small on disk big in game compress format bc7 astc etc2 dxt blurry stream streaming which resolution halve video card',
+  'game/mesh-preparation/cleanup-in-a-fixed-order':
+    'clean cleanup messy mesh doubles duplicate vertices points merge distance tidy junk stray floating bits black faces dark patches recalculate outside sculpt scan photogrammetry bought import apply scale rotation negative script batch hundred files undo lost detail eyelids lips glued together order steps first',
+  'game/mesh-preparation/collision-shapes-beside-the-model':
+    'collision collider collide physics invisible wall stuck snag falls through floor simple shape hull ucx prefix name naming suffix import unreal unity godot blender bullet passes doorway cannot walk arch hitbox box capsule moving body heavy slow convex decomposition solid',
+  'game/mesh-preparation/faults-that-matter':
+    'manifold watertight closed holes hole leak boolean fails 3d print printing slicer inside visible one side only invisible backwards normals warning ignore serious error which checker list solid volume cloth physics fracture leaf plane two sided gap crack orientation backface normal',
+  'game/mesh-preparation/fewer-faces-with-a-measured-error':
+    'too many polygons triangles million reduce reduction decimate retopo retopology quads quad draw auto automatic remesh lower count keep shape silhouette how low can go heavy sculpt zbrush scan loops elbows deform topology ratio quadriflow instant game ready simplify outline',
+  'game/mesh-preparation/hard-edges-and-vertex-count':
+    'auto smooth missing gone disappeared blender 4 shading weird bulge pillow gradient flat face bevel hard surface weapon crate group sharp mark more vertices than says engine double count twice unreal unity polygon budget normals weighted modifier angle 30 smoothing groups',
+  'game/rigging/joints-tested-before-animating':
+    'elbow collapse collapses wrist twist twisted sweet wrapper shoulder armpit caves knee bends badly pinched thin arm rotate forearm helper roll bones correct shape range motion pose test before animation dual quaternion preserve volume differs engine deform deformation squash hip crease',
+  'game/rigging/skin-weights-ready-for-the-engine':
+    'vertices points left behind stay fly off spike stretch to origin weights paint weight painting limit four 4 influences per vertex warning import normalize total bones too many control ik rigify export only deform skeleton mobile eight unassigned joint skinning detached',
+  'game/uv-layout/packing-and-a-second-channel':
+    'pack packing islands margin gap pixels between bleeding overlap overlapping second uv channel uv2 lightmap generate blotchy wasted space empty half picture stacked mirrored halves outside zero one tile bake wrong part ghost layout spacing seam bleed texel arrange fill',
+  'game/uv-layout/seams-and-even-detail':
+    'unwrap unwrapping seams where cut stretched squashed checker blurry one part sharper than other pixels per metre density islands too many pieces smart project automatic flatten distortion hide seam texture resolution uneven sleeve head cylinder low res pixelated unfold edge mirrored',
+  'game/visual-checks/blender-jobs-that-fail-loudly':
+    'blender command line headless background batch script python nightly server ci build export many files exit code zero success but nothing silently failed works on my machine addon update version 4 5 broke api changed automate without opening bpy render crash',
+  'game/visual-checks/turntable-pictures-compared':
+    'compare pictures before after change model changed broke lost part missing nobody noticed turntable render angles sides screenshot screenshots automatic look check review hundreds assets regression difference diff golden reference nightly noise threshold thumbnail contact sheet eight views camera silhouette',
+  'data/charts/fewer-points-same-picture':
+    'downsample decimate decimation million line chart slow draw peaks spikes vanish disappear averaging m4 lttb minmax pixel column resolution zoom rollup aggregate series large sampling thin reduce freezes blob highs lows readings overplotted dense measurements oversampled raw envelope maximum minimum resample binning simplify smooth lossless width history archive',
+  'data/charts/log-axes-and-color-steps':
+    'logarithmic log scale axis symlog zero negative heatmap heat map colour color palette sequential diverging middle midpoint gradient rainbow steps classes legend choropleth outlier dominates magnitude orders exponential growth blind red green squashed squeezed tiny huge largest smallest bars bottom flat small differences shade invisible cells temperature sizes range bytes',
+  'data/charts/many-marks-on-canvas':
+    'canvas svg webgl scatter plot scatterplot dots marks stutter hover tooltip hit test nearest pointer quadtree spatial index grid blurry sharp retina pixel ratio overplotting overlap density opacity keyboard accessible elements lag sluggish hitbox cursor drawing repaint redraw circles bubble transparency crisp layers offscreen jittery cluster',
+  'data/charts/select-a-span-on-the-chart':
+    'brush drag select selection range span chart zoom linked crossfilter table follows handles slider keyboard wheel pinch pan reset clear invert pixel scale snap highlight filter timeline rubberband window interval period dates marquee lasso narrow sync touchscreen arrow thumb double endpoints detail overview bounds region',
+  'data/distributions/see-the-shape-first':
+    'distribution histogram bins width buckets boxplot box whisker quartile median percentile p95 p99 ecdf cumulative curve skew tail outlier peaks bimodal spread shape average misleading latency freedman typical bunched lopsided hide salary numbers summary single customers complain spike normal gaussian density violin interquartile sample variance',
+  'data/exports/a-file-that-matches-the-screen':
+    'export csv download file excel opens columns umlauts garbled encoding utf8 bom semicolon quotes injection equals sign leading zeros report save filtered rows match numbers differ accounting colleague cleanly note used hidden totals comma tab separated character broken letters mangled',
+  'data/grouping/totals-that-add-up':
+    'group pivot subtotal total average weighted ratio share percent percentage add up 100 99 rounding distinct unique customers sum rollup expand collapse footer grand conversion rate margin aggregate aggregation cube summary median currency denominator numerator remainder breakdown region report mismatch counted column hierarchy level',
+  'data/live-charts/batch-pause-and-gaps':
+    'live realtime streaming chart websocket sse updates per ring buffer memory grows slow tab pause resume freeze reading jumpy flicker reconnect lost gap sequence stale late order batch frame monitor telemetry ticker dashboard feed study moment newest readings values connection drops line joins across missing jittering messages faster',
+  'data/missing-values/say-why-it-is-empty':
+    'missing empty na nan null zero gap coverage reason why unknown applicable withheld suppressed hidden privacy detection limit incomplete sensor broken survey nonresponse impute guess fill interpolate legend marker partial sample blank skipped nothing recorded counted average lower low honestly misreading totals answered left out',
+  'data/time-axes/days-of-23-and-25-hours':
+    'timezone zone daylight saving dst summer winter clock change twice missing daily bucket midnight 23 25 utc offset local iana axis tick hourly spike dip march october temporal shift schedule chart heatmap calendar grouped bars spring autumn fall repeated skipped label greenwich gmt cest cet duplicate shorter longer berlin graph plot',
+  'data/uncertainty/ranges-people-can-use':
+    'uncertainty uncertain confidence interval error bar margin estimate forecast prediction chance probability range likely sample size dotplot dots significant difference overlap rounding precision decimals band whisker poll projection off fuzzy managers management friendlier boss could land anywhere confident hate explain exact guess',
+  'desktop/large-graphs/start-from-one-node':
+    'graph network hairball nodes edges links neighbours neighborhood neighbor connections dependency knowledge relationship explore focus expand hub path between connected shortest zoom minimap cluster clutter overview unreadable lost one customer supplier account companies picture lines force layout topology ego centre degree hidden adjacency traverse neo4j visualisation',
+  'desktop/large-trees/open-load-and-find':
+    'tree treeview folder explorer outline nested hierarchy branch node expand collapse lazy load children spinner typeahead jump letter arrow left right level setsize posinset search filter ancestors parent virtual indent deep freezes hangs huge category directory files subfolder keyboard chevron toggle unload path breadcrumb',
+  'web/accessibility/a-chart-in-words':
+    'describe description chart graph alt text alternative screenreader blind words sentence summary caption figure longdesc trend highest lowest generated automatic aria label svg image accessible table details trendline explain accessibility visually impaired nvda jaws voiceover pattern outliers insight narrative automatically dashboard spoken median takeaway plain written',
+  'web/accessible-tables/headers-caption-and-narrow-screens':
+    'table headers th scope caption screenreader blind read aloud numbers rowheader colspan merged level heading phone narrow mobile wide overflow sideways scroll zoom sticky frozen column responsive cards semantics accessible html markup pivot rowgroup colgroup tabindex focusable region stacked announce spreadsheet layout grouped',
+  'web/data-grid/edit-a-cell':
+    'edit inline cell editor typing enter escape f2 commit cancel revert invalid value input validate refuse overwrite doubleclick blur ime composition japanese chinese keyboard checkbox dropdown paste price quantity readonly spreadsheet character accepts letters money rules field number finished saves anyway stores click',
+  'web/data-grid/facet-counts':
+    'facet counts number beside checkbox refine narrow category brand sidebar options zero disappear multiselect multi select disjunctive group remaining results shop catalogue inventory checked values approximate tag tally greyed disabled recount hits colour size ecommerce listing aggregation stale choice availability',
+  'web/data-grid/filters-that-explain-themselves':
+    'filter builder condition and or not nested group empty null blank unknown contains equals between operator url link share saved view query tree rows vanish missing matches sql where exclude negate chips brackets criteria advanced rule bookmark serialize combine include parentheses',
+  'web/data-grid/ranges-and-clipboard':
+    'range block copy paste copied clipboard excel sheets tsv tab separated quotes linebreak newline multiple cells rectangle shift select selection fill repeat hidden rows filtered readonly partial undo ctrl anchor corner spreadsheet google overflow truncated grow transpose mapping column validate undone atomic highlight drag',
+  'web/data-grid/rows-and-columns-on-demand':
+    'virtual virtualized virtualization rows columns million wide sheet scroll scrollbar height measured variable offset fenwick prefix aria rowcount rowindex colcount frozen pinned sticky blank flicker overscan limit maximum element pixels jump dom nodes both directions windowing recycle render lagging table huge browser announce',
+  'web/data-grid/save-queue-and-conflicts':
+    'autosave save unsaved dirty offline connection dropped retry queue conflict version etag 412 409 lost update overwritten merge field record server request pending failed resend draft sync background idempotency key close tab warning edits lose changes flaky network signal wifi row together rejected throws',
+  'web/data-grid/sort-that-holds':
+    'sort order column secondary multi ascending descending empty null accent umlaut numeric natural item10 item2 alphabet locale collator stable duplicate skipped page keyset cursor arrow triangle header ariasort each refresh reload jump around top bottom blank city name score ties odd compare text',
+  'web/data-grid/table-or-grid-keys':
+    'table grid role aria arrows home tab roving tabindex cell keyboard spreadsheet focus lost row deleted native div datagrid treegrid interactive screenreader navigate rtl pageup pagedown ctrl header element choose semantics widget accessible navigation focusable click cursor pattern jaws nvda editable application',
+  'web/data-grid/undo-beside-other-people':
+    'undo redo shared colleague teammate changed meanwhile overwrite erased bulk batch history patch inverse before after stack group live collaboration multiplayer cells snapshot restore revert mine theirs concurrent skipped ctrl z revision log own local reverse compensating version edits simultaneously coediting realtime spreadsheet lost conflict',
+  'web/internationalization/numbers-and-dates-people-type':
+    'locale typed number decimal comma dot separator parse amount price currency 1234 european german french swiss indian lakh date dmy mdy order ambiguous slash digits arabic spaces nonbreaking import format calendar keyboard input field validation misread swapped wrongly grouping language region culture american british',
+  'desktop/background/close-quit-and-shutdown':
+    'windows update restarted overnight lost document save before exit dialog do you want to changes asked twice cancel still closes app wont quit logoff stops pc turning off task killed closing last window x button alt f4 cmd q running export upload interrupted',
+  'desktop/background/sleep-wake-and-clock':
+    'machine overnight timer notebook hours lid closed laptop wakes up reminder late backup did not run at night hibernate standby network dead after resume spinning reconnect all clients once summer time winter zone travel clock set back elapsed negative poll battery modern',
+  'desktop/background/tray-that-can-go-missing':
+    'systray small symbol lost icon next to clock disappeared explorer restarted app still running cannot open close button hides program where did it go ghost icons gnome ubuntu no tray dark taskbar invisible hidden behind arrow left click menu quit double after update',
+  'desktop/displays/crisp-lines-at-any-scale':
+    'sharpness curve quality fuzzy soft picture graph waveform grid border thin thick different lines not crisp laptop windows scaling 125 150 percent high resolution display png logo small jagged one pixel rule image pixelated zoomed text fine but drawing bad',
+  'desktop/displays/moving-between-scales':
+    'second monitor laptop 4k window jumps grows shrinks flickers when dragged across screens dropdown tooltip opens wrong display offset place blurry undock remote desktop zoom percent 125 150 200 left hand mouse position tear off tab follow cursor edge between external',
+  'desktop/file-types/cloud-and-network-files':
+    'shared drive sync remote onedrive dropbox icloud google nas smb server folder slow hang online only file downloads everything thumbnail index somebody else changed it meanwhile overwrite conflicted copy permission denied in use by another process antivirus unplugged vpn autosave',
+  'desktop/file-types/register-and-leave-cleanly':
+    'associate files handler launch double click opens wrong program extension register own document icon explorer finder linux file manager right open with list missing set as default windows 11 settings page stole my uninstall left broken icons custom format mimetype xdg',
+  'desktop/focus/f6-between-regions':
+    'move around layout tree next jump sidebar editor terminal panel without mouse too many tab presses cycle areas window switch pane hide cursor disappears escape closes wrong thing return to last place alt back forgets field focus sections shortcut accessibility panes',
+  'desktop/focus/where-it-goes-after-a-change':
+    'tabbing starts over tab from beginning after deleting row pressing delete twice removes one then nothing closing popup keyboard position gone list reloads cursor jumps out of field screen reader silent save where should focus go react rerender blur body element',
+  'desktop/inspector/many-items-mixed-values':
+    'side panel properties several objects selected different values blank field dash three state tick box change all at once add ten percent to each wrong object edited after clicking another shows only first one settings overwritten layers clips photos metadata editor',
+  'desktop/inspector/number-field-type-drag-undo':
+    'draw adjust figure blender figma photoshop style field comma instead of dot european format type half plus ten units mm px percent scrub label sideways slow with shift fast hundred undo entries per drag rounding strange decimals arrow keys step wheel changes by accident',
+  'desktop/native-menus/one-template-three-systems':
+    'main bar toolbar strip entries names file edit view window help top menu mac cmd c does nothing about preferences quit exit where alt letter underlined greyed out commands accelerators template platform differences close hide app translate ellipsis three dots recent',
+  'desktop/native-menus/right-click-on-this-thing':
+    'actions options popup cursor secondary click wrong file deleted row under mouse not selected menu opens top left keyboard application key greyed too many entries submenu stays open after item gone copy missing empty area background new folder bold default',
+  'desktop/pen-input/pressure-that-feels-right':
+    'adjust setting wacom huion drawing pad settings thick thin press hard light heavy hand force range test page feel wrong oval egg shaped stretched two monitors cursor lands elsewhere wobbly shaky line steady artist brush size mouse half driver restarted reset',
+  'desktop/pen-input/strokes-from-a-pen':
+    'ink smooth sketchpad notes ipad pencil hover pen drawing app wacom surface lines angular fast handwriting lag behind tip rest hand on screen draws dots flip rub out canvas sketch signature missing points finger scrolls page while writing vanishes stroke interrupted',
+  'desktop/preferences/older-and-newer-settings':
+    'renamed option after update lost my choice went back to previous version broke config beta and stable same folder one wrong line wipes all invalid number changed default for everybody import export profile hand edited typo new field missing json',
+  'desktop/preferences/save-that-survives-a-crash':
+    'config reset to default after crash blue screen battery died empty json unexpected end of input zero bytes null characters settings lost again start from scratch save often two windows write same time locked by virus scanner backup copy electron store',
+  'desktop/text-input/composition-comes-first':
+    'foreign language japanese chinese korean typing pinyin kana hangul message sent too early half word enter confirms candidate list characters doubled lost letters accent emoji panel limit counter cuts search box jumps field resets while writing vietnamese telex phone keyboard suggestions',
+  'desktop/text-input/editor-you-draw-yourself':
+    'own code editor from scratch drawn text game engine terminal emulator spreadsheet cell typing ime popup far away top left corner cursor blinking emoji backspace deletes half dictation handwriting on screen keyboard does not open reader silent underline unfinished word',
+  'desktop/text-input/shortcuts-on-every-layout':
+    'german french polish russian greek hebrew arabic keyboard ctrl z y swapped hotkey not working non english slash bracket at sign cannot type letter opens something option key mac strange symbols number row shift dvorak rebind custom keys label wrong',
+  'desktop/trees/arrows-letters-and-ranges':
+    'sidebar outline branch typing name jumps navigate folders without mouse left right open close jump by first letter select range shift click ctrl toggle collapse parent hidden children still selected delete wrong files explorer finder behaviour enter opens asterisk home end',
+  'desktop/trees/big-tree-few-rows':
+    'lag flat list file browser sidebar folders slow many nodes scroll expand collapse thousands layers panel blind user nvda narrator voiceover reads wrong number position lost focus when scrolled away render only visible rows load children later huge project explorer height limit',
+  'desktop/upgrade-ux/restart-at-a-good-moment':
+    'nag popup new version available later annoying remind restarts in the middle of call meeting presentation lost tabs windows after updating reopen where i left off keeps crashing on launch changelog window show once critical security fix force everyone old forever',
+  'desktop/window-chrome/own-title-bar-keeps-snap':
+    'windows 11 maximize button hover menu missing grid win z borderless hidden frame move by top strip cannot click tabs buttons in header close minimise double right side traffic lights mac space half screen third narrow does not fit system edge cursor',
+  'mobile/accessibility-switches/switch-and-keyboard-scanning':
+    'disabled hands cannot touch highlight moves item by single big external usb bluetooth paralysed tremor wheelchair wait forever slow long list reach swipe delete alternative hidden stops skips nothing happens stuck loop sip puff head camera face navigate assistive scan row box motor swiping drag without gestures',
+  'mobile/accessibility-switches/voice-control-names-and-timeouts':
+    'spoken commands talking phone hands free says wrong several numbers icon unlabeled call it different accessibility label mismatch toast disappears too fast undo missed read slower logged out expired countdown warning extend minutes more seconds popup banner closes automatically older people dictation tap microphone command',
+  'mobile/background-transfers/downloads-verify-and-swap':
+    'damaged corrupted plays stops partway interrupted continue percent episode podcast movie map language pack model gigabytes space full delete old update version mixed halves wrong size opens error plane without internet keep wifi airplane saved locally pause restart broken zip crash loading sha256 verify hash',
+  'mobile/background-transfers/large-upload-resumes':
+    'gallery video backup gigabyte wifi mobile data drops percent stuck 99 again from beginning restarts lost signal train lock screen leaves app continues closed swipe away slow send file cloud pause cancel button notification bar twice duplicate copy hours six limit battery photo huge failed tap reboot',
+  'mobile/deep-link-recovery/check-the-domain-files':
+    'safari chrome instead installed redirect www subdomain play store signing certificate changed works locally fails production website hosting cdn cloudflare 403 json content type wrong path excluded pattern question mark hash testflight debug release reinstall cache days wait association file domain redirects shortener newsletter tap settings missing',
+  'mobile/deep-link-recovery/resume-after-sign-in-and-update':
+    'tapped invitation login then lost start page forgot where clicked opens home instead product installed store first time join team password reset magic mail keeps reopening every launch back button exits closes missing screen older version must update onboarding forwarded shared friend account switch expired remember destination',
+  'mobile/foldables/fold-and-hinge-layout':
+    'bend bending crease middle samsung galaxy pixel flip opened closed halfway laptop table camera stand button hidden gap unreachable popup cut spine left right halves two sides unfolded inner cover split video top controls bottom kitchen tent propped dialog lands across surface duo device posture detect angle',
+  'mobile/foldables/keep-your-place-when-folding':
+    'jumps back beginning lost where i was unfold book article chat list scrolls wrong spot after opening closing cover rotates turning tablet restarts same message selected disappears typed half sentence cursor gone reset reloads small big outer inner display continue paragraph page flicker position forgets',
+  'mobile/keyboard-insets/field-stays-visible':
+    'typing hidden behind chat input box bottom covered jumps white empty space android 15 target 35 login save button unreachable scroll up cannot see what write emoji panel suggestions strip ipad split small detached rotation closes itself notch gesture bar twice padding screen pushes whole layout form textarea long',
+  'mobile/keyboard-insets/right-keyboard-autofill-and-codes':
+    'login verification six digits boxes copy sms otp 2fa message not suggested username email address capital letter autocorrect changes phone card spaces dashes rejected invalid type manually keypad letters shown next done button missing passcode sign up fill in saved wrong typing expired resend read messages permission',
+  'mobile/media-playback/audio-focus-and-interruptions':
+    'phone rings podcast pauses continues earbuds bluetooth disconnect loudspeaker embarrassing bus spotify navigation voice lowers volume quiet alarm mixes together silent background nothing plays android 17 incoming facetime starts by itself hours later unplug wireless audiobook missed words song player siri game hangup video pocket suddenly',
+  'mobile/media-playback/lock-screen-controls-and-queue':
+    'music podcast radio headset button car android auto watch next previous skip fifteen seconds artwork cover title old wrong song disappears closed swiped away reboot continue where stopped position saved playlist resume control center notification shade stops off minutes seek bar jumps audiobook chapter plays playing',
+  'mobile/media-playback/picture-in-picture':
+    'tiny corner floating youtube watch while other app home swipe continues call navigation shrinks stops black flashes controls too small overlaps two videos same time sound keeps after closing x expand back full screen subtitles unreadable vertical portrait clip ratio crash minimize multitask movie bubble leaving gesture',
+  'mobile/notification-actions/act-once-from-a-notification':
+    'buttons quick answer message typed vanished lost sending forever circle locked phone lock screen press again wrong conversation chat person mark read done snooze delete without opening background killed switched user logged out offline later expired two times accept decline payment confirm face fingerprint wearable watch',
+  'mobile/notification-actions/group-update-and-clear':
+    'spam many messages bundle stack together badge count number wrong still there old read already laptop computer dismissed returns buzz vibrate every percent delivery order taxi arriving score timer ongoing lock screen private hide content summary clear all shade annoying noise repeated beep flood stale',
+  'mobile/offline-sync-ui/conflict-and-stuck-queue':
+    'both edited same note overwritten disappeared mine theirs keep which version compare choose blocked nothing goes through error again endless failed item behind order created then changed colleague deleted while typing two phones tablet laptop combine undo restore copy waiting list pending merge jam skip reject',
+  'mobile/offline-sync-ui/deletes-and-first-download':
+    'new phone loading everything setup progress half empty list returns zombie ghost again removed elsewhere months unused old tablet missing entries wrong count thousands slow start usable while downloading reset interrupted continue page token too 410 duplicate lost access shared folder reappear initial large library',
+  'mobile/offline-sync-ui/say-what-is-saved':
+    'cloud did it upload uploaded icon checkmark spinner flicker airplane mode tunnel elevator no internet message worry lost work close app safely waiting changes count bar top yellow red refresh old yesterday wifi connected but nothing loads screen reader announces trust indicator reassure sent pending',
+  'mobile/right-to-left/mirror-and-mixed-text':
+    'urdu persian farsi israel dubai middle east language reversed backwards jumbled punctuation wrong side question mark plus sign telephone flipped icons arrow back pointing progress bar slider clock logo filename spoof fake exe english words inside sentence translation align numerals sql crash locale gesture swiping',
+  'mobile/stylus/ink-and-palm':
+    's-pen spen hand resting wrist dots marks stray smudge handwriting jagged corners angular curve lag behind tip late ink sketch notes signature thickness tilt eraser end button scrolls moves canvas while writing finger pan zoom straight segments fast missing beginning line whiteboard tablet draw touch rejects smooth',
+  'mobile/stylus/strokes-saved-undone-and-erased':
+    'pencil sketch gone after crash lost drawing rubber rub out middle line splits whole disappears take back step ctrl z order wrong redo page file huge slow open hundreds strokes notebook autosave battery dies torn half written write words into box instead of typing recognize letters password tablet pen signature',
+  'mobile/tablets/drop-between-apps':
+    'photo picture gallery pull side finger release two windows multitasking empty broken image after restart missing permission denied mail attachment several items half worked freezes heavy video copy move original deleted accept highlight zone ipad samsung ten pictures only some arrived share text link tablet dragging',
+  'mobile/tablets/pointer-keyboard-and-focus':
+    'magic case attached bluetooth typing arrow enter escape ctrl command c save hold letter fires while writing cursor over context menu goes nowhere outline invisible selected chromebook samsung dex desktop physical keys external scroll wheel delete row jumps cheat sheet list ipad android plug press twice navigation',
+  'mobile/tablets/resizable-windows-and-orientation-locks':
+    'ipad android sideways landscape forced upright only ignored stretched buttons wide huge empty space black bars locked rotate freely drag window smaller split two apps next screen fixed chromebook desktop mode camera picture turned wrong way squashed update google play requirement policy opt out disappear phone-only layout',
+  'mobile/text-scaling/nonlinear-sizes-and-reflow':
+    'huge letters grandma eyesight glasses bigger fonts setting 200 percent dots ellipsis truncated wraps ugly two lines tab bar title overlaps price button tiny magnify zoom readable scaledDensity wrong pixels convert custom typeface does not grow heading same body broken accessibility settings slider maximum squeezed columns',
+  'mobile-game/asset-delivery/switch-all-or-nothing':
+    'download stops halfway tunnel stuck percent forever pink missing models after patch old and new mixed friend different map version invisible wall storage full wifi only mobile data ask resume continue from where delete level pack extra content update inside game without store files broken interrupted partway levels crash',
+  'mobile-game/audio-latency/sound-on-the-tap':
+    'sound late delayed after pressing drum piano notes beat timing music off sync wireless earbuds airpods bluetooth headphones speaker fine crackle pops clicks noise android slower than iphone calibrate offset milliseconds song drift hit perfect early shot heard afterwards guitar karaoke lag tap hear effects behind',
+  'mobile-game/cloud-saves/two-phones-one-save':
+    'tablet and phone both played lost level coins gone doubled twice old progress overwrote newer sync choose which one keep dialog new transfer another device airplane offline evening ipad iphone android same account overwritten reinstall guest sign in replaced merge combine different devices saves syncing',
+  'mobile-game/cold-restore/back-into-the-match':
+    'lost round run progress gone came back app restarted from title menu after reply message camera browser few minutes boss fight half finished level continue exactly same second killed background everything reset roguelike puzzle hour vanished reopen icon splash again crash when loading save loop left kicked resume match call switching apps interrupted unfinished',
+  'mobile-game/controllers/change-hands-in-a-fight':
+    'connect gamepad bluetooth pad mid game touch buttons disappear flicker keep appearing unplugged battery dead character keeps walking wrong icons xbox playstation nintendo letters a b swapped switching between screen and stick clip on phone pressed twice trigger second player switch disconnects reconnect confused stops working plugged',
+  'mobile-game/frame-pacing/a-rate-the-screen-can-show':
+    'stutter judder uneven jerky though average good fps counter says forty five fifty ninety hundred twenty hertz oled display battery saver low power mode halves double speed fast phone twice smooth scrolling hiccup every few frames which framerate cap lock limit option setting stutters stuttering animation motion devices phones timing refresh',
+  'mobile-game/gpu-cost/bytes-per-frame':
+    'post processing bloom blur expensive mobile gpu drains warm many transparent layers smoke ui panels fullscreen second camera render texture halves speed tiles pixels painted twice same resolution mali adreno apple cheap pc fine depth buffer msaa free clear shadows mirror refraction battery hot effects lots glow stacked slow',
+  'mobile-game/input-latency/touch-to-photon':
+    'finger drag behind trails sluggish heavy mushy slow react tap screen swipe response late instant feels rubber band aim camera follows afterwards 120hz still smooth numbers fine other phone snappier high speed video filming milliseconds between press pressing jump character delayed touching buttons taps register respond delay moment feedback control',
+  'mobile-game/memory-pressure/let-go-in-steps':
+    'closes itself suddenly kicked home screen no crash report message cheap phone 4gb ram after whatsapp switching apps back restart loading bigger level long session disappears vanishes killed background players say crashes but dashboard clean leak grows limit how much may use iphone old crashing memory kills older minutes play',
+  'mobile-game/offline-events/play-now-count-later':
+    'airplane subway no internet weekend event finished challenge reward missing afterwards says expired over changed phone date clock forward cheat cheater daily quest early timezone travel restart reboot connected later upload result leaderboard late arrive prize season ended roaming abroad tournament rewards wifi limited time seasonal connection',
+  'mobile-game/replay-checks/same-match-on-every-phone':
+    'replay shows different ending other winner two devices disagree out of sync lockstep recorded match iphone android math rounding sin random numbers seed repeat bug again exactly tester phone automatic play test every build compare performance same route ghost speedrun spectator recording identical moves version playback',
+  'mobile-game/shader-warm-up/compile-before-the-fight':
+    'first time explosion freezes only once second fine new enemy appears hiccup hitch after updating phone android update game loading screen compiling shaders percent long wait material effect spell stutters initial playthrough smooth later reinstall clear cache pipeline precompile boss magic pause moment effects split stutter beginning',
+  'mobile-game/texture-streaming/what-stays-in-memory':
+    'blurry walls low resolution after respawn fast travel cutscene sharpen slowly pop in appear late world loads around running quickly ground mud open big map memory over limit streaming enabled mips pool size warning hitch when loading textures sniper scope zoom character closeup quality soft pictures images area new moment load sharp',
+  'mobile-game/touch-controls/one-owner-per-finger':
+    'two fingers zoom accidentally selects places building camera jumps teleports lifting thumb palm grip edge presses shoots wrong while moving looking both hands same time third stuck button held scroll map strategy tapping drag starts instead of click confuses gestures hud through ui hold holding another missed ignored controls mixed',
 };
