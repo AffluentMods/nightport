@@ -516,6 +516,26 @@
   border-top: 1px solid var(--color-border-subtle);
 }
 
+.gs-pickers {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.gs-configured {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+.gs-configured > span {
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+.gs-configured > button {
+  grid-column: 1/-1;
+}
+.gs-pickers select {
+  width: 100%;
+  min-width: 0;
+}
 .gs-map-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 210px;

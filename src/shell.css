@@ -1122,3 +1122,60 @@ button.settings-close:hover {
     display: none;
   }
 }
+
+/* Preserve space for window controls and the project picker at high zoom. */
+@container windowbar (max-width: 620px) {
+  .window-bar button.asst-search {
+    width: 28px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .asst-search-short,
+  .window-brand {
+    display: none;
+  }
+
+  .window-bar-left,
+  .window-bar-end {
+    gap: 2px;
+  }
+}
+
+@media (max-width: 640px) {
+  .window-bar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 4px;
+  }
+}
+
+@container windowbar (max-width: 420px) {
+  .window-bar button.asst-field {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+    position: relative;
+  }
+
+  .window-bar button.asst-field > span:not([class]) {
+    display: none;
+  }
+
+  .window-bar button.asst-field > :is(.asst-field-alert, .asst-field-wait, .asst-dot) {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 6px;
+    height: 6px;
+    overflow: hidden;
+    font-size: 0;
+    padding: 0;
+    background: currentColor;
+    border-radius: 50%;
+  }
+
+  .window-bar-left > .project-switcher {
+    min-width: 0;
+    padding-inline: 4px;
+  }
+}

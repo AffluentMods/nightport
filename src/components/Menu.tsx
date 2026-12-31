@@ -108,11 +108,12 @@ export function Menu({ label, items, children, className, testId, align = 'end' 
   }, [open]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    const enabledItems = visible.filter((item) => !item.disabled);
     const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => buttons[(n + buttons.length) % buttons.length]?.focus();
     if (expanded && (e.key === 'ArrowLeft' || e.key === 'Escape')) reset();
-    else if (!expanded && e.key === 'ArrowRight' && visible[i] === toggle) toggle.run();
+    else if (!expanded && e.key === 'ArrowRight' && enabledItems[i] === toggle) toggle.run();
     else if (e.key === 'ArrowDown') go(i + 1);
     else if (e.key === 'ArrowUp') go(i - 1);
     else if (e.key === 'Home') go(0);

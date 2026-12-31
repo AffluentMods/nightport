@@ -643,6 +643,45 @@ button.assets-tab:focus-visible {
   padding: 14px 24px 0;
 }
 
+.vault-store-switch .segmented {
+  flex-wrap: wrap;
+}
+.studio-library {
+  max-width: 1080px;
+  margin: auto;
+  padding: 16px clamp(16px, 4vw, 48px) 56px;
+}
+.studio-library h2 {
+  margin: 24px 0 6px;
+  font-size: 20px;
+}
+.studio-library p {
+  color: var(--color-text-2);
+  margin: 8px 0 14px;
+}
+.studio-library ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(155px, 100%), 1fr));
+  list-style: none;
+  padding: 0;
+  gap: 12px;
+}
+.studio-library li {
+  background: var(--color-raised);
+  border-radius: 14px;
+  padding: 12px;
+}
+.studio-library li div {
+  aspect-ratio: 1;
+  background-size: 600% 400%;
+}
+.studio-library small {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-top: 5px;
+  color: var(--color-text-2);
+}
 .vault-cloud-closed {
   display: flex;
   gap: 14px;

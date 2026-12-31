@@ -327,6 +327,13 @@ function dotClass(provider: ProviderId | 'huddle'): string {
   return `hm-dot ${provider}`;
 }
 
+const starterHints = new Map([
+  ['/plan-first', 'What would you like to build? Include one thing it needs to do.'],
+  ['/fix-a-bug', 'What happened? What did you expect instead?'],
+  ['/review-my-changes', 'Which change should I review? What worries you most?'],
+  ['/security-check', 'Which part should I check? Leave out passwords and keys.'],
+]);
+
 export default function HomePane({
   projects,
   newChatProject,
@@ -615,6 +622,7 @@ export default function HomePane({
     }
   };
 
+  const starterHint = starterHints.get(prompt.trim());
   /** Puts a skill's name at the start of what I am writing, in place of another one there. */
   const startWith = (skill: string) => {
     setPrompt(startedWith(skill, prompt));
@@ -786,6 +794,11 @@ export default function HomePane({
               </button>
             </div>
           </div>
+          {starterHint && (
+            <div role="status" className="muted">
+              {starterHint}
+            </div>
+          )}
           <div className="hm-starters" role="group" aria-label="Start with a skill">
             {STARTERS.map((s) => (
               <button

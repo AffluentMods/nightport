@@ -10,7 +10,8 @@ import type {
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useProviderAccounts } from '../claudeAccounts';
-import { useRedactor } from '../recording';
+import { ModelComparison, type ModelPerformanceReport } from './ModelComparison';
+import { useRecording, useRedactor } from '../recording';
 import { Icon, MODEL_NAMES, ModelIcon } from './Icon';
 import { describeProjectLimit, projectHasLimit } from './OrchestratorPane';
 import { checkedWords, contextLevel, resetWords } from '../words';
@@ -359,6 +360,26 @@ export function UsagePane({
   /** Usage limits, where a project's own limit is set. */
   onOpenLimits(): void;
 }) {
+  const recording = useRecording().state.on;
+  const [performance, setPerformance] = useState<ModelPerformanceReport | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [showPerformance, setShowPerformance] = useState(false);
+  useEffect(() => {
+    if (recording) setShowPerformance(false);
+  }, [recording]);
+  async function measure() {
+    if (loading) return;
+    setLoading(true);
+    setShowPerformance(true);
+    try {
+      setPerformance(await unwrap(api.usage.modelPerformance()));
+    } catch (e) {
+      setShowPerformance(false);
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }
   const [report, setReport] = useState<UsageReport | null>(null);
   const [period, setPeriod] = useState<UsagePeriod['key']>('today');
 
@@ -379,6 +400,15 @@ export function UsagePane({
     () => new Set<string>(report?.periods.find((x) => x.key === 'month')?.rows.map((x) => x.provider) ?? []),
     [report],
   );
+  if (!isRemote && !recording && showPerformance && performance)
+    return (
+      <>
+        <button className="btn" onClick={() => setShowPerformance(false)}>
+          Back to usage
+        </button>
+        <ModelComparison report={performance} onRefresh={measure} />
+      </>
+    );
   if (!report) return <section className="settings" data-testid="usage-pane" />;
   const p = report.periods.find((x) => x.key === period)!;
   const today = report.periods.find((x) => x.key === 'today')!;
@@ -402,6 +432,11 @@ export function UsagePane({
           cost money.
         </p>
 
+        {!isRemote && !recording && (
+          <button className="btn" disabled={loading} onClick={measure} data-testid="open-performance">
+            {loading ? 'Measuring...' : 'Model performance by task'}
+          </button>
+        )}
         <Accounts used={used} />
         {!isRemote && <WhenEmpty onError={onError} />}
 

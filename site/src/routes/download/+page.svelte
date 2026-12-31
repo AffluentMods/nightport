@@ -1,4 +1,5 @@
 <script>
+	import GetHelp from '$lib/components/GetHelp.svelte';
 	import { REPO_URL, SITE_URL, SOURCE_VERSION } from '$lib/site.js';
 	import { LATEST_VERSION } from '$lib/latest.js';
 
@@ -8,7 +9,7 @@
 		{
 			id: 'windows',
 			os: 'Windows',
-			items: [{ key: 'windows', label: 'Windows installer', kind: '.exe', how: 'This installer has no Windows publisher signature. SmartScreen may warn you. Compare the SHA-256 below before opening it.' }]
+			items: [{ key: 'windows', label: 'Windows installer', kind: '.exe', how: 'Check the SHA-256 below before opening the installer. For version 1.8.0, verify that Windows shows Affluent Labs LLC as the publisher. SmartScreen may still warn you.' }]
 		},
 		{
 			id: 'macos',
@@ -63,7 +64,7 @@
 		{#if data.release}
 			<p class="lead">Version {data.release.version} for {systems}. Choose an installer below.</p>
 		{:else}
-			<p class="lead">The release list is unavailable right now. Please check back shortly.</p>
+			<p class="lead">The downloads can't be listed right now. Try again in a few minutes, or <a href="/support">ask us for help</a>.</p>
 		{/if}
 		{#if data.release?.notes}
 			<!-- Folded, so the download for this computer is the first thing under the title. -->
@@ -92,7 +93,7 @@
 						<li class="row">
 							<div class="what">
 								<h3>{item.label} <span class="kind">{item.kind}</span></h3>
-								<p class="muted small">{item.how}</p>
+								{#if f}<p class="muted small">{item.how}</p>{/if}
 								{#if f}
 									<p class="meta small">
 										<span class="mono">{f.file}</span>{#if f.size}<span>{f.size}</span>{/if}
@@ -110,7 +111,7 @@
 								<a class="btn" class:btn-primary={g.id === data.os} href={f.href} download>Download {item.kind}</a>
 							{:else}
 								<span class="unpub">
-									<span class="btn" aria-disabled="true">Not published yet</span>
+									<span class="btn" aria-disabled="true">{!data.release && g.id !== 'macos' ? 'Unavailable right now' : 'Not published yet'}</span>
 									<a class="small" href={REPO_URL} rel="noopener noreferrer">{build}</a>
 								</span>
 							{/if}
@@ -144,6 +145,15 @@
 		</section>
 	</div>
 
+	<section class="after" aria-labelledby="after-title">
+		<h2 id="after-title">Once it's installed</h2>
+		<ol>
+			<li><strong>Connect one AI.</strong> <a href="/docs#connection">Use a plan you have, a key or Ollama</a>.</li>
+			<li><strong>Pick a project folder</strong> on Home and choose who answers.</li>
+			<li><strong>Ask for something small,</strong> such as a summary of the README. For tighter limits, choose <strong>Ask first</strong> under the message box. <a href="/docs/guide/chats#permissions">What each AI may do</a></li>
+		</ol>
+	</section>
+
 	<section class="check prose" aria-labelledby="check-title">
 		<h2 id="check-title">Check a download</h2>
 		<p>
@@ -167,6 +177,8 @@
 			<a href="/docs">your first ten minutes</a>.
 		</p>
 	</section>
+
+	<GetHelp title="Install not working?" />
 </div>
 
 <style>
@@ -328,6 +340,28 @@
 		.row {
 			flex-direction: column;
 			align-items: stretch;
+		}
+	}
+	.after {
+		margin-top: 72px;
+	}
+	.after h2 {
+		font-size: 1.5rem;
+	}
+	.after ol {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 16px 40px;
+		margin: 20px 0 0;
+		padding-left: 1.2em;
+		color: var(--color-text-2);
+	}
+	.after strong {
+		color: var(--color-text);
+	}
+	@media (max-width: 760px) {
+		.after ol {
+			grid-template-columns: 1fr;
 		}
 	}
 	.check {

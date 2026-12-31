@@ -32,7 +32,7 @@ vi.mock('../../src/recording', () => ({
 }));
 
 import { Redactor } from '../../electron/shared/recording';
-import { ChatPane } from '../../src/components/ChatPane';
+import { ChatPane, ComposerControlBar } from '../../src/components/ChatPane';
 import { Composer } from '../../src/components/Composer';
 import { draw, words } from '../fakes/page-hooks';
 
@@ -80,7 +80,12 @@ const pane = (more: Partial<PaneProps> = {}) => {
     ...drawn,
     header: () => drawn.find((p) => p.className === 'chat-header')!.children,
     controls: () => box().controls,
-    who: () => all(box().controls).find((n) => n.props!.className === 'chat-who')!.props!,
+    who: () => {
+      const bar = box().controls as Node;
+      expect(bar.type).toBe(ComposerControlBar);
+      const rendered = ComposerControlBar(bar.props as Parameters<typeof ComposerControlBar>[0]);
+      return all(rendered).find((n) => n.props!.className === 'chat-who')!.props!;
+    },
   };
 };
 

@@ -1,0 +1,62 @@
+[
+  {
+    "id": "game/lighting/missing-reflection",
+    "title": "Why a mirror loses reflections in Blender EEVEE but works in Cycles",
+    "summary": "Isolate missing offscreen geometry with a red card, then choose a probe or a different renderer for the shot.",
+    "when": "A reflected prop vanishes as the camera pans or a mirror shows a light but misses the actor behind the camera.",
+    "keywords": [
+      "Blender",
+      "EEVEE",
+      "Cycles",
+      "mirror",
+      "reflections",
+      "screen tracing",
+      "offscreen",
+      "light probes",
+      "ray tracing",
+      "interior",
+      "overscan",
+      "reflection probes",
+      "room",
+      "mirrors",
+      "planar"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/4.0/render/eevee/render_settings/screen_space_reflections.html",
+      "https://docs.blender.org/manual/en/4.5/render/eevee/render_settings/raytracing.html",
+      "https://developer.blender.org/docs/release_notes/4.2/eevee_migration/"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decide what the shot must show\nA light shining in a mirror proves very little about whether the renderer sees an actor in it. Screen tracing uses a camera depth buffer. Geometry behind the camera has no entry there. Compare the same frame in Cycles before changing the metal. If the object is missing in both engines, check render visibility, reflection ray visibility, surface normal and line of sight first.\n\n## Worked example in Blender 4.0\nPlace a flat mirror in XY at Z zero with Metallic 1 and Roughness 0.035. Point a camera at it from Z 3 along negative Z. Put a red emissive box at (0.4, 0, 4), behind the lens. Place a white area light at (-1, 1, 2). Render twice in Cycles and twice in EEVEE with Screen Space Reflections enabled and no added probes. Keep exposure, lens, transforms and resolution fixed. Compare saved renders. Material Preview can introduce a different environment.\n\nRun blender -b --factory-startup --python-exit-code 1 -P tests/unit/process-video/mirror.py -- ./mirror in Blender 4.0.1. Open Mirror.blend and switch render engines to inspect. For the next experiment move the box into view, then pan it past the frame edge. Follow its reflection as well as its direct image. Does the reflection disappear at that boundary?\n\n## Failure modes and alternatives\nIn the 4.5 manual Screen Tracing falls back to light probes when a ray exits the view. A little overscan can help near a frame edge. It cannot see behind the camera. For a hero mirror try a plane probe aligned with the surface and check its clipping and cost during movement. For broad static surroundings on curved metal try a sphere probe and check parallax. A baked room lighting solution alone cannot reproduce a moving actor in a mirror. If the reflected action carries the story and the fallback breaks during the move, keep the Cycles shot.\n\nIf an object already visible in frame leaks through another surface, inspect wall thickness and the tracing thickness setting separately. Increasing the latter can trade holes for false intersections. A shadow leak is a different problem. Blender 4.2 removed the old Contact Shadows control. Inspect the light's Resolution Limit on that version. The 4.0 script uses legacy settings and needs adaptation for 4.2 and later.\n\n## Place reflection probes in a room with mirrors\nTreat each important flat mirror as a distinct view. Align a planar probe with its face, normal toward the room. Cover the reflective rectangle and keep the capture plane clear of the frame and backing. For curved metal use a local environment capture and inspect parallax at the room edges. A diffuse lighting volume alone cannot supply a sharp mirror image. Test each mirror alone before combining them. Facing mirrors can require repeated bounces. Compare against a path-traced reference before promising recursion.\n\nIn the 4.0.1 exercise the top of the glass is at Z 0.01. Add a PLANAR light probe at Z 0.02 with scale (1.05, 0.7, 1) and clip start 0.001. The first trial at Z 0.011 with clip start 0.02 missed the red box. Both settings changed, so vary one at a time on your own scene. Run the checker on the PLANE renders too. Both restored red across the entire test patch. A perfect patch can still hide a shifted reflection. Compare the outline and inspect edge clipping from a second camera. The script saves the repaired state. These API names are for Blender 4.0.1.\n\n## Check the image before timing\nRun python tests/unit/process-video/check-mirror.py ./mirror with Pillow. In both 480 by 320 takes, the white highlight must remain bright. In a 45 by 80 crop of the predicted red panel, require red to exceed both other channels by 65 display codes in over 95 percent of Cycles pixels and under 5 percent of uncorrected EEVEE pixels. This deliberately reproduces the failure. After adding a remedy, look for recovery across the pan and check that the frame outside the glass stays intact.\n\nTime the approved alternatives on your own scene. Record setup and probe baking once, first frame separately, then several different warmed frames with identical output settings. Estimate total seconds as setup plus first frame plus remaining frames times median warm cost. Include compositor and file writes consistently. The script repeats one still and times render plus write only. A fast missing reflection is not an approved shot.\n\nSearch proof lives in tests/unit/production-labs.test.ts."
+  },
+  {
+    "id": "game/audio/giant-footstep",
+    "title": "Build a giant creature footstep that survives phone playback",
+    "summary": "Separate contact, weight and debris in time. Compare a low body hit with a harmonic layer under a repeatable playback filter.",
+    "when": "A heavy footstep sounds like a click on small speakers or the whole impact lands as one noisy burst.",
+    "keywords": [
+      "footstep",
+      "monster",
+      "giant",
+      "creature",
+      "Foley",
+      "heavy",
+      "phone speaker",
+      "bass",
+      "impact",
+      "mono",
+      "harmonics",
+      "varispeed",
+      "FFmpeg"
+    ],
+    "sources": [
+      "https://ffmpeg.org/ffmpeg-filters.html#asetrate",
+      "https://ffmpeg.org/ffmpeg-filters.html#aresample",
+      "https://ffmpeg.org/ffmpeg-filters.html#highpass"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Choose the cue that carries the weight\nFreeze the frame where the sole first takes load. Put a short, identifiable strike there. Watch at normal speed with just that layer. If the foot appears to slide, fix the contact before adding bass. A solid stone floor suggests a brief tick and loose grit. Mud might need a soft compression and a sticky release instead. Record separate takes of your own shoe scuff, padded tap and gravel rattle in a quiet space. Leave headroom and a clean tail. Keep take names, performers and permissions with the raw recordings. Check rights for standalone redistribution separately from use in a game.\n\n## Worked example at 48 kHz\nPut contact at 100 ms so there is room for anticipation. One millisecond is 48 samples. Compare five clips starting together against this staggered version at the same gains.\n\n- Scuff at 40 ms, 60 ms ahead of contact. Mute if the foot is falling vertically.\n- Strike at 100 ms, sample 4800. Keep the edge short enough to locate the frame.\n- Body at 125 ms. Try a low resonant thud that decays into the floor.\n- Grit at 181 ms. Shorten the delay if it sounds like another step.\n- Room at 230 ms. Remove this layer if the game already supplies the room response.\n\nFor a deeper body, duplicate the original. On 48 kHz audio FFmpeg asetrate=24000,aresample=48000 plays the samples at half speed and returns to the delivery rate. Pitch falls an octave and duration doubles. Trim the tail before the next stride. A 96 kHz capture slowed two octaves has a theoretical bandwidth ceiling of 12 kHz, even less if the microphone rolls off earlier. Upsampling a narrow recording cannot restore absent detail.\n\n## Diagnose failures on a small speaker\nSolo the body and compare full range with a two-pole 250 Hz high-pass listening copy. If the strike survives alone, add a quiet upper partial following the body envelope. In this exercise 300 Hz is four times 75 Hz. Try gently saturating a parallel copy of a real hit and filter harsh fizz. Keep the original low layer. If a musical note sticks out, shorten or lower the partial. If the hit collapses only in mono, inspect polarity and timing of doubled recordings before boosting bass.\n\n## Check one variable at a time\nRun python tests/unit/process-video/step.py ./step with FFmpeg installed. The five isolated WAVs are synthetic timing markers. Compare stack and stagger for rhythm. Compare stagger and presence for the added partial. Only the latter pair has filtered proxy copies. Listen blind at matched perceived loudness on headphones and a real phone. Ask which take reads as one heavy step and whether the listener can point to the landing frame. Reject a louder take if the timing reads worse.\n\nThe script verifies that one second doubles to two within two samples and that the added partial raises filtered RMS by over 2 dB in the 200 to 250 ms window. This window misses the strike. The local result was about 5.1 dB. This measures surviving signal at fixed gain. It cannot establish perceived size, speaker response or the quality of a Foley performance.\n\nSearch proof lives in tests/unit/production-labs.test.ts."
+  }
+]

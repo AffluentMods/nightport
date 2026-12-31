@@ -129,13 +129,18 @@ export function renameArgs(a: Record<string, unknown>): { title: string } {
   return { title: t };
 }
 
+export const CHAT_REFERENCES =
+  'In updates, identify chats by number and current job or role, for example "Task 92 (Chat 123 - World Builder)". ' +
+  'Use the chat title if no role is set. Never guess a role. Mention models, accounts and quota percentages only when asked or when they explain a blocker.';
+
 export const LIST_CHATS_DESCRIPTION =
   "List the chats that work on the same thing as this one: the ones in its folder in the user's sidebar (or in its project, when it isn't " +
   "filed in a folder), and the helpers it started. Each with its id, title, model, Claude account, whether it's working (and on what) and how much of its " +
   "model's plan is used. Usage numbers are for pacing only: message_chat still tries a chat whose plan reads 100%. " +
   "Nearly always the chat you need is one of these, so call it with nothing. Only when the help you need is another folder's " +
   "(how another app of the user's does something, say), set others to true: every chat outside this folder, by folder, with " +
-  'what each was last asked. find narrows that to a word in the title, folder or project.';
+  'what each was last asked. find narrows that to a word in the title, folder or project. ' +
+  CHAT_REFERENCES;
 
 /** list_chats' arguments, checked. */
 export function listArgs(a: Record<string, unknown>): { others: boolean; find: string } {

@@ -1,3 +1,4 @@
+import { ZESTSSH_DESKTOP_ONLY_CHANNELS } from '../zestssh/ipc';
 // Phone access (the remote): the parts both ends share, and the pure checks the server makes. No
 // Electron or browser imports, so it is tested on plain Node and bundled into the page as well.
 //
@@ -18,6 +19,9 @@ export const TOKEN_STORAGE_KEY = 'nightport.remote.token';
  * project access (my consent), file dialogs, and the updater (it runs an installer on the PC).
  */
 export const DESKTOP_ONLY: ReadonlySet<string> = new Set([
+  ...ZESTSSH_DESKTOP_ONLY_CHANNELS,
+  'usage:modelPerformance',
+  'driveArchive:run',
   'chats:watchDrafts',
   // What these send can be public at once: only from the window on the PC.
   'git:openPullRequest',

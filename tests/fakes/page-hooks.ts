@@ -65,7 +65,9 @@ function useSyncExternalStore<T>(subscribe: (changed: () => void) => () => void,
   return get();
 }
 
+let nextId = 0;
 export const hooks = {
+  useId: () => now().slot(() => ({ value: 'page-hook-' + ++nextId })).value as string,
   useState,
   useMemo,
   useEffect,

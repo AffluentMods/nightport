@@ -44,7 +44,9 @@ export function useContextMenu(): {
     }
     setState({ x, y, label, items, from: target });
   }, []);
-  const menu = state ? <ContextMenuView {...state} onClose={() => setState(null)} /> : null;
+  const menu = state ? (
+    <ContextMenuView key={`${state.x}:${state.y}:${state.label}`} {...state} onClose={() => setState(null)} />
+  ) : null;
   return { open, openAt, menu };
 }
 
@@ -97,11 +99,12 @@ function ContextMenuView({ x, y, label, items, from, onClose }: Open & { onClose
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    const enabledItems = visible.filter((item) => !item.disabled);
     const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => buttons[(n + buttons.length) % buttons.length]?.focus();
     if (expanded && (e.key === 'ArrowLeft' || e.key === 'Escape')) reset();
-    else if (!expanded && e.key === 'ArrowRight' && visible[i] === toggle) toggle.run();
+    else if (!expanded && e.key === 'ArrowRight' && enabledItems[i] === toggle) toggle.run();
     else if (e.key === 'ArrowDown') go(i + 1);
     else if (e.key === 'ArrowUp') go(i - 1);
     else if (e.key === 'Home') go(0);

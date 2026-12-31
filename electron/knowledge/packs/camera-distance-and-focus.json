@@ -1,0 +1,32 @@
+[
+  {
+    "id": "game/lighting/camera-distance-and-focus",
+    "title": "Choose a Blender lens and depth of field for a cinematic close up",
+    "summary": "Match framing at 24 and 85 mm, move the camera for perspective and set focus on the detail that tells the story.",
+    "when": "A face looks stretched, the background distracts from a product or a dolly zoom changes subject size.",
+    "keywords": [
+      "camera",
+      "focal length",
+      "depth of field",
+      "dolly zoom",
+      "perspective",
+      "focus",
+      "lenses",
+      "wide",
+      "telephoto",
+      "close up",
+      "Blender",
+      "cinematic",
+      "blur",
+      "framing",
+      "aperture"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/latest/render/cameras.html",
+      "https://docs.blender.org/api/current/bpy_extras.object_utils.html#bpy_extras.object_utils.world_to_camera_view"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision\nFirst decide what should feel close. A courier reaching toward us can benefit from an oversized hand. A watch commercial may need the wrist and dial to look proportionate. Move the camera until those relationships work, then choose the lens that fills the frame. A longer focal length from the same position narrows the view. Moving back to restore framing changes perspective.\n\nFor a portrait test, match the distance between the eyes in pixels at both positions. Compare nose size relative to the ears and the space behind the head. For intimate dialogue start with the nearest eye sharp. If the second actor must react in the same shot, stage both faces at similar depth or close down the aperture. Check the result in motion before committing. The example below uses a bottle, so facial proportions need a separate test.\n\n## Worked example\nA black perfume bottle stands inside three distant gold rings. The label stays readable while the rings grow behind it and nearby brass posts slide into view. This is a dolly zoom. For a quiet product shot pick one endpoint. Use the move when a change in spatial relationships is the story.\n\n1. Choose Perspective and set Sensor Fit to Vertical with a 36 mm sensor height. Render 540 x 675 square pixels. Lock lens shift at zero and point the camera horizontally along positive Y at height 1.5. Keep lighting and exposure fixed. Auto fit can change the effective gate when you switch output shape.\n2. Choose a reference plane perpendicular to the optical axis. Here the center of the label is at Y = -0.882. Its plane should cover 4.35 scene units vertically. For a rectilinear camera, distance to plane = visible height times focal length divided by sensor height. Use the same units for both lens and sensor.\n3. Set camera Y to -0.882 minus that distance. In Blender use an Empty on the lettering at (0, -0.882, 1.22) as Focus Object. Enable Depth of Field. Keep f/4 through the move.\n\n| Frame | Lens | Axial distance | Camera Y |\n| --- | --- | --- | --- |\n| 1 | 24 mm | 2.900 | -3.782 |\n| 25 | 54.5 mm | 6.585 | -7.467 |\n| 49 | 85 mm | 10.271 | -11.153 |\n\n4. At 24 fps the first and last keys are two seconds apart. For each frame use u = (frame - 1) / 48 and ease = u * u * (3 - 2 * u). Set the lens to 24 + 61 * ease and derive the camera position from that same value. Independent easing curves can make the name pulse halfway through.\n5. Check a 0.8 unit segment on the label plane. Its expected width is 675 * 0.8 / 4.35, about 124.14 pixels. Check every frame. The bottle has depth, so the cap and shoulders can still change relative size. At the wide end the ring crosses behind the cap. At the long end it clears the cap. Scrub through the moment when their edges touch. Avoid pausing there.\n\n## Separate perspective from focus\nHold frame 49 and change only the aperture. At f/1.4 the far rings soften. At f/8 the gaps between them are easier to distinguish. Compare the same twofold crop of the cap at both settings. This crop magnifies existing pixels. It adds no optical detail. The move itself changes distance and focal length together and cannot isolate the effect of aperture.\n\n- If the effect is tiny, check the scene scale and subject to background spacing. A display prop three units tall may represent a bottle only a few centimeters high. Test at intended scale before quoting an f-stop for another shot.\n- If focus slips during rotation, parent the Empty to the moving hero detail. A target at the object's origin can sit behind the printed surface. Inspect the actual name, not just the focus marker.\n- For a focus pull between actors, key focus distance or animate a dedicated focus target. Watch the focus plane cross the frame and give the viewer time to recognize the second face. Avoid simultaneous fast cuts.\n- If a vertical edit trims the ring, check the final crop first. In the trial the first ring was too wide. Reducing the radius and lifting the center preserved the arc at 85 mm without moving the label.\n\n## Failure check for a drifting frame\nIf both end frames match but the prop swells in the middle, overlay frames 1, 25 and 49. Measure the same two label corners in each. A constant label width with moving background rings is the intended perspective change. If the label grows too, check the interpolated focal length against the camera distance at frame 25. Independently eased curves can break the ratio between keys. Correct the move before touching the aperture.\n\n## Checks\nWatch once at phone size with sound off. Look for a readable name, foreground intrusions and noisy highlights. Inspect the native frames for flicker. The fluted cap can shimmer even with correct geometry. Recheck samples and denoising on a few adjacent frames before rendering the full sequence.\n\nProof: tests/unit/camera-distance-and-focus.test.ts checks discovery. Generate Noct.blend using game/lighting/glossy-black-prop. Open that file in Blender 4.0.1 and run tests/unit/process-video/lens.py in background mode with -- followed by a fresh output directory. The script uses world_to_camera_view to check the reference segment within 0.01 pixel across 49 poses and renders two extra aperture frames. Run on the original scene each time to avoid duplicate rings."
+  }
+]

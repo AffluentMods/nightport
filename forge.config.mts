@@ -29,7 +29,14 @@ const runtime = resolveRuntimePackages(
 );
 // Anything another program runs or reads must be outside the asar archive: native binaries and the
 // memory server (system Node).
-const unpack = ['**/.vite/build/stdio-server.cjs', '**/*.exe', '**/*.node', '**/conpty.dll', '**/spawn-helper'];
+const unpack = [
+  '**/.vite/build/stdio-server.cjs',
+  '**/.vite/build/performance-worker.cjs',
+  '**/*.exe',
+  '**/*.node',
+  '**/conpty.dll',
+  '**/spawn-helper',
+];
 // The public build's package.json names no private-only package (it ships none of them).
 // A checkout of the public repo has no electron/private folder, and so nothing to drop.
 const privateList = path.join(ROOT, 'electron', 'private', 'private-packages.json');
@@ -126,6 +133,7 @@ const config: ForgeConfig = {
   plugins: [
     new VitePlugin({
       build: [
+        { entry: 'electron/model-comparison/performance-worker.ts', config: 'vite.main.config.mts', target: 'main' },
         { entry: 'electron/main.ts', config: 'vite.main.config.mts', target: 'main' },
         { entry: 'electron/preload.ts', config: 'vite.preload.config.mts', target: 'preload' },
         { entry: 'electron/memory/stdio-server.ts', config: 'vite.main.config.mts', target: 'main' },

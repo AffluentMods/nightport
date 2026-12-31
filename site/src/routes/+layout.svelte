@@ -3,7 +3,7 @@
 	import '../app.css';
 	import { page } from '$app/state';
 	import Mark from '$lib/components/Mark.svelte';
-	import { LEGAL_LINE, REPO_URL, SPONSORS_URL } from '$lib/site.js';
+	import { DISCORD_URL, LEGAL_LINE, REPO_URL, SPONSORS_URL } from '$lib/site.js';
 	import { LATEST_VERSION } from '$lib/latest.js';
 
 	let { children } = $props();
@@ -22,7 +22,8 @@
 	const nav = [
 		{ href: '/pricing', label: 'Pricing' },
 		{ href: '/changelog', label: 'Changelog' },
-		{ href: '/docs', label: 'Docs' }
+		{ href: '/docs', label: 'Docs' },
+		{ href: '/support', label: 'Support' }
 	];
 
 	const footer = [
@@ -43,6 +44,7 @@
 				{ href: '/docs', label: 'Your first ten minutes' },
 				{ href: '/faq', label: 'Questions and answers' },
 				{ href: '/support', label: 'Support' },
+				{ href: DISCORD_URL, label: 'Discord', external: true },
 				{ href: REPO_URL, label: 'Source on GitHub', external: true }
 			]
 		},

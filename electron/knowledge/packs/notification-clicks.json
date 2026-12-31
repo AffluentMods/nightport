@@ -1,0 +1,33 @@
+[
+  {
+    "id": "desktop/window-lifecycle/notification-clicks",
+    "title": "Open the right window on a notification click and respect quiet hours",
+    "summary": "Route a desktop alert back to its original chat across account changes, minimized windows and cold starts. Keep muted events in the inbox.",
+    "when": "Clicking a toast opens the wrong chat, a banner interrupts a meeting or a click runs twice after restart.",
+    "keywords": [
+      "notification click",
+      "wrong window",
+      "desktop alerts",
+      "toast",
+      "wrong chat",
+      "quiet hours",
+      "silent notification",
+      "banner",
+      "do not disturb",
+      "mute",
+      "Electron",
+      "cold start",
+      "activation",
+      "minimized window"
+    ],
+    "sources": [
+      "https://www.electronjs.org/docs/latest/api/notification",
+      "https://www.electronjs.org/docs/latest/api/browser-window",
+      "https://www.electronjs.org/docs/latest/tutorial/notifications",
+      "https://www.electronjs.org/docs/latest/api/app"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision and alternatives\nTwo windows are open. A build finishes in Harbor. The person switches to Orchard before clicking the alert. Asking which window has focus now answers the wrong question. Save the destination when the event happens. Look up the current window for that destination when the person clicks.\n\nUse an inbox as the durable record. Decide separately whether to show a banner and whether it can make noise. In Electron, silent suppresses the notification sound. A silent banner can still reveal a name on a shared screen. During quiet hours skip the native notification entirely. For a visible conversation already at its newest message, an inline indicator may be enough.\n\n## Worked example\nGive each delivered alert an opaque, unique key. Store the account, workspace, chat, optional message anchor and expiration under it before showing anything. Keep the key separate from the inbox entry so consuming a click never deletes a message. A raw activation string is input, never a command or a URL to open. Resolve only known keys. Verify access again when the destination loads. If the chat vanished, offer the current account's inbox without showing private text from the old alert.\n\nHere the user chooses a local schedule from 22:00 inclusive until 07:00 exclusive. Equal endpoints disable the schedule. A separate mute covers the entire day. Use minutes since local midnight from the same clock for all three values. Validate settings as integers from 0 through 1439. Recompute at delivery after sleep or a time zone change. Both occurrences of a repeated clock minute get the same decision.\n\n```js\nfunction delivery(now, start, end, muted, sound) {\n  const quiet = start < end ? start <= now && now < end\n    : start > end && (now >= start || now < end);\n  if (muted || quiet) return 'inbox';\n  return sound ? 'banner' : 'silent';\n}\n\nfunction activate(key, routes, account, windows, now) {\n  const r = routes.get(key);\n  if (!r || r.account !== account || now >= r.expires) return 'ignore';\n  const w = windows.get(r.workspace);\n  if (!w || w.isDestroyed() || w.account !== account || !w.ready) return 'wait';\n  routes.delete(key);\n  if (w.isMinimized()) w.restore();\n  w.show();\n  w.openChat(r.chat);\n  return 'opened';\n}\n```\n\nThe example assumes one registered window per workspace and a synchronous dispatcher in the main process. Register a wrapper with account, ready and openChat alongside the actual window operations. For several windows in one workspace prefer the one already showing the chat, then its last active eligible window. Drop the registration on close only if it still names that window. Reset readiness on reload.\n\n- For inbox, record the item without calling show. For the other two paths check Notification.isSupported(), use a generic title if previews are hidden, set silent according to the decision and attach the click handler before calling notification.show(). A support check does not promise delivery. Keep the inbox usable when OS settings block banners.\n- For wait, retain the key in a pending set. Create or reuse one window for that account and workspace. Retry after the renderer has loaded its chat list and acknowledged readiness. Read the account, route and time again. Bound the queue, remove expired keys and clear pending work on sign-out. During cold start defer the first attempt until the account is known.\n- For opened, restore a minimized window before showing it. BrowserWindow.show() requests focus. The desktop may still restrict focus changes. The example consumes the key before invoking window code so a second callback cannot open it twice. If the renderer fails, keep the inbox item available. For multiple processes use one owner or an atomic claim in persistent storage. A Map alone lasts only until exit.\n\n## Failure modes\n- Works while running but fails after restart. On Windows check the installed shortcut, AppUserModelID and toast activator registration. In Electron versions exposing Notification.handleActivation, register one global callback and be ready for immediate delivery. Handle click, action and reply separately. Pass the same saved key to the click path whether the event came from the instance or the global callback. Verify how the packaged app encodes and recovers that key. A second-instance event alone is not a universal click handler.\n- Alerts return in a burst at breakfast. Give users an optional single summary. Leave yesterday's individual banners suppressed. A click on an earlier alert is a user action, so quiet hours need not block navigation.\n- An unread count clears too early. A notification can close without a click and a close event can be absent. Mark an item read only when the intended content has actually been displayed.\n\n## Checks\nUse fake windows and a clock. Switch focus to Orchard, delay Harbor's readiness and replay the same key twice. Expect one Harbor navigation and zero Orchard calls. Change accounts while waiting and confirm no old content opens. Exercise the exact start, the last quiet minute and the end. Repeat with a daytime interval and equal endpoints.\n\n- Proof: tests/unit/notification-clicks.test.ts runs the example with no OS notifications. Installed activation, focus policy, real sound and accessibility announcements require separate device checks."
+  }
+]

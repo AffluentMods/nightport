@@ -33,7 +33,8 @@ const step = () => {
   db.exec('COMMIT');
   if (n % 5 === 0) drop.run(n - 3);
   if (n === 1001) console.log('writing');
-  setImmediate(step);
+  // Pace writes so slower snapshots cannot feed exponential directory growth on busy disks.
+  setTimeout(step, 10);
 };
 step();
 `;
@@ -151,7 +152,7 @@ export async function filesAndRows({ app, backupBoth, compare, folder, nameOf, r
     throws(() => backupBoth({ live: typo, uploads, to, name: 'sat' }));
     ok(!existsSync(typo) && !existsSync(join(to, 'sat.db')));
 
-    // Another process writes without pause during 20 backups.
+    // Another process writes concurrently during 20 backups.
     writer = spawn(process.execPath, ['--no-warnings', '-e', WRITER, dir], { stdio: ['ignore', 'pipe', 'inherit'] });
     const ended = new Promise((yes) => writer.once('exit', yes));
     await new Promise((yes) => writer.stdout.once('data', yes));

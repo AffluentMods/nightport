@@ -285,7 +285,8 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Tools and MCP',
     icon: 'plug',
     group: 'workspace',
-    summary: 'More your chats can do: tool servers, plugins and project profiles. Normal chats need none of it.',
+    summary:
+      'More your chats can do: ZestSSH, tool servers, plugins and project profiles. Normal chats need none of it.',
     desktopOnly: true,
   },
   {
@@ -346,7 +347,7 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Storage and backup',
     icon: 'archive',
     group: 'nightport',
-    summary: 'Where your data is, a copy of it, and the room finished chats take.',
+    summary: 'Data backups, Google Drive asset archives and space used by finished chats.',
     desktopOnly: true,
   },
   {
@@ -354,7 +355,7 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'About and updates',
     icon: 'info',
     group: 'nightport',
-    summary: 'This copy of Nightport: its version and updates, the license, and help when something is wrong.',
+    summary: 'Version, updates, license and support. Join Discord or contact us privately.',
   },
 ] as const;
 

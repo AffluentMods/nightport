@@ -8,31 +8,27 @@ import {
   type ReactNode,
 } from 'react';
 import type { ModelProfile } from '../../electron/shared/profiles';
-import type { AppInfo } from '../../electron/shared/types';
+import type { AppInfo, ProviderStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { isRemote } from '../remote/bridge';
 import {
   SETTINGS_ANCHOR_TO_SECTION,
   SETTINGS_GROUP_LABELS,
-  settingsSectionsFor,
   settingsPageFor,
+  settingsSectionsFor,
   type SettingsSectionId,
 } from '../public-ui/catalog';
 import { hasDesktopBridge, useProfilesStore } from '../public-ui/profilesStore';
 import { clearHighlight, filterSections, HIDDEN_ATTR, matchesAll, searchWords } from '../settingsSearch';
-import { ConnectionsSettings } from './ConnectionsSettings';
+import { AppearanceSection } from './AppearanceSection';
 import { ConnectAIsSection } from './ConnectAIsPanel';
-import { VoiceSettings } from './VoiceSettings';
+import { ConnectionsSettings } from './ConnectionsSettings';
 import { CrewEditor } from './CrewEditor';
 import { FirstRunOnboarding } from './FirstRunOnboarding';
 import { focusEdge, rowAfterKey } from './focus-moves';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { ProfileEditor } from './ProfileEditor';
 import { RecordingSettings } from './RecordingSettings';
-import { AppearanceSection } from './AppearanceSection';
-import { SettingsTabs } from './SettingsTabs';
-import { StorageSection } from './StorageSection';
-import './settings-layout.css';
 import {
   AboutSection,
   BrowserSection,
@@ -47,6 +43,11 @@ import {
   ToolsSection,
   UpdatesSection,
 } from './SettingsSections';
+import { SettingsTabs } from './SettingsTabs';
+import { StorageSection } from './StorageSection';
+import { VoiceSettings } from './VoiceSettings';
+import './settings-layout.css';
+import './settings-redesign.css';
 
 const headingId = (id: SettingsSectionId) => `settings-${id}`;
 
@@ -107,10 +108,114 @@ const PAGE_LINKS: readonly PageLink[] = [
   },
 ];
 
+interface QuickJump {
+  id: string;
+  label: string;
+  hint: string;
+  section: SettingsSectionId;
+  anchor: string;
+  icon: IconName;
+  desktopOnly?: boolean;
+  /** Plain-language synonyms so users find common tasks without knowing Nightport's exact section name. */
+  words: string;
+}
+
+/** Common tasks surfaced via progressive disclosure and plain-language search discovery. */
+const QUICK_JUMPS: readonly QuickJump[] = [
+  {
+    id: 'add-key',
+    label: 'Add API key or local model',
+    hint: 'AIs and accounts',
+    section: 'connections',
+    anchor: 'settings-keys',
+    icon: 'bolt',
+    words: 'api key anthropic openai gemini ollama server token provider login account',
+  },
+  {
+    id: 'theme',
+    label: 'Change theme and density',
+    hint: 'Appearance',
+    section: 'appearance',
+    anchor: 'settings-appearance',
+    icon: 'eye',
+    words: 'dark light mode theme color compact comfortable font size look',
+  },
+  {
+    id: 'recording',
+    label: 'Hide names for recording',
+    hint: 'Recording and privacy',
+    section: 'safety',
+    anchor: 'settings-recording',
+    icon: 'shield',
+    words: 'privacy screen record stream mask redact hide secrets deny rules',
+  },
+  {
+    id: 'phone',
+    label: 'Pair phone or another PC',
+    hint: 'Devices and phone',
+    section: 'phone',
+    anchor: 'settings-phone',
+    icon: 'phone',
+    words: 'mobile android qr code link remote desktop sync pc',
+  },
+  {
+    id: 'backup',
+    label: 'Back up or inspect storage',
+    hint: 'Storage and backup',
+    section: 'storage',
+    anchor: 'settings-storage',
+    icon: 'archive',
+    desktopOnly: true,
+    words: 'export copy data folder disk space cleanup archive',
+  },
+  {
+    id: 'updates',
+    label: 'Check version and updates',
+    hint: 'About and updates',
+    section: 'about',
+    anchor: 'settings-updates',
+    icon: 'info',
+    words: 'update release notes version license debug support',
+  },
+];
+
 /** The pages of their own a search finds; none without one. */
 export function linksMatching(query: string): readonly PageLink[] {
   const words = searchWords(query);
   return words.length ? PAGE_LINKS.filter((l) => matchesAll(`${l.label} ${l.words}`, words)) : [];
+}
+
+/** Common tasks matching a plain-language search query. */
+export function quickJumpsMatching(
+  query: string,
+  availableSections: readonly SettingsSectionId[],
+): readonly QuickJump[] {
+  const words = searchWords(query);
+  if (!words.length) return [];
+  const allowed = new Set(availableSections);
+  return QUICK_JUMPS.filter((j) => allowed.has(j.section) && matchesAll(`${j.label} ${j.hint} ${j.words}`, words));
+}
+
+export type AiReadinessState = 'ready' | 'none' | 'unknown';
+
+/**
+ * Determines whether at least one AI (API/local connection OR ready CLI/subscription provider) can answer.
+ * Returns 'unknown' while loading or when provider status failed/is unavailable so Settings never
+ * claims "No AI connected yet" without confirmed data.
+ */
+export function computeAiReadiness({
+  storeLoaded,
+  connectionCount,
+  providerStatuses,
+}: {
+  storeLoaded: boolean;
+  connectionCount: number;
+  providerStatuses: readonly ProviderStatus[] | null | undefined;
+}): AiReadinessState {
+  if (connectionCount > 0) return 'ready';
+  if (Array.isArray(providerStatuses) && providerStatuses.some((s) => s.ok && !s.unused)) return 'ready';
+  if (!storeLoaded || !Array.isArray(providerStatuses)) return 'unknown';
+  return 'none';
 }
 
 export function SettingsPane({
@@ -132,7 +237,8 @@ export function SettingsPane({
   focusAnchor?: { id: string; nonce: number } | null;
 }) {
   const store = useProfilesStore();
-  const sections = settingsSectionsFor(store.edition, hasDesktopBridge());
+  const desktop = hasDesktopBridge();
+  const sections = settingsSectionsFor(store.edition, desktop);
   const [activeSection, setActiveSectionNow] = useState<SettingsSectionId>(() =>
     sections.some((x) => x.id === lastSection) ? lastSection : 'connections',
   );
@@ -147,6 +253,14 @@ export function SettingsPane({
   const [onboardingBanner, setOnboardingBanner] = useState<string | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [backup, setBackup] = useState<string | null>(null);
+  /** undefined = loading, null = failed/unavailable, array = resolved provider readiness. */
+  const [providerStatuses, setProviderStatuses] = useState<readonly ProviderStatus[] | null | undefined>(() =>
+    desktop && typeof api?.providers?.status === 'function' ? undefined : null,
+  );
+  /** Progressive disclosure for the common-tasks quick-jump drawer in the navigation rail. */
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  /** Internal deep-link request triggered by quick-jump actions without disturbing parent focusAnchor. */
+  const [localAnchor, setLocalAnchor] = useState<{ id: string; nonce: number } | null>(null);
 
   const pageRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -154,18 +268,48 @@ export function SettingsPane({
   const searchRef = useRef<HTMLInputElement>(null);
 
   const searching = query.trim().length > 0;
+  const sectionIds = sections.map((s) => s.id);
   const foundLinks = onOpenPage ? linksMatching(query) : [];
+  const availableQuickJumps = QUICK_JUMPS.filter((j) => (!j.desktopOnly || desktop) && sectionIds.includes(j.section));
+  const matchingQuickJumps = searching ? quickJumpsMatching(query, sectionIds) : [];
+
+  const activeTarget =
+    localAnchor && (!focusAnchor || localAnchor.nonce > focusAnchor.nonce) ? localAnchor : focusAnchor;
 
   // Refresh live connections, profiles, and crews when Settings opens.
   useEffect(() => {
     void store.refresh();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Deep-link handling: switch to the section containing `focusAnchor.id`, then scroll, flash, and focus it.
+  // Read live CLI/subscription provider readiness so configured users never see "No AI connected yet".
+  useEffect(() => {
+    if (!desktop || typeof api?.providers?.status !== 'function') {
+      setProviderStatuses(null);
+      return;
+    }
+    let alive = true;
+    const loadStatus = () => {
+      void unwrap(api.providers.status())
+        .then((statuses) => {
+          if (alive) setProviderStatuses(statuses);
+        })
+        .catch(() => {
+          if (alive) setProviderStatuses(null);
+        });
+    };
+    loadStatus();
+    window.addEventListener('focus', loadStatus);
+    return () => {
+      alive = false;
+      window.removeEventListener('focus', loadStatus);
+    };
+  }, [desktop]);
+
+  // Deep-link handling: switch to the section containing `activeTarget.id`, then scroll, flash, and focus it.
   // Re-align briefly if sibling panels above it (Vault, Deny rules) expand asynchronously after mount.
   useEffect(() => {
-    if (!focusAnchor) return;
-    const targetSection = SETTINGS_ANCHOR_TO_SECTION[focusAnchor.id];
+    if (!activeTarget) return;
+    const targetSection = SETTINGS_ANCHOR_TO_SECTION[activeTarget.id];
     if (targetSection) {
       setShowOnboarding(false);
       setQuery('');
@@ -192,7 +336,7 @@ export function SettingsPane({
     };
 
     const go = () => {
-      const el = document.getElementById(focusAnchor.id);
+      const el = document.getElementById(activeTarget.id);
       if (!el) {
         if (++tries < 90) frame = requestAnimationFrame(go);
         return;
@@ -201,7 +345,7 @@ export function SettingsPane({
       const page = pageRef.current;
       if (page && typeof ResizeObserver !== 'undefined') {
         observer = new ResizeObserver(() => {
-          const cur = document.getElementById(focusAnchor.id);
+          const cur = document.getElementById(activeTarget.id);
           if (cur) align(cur);
         });
         observer.observe(page);
@@ -218,7 +362,12 @@ export function SettingsPane({
       if (flashTimer) window.clearTimeout(flashTimer);
       if (settleTimer) window.clearTimeout(settleTimer);
     };
-  }, [focusAnchor]);
+  }, [activeTarget]);
+
+  // Scroll to the top of the results whenever a search starts or changes so the summary bar is never clipped.
+  useEffect(() => {
+    if (searching) scrollerRef.current?.scrollTo({ top: 0 });
+  }, [searching, query]);
 
   // Cross-section search: while a query is typed, all sections render into .page so
   // filterSections can inspect every heading, label, and hint and highlight matches live.
@@ -308,16 +457,23 @@ export function SettingsPane({
 
   // Load desktop build info when running inside Electron.
   useEffect(() => {
-    if (!hasDesktopBridge()) return;
+    if (!desktop) return;
     unwrap(api.app.info())
       .then(setInfo)
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
-  }, [onError]);
+  }, [desktop, onError]);
 
   const selectSection = (id: SettingsSectionId) => {
     setActiveSection(settingsPageFor(id));
     if (searching) setQuery('');
     scrollerRef.current?.scrollTo({ top: 0 });
+  };
+
+  const jumpToTask = (jump: QuickJump) => {
+    setQuickJumpOpen(false);
+    setQuery('');
+    setActiveSection(settingsPageFor(jump.section));
+    setLocalAnchor({ id: jump.anchor, nonce: Date.now() });
   };
 
   // The open page's row shows in the list, however it was opened (a link, the last one I was on).
@@ -330,8 +486,10 @@ export function SettingsPane({
   const toFirstMatch = () => {
     const first = shown?.[0];
     if (first) document.getElementById(first)?.scrollIntoView({ block: 'start' });
+    else if (matchingQuickJumps[0]) jumpToTask(matchingQuickJumps[0]);
     else if (foundLinks[0]) onOpenPage?.(foundLinks[0].page);
   };
+
   /** The arrow keys go through the list, from the search box too. */
   const onNavKeys = (e: ReactKeyboardEvent<HTMLElement>) => {
     const items = [...e.currentTarget.querySelectorAll<HTMLElement>('.settings-nav-item')];
@@ -351,12 +509,12 @@ export function SettingsPane({
   };
 
   const openDataFolder = () => {
-    if (!hasDesktopBridge()) return;
+    if (!desktop) return;
     unwrap(api.app.openDataFolder()).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
   };
 
   const runBackup = () => {
-    if (!hasDesktopBridge()) return;
+    if (!desktop) return;
     void unwrap(api.data.backup())
       .then(setBackup)
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
@@ -382,7 +540,7 @@ export function SettingsPane({
             <div id="settings-keys">
               <ConnectionsSettings store={store} onOpenOnboarding={() => setShowOnboarding(true)} />
             </div>
-            {hasDesktopBridge() && !isRemote && (
+            {desktop && !isRemote && (
               <div id="settings-connect">
                 <ConnectAIsSection plain onError={onError} />
               </div>
@@ -433,7 +591,7 @@ export function SettingsPane({
       case 'phone':
         return (
           <div className="pub-stack">
-            {hasDesktopBridge() && (
+            {desktop && (
               <div id="settings-profile">
                 <ProfileSection onError={onError} />
               </div>
@@ -467,6 +625,13 @@ export function SettingsPane({
   const resolvedActive = sections.some((s) => s.id === activeSection) ? activeSection : 'connections';
   const sectionsToRender = searching ? sections : sections.filter((sec) => sec.id === resolvedActive);
   const navSections = sections.filter((sec) => !shown || shown.includes(headingId(sec.id)));
+  const matchedSections = searching && shown ? sections.filter((s) => shown.includes(headingId(s.id))) : [];
+  const aiReadiness = computeAiReadiness({
+    storeLoaded: store.loaded,
+    connectionCount: store.connections.length,
+    providerStatuses,
+  });
+  const needsFirstConnection = !isRemote && aiReadiness === 'none';
 
   const shell = (body: ReactNode, onboarding = false) => (
     <div
@@ -481,7 +646,7 @@ export function SettingsPane({
       <span tabIndex={0} onFocus={() => focusEdge(dialogRef.current, 'last')} data-testid="settings-edge-start" />
       <div
         ref={dialogRef}
-        className={`settings settings-dialog${onboarding ? ' settings-onboarding-host' : ''}`}
+        className={`settings settings-dialog settings-redesign${onboarding ? ' settings-onboarding-host' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
@@ -506,21 +671,19 @@ export function SettingsPane({
 
   if (showOnboarding) {
     return shell(
-      <>
-        <FirstRunOnboarding
-          store={store}
-          onDismiss={() => setShowOnboarding(false)}
-          onComplete={({ connection, profile }) => {
-            setShowOnboarding(false);
-            if (onStartProfileChat) {
-              onStartProfileChat(profile);
-            } else {
-              setActiveSection('profiles');
-              setOnboardingBanner(`Connected "${connection.label}" and created profile "${profile.name}".`);
-            }
-          }}
-        />
-      </>,
+      <FirstRunOnboarding
+        store={store}
+        onDismiss={() => setShowOnboarding(false)}
+        onComplete={({ connection, profile }) => {
+          setShowOnboarding(false);
+          if (onStartProfileChat) {
+            onStartProfileChat(profile);
+          } else {
+            setActiveSection('profiles');
+            setOnboardingBanner(`Connected "${connection.label}" and created profile "${profile.name}".`);
+          }
+        }}
+      />,
       true,
     );
   }
@@ -534,16 +697,16 @@ export function SettingsPane({
       title={`${link.label}: opens its own page`}
       data-testid={link.testId}
     >
-      <Icon name={link.icon} size={16} className="settings-nav-icon" />
+      <Icon name={link.icon} size={15} className="settings-nav-icon" />
       <span className="settings-nav-label">{link.label}</span>
       <span className="visually-hidden">, opens its own page</span>
-      <Icon name="chevronRight" size={14} className="settings-nav-icon" />
+      <Icon name="chevronRight" size={14} className="settings-nav-icon settings-nav-ext" />
     </button>
   );
   const linksFor = (id: SettingsSectionId): ReactNode[] =>
     onOpenPage && !searching ? PAGE_LINKS.filter((l) => l.after === id).map(linkRow) : [];
 
-  // The list, its pages under the names of their groups.
+  // The list, its pages under the names of their four logical groups.
   const navItems: ReactNode[] = [];
   let group: string | null = null;
   for (const sec of navSections) {
@@ -595,14 +758,16 @@ export function SettingsPane({
             </span>
           )}
         </div>
-        <div className="settings-search search-input-wrap">
+
+        <div className={`settings-search search-input-wrap${searching ? ' has-query' : ''}`}>
           <Icon name="search" />
           <input
             ref={searchRef}
             type="search"
             className="text-input search-input"
             value={query}
-            placeholder="Search settings (Ctrl+F)"
+            placeholder="Search settings"
+            title="Search settings (Ctrl+F)"
             aria-label="Search settings"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -614,7 +779,64 @@ export function SettingsPane({
             }}
             data-testid="settings-search"
           />
+          {searching && (
+            <button
+              type="button"
+              className="settings-search-clear"
+              aria-label="Clear search"
+              title="Clear search (Esc)"
+              onClick={() => {
+                setQuery('');
+                searchRef.current?.focus();
+              }}
+              data-testid="settings-search-clear"
+            >
+              <Icon name="x" size={13} />
+            </button>
+          )}
         </div>
+
+        {!searching && availableQuickJumps.length > 0 && (
+          <div className="settings-quick-jump" data-testid="settings-quick-jump">
+            <button
+              type="button"
+              className="settings-quick-jump-toggle"
+              aria-expanded={quickJumpOpen}
+              aria-controls="settings-quick-jump-list"
+              onClick={() => setQuickJumpOpen((v) => !v)}
+              data-testid="settings-quick-jump-toggle"
+            >
+              <Icon name="sparkle" size={14} className="settings-nav-icon" />
+              <span className="settings-quick-jump-title">Common tasks</span>
+              <Icon name={quickJumpOpen ? 'chevronDown' : 'chevronRight'} size={14} className="settings-nav-icon" />
+            </button>
+            {quickJumpOpen && (
+              <div
+                id="settings-quick-jump-list"
+                className="settings-quick-jump-list"
+                role="region"
+                aria-label="Common tasks"
+              >
+                {availableQuickJumps.map((jump) => (
+                  <button
+                    key={jump.id}
+                    type="button"
+                    className="settings-jump-btn"
+                    onClick={() => jumpToTask(jump)}
+                    data-testid={`settings-jump-${jump.id}`}
+                  >
+                    <Icon name={jump.icon} size={14} className="settings-nav-icon" />
+                    <span className="settings-jump-words">
+                      <span className="settings-jump-label">{jump.label}</span>
+                      <span className="settings-jump-hint">{jump.hint}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="settings-nav-list">{navItems}</div>
       </nav>
 
@@ -636,23 +858,102 @@ export function SettingsPane({
           )}
 
           {searching && shown && shown.length === 0 && (
-            <p className="muted" role="status" data-testid="settings-search-empty">
-              No settings match "{query.trim()}".{' '}
-              {foundLinks.length > 0
-                ? `But ${linkWords} in the list.`
-                : 'Try one word, or press Escape to see every page again.'}
-            </p>
+            <div className="settings-empty-card" role="status" data-testid="settings-search-empty">
+              <p className="muted">
+                No settings match "{query.trim()}".{' '}
+                {foundLinks.length > 0
+                  ? `But ${linkWords} in the list.`
+                  : 'Try a simpler word, or pick a common task below.'}
+              </p>
+              {matchingQuickJumps.length > 0 && (
+                <div className="settings-jump-pills" aria-label="Suggested destinations">
+                  {matchingQuickJumps.map((jump) => (
+                    <button
+                      key={jump.id}
+                      type="button"
+                      className="settings-jump-pill"
+                      onClick={() => jumpToTask(jump)}
+                      data-testid={`settings-suggest-${jump.id}`}
+                    >
+                      <Icon name={jump.icon} size={13} />
+                      <span>{jump.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="settings-empty-actions">
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => {
+                    setQuery('');
+                    searchRef.current?.focus();
+                  }}
+                >
+                  Clear search
+                </button>
+                {matchingQuickJumps.length === 0 &&
+                  availableQuickJumps.slice(0, 3).map((jump) => (
+                    <button key={jump.id} type="button" className="settings-jump-pill" onClick={() => jumpToTask(jump)}>
+                      <span>{jump.hint}</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
           )}
 
           {searching && shown && shown.length > 0 && (
-            <p className="pub-search-summary" role="status">
-              {shown.length} {shown.length === 1 ? 'page matches' : 'pages match'}
-              {foundLinks.length > 0 && `, and ${linkWords} in the list`}. Press Escape to clear.
-            </p>
+            <div className="settings-search-summary-bar" role="status" data-testid="settings-search-summary">
+              <div className="settings-search-summary-top">
+                <p className="pub-search-summary">
+                  {shown.length} {shown.length === 1 ? 'page matches' : 'pages match'}
+                  {foundLinks.length > 0 && `, and ${linkWords} in the list`}. Press Escape to clear.
+                </p>
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => {
+                    setQuery('');
+                    searchRef.current?.focus();
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+              {(matchedSections.length > 1 || matchingQuickJumps.length > 0) && (
+                <div className="settings-jump-pills" aria-label="Matching sections">
+                  {matchedSections.map((sec) => (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      className="settings-jump-pill"
+                      onClick={() => document.getElementById(headingId(sec.id))?.scrollIntoView({ block: 'start' })}
+                    >
+                      <Icon name={sec.icon} size={13} />
+                      <span>{sec.label}</span>
+                    </button>
+                  ))}
+                  {matchingQuickJumps
+                    .filter((j) => !matchedSections.some((s) => s.id === j.section))
+                    .map((jump) => (
+                      <button
+                        key={jump.id}
+                        type="button"
+                        className="settings-jump-pill"
+                        onClick={() => jumpToTask(jump)}
+                      >
+                        <Icon name={jump.icon} size={13} />
+                        <span>{jump.label}</span>
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
           )}
 
           {sectionsToRender.map((sec) => {
             const count = countForSection(sec.id);
+            const showPrimarySetup = !searching && !isRemote && sec.id === 'connections';
             return (
               <Fragment key={sec.id}>
                 {searching ? (
@@ -670,16 +971,56 @@ export function SettingsPane({
                   </>
                 ) : (
                   <>
-                    {/* One page: its title, line and tabs stay at the top while it scrolls. */}
+                    {/* One page: its group context, title, single primary action, description, and tabs stay at the top while it scrolls. */}
                     <div className="settings-page-head sticky">
-                      <h2 id={headingId(sec.id)} className="settings-page-title">
-                        <span>{sec.label}</span>
-                        {count !== null && count > 0 && <span className="count">{count}</span>}
-                      </h2>
+                      <div className="settings-page-head-row">
+                        <div className="settings-page-head-words">
+                          <span className="settings-page-crumb" data-testid="settings-page-crumb">
+                            {SETTINGS_GROUP_LABELS[sec.group]}
+                          </span>
+                          <h2 id={headingId(sec.id)} className="settings-page-title">
+                            <span>{sec.label}</span>
+                            {count !== null && count > 0 && <span className="count">{count}</span>}
+                          </h2>
+                        </div>
+                        {showPrimarySetup && (
+                          <button
+                            type="button"
+                            className="primary settings-primary-cta"
+                            onClick={() => setShowOnboarding(true)}
+                            data-testid="settings-primary-action"
+                          >
+                            <Icon name="bolt" size={15} />
+                            {needsFirstConnection ? 'Connect an AI' : 'Guided setup'}
+                          </button>
+                        )}
+                      </div>
                       <p className="settings-page-desc">{sec.summary}</p>
                       <SettingsTabs body={bodyRef} scroller={scrollerRef} page={sec.id} />
                     </div>
                     <div className="settings-section-body" data-section={sec.id} ref={bodyRef}>
+                      {needsFirstConnection && sec.id !== 'connections' && (
+                        <div
+                          className="settings-setup-callout"
+                          role="region"
+                          aria-label="Connect an AI"
+                          data-testid="settings-setup-callout"
+                        >
+                          <div className="settings-setup-callout-words">
+                            <strong>No AI connected yet</strong>
+                            <span>Connect one provider or local model so new chats can answer.</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="primary settings-primary-cta"
+                            onClick={() => setShowOnboarding(true)}
+                            data-testid="settings-primary-action"
+                          >
+                            <Icon name="bolt" size={15} />
+                            Connect an AI
+                          </button>
+                        </div>
+                      )}
                       {renderSectionBody(sec.id)}
                     </div>
                   </>

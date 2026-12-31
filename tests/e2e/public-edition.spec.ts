@@ -17,7 +17,7 @@ declare global {
 // with only Node (for the stand-in Claude Code below) and Git (projects are repositories) on PATH.
 test.skip(!PUBLIC, 'needs the public build');
 
-const SYSTEM = process.env.SystemRoot ?? 'C:\Windows';
+const SYSTEM = process.env.SystemRoot ?? 'C:\\Windows';
 
 /** Git's own folder from the real PATH: it holds git and nothing else Nightport looks for. */
 const gitDir = (process.env.PATH ?? '')
@@ -100,6 +100,9 @@ test.describe('nothing installed', () => {
     await expect(setup).toBeVisible();
     await expect(setup.getByTestId('onboard-cli-note')).toContainText('Claude Code, Codex');
     await setup.getByTestId('onboard-provider-ollama').click();
+    await expect(setup.getByTestId('onboard-profile-name')).toBeHidden();
+    await expect(setup.getByTestId('onboard-submit-btn')).toBeVisible();
+    await setup.getByTestId('onboard-customize').press('Enter');
     await setup.getByTestId('onboard-profile-name').fill('Local helper');
     await setup.getByTestId('onboard-submit-btn').click();
     // No Ollama runs here, so its check fails quietly; the profile is still made, then setup closes.

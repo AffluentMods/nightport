@@ -1,16 +1,23 @@
 import { Select } from './Select';
 import { useEffect, useRef, useState } from 'react';
-import type { Chat, ModelOption, EffortLevel } from '../../electron/shared/types';
+import { PROVIDER_NAMES, type Chat, type ModelOption, type EffortLevel } from '../../electron/shared/types';
 import { useAnswerers, isAnswering } from '../answerers';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import './bulk-chats.css';
 
+interface RowResult {
+  kind: 'ok' | 'unchanged' | 'error';
+  text: string;
+}
+
 export function BulkChats({
+  standalone,
   chats,
   busy,
   close,
 }: {
+  standalone?: boolean;
   chats: Chat[];
   busy: (id: number) => boolean;
   close: (done: boolean) => void;
@@ -29,8 +36,9 @@ export function BulkChats({
   const [effort, setEffort] = useState('');
   const [pattern, setPattern] = useState('');
   const [running, setRunning] = useState(false);
-  const [results, setResults] = useState<string[]>([]);
+  const [results, setResults] = useState<RowResult[]>([]);
   const finished = results.length > 0 && !running;
+  const succeeded = finished && results.some((x) => x.kind === 'ok');
   const locked = running || finished;
   useEffect(() => {
     const d = dlg.current!;
@@ -69,20 +77,37 @@ export function BulkChats({
         : c.title,
   }));
   const moves = changes.filter((x) => x.move).length;
-  const sharedModel = !moves && original.every((c) => c.model === original[0]?.model) ? original[0]?.model : null;
-  const selected = models.find((m) => m.value === (model || sharedModel));
+  // Switching accounts on the same provider (Claude or Codex) keeps the existing model and effort in retargetChat.
+  const providerChanges = changes.some((x) => x.move && target && x.c.provider !== target.provider);
+  const sameModel = !providerChanges && original.every((c) => c.model === original[0]?.model);
+  const sharedModel = sameModel ? (original[0]?.model ?? null) : null;
+  const selected = model
+    ? models.find((m) => m.value === model)
+    : sameModel
+      ? sharedModel
+        ? models.find((m) => m.value === sharedModel)
+        : models.find((m) => m.isDefault)
+      : undefined;
   const valid =
     (!key || target) &&
     (!model || selected) &&
+    (!effort || (selected && selected.efforts.includes(effort as EffortLevel))) &&
     changes.some(({ move, c, title }) => move || title !== c.title || model || effort) &&
     changes.every(({ title }) => title.length > 0 && title.length <= 200);
+  const currentLabel = (c: Chat) => {
+    const matched = options.find((o) =>
+      o.provider === 'api' ? c.provider === 'api' && o.profileId === c.profileId : isAnswering(o, c),
+    );
+    return matched?.name ?? PROVIDER_NAMES[c.provider];
+  };
   async function apply() {
     if (!valid || locked) return;
     setRunning(true);
-    const lines: string[] = [];
+    const lines: RowResult[] = [];
     for (const { c, move, title } of changes) {
       const chatId = c.id;
       const done: string[] = [];
+      let failed = false;
       try {
         if (busy(chatId)) throw new Error('Finish active work first');
         if (move && target) {
@@ -106,9 +131,13 @@ export function BulkChats({
           done.push('Renamed');
         }
       } catch (e) {
+        failed = true;
         done.push(e instanceof Error ? e.message : 'Could not update');
       }
-      lines.push(done.join(' · ') || 'Unchanged');
+      lines.push({
+        kind: failed ? 'error' : done.length ? 'ok' : 'unchanged',
+        text: done.join(' · ') || 'Unchanged',
+      });
       setResults([...lines]);
     }
     setRunning(false);
@@ -120,13 +149,16 @@ export function BulkChats({
       aria-labelledby="bulk-heading"
       onCancel={(e) => {
         e.preventDefault();
-        if (!running) close(finished);
+        if (!running) close(succeeded);
       }}
     >
       <div className="confirm batch-edit">
         <h2 id="bulk-heading">
           Edit {original.length} {original.length === 1 ? 'chat' : 'chats'}
         </h2>
+        {standalone && (
+          <small>Applying changes updates this chat immediately, even if you cancel workspace setup.</small>
+        )}
         <fieldset disabled={locked}>
           <label>
             AI or account
@@ -160,7 +192,7 @@ export function BulkChats({
                     setEffort('');
                   }}
                 >
-                  <option value="">{status || (moves ? 'Use defaults on AI change' : 'Keep current')}</option>
+                  <option value="">{status || (providerChanges ? 'Use defaults on AI change' : 'Keep current')}</option>
                   {models.map((m) => (
                     <option key={m.value} value={m.value}>
                       {m.displayName}
@@ -189,7 +221,7 @@ export function BulkChats({
               <input
                 data-testid="bulk-name"
                 value={pattern}
-                placeholder="Keep names or try Builder {n} – {name}"
+                placeholder={original.length === 1 ? 'Keep current name' : 'Keep names or try Builder {n} - {name}'}
                 onChange={(e) => setPattern(e.target.value)}
               />
             </label>
@@ -203,19 +235,31 @@ export function BulkChats({
           </small>
         )}
         <ul>
-          {changes.map(({ c, title }, i) => (
-            <li key={c.id}>
-              {r.name(c.title)}
-              {!locked && title !== c.title && <> → {r.name(title)}</>}
-              <small>
-                {r.on && results[i] ? 'Reviewed' : (results[i] ?? (busy(c.id) ? 'Busy, will skip' : c.provider))}
-              </small>
-            </li>
-          ))}
+          {changes.map(({ c, title }, i) => {
+            const res = results[i];
+            const detail = res
+              ? r.on
+                ? res.kind === 'error'
+                  ? 'Could not update'
+                  : res.kind === 'ok'
+                    ? 'Updated'
+                    : 'Unchanged'
+                : res.text
+              : busy(c.id)
+                ? 'Busy, will skip'
+                : currentLabel(c);
+            return (
+              <li key={c.id}>
+                {r.name(c.title)}
+                {!locked && title !== c.title && <> → {r.name(title)}</>}
+                <small>{detail}</small>
+              </li>
+            );
+          })}
         </ul>
         {changes.some((x) => !x.title || x.title.length > 200) && <small>Names must have 1 to 200 characters.</small>}
         <div className="batch-actions">
-          <button className="secondary" disabled={running} onClick={() => close(finished)}>
+          <button className="secondary" disabled={running} onClick={() => close(succeeded)}>
             {finished ? 'Done' : 'Cancel'}
           </button>
           {!finished && (

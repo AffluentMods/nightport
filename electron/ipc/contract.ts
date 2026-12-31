@@ -1,3 +1,4 @@
+import { ZESTSSH_IPC_SCHEMAS } from '../zestssh/ipc';
 import { MAX_BUILDERS } from '../shared/team-limits';
 import { WORKSPACE_IDS } from '../shared/workspace';
 import { z } from 'zod';
@@ -65,6 +66,12 @@ const studioRoleId = z.enum(STUDIO_ROLE_IDS);
 /** Only what WeldBox and Nightport write as a game's id. */
 const knowledgeTopic = z.string().regex(/^[a-z0-9-]{1,160}$/);
 const robloxGameId = z.string().regex(/^[A-Za-z0-9._-]{1,80}$/);
+const modelName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9._:\-[\]]+$/);
 const studioChoices = {
   workspaces: z
     .array(z.enum(WORKSPACE_IDS))
@@ -83,6 +90,8 @@ const studioChoices = {
       z.strictObject({
         roleId: studioRoleId,
         seat: z.strictObject({
+          model: modelName.optional(),
+          effort: z.enum(EFFORT_LEVELS).optional(),
           provider: z.enum(PROVIDER_IDS),
           claudeAccount: accountId.nullable().optional(),
           codexAccount: accountId.nullable().optional(),
@@ -103,12 +112,6 @@ const huddleRules = {
   rounds: z.union([z.literal(1), z.literal(3)]).optional(),
   critic: z.boolean().optional(),
 };
-const modelName = z
-  .string()
-  .trim()
-  .min(1)
-  .max(200)
-  .regex(/^[A-Za-z0-9._:\-[\]]+$/);
 /** One attempt of a comparison: who makes it, and on which model. */
 const comparePick = z.strictObject({
   provider: z.enum(['claude', 'codex', 'gemini']),
@@ -737,7 +740,16 @@ export const contract = {
   }),
   'skills:draftStatus': z.strictObject({ chatId: id }),
   'skills:draftEnd': z.strictObject({ chatId: id }),
+  ...ZESTSSH_IPC_SCHEMAS,
   'usage:report': none,
+  'usage:modelPerformance': none,
+  'driveArchive:run': z.union([
+    z.strictObject({ action: z.enum(['list', 'enable', 'disable', 'archive']) }),
+    z.strictObject({
+      action: z.enum(['verify', 'restore']),
+      archiveId: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/),
+    }),
+  ]),
   /** accountId: a Claude account's id; none or null for the default one. */
   'usage:plan': z.strictObject({ refresh: z.boolean(), accountId: z.string().max(80).nullable().optional() }),
   'usage:summary': z.strictObject({ accountId: z.string().max(80).nullable().optional() }).optional(),

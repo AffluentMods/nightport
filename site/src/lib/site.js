@@ -6,6 +6,7 @@ export const LEGAL_LINE = '© 2026 Affluent Labs LLC. All rights reserved.';
 export const COMPANY = 'Affluent Labs LLC';
 
 /** Where people write to us: support, privacy, account deletion and security reports. */
+export const DISCORD_URL = 'https://discord.gg/NnkUwxSdFX';
 export const CONTACT_EMAIL = 'support@affluentlabs.dev';
 
 /** The public source repository. */

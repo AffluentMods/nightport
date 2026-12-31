@@ -1,0 +1,32 @@
+[
+  {
+    "id": "custom/media-production/sign-language-video",
+    "title": "Add a sign language interpreter to a prerecorded video",
+    "summary": "Choose a separate signed version or a movable interpreter panel. Check signing space, captions and track drift.",
+    "when": "A Deaf audience needs a signed walkthrough, a signer window covers the controls or hands disappear in the crop.",
+    "keywords": [
+      "sign language",
+      "interpreter",
+      "Deaf",
+      "ASL",
+      "BSL",
+      "signer",
+      "signing space",
+      "video interpretation",
+      "Able Player",
+      "inset",
+      "signed version",
+      "WCAG 1.2.6"
+    ],
+    "sources": [
+      "https://www.w3.org/WAI/WCAG22/Understanding/sign-language-prerecorded.html",
+      "https://www.w3.org/WAI/WCAG22/Understanding/captions-prerecorded.html",
+      "https://www.w3.org/WAI/WCAG22/Understanding/captions-live.html",
+      "https://www.w3.org/WAI/media/av/sign-languages/",
+      "https://ableplayer.github.io/ableplayer/"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decide who will watch\nAsk the intended Deaf audience which sign language and regional variety they use. English audio alone cannot tell you whether viewers want American Sign Language (ASL), British Sign Language (BSL) or another language. Name the language on the control. Give a qualified interpreter the locked cut, a transcript with meaningful sounds, names, numbers and a glossary of app terms. Agree how to refer to buttons whose labels viewers must find. Obtain permission for the intended distribution and revisions.\n\nWCAG 2.2 addresses interpretation of prerecorded audio in synchronized media at 1.2.6 (AAA). Keep captions available alongside the signer. Prerecorded captions have their own criterion, 1.2.2 (A), with an exception for a clearly labelled media alternative for text. Live captions are a separate requirement at 1.2.4 (AA). This exercise covers recorded material.\n\n## Compare delivery options\nIf your player supports synchronized secondary video, let the viewer turn it on, reposition it and make it larger. Keep a visible keyboard-accessible control near the player and test returning focus. Able Player documents a movable signer window and says this feature is unavailable on iOS. Test the actual version and device. Offer a direct link such as Watch with BSL next to the original. A second signed export survives platforms that strip extra tracks. Make both versions easy to find and keep their content in step after edits.\n\nFor one fixed export, plan a dedicated column before filming. Match the background to the lighting for clear separation of hands, face and clothing. Rehearse the widest and highest gestures and keep the full signing space visible. Check facial expressions, eye gaze and fingerspelling at the smallest intended playback size. If the interpreter must point to a control, agree on the composition before recording. Avoid flipping the image or moving the inset halfway through a sentence.\n\n## Worked example for a software demo\nOn a 1280 by 720 canvas, a 320 by 180 inset is 25 percent of width but only 6.25 percent of area. Try a 384 by 480 panel at X 864, Y 32. That gives 30 percent of width and 20 percent of area. These are rehearsal choices. The signer may occupy only part of the panel. At a playback width of 360 pixels that panel is just 108 pixels wide. Test with viewers before choosing it.\n\nKeep the action in X 80 to 800 and Y 160 to 440. Reserve Y 540 to 632 for captions and the bottom 72 pixels for controls. Preview actual caption wrapping and player chrome. If the control being demonstrated is too small, crop the app to the action or pause on a close view. For portrait delivery try stacking the signer and app, then recheck against social overlays.\n\n## Diagnose failures\nIf fingers disappear, inspect the original framing before adjusting the crop. If the panel hides a result, reframe the app first. If signing competes with a fast menu change, hold the result and review the timing with the interpreter. Translation can reorder concepts. Never force the hands to follow word timestamps.\n\nFor technical sync put simultaneous test marks on both timelines near the beginning, middle and end. Compare decoded frames. At 24 fps an offset of two frames throughout is about 83 ms. A gap growing from zero to two frames suggests clock or frame conversion drift. Check source timestamps, seeks and export frame rate before applying a global shift. Remove the marks from delivery.\n\n## Check the exact export\nRun python tests/unit/process-video/signer-layout.py ./layout with Pillow and FFmpeg including libx264. The exercise encodes two silent four-second clips, then samples both columns after decoding. The clean pulses coincide at frames 8, 48 and 87. The faulty second track pulses at 8, 49 and 89. It also tests sample rectangles, a boundary point and a missing marker. Search tests live in tests/unit/signer-layout.test.ts.\n\nThe markers cannot assess signing. A suggested review is to have a qualified Deaf signer fluent in the target language watch the exact export without sound, then check meaning against the source with the interpreter. Ask them to explain the action and warnings, identify unclear signs and test pause, seek, captions and full screen. Record language, file version, device, timecodes, fixes and reviewer decision. Recheck after changing the script, layout or timing. Leave language approval pending until that review happens."
+  }
+]

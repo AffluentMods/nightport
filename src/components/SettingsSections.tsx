@@ -14,6 +14,8 @@ import { BrowserSettings } from './BrowserSettings';
 import { Icon } from './Icon';
 import { useLoadingPhase } from './loadingPhase';
 import { ImageSettings } from './ImageSettings';
+import { SshSettings } from './SshSettings';
+import { useRecording } from '../recording';
 import { McpSettings } from './McpSettings';
 import { PhoneSettings } from './PhoneSettings';
 import { ProjectProfilesSettings } from './ProjectProfilesSettings';
@@ -104,10 +106,12 @@ export function SafetySection({ onError }: { onError(message: string): void }) {
 }
 
 export function ToolsSection({ onError }: { onError(message: string): void }) {
+  const recording = useRecording().state.on;
   return (
     <div className="pub-stack" data-testid="tools-section">
       <ProjectProfilesSettings onError={onError} />
       <McpSettings onError={onError} />
+      {!isRemote && !recording && hasDesktopBridge() && <SshSettings />}
     </div>
   );
 }
@@ -354,6 +358,27 @@ export function AboutSection({ store, info }: { store: ProfilesStoreValue; info:
 
   return (
     <div className="pub-stack" data-testid="about-section">
+      <SettingsGroup title="Support">
+        <SettingRow label="Community help" hint="Ask a question or share an idea with the Affluent Labs community.">
+          <a className="support-link" href="https://discord.gg/NnkUwxSdFX" target="_blank" rel="noopener noreferrer">
+            Join Discord
+          </a>
+        </SettingRow>
+        <SettingRow
+          label="Private support"
+          hint="For billing, account issues or security reports, contact us privately."
+        >
+          <a
+            className="support-link"
+            href="https://nightport.affluentlabs.dev/support"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Contact us
+          </a>
+        </SettingRow>
+      </SettingsGroup>
+
       <SettingsGroup title="This copy of Nightport">
         <dl className="set-facts">
           {store.edition !== null && (

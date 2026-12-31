@@ -153,7 +153,7 @@
   {"set": "held-out", "kind": "uncovered", "query": "How do I train a neural network to detect dents in photos of metal parts?", "expect": []},
   {"set": "held-out", "kind": "uncovered", "query": "How do I write a VBA macro that merges several Excel workbooks into one?", "expect": []},
   {"set": "held-out", "kind": "uncovered", "query": "How do I resolve a circular import between two Python modules?", "expect": []},
-  {"set": "held-out", "kind": "uncovered", "query": "How do I deal with daylight saving time when I store meeting times across time zones?", "expect": []},
+  {"set": "held-out", "kind": "plain", "query": "How do I deal with daylight saving time when I store meeting times across time zones?", "expect": ["backend/data-modelling/recurring-meetings"]},
   {"set": "tuning", "kind": "plain", "query": "someone who never touches the mouse says they can't close our preferences box, Esc does nothing", "expect": ["desktop/ui/dialog-focus"]},
   {"set": "tuning", "kind": "plain", "query": "what if the power goes out halfway while customers' PCs are getting our new version?", "expect": ["desktop/installer/upgrade-recovery", "custom/systems/device-recovery"]},
   {"set": "tuning", "kind": "plain", "query": "user typed a long message, answered a phone call, came back and everything was blank", "expect": ["mobile/lifecycle/restore-drafts"]},

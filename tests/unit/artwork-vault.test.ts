@@ -30,6 +30,25 @@ function openTestDb(root: string) {
   return openDatabase(path.join(root, 'test.db'), parseMigrations({ '031_artwork_vault_create.sql': m31 }));
 }
 
+it('imports the complete free pack and matches every license record', () => {
+  const zip = path.resolve('src/components/library/interface.rblxpack.zip');
+  const entries = readSafeZip(readFileSync(zip));
+  const records = JSON.parse(entries.get('LICENSE_MANIFEST.json')!.toString()).assets;
+  expect(records).toHaveLength(100);
+  expect(entries.get('License.txt')!.toString()).toContain('Creative Commons Zero');
+  for (const row of records) {
+    expect(row.license).toBe('CC0-1.0');
+    expect(sha256(entries.get(row.file)!)).toBe(row.sha256);
+  }
+  const dir = makeTmp('np-cc0-');
+  const db = openTestDb(dir);
+  try {
+    expect(new ArtworkVaultService(db, dir).installPack(zip).assetCount).toBe(100);
+  } finally {
+    db.close();
+  }
+});
+
 function sha256(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex');
 }

@@ -1,0 +1,31 @@
+[
+  {
+    "id": "custom/media-production/product-views",
+    "title": "Product photography that keeps logos and details consistent across camera angles",
+    "summary": "Lock one approved product plate per camera. Catch a missing fastener even when the outline matches perfectly.",
+    "when": "A side view changes the logo or shape, a label drifts, or a background edit changes details.",
+    "keywords": [
+      "product photography",
+      "consistent product",
+      "AI images",
+      "camera angles",
+      "reference photos",
+      "side view",
+      "logo",
+      "mask",
+      "packshot",
+      "compositing",
+      "Blender",
+      "Cryptomatte",
+      "silhouette"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/4.0/render/cycles/render_settings/film.html",
+      "https://docs.blender.org/manual/en/4.0/render/output/properties/output.html",
+      "https://docs.blender.org/manual/en/4.0/render/layers/passes.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decide which parts can change\nStart with a list a buyer could check. For a stop switch lock the cap diameter, four screw positions, housing height, lettering if present and the chipped front edge. Let the environment change. For a concept illustration an inferred back face may be acceptable if labelled. For a listing, a front photo cannot establish a hidden connector. Get the missing angle or a verified model. If neither exists, keep the approved camera and change the setting.\n\n## Choose a plate for each shot\nPhotograph the real item on a marked turntable or orbit the camera around a measured model. Record lens, distance, height, focus, lighting, exposure, white balance, colour transform and crop. Keep an approved clean frame for each view. Compare the new right view to the right reference. A direct pixel test between front and right penalizes correct perspective. For lens choices see game/lighting/camera-distance-and-focus. For a dark reflective finish see game/lighting/glossy-black-prop.\n\nIn Blender 4.0 enable Film Transparent and output PNG RGBA. Hide any opaque floor from the beauty plate and capture the contact shadow separately. With several objects in frame, use an Object Cryptomatte pass to select the product in compositing. Check every part including the screws. Object Index has no antialiasing. Preview the matte over both black and white to expose clipped edges and fringe.\n\n## Worked example with a replaceable set\n1. Render front, left and right at fixed distance with one lens. For each camera mark the horizon, footprint and dominant light direction. Request a clean empty background matching that camera and light. Keep the original product layer available even if the editor offers masking.\n2. Place the plate above the background. Composite in a common linear working space with the correct straight or premultiplied alpha interpretation. Keep shadow below and foreground occlusions above. Check that the contact line meets the floor. A bright window on the opposite side from the product highlights can betray the edit. Change the set or relight the model and approve a fresh plate.\n3. For a mandated pixel lock, compare equal-sized lossless outputs in the same display transform before delivery compression. Require zero changed pixels in the protected opaque interior copied from the approved plate. Check partially transparent edges against the new background separately. Glass, mirrors and translucent plastics may need a new render to reflect or transmit the scene. Escalate the conflict before promising identical pixels and new reflections together.\n\n## Failure checks\nFirst test the whole silhouette with intersection over union. Threshold each alpha at 128 out of 255. Divide the number of pixels inside both shapes by the number inside either. A large mismatch calls for checking the camera, crop and proportions before repainting. Never stretch the candidate until it passes.\n\nNext examine local features at full size. In our 720 by 540 switch render the right view with a missing front screw scored 1.000 overlap. The screw was entirely inside the silhouette. In the rectangle from (465,315) up to but excluding (510,350), mean absolute RGB difference rose from nearly zero to about 20 display codes per channel. A separate 8 percent vertical stretch scored about 0.952 overlap. Check label spelling, counts and trademark placement against the approved artwork by eye, even on an outline pass. For a shared visual style see custom/media-production/one-look-across-a-set.\n\n## Verify on the fixture\nCreate Switch.blend with game/materials/paint-wear. Run blender -b Switch.blend --python-exit-code 1 -P tests/unit/process-video/product-views.py -- ./views in Blender 4.0.1, then python tests/unit/process-video/check-product.py ./views with NumPy and Pillow. The script checks an exact copy, a fresh render, wrong camera pairings and two altered models. A separate render can vary slightly even with a fixed seed. Use exact equality for a copied layer only. Calibrate the crop and tolerances again for other assets. This fixture tests geometry and opaque details. It does not test a generator, label recognition or the final composite. Search proof lives in tests/unit/product-views.test.ts."
+  }
+]

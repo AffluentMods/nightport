@@ -3,6 +3,8 @@
 // Make (a chat for pictures; Tripo3D, Meshy and ElevenLabs for models and sounds). Opened inside a
 // project, every tab is scoped to it, with a pill to see all projects.
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -816,7 +818,8 @@ export function AssetsHubPane({
   );
 }
 
-type VaultView = 'cloud' | 'local';
+const StudioLibrary = lazy(() => import('./library/StudioLibrary'));
+type VaultView = 'cloud' | 'local' | 'library';
 
 /** My packs: my own installed packs and the Official Cloud catalog, one at a time. */
 function VaultStore({
@@ -863,9 +866,21 @@ function VaultStore({
           >
             On this PC
           </button>
+          <button
+            type="button"
+            aria-pressed={shown === 'library'}
+            onClick={() => setView('library')}
+            data-testid="vault-view-library"
+          >
+            Library
+          </button>
         </div>
       </div>
-      {shown === 'cloud' ? (
+      {shown === 'library' ? (
+        <Suspense fallback={<p>Loading library...</p>}>
+          <StudioLibrary />
+        </Suspense>
+      ) : shown === 'cloud' ? (
         <OfficialCloudPane
           projectId={projectId}
           scopedId={scopedId}

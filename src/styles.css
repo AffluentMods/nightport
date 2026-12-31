@@ -12567,18 +12567,71 @@ button.asst-field.active {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
+  gap: 6px;
   padding: 4px 10px;
   background: var(--color-chrome);
   border-bottom: 1px solid var(--color-border-subtle);
   flex-shrink: 0;
   min-width: 0;
 }
-/* A very low window (or a big zoom) has no height to spare: the sidebar and the keys still switch chats. */
-@media (max-height: 540px) {
-  .chat-tabstrip {
-    display: none;
+/* Slim the docked sidebar slightly between the narrow drawer breakpoint (860px) and 960px so split
+   chats keep generous horizontal room. */
+@media (max-width: 960px) and (min-width: 861px) {
+  :root {
+    --sidebar-w: 248px;
   }
+}
+.top-rooms,
+.top-room {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.top-rooms {
+  flex: none;
+  max-width: min(36%, 240px);
+  border-right: 1px solid var(--color-border-subtle);
+  padding-right: 4px;
+}
+.top-rooms .top-room {
+  color: var(--color-brand);
+  white-space: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+.top-room[aria-current] {
+  background: var(--color-selected);
+}
+.top-room-status {
+  flex: none;
+}
+.top-room strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text);
+  font-weight: 500;
+}
+.top-room svg {
+  flex: none;
+}
+.chat-tabstrip-nav {
+  flex-shrink: 0;
+  width: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+}
+.chat-tabstrip-nav:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.chat-tabstrip-overflow {
+  flex-shrink: 0;
+  min-height: 26px;
+  padding: 0 7px;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
 }
 .chat-tabstrip-list {
   display: flex;
@@ -12597,7 +12650,7 @@ button.asst-field.active {
   align-items: center;
   gap: 7px;
   height: 30px;
-  max-width: 210px;
+  max-width: min(210px, 100%);
   padding: 0 4px 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
@@ -12694,10 +12747,104 @@ button.asst-field.active {
   background: var(--color-tab-on);
   color: var(--color-tab-on-text);
 }
+/* Responsive tab strip sizing placed after base rules so narrow/short overrides win the cascade. */
+@media (max-width: 960px) {
+  .top-rooms {
+    max-width: min(28%, 164px);
+  }
+  .chat-tab {
+    max-width: min(156px, 100%);
+    padding: 0 3px 0 8px;
+    gap: 5px;
+  }
+  .chat-tabstrip-split {
+    padding: 0 7px;
+  }
+}
+@media (max-width: 640px) {
+  .top-rooms {
+    max-width: min(28%, 132px);
+  }
+  .top-room-status {
+    display: none;
+  }
+  .chat-tab {
+    max-width: min(132px, 100%);
+  }
+  .chat-tabstrip-split > span {
+    display: none;
+  }
+  .chat-tabstrip-split {
+    min-width: 26px;
+    padding: 0 5px;
+  }
+}
+@media (max-width: 480px) {
+  .top-rooms {
+    max-width: 88px;
+    padding-right: 3px;
+  }
+  .chat-tabstrip-overflow {
+    padding: 0 5px;
+  }
+  .chat-tab {
+    max-width: min(124px, 100%);
+    padding: 0 2px 0 6px;
+    gap: 4px;
+  }
+}
+/* Compact the tab strip at shorter heights (high zoom or small snapped windows) while keeping
+   active tab, overflow picker, huddles, and Split reachable even at 800x600 at 200% zoom. */
+@media (max-height: 540px) {
+  .chat-tabstrip {
+    padding: 2px 8px;
+    gap: 4px;
+  }
+}
+@media (max-height: 420px) {
+  .chat-tabstrip {
+    padding: 2px 6px;
+    gap: 3px;
+  }
+  .chat-tab {
+    height: 24px;
+  }
+  .chat-tabstrip-nav,
+  .chat-tab-add {
+    width: 24px;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+  }
+  .chat-tabstrip-overflow,
+  .chat-tabstrip-split,
+  .top-rooms .top-room {
+    min-height: 24px;
+  }
+  .main:has(.workspace-split.has-split) > .topbar {
+    height: 34px;
+  }
+  .workspace-split.has-split .chat-main {
+    min-height: 0;
+  }
+  /* Cap composer autosize on short split viewports so multiline drafts scroll inside the textarea
+     instead of pushing Send off-screen or shrinking the transcript below readable height. */
+  .workspace-split.has-split .composer-row.is-stacked textarea,
+  .workspace-split.has-split .composer textarea {
+    max-height: clamp(44px, calc(100vh - 280px), 110px);
+    overflow-y: auto;
+  }
+}
+@media (max-height: 360px) {
+  .main:has(.workspace-split.has-split) > .topbar {
+    height: 28px;
+  }
+}
 
 /* Split-chat workspace layout */
 .workspace-split {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   overflow: hidden;
@@ -12715,11 +12862,12 @@ button.asst-field.active {
   min-width: 0;
 }
 .workspace-split.has-split .workspace-split-primary {
-  min-width: 300px;
+  flex: 1 1 52%;
+  min-width: min(300px, 50%);
 }
 .workspace-split-secondary {
   flex: 0 1 var(--split-chat-w, 48%);
-  min-width: 340px;
+  min-width: min(340px, 48%);
   min-height: 0;
   display: flex;
 }
@@ -12735,6 +12883,7 @@ button.asst-field.active {
   background: var(--color-chrome);
   border-bottom: 1px solid var(--color-border-subtle);
   flex-shrink: 0;
+  min-width: 0;
 }
 .split-chat-title {
   display: inline-flex;
@@ -12753,6 +12902,107 @@ button.asst-field.active {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+/* Compact split panes so both composers, headers, and Close Split stay comfortably inside bounds. */
+@media (max-width: 1080px) {
+  .workspace-split.has-split .composer {
+    padding: 0 10px 10px;
+  }
+  .workspace-split.has-split .transcript {
+    padding: 14px 12px 20px;
+  }
+  .workspace-split.has-split .split-chat-bar {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+  .workspace-split.has-split .split-chat-actions button.ghost.small {
+    padding: 0 6px;
+  }
+}
+/* Very narrow or high-zoom split viewports stack vertically inside a scrollable split container so
+   both chats keep readable transcript height and unobstructed Send/Swap/Close controls, with the
+   secondary pane's header bar peeking at the bottom edge for immediate one-click switch or close. */
+@media (max-width: 560px) {
+  .workspace-split.has-split {
+    flex-direction: column;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .workspace-split.has-split .workspace-split-primary {
+    flex: 0 0 auto;
+    height: calc(100% - 34px);
+    min-width: 0;
+    min-height: 120px;
+    width: 100%;
+    overflow: hidden;
+  }
+  .workspace-split.has-split .workspace-split-secondary {
+    flex: 0 0 auto;
+    height: 100%;
+    min-width: 0;
+    min-height: 156px;
+    width: 100%;
+    overflow: hidden;
+    border-top: 1px solid var(--color-border-subtle);
+  }
+  .workspace-split.has-split .activity-rail,
+  .workspace-split.has-split > .side-resizer {
+    display: none;
+  }
+  .workspace-split.has-split .split-chat-bar {
+    padding: 2px 8px;
+    height: 34px;
+    min-height: 34px;
+  }
+  .workspace-split.has-split .composer {
+    padding: 0 6px 4px;
+  }
+  .workspace-split.has-split .chat-main {
+    min-height: 0;
+  }
+  .workspace-split.has-split .composer-row.is-stacked textarea,
+  .workspace-split.has-split .composer textarea {
+    min-height: 26px;
+    max-height: clamp(34px, calc(100vh - 260px), 78px);
+    padding: 4px 10px 2px;
+    font-size: var(--text-base);
+    line-height: 1.3;
+    overflow-y: auto;
+  }
+  .workspace-split.has-split .composer-tools {
+    flex-wrap: nowrap;
+    padding: 0 6px 4px 4px;
+    gap: 4px;
+  }
+  .workspace-split.has-split .composer-tools > .chat-controls {
+    order: 0;
+    flex: 1 1 120px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .workspace-split.has-split .composer-tools .attach-button,
+  .workspace-split.has-split .composer-row.is-stacked .send-slot button,
+  .workspace-split.has-split .composer-row .send-slot button {
+    width: 26px;
+    min-height: 26px;
+  }
+  .workspace-split.has-split .composer-tools .chat-who {
+    min-height: 24px;
+  }
+  .workspace-split.has-split .transcript {
+    padding: 6px 10px 6px;
+    gap: 6px;
+    min-height: 0;
+  }
+}
+@media (max-width: 560px) and (max-height: 360px) {
+  .workspace-split.has-split .workspace-split-primary {
+    height: calc(100% - 30px);
+  }
+  .workspace-split.has-split .split-chat-bar {
+    height: 30px;
+    min-height: 30px;
+  }
 }
 
 /* Sidebar 1-row Inbox filter pills */

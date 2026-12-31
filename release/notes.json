@@ -1,5 +1,37 @@
 [
   {
+    "version": "1.8.0",
+    "date": "2026-12-31",
+    "items": [
+      "Choose an AI and open your first chat with guided setup. Check which tools are installed and which need sign-in.",
+      "Search chats, projects, notes and files from the Brain. Open the 3D map when you want it.",
+      "Team leads can spot quiet builders and recover tasks with missing reports. Switching to Full auto clears routine requests and explains the steps that still need you.",
+      "Compare models by checked results. Errors and untested choices stay outside the pass rate.",
+      "Set up optional local Drive archives and connect the installed Skylark app from Settings. Both start off.",
+      "Open the usage panel in split chats and keep your sidebar preference when you resize the window."
+    ]
+  },
+  {
+    "version": "1.7.5",
+    "date": "2026-12-31",
+    "items": [
+      "Review long builder commands with Allow and Deny in reach. The card explains why some actions still need approval on Auto.",
+      "Team leads get a reminder to check integration and testing against your goal when the last task is accepted.",
+      "Find common settings faster, see more of both split chats at high zoom, and open the new composer and huddle controls.",
+      "Save 100 free CC0 sound effects from Assets under My packs, Library. Browse previews of 24 workshop props.",
+      "Use three new desktop guides for clipboard formats, pasting and dragging files into other apps."
+    ]
+  },
+  {
+    "version": "1.7.4",
+    "date": "2026-12-30",
+    "items": [
+      "Open active huddles from the top of the window, even with no chat tabs open. Use the + count to switch between huddles.",
+      "Choose the AI, model and effort for each new specialist in workspace setup. Review those choices before you apply them.",
+      "Edit an existing chat's AI and model from Team & chats. Saving that edit changes the chat immediately."
+    ]
+  },
+  {
     "version": "1.7.3",
     "date": "2026-12-30",
     "items": [

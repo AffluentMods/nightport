@@ -118,7 +118,7 @@
 				},
 				{
 					name: 'Skills and tool servers',
-					text: 'Nightport comes with 35 skills, such as planning first, fixing a bug and reviewing changes, and your Claude Code, Codex and Antigravity chats find the one that fits. Write your own beside them, and connect tool servers (MCP), with sign-in for the services that need one.'
+					text: 'Nightport comes with 36 skills, such as planning first, fixing a bug and reviewing changes, and your Claude Code, Codex and Antigravity chats find the one that fits. Write your own beside them, and connect tool servers (MCP), with sign-in for the services that need one.'
 				}
 			]
 		},

@@ -271,8 +271,13 @@ const [OWN, EVERYDAY_WORD, IN_BODY] = [0, 1, 2];
 const HALF = { sentence: 8, keywords: 4 };
 /** What a match by everyday words alone is worth as a sign that the entry really is about it: it may be a guess. */
 const GUESS = 0.5;
-/** From here on a search says it has an answer, and not only something that touches on it. */
-const SURE = 0.6;
+/**
+ * When a search says it has an answer, and not only something that touches on it: more than MOST of the question is
+ * found in the first entry, and that share plus LEAD times its lead over the next entry passes SURE. Words like
+ * "player" and "install" fit many entries, so a question that no entry answers can still find most of its words,
+ * but in several entries about equally. The entry that is about it stands out.
+ */
+const [MOST, LEAD, SURE] = [0.6, 0.5, 0.8];
 /**
  * One index for callers that may see everything and one without the closed entries: those would
  * otherwise show in how rare a word is, how long a body usually is, and which words exist.
@@ -643,16 +648,22 @@ export function searchKnowledge(
     };
   });
   let gap: KnowledgeGap | null = null;
-  // A rounded display percentage must never turn a marginal result into a confident answer.
-  if (!kept.slice(0, hits.length).some(({ doc }) => sure[doc]! / wholeSure > SURE)) {
+  // Judge the first result at full precision, against every entry found and not only those shown:
+  // asking for more or fewer alternatives cannot change how sure it is.
+  const share = sure[kept[0]!.doc]! / wholeSure;
+  const lead = 1 - (ranked[1]?.score ?? 0) / ranked[0]!.score;
+  if (share <= MOST || share + LEAD * lead <= SURE) {
     const found = kept.map((k) => k.doc);
     gap = {
       level: 'weak',
       message:
-        Math.max(...shown.map((k) => k.cover)) < 0.5
+        shown[0]!.cover < 0.5
           ? 'These only touch on it. Check the primary documentation before relying on them for this question.'
-          : 'These were found by everyday words and may be about it. Read the first to see, or search again with its ' +
-            'terms. If it is about something else, check the primary documentation.',
+          : share > MOST
+            ? 'Several entries fit this about equally well, so the first may not be the one. Compare them, or search ' +
+              'again with more exact terms. If none is about it, check the primary documentation.'
+            : 'These were found by everyday words and may be about it. Read the first to see, or search again with its ' +
+              'terms. If it is about something else, check the primary documentation.',
       missing,
       nearest: nearest(index, own, related, workspace, found),
     };

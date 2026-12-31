@@ -602,7 +602,7 @@ export const GUIDE: GuideGroup[] = [
           'Under **What are you building?**, check the detected project types. You can select several.',
           'Under **Workflow depth**, pick **Quick**, **Studio** or **Studio Pro**. Quick is one chat and uses the least.',
           'Press **Continue to team**. Under **Existing chats**, choose a role for each chat or leave it general.',
-          'To add a specialist, open **Add missing specialists (optional)**, tick one and choose which AI it runs on.',
+          'To add a specialist, open **Add specialists and choose models**, tick one and choose which AI it runs on.',
           'Press **Review changes**. Use **Customize** to untick anything you do not want, then press **Apply setup**.',
         ],
         notes: [

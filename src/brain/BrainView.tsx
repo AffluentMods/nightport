@@ -2,10 +2,14 @@
 // Every project, chat, doc, vault note, changed file, memory, tag and folder is a live 3D node
 // inside the optical-glass brain, with cross-project bridges routed across the corpus callosum,
 // instant search (/ or Ctrl+K), Obsidian hover spotlighting, lenses (Network / Bridges / Activity),
-// and a universal node inspector.
+// and a universal node inspector. The Brain opens on a plain search page (BrainHome.tsx); this picture is
+// its map, made only when it is asked for.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRecording } from '../recording';
 import { maskDetail, maskGraph } from './maskGraph';
+import { BrainHome, type HomePlace } from './BrainHome';
+import { findNodes } from './brainSearch';
+import { useBrainGraph } from './useBrainGraph';
 import type {
   GraphEdgeKind,
   GraphNeighbor,
@@ -46,6 +50,20 @@ interface Props {
   onError(message: string): void;
   /** The Brain's voice assistant docked below the core. */
   assistant?: ReactNode;
+}
+
+interface MapProps extends Pick<Props, 'onOpenChat' | 'onOpenNote' | 'onError'> {
+  /** Already masked while Recording mode is on. */
+  graph: KnowledgeGraph | null;
+  activity: Record<number, number[]>;
+  busy: Set<number>;
+  waiting: Set<number>;
+  /** The node to open on, with its card. */
+  start: string | null;
+  /** Opened just now from the search page, rather than what the Brain opened on. */
+  fromSearch: boolean;
+  /** Back to the search page. */
+  onSearch(): void;
 }
 
 /** One line of the live caption: a model read or changed something the Brain shows. */
@@ -160,30 +178,6 @@ function Trace({ data, color }: { data: number[]; color: string }) {
   );
 }
 
-/** Lightweight structural fingerprint so unchanged graph snapshots skip layout re-settling. */
-function graphFingerprint(g: KnowledgeGraph): string {
-  let h1 = 2166136261;
-  let h2 = 2166136261;
-  const mix = (s: string) => {
-    for (let i = 0; i < s.length; i++) {
-      h1 ^= s.charCodeAt(i);
-      h1 = Math.imul(h1, 16777619);
-    }
-  };
-  for (const n of g.nodes) {
-    mix(n.id);
-    mix(n.label);
-    h2 = Math.imul(h2 ^ (n.size | 0) ^ (n.folder ?? 0), 16777619);
-    if (n.color) mix(n.color);
-  }
-  for (const e of g.edges) {
-    mix(e.from);
-    mix(e.to);
-    h2 = Math.imul(h2 ^ e.kind.charCodeAt(0) ^ (e.weight | 0), 16777619);
-  }
-  return `${g.nodes.length}:${g.edges.length}:${h1 >>> 0}:${h2 >>> 0}`;
-}
-
 interface CardDomCache {
   op: string;
   pe: string;
@@ -199,16 +193,92 @@ interface SatDomCache {
   hidden: boolean;
 }
 
-export function BrainView({
-  busyChatIds,
-  waitingChatIds,
+/** Set while the Brain opens on the map, as I left it. Without it, on the search page. */
+const VIEW_KEY = 'nightport.brain.view';
+
+export function BrainView(props: Props) {
+  const { busyChatIds, waitingChatIds, onOpenChat, onOpenNote, onError, assistant } = props;
+  const { graph: rawGraph, activity, failed, reload } = useBrainGraph();
+  // Recording mode: everything below draws from the masked copy.
+  const { redactor: rec, version: recVersion } = useRecording();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the masker's state
+  const graph = useMemo(() => maskGraph(rawGraph, rec), [rawGraph, rec, recVersion]);
+  const busy = useMemo(() => new Set(busyChatIds), [busyChatIds.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+  const waiting = useMemo(() => new Set(waitingChatIds), [waitingChatIds.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The map, on a node when one was asked for; null: the search page. */
+  const [map, setMap] = useState<{ start: string | null } | null>(() =>
+    localStorage.getItem(VIEW_KEY) === 'map' ? { start: null } : null,
+  );
+  const [place, setPlace] = useState<HomePlace>({ query: '', project: null });
+  const [returnTo, setReturnTo] = useState<string | null>(null);
+
+  const openMap = (id?: string) => {
+    // One thing looked up on the map is a look; the map itself is what the Brain opens on next time.
+    if (!id) localStorage.setItem(VIEW_KEY, 'map');
+    setReturnTo(id ?? '');
+    setMap({ start: id ?? null });
+  };
+  const toSearch = () => {
+    localStorage.removeItem(VIEW_KEY);
+    setReturnTo((id) => id ?? '');
+    setMap(null);
+  };
+
+  useEffect(() => {
+    // The search page says it in place.
+    if (failed && map) onError(failed);
+  }, [failed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <section className="core-pane" data-testid="core-pane" aria-label="Brain">
+      {map ? (
+        <BrainMap
+          graph={graph}
+          activity={activity}
+          busy={busy}
+          waiting={waiting}
+          start={map.start}
+          fromSearch={returnTo !== null}
+          onSearch={toSearch}
+          onOpenChat={onOpenChat}
+          onOpenNote={onOpenNote}
+          onError={onError}
+        />
+      ) : (
+        <BrainHome
+          graph={graph}
+          failed={failed}
+          onRetry={reload}
+          busy={busy}
+          waiting={waiting}
+          place={place}
+          onPlace={setPlace}
+          returnTo={returnTo}
+          onOpenChat={onOpenChat}
+          onOpenNote={onOpenNote}
+          onOpenNotes={props.onOpenNotes}
+          onOpenKnowledge={props.onOpenKnowledge}
+          onOpenMap={openMap}
+        />
+      )}
+      {assistant && <div className="core-dock">{assistant}</div>}
+    </section>
+  );
+}
+
+function BrainMap({
+  graph,
+  activity,
+  busy,
+  waiting,
+  start,
+  fromSearch,
+  onSearch,
   onOpenChat,
   onOpenNote,
-  onOpenNotes,
-  onOpenKnowledge,
   onError,
-  assistant,
-}: Props) {
+}: MapProps) {
   const host = useRef<HTMLDivElement>(null);
   const core = useRef<NeuralCore | null>(null);
   const projectTagsRef = useRef(new Map<string, HTMLButtonElement>());
@@ -218,25 +288,23 @@ export function BrainView({
   const searchRef = useRef<HTMLInputElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const hoverPosRef = useRef({ x: 0, y: 0 });
-  const lastGraphSigRef = useRef('');
+  const backRef = useRef<HTMLButtonElement>(null);
 
-  // Recording mode: everything below draws from the masked copy.
+  // Recording mode: the graph comes masked; a card's details and the live lines are masked here.
   const { redactor: rec, version: recVersion } = useRecording();
-  const [rawGraph, setGraph] = useState<KnowledgeGraph | null>(null);
   const [no3d, setNo3d] = useState(false);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the masker's state
-  const graph = useMemo(() => maskGraph(rawGraph, rec), [rawGraph, rec, recVersion]);
-  const [activity, setActivity] = useState<Record<number, number[]>>({});
+  /** The node the map was opened on: shown even if its kind or its project had been hidden here. */
+  const [first] = useState(() => graph?.nodes.find((n) => n.id === start));
   /** What chats read and changed in the last few seconds, said in words under the brain. */
   const [touches, setTouches] = useState<LiveTouch[]>([]);
   const graphRef = useRef(graph);
   graphRef.current = graph;
   const recRef = useRef(rec);
   recRef.current = rec;
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(first?.id ?? null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [rawDetail, setDetail] = useState<GraphNodeDetail | null>(null);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the version stands for the masker's state
   const detail = useMemo(() => maskDetail(rawDetail, rec), [rawDetail, rec, recVersion]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [hoveredRegionKey, setHoveredRegionKey] = useState<string | null>(null);
@@ -279,7 +347,9 @@ export function BrainView({
   const [hiddenProjects, setHiddenProjects] = useState<Set<number>>(() => {
     try {
       return new Set(
-        (JSON.parse(localStorage.getItem(HIDDEN_PROJECTS_KEY) ?? '[]') as number[]).filter(Number.isFinite),
+        (JSON.parse(localStorage.getItem(HIDDEN_PROJECTS_KEY) ?? '[]') as number[]).filter(
+          (id) => Number.isFinite(id) && id !== first?.project,
+        ),
       );
     } catch {
       return new Set();
@@ -292,7 +362,8 @@ export function BrainView({
   useEffect(() => localStorage.setItem(NAMES_KEY, names), [names]);
   const [hiddenTypes, setHiddenTypes] = useState<Set<GraphNodeType>>(() => {
     try {
-      return new Set(JSON.parse(localStorage.getItem(HIDDEN_TYPES_KEY) ?? '[]') as GraphNodeType[]);
+      const hidden = JSON.parse(localStorage.getItem(HIDDEN_TYPES_KEY) ?? '[]') as GraphNodeType[];
+      return new Set(hidden.filter((t) => t !== first?.type));
     } catch {
       return new Set();
     }
@@ -301,9 +372,6 @@ export function BrainView({
   const motion = useMemo(() => !reducedMotion(), []);
   const latest = useRef({ onOpenChat, onOpenNote, onError });
   latest.current = { onOpenChat, onOpenNote, onError };
-
-  const busy = useMemo(() => new Set(busyChatIds), [busyChatIds.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
-  const waiting = useMemo(() => new Set(waitingChatIds), [waitingChatIds.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Indexed graph & real cross-project bridge analysis (recomputed ONLY when graph structure changes).
   const graphModel = useMemo(() => {
@@ -493,24 +561,11 @@ export function BrainView({
 
   // Search matches across the whole 3D brain.
   const searchMatches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q || !graph) return null;
-    const words = q.split(/\s+/);
-    const scored = graph.nodes
-      .filter((n) => !hiddenTypes.has(n.type))
-      .map((n) => {
-        const label = n.label.toLowerCase();
-        const hay = `${label} ${n.sub ?? ''} ${n.path ?? ''} ${n.gist ?? ''}`.toLowerCase();
-        if (!words.every((w) => hay.includes(w))) return null;
-        const s =
-          (label === q ? 12 : label.startsWith(q) ? 7 : label.includes(q) ? 4 : 1) +
-          (n.type === 'project' ? 2 : 0) +
-          Math.min(3, (n.degree ?? 0) / 5);
-        return { n, s };
-      })
-      .filter((x): x is { n: GraphNode; s: number } => x !== null)
-      .sort((a, b) => b.s - a.s || b.n.time - a.n.time);
-    return scored.map((x) => x.n);
+    if (!query.trim() || !graph) return null;
+    return findNodes(
+      graph.nodes.filter((n) => !hiddenTypes.has(n.type)),
+      query,
+    );
   }, [query, graph, hiddenTypes]);
 
   useEffect(() => setSearchIdx(0), [query]);
@@ -521,37 +576,6 @@ export function BrainView({
     const target = focusedId ?? selectedId ?? hoveredId ?? null;
     return neighborhoodOf(target, hopDepth);
   }, [focusedId, selectedId, hoveredId, hopDepth, neighborhoodOf]);
-
-  // Load graph snapshot + 14-day activity on mount, on chat events, and on window focus.
-  useEffect(() => {
-    const load = () => {
-      void unwrap(api.graph.snapshot())
-        .then((next) => {
-          const sig = graphFingerprint(next);
-          if (sig === lastGraphSigRef.current) return;
-          lastGraphSigRef.current = sig;
-          setGraph(next);
-        })
-        .catch((e: unknown) => latest.current.onError(e instanceof Error ? e.message : String(e)));
-      void unwrap(api.graph.activity())
-        .then(setActivity)
-        .catch(() => undefined);
-    };
-    load();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = api.chats.onEvent(({ event }) => {
-      if (event.kind === 'busy' || event.kind === 'chat' || event.kind === 'handoffs') {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(load, 2600);
-      }
-    });
-    window.addEventListener('focus', load);
-    return () => {
-      off();
-      window.removeEventListener('focus', load);
-      if (timer) clearTimeout(timer);
-    };
-  }, []);
 
   // Load rich node detail whenever any node is selected.
   useEffect(() => {
@@ -589,13 +613,18 @@ export function BrainView({
 
   // Picked with the keyboard, its card has the focus next; closed again, what I picked it with has.
   const card = useRef<HTMLElement>(null);
-  const toCard = useRef(false);
+  const toCard = useRef(first !== undefined);
   const cameFrom = useRef<HTMLElement | null>(null);
   const byKey = (id: string, from: HTMLElement | null) => {
     cameFrom.current = from;
     if (id === selectedId) card.current?.focus({ preventScroll: true });
     else toCard.current = true;
   };
+  // Opened from the search page, whose button is gone: the way back has the focus, or the card asked for.
+  useEffect(() => {
+    if (first) cameFrom.current = backRef.current;
+    else if (fromSearch) backRef.current?.focus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (selectedId && toCard.current) card.current?.focus({ preventScroll: true });
     else if (!selectedId && cameFrom.current) {
@@ -791,7 +820,8 @@ export function BrainView({
         el,
         dimmed ? '0.35' : '1',
         'auto',
-        `translate3d(${Math.round(spot.x)}px, ${Math.round(spot.y)}px, 0)`,
+        // A restored sidebar shrinks the canvas before the next placement pass. Clamp using the rendered tag width.
+        `translate3d(clamp(0px, ${Math.round(spot.x)}px, 100cqw - 100%), ${Math.round(spot.y)}px, 0)`,
       );
     }
 
@@ -957,6 +987,11 @@ export function BrainView({
     if (!graph || !core.current) return;
     core.current.setGraph(graph);
   }, [graph]);
+
+  // Opened on one thing: the camera goes to it.
+  useEffect(() => {
+    if (first) core.current?.triggerNodeClick(first.id);
+  }, [first]);
 
   // Push live visual state (filters, lens, topology, timeline, spotlight, hover, selection, activity) to the 3D engine.
   useEffect(() => {
@@ -1240,8 +1275,19 @@ export function BrainView({
   }, []);
 
   return (
-    <section className="core-pane" data-testid="core-pane" aria-label="Brain">
+    <>
       <header className="core-bar">
+        <button
+          ref={backRef}
+          type="button"
+          className="core-btn"
+          onClick={onSearch}
+          title="Back to the search page"
+          data-testid="brain-close-map"
+        >
+          <Icon name="chevronLeft" size={13} />
+          <span className="core-btn-word">Back to search</span>
+        </button>
         <div className="core-search">
           <Icon name="search" size={13} />
           <input
@@ -1369,30 +1415,6 @@ export function BrainView({
             <span className="core-btn-word">Timeline</span>
           </button>
         )}
-
-        {onOpenKnowledge && (
-          <button
-            type="button"
-            className="core-btn"
-            onClick={onOpenKnowledge}
-            title="Built-in guides for the kinds of software you build"
-            data-testid="core-knowledge"
-          >
-            <Icon name="book" size={13} />
-            <span className="core-btn-word">Knowledge</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          className="core-btn"
-          onClick={onOpenNotes}
-          title="The short facts and rules every new chat starts with"
-          data-testid="core-notes"
-        >
-          <Icon name="notes" size={13} />
-          <span className="core-btn-word">What your AIs remember</span>
-        </button>
 
         <button
           type="button"
@@ -2128,8 +2150,6 @@ export function BrainView({
           onClose={() => setZoomImage(null)}
         />
       )}
-
-      {assistant && <div className="core-dock">{assistant}</div>}
-    </section>
+    </>
   );
 }

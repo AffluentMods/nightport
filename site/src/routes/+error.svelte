@@ -1,5 +1,6 @@
 <script>
 	import { page } from '$app/state';
+	import { DISCORD_URL } from '$lib/site.js';
 </script>
 
 <svelte:head>
@@ -14,7 +15,14 @@
 			? 'It may have moved, or the address has a typo.'
 			: 'Please try again in a moment.'}
 	</p>
-	<p><a class="btn" href="/">Go to the home page</a></p>
+	<p class="ways">
+		<a class="btn btn-primary" href="/">Go to the home page</a>
+		<a class="btn" href="/search">Search the docs</a>
+	</p>
+	<p class="muted">
+		Still not right? <a href={DISCORD_URL} rel="noopener noreferrer">Tell us on Discord</a> or see
+		<a href="/support">support</a>.
+	</p>
 </div>
 
 <style>
@@ -23,5 +31,10 @@
 		display: grid;
 		gap: 18px;
 		max-width: 680px;
+	}
+	.ways {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px;
 	}
 </style>

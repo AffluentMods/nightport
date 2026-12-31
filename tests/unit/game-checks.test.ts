@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { detectGame } from '../../electron/games/detect';
 import { type EngineLook, findEngine, registryValues } from '../../electron/games/engines';
 import { checksForChange, GameLoop, MAX_TRIES } from '../../electron/games/loop';
@@ -151,6 +151,7 @@ describe('what is run', () => {
   const tools = { root: 'D:\\UE 5', editor: 'D:\\UE 5\\Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe' };
   it('asks for the own tests by their start, so the engine keeps its own out', () => {
     const c = commandFor(detectGame(game)!, tools, 'tests', { out: 'D:\\out', tests: '', platform: 'win32' });
+    expect(c.minutes).toBe(180);
     expect(c.args).toContain('-ExecCmds=Automation RunTests StartsWith:Probe;Quit');
     expect(ownTests(detectGame(game)!)).toBe('StartsWith:Probe');
   });
@@ -428,6 +429,36 @@ describe('a run', () => {
       });
     });
 
+    it('lets only the latest builder start checks if both turns finish before git answers', async () => {
+      const next = store.createChat(projectId, 'Next builder', 'claude').id;
+      const changes = vi.spyOn(checks!, 'changedNow');
+      let first!: (files: string[]) => void;
+      let second!: (files: string[]) => void;
+      changes
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            first = resolve;
+          }),
+        )
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            second = resolve;
+          }),
+        );
+      const earlier = loop.turnEnded(chatId, false);
+      await vi.waitFor(() => expect(changes).toHaveBeenCalledTimes(1), { timeout: 10000 });
+      const later = loop.turnEnded(next, false);
+      await vi.waitFor(() => expect(changes).toHaveBeenCalledTimes(2), { timeout: 10000 });
+      first(['Source/Probe/Player.cpp']);
+      await earlier;
+      const premature = checks!.runningIn(game);
+      second(['Source/Probe/Player.cpp']);
+      await later;
+      const going = checks!.runningIn(game);
+      if (going) await checks!.wait(going.id, 30_000);
+      expect(premature).toBeNull();
+      expect(ended.map((r) => r.chatId)).toEqual([next]);
+    });
     it('says nothing when the game did not change, is off, or another chat works there too', async () => {
       await turn();
       put('Source/Probe/BROKEN');

@@ -190,7 +190,7 @@ describe('official build flag and community-build network gating', () => {
     }
   });
 
-  it('no un-gated Affluent Labs URLs exist anywhere in electron/ or src/', () => {
+  it('no ungated Affluent Labs endpoints in electron/ or src/ except the manual contact link', () => {
     const allowed = new Set([
       path.normalize('electron/update/manifest.ts'),
       path.normalize('electron/mcp/oauth.ts'),
@@ -201,7 +201,14 @@ describe('official build flag and community-build network gating', () => {
     for (const dir of [path.join(ROOT, 'electron'), path.join(ROOT, 'src')]) {
       for (const file of walkFiles(dir)) {
         const rel = path.relative(ROOT, file);
-        const text = readFileSync(file, 'utf8');
+        let text = readFileSync(file, 'utf8');
+        // A visitor can ask for help from any build. Exempt only this explicit link, never an automatic request.
+        if (rel === path.normalize('src/components/SettingsSections.tsx')) {
+          text = text.replace(
+            /<a\s+className="support-link"\s+href="https:\/\/nightport\.affluentlabs\.dev\/support"\s+target="_blank"\s+rel="noopener noreferrer"\s*>\s*Contact us\s*<\/a>/,
+            '',
+          );
+        }
         if (/affluentlabs\.dev/i.test(text) && !allowed.has(path.normalize(rel))) {
           hits.push(rel);
         }

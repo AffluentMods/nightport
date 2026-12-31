@@ -234,7 +234,7 @@ export function commandFor(
       if (!tests || !TEST_FILTER.test(tests)) throw new Error('That test filter has characters Unreal would misread.');
       return editor(
         [`-ExecCmds=Automation RunTests ${tests};Quit`, `-ReportExportPath=${o.out}`],
-        60,
+        180, // Large Unreal automation suites can exceed an hour. Keep the proof scope intact.
         path.join(o.out, 'index.json'),
       );
     }

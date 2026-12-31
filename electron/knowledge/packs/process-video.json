@@ -1,0 +1,80 @@
+[
+  {
+    "id": "custom/marketing/sound-layers",
+    "title": "Show a sound coming together in a reel, one layer at a time",
+    "summary": "Turn three real stems into a synchronized visual breakdown and let viewers hear the difference each makes.",
+    "when": "You want to market a game or app with a behind-the-scenes sound edit.",
+    "keywords": [
+      "sound layers",
+      "waveform lanes",
+      "stem breakdown",
+      "solo and mute",
+      "behind the scenes",
+      "sound design reel",
+      "showwavespic",
+      "amix",
+      "playhead",
+      "SFX demo"
+    ],
+    "body": "## Decision\nPick a two-second shot where the audience can see the exact frame of contact. A gate dropping into a catch works well. Lock the camera and render the same frames for every pass. Keep the first attempt if it explains a change you actually made. Ask a concrete question such as \"Which version sounds heavier with your eyes closed?\"\n\nCapture the project editor with a clean demo profile. Use Nightport's real interface to show the brief, the revision request or the comparison you actually used. Label the audio timeline with the real editor's name. Never show a made-up Nightport mixer as a shipping feature. Hide private filenames, accounts and notifications. Only publish sound and footage cleared for this use.\n\n## Worked example\n\n| Seconds | Picture | Audio |\n| --- | --- | --- |\n| 0-2 | The gate lands. Caption \"Why does this iron gate sound tiny?\" | Just the latch |\n| 2-4 | Same shot above the timeline. Highlight the first row. | Contact alone |\n| 4-6 | Highlight the second row as the frame hits the ground. | Low impact alone |\n| 6-8 | Show the empty hall behind the gate. Highlight the third row. | Room tail alone |\n| 8-10 | Show the two dry rows playing together. | Contact and impact |\n| 10-12 | Bring the room row back. | Full mix |\n| 12-16 | Two identical shots labelled A and B. | Dry then wet, loudness matched |\n| 16-18 | Hold on the space behind the gate. | Let the tail decay. Ask \"Which room would you put behind this door?\" |\n\nKeep the event aligned across cuts. If a decay lasts longer, extend the shot instead of chopping it. For Blender, show blockout, materials and final lighting with the same camera. For a utility app, substitute the same action with and without its actual sound. If the app only has one sound file, show the source editor or label an alternate mix as a design study.\n\n## Alternatives\n\nExport three stems from the same start and end points, including leading silence, at the same sample rate and channel layout. Print shared effects only once. A single stereo bounce cannot prove which tracks made it. If stems are unavailable, record real mute and solo passes or show the finished waveform once.\n\nRun this on each stem, changing both filenames and the color. Use the resulting images as static lanes beneath a shared moving playhead. The peak option helps a short transient remain visible. Label each lane in words, dim muted lanes, and avoid covering the action with platform controls.\n\n```sh\nffmpeg -v error -i contact.wav -filter_complex showwavespic=s=864x120:filter=peak:colors=0x55E2C2 -frames:v 1 contact.png\n```\n\nFor an alignment check, sum already balanced stems with adequate headroom. This command disables automatic scaling and can clip. Inspect peak levels before playback. Use the real mix for publication if the master bus uses compression, limiting or other nonlinear processing.\n\n```sh\nffmpeg -v error -i contact.wav -i body.wav -i room.wav -filter_complex amix=inputs=3:duration=longest:normalize=0 -c:a pcm_s16le sum.wav\n```\n\nChecked locally on 2026-12-31 with three disposable mono 48 kHz files. Each contained one test impulse. FFmpeg wrote three PNGs and the sum preserved all three positions (24000, 48000, 72000) and amplitudes (4000). That checks timing, not perceived quality. Check the export on a phone, with headphones and muted. If the low impact disappears on a phone, audition an audible midrange layer before increasing bass.\n\n## Failure modes\n- A doubled reverb return exaggerates the last pass. Print the wet signal once.\n- Cropping each stem to its own first sample shifts the timing. Use a shared zero.\n- Normalizing each lane visually exaggerates quiet details. Label any gain.\n- Compare against the master with nonlinear processing bypassed before blaming the edit.\n\n## Checks\n- In a 2 second shot at 24 fps, use the same 48 frames on every replay.\n- Can a muted viewer identify all 3 rows by their labels?\n- Review 2 exports on the same phone at the same volume.\n\n\nTry a second opening with the full mix first and remove the room on the next pass. Keep the rest identical. Log audience, platform, duration, reach, average percentage viewed, shares per thousand reached and comments that identify a specific layer. Compare within the same platform and observation window. Treat sequential posts as directional evidence. A spike can reflect confusion, and a loudness difference can dominate the choice. Repeat on a second scene before adopting a format.\n- Proof: tests/unit/process-video.test.ts checks discovery. tests/unit/process-video/check.py checks the printed commands with impulses, not audience response.",
+    "sources": [
+      "https://ffmpeg.org/ffmpeg-filters.html#showwavespic",
+      "https://ffmpeg.org/ffmpeg-filters.html#amix",
+      "https://support.google.com/youtube/answer/9314415?hl=en"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/blender-breakdown",
+    "title": "Blender scene breakdown from gray blocks to final render",
+    "summary": "Keep one camera move and reveal the decisions that turned a rough layout into a finished shot.",
+    "when": "Make a process reel or timelapse from an editable scene with multiple collections.",
+    "keywords": [
+      "Blender",
+      "clay render",
+      "scene buildup",
+      "before and after",
+      "viewport render",
+      "process reel",
+      "camera match",
+      "collection visibility",
+      "blockout",
+      "render passes"
+    ],
+    "body": "## Decision\nChoose one visual question. For a ruined observatory, try \"When does this start looking enormous?\" Put a tiny caretaker in the doorway, remove them and let people judge. Keep the camera path and duration identical. A scale cue becomes obvious when the viewer can watch it change in place.\n\nWork in a copy. Record the active scene camera, frame range, fps and fps base, output size and percentage, pixel aspect, lens, shift, color transform and render engine. Check for camera overrides on timeline markers. Bake simulations once if the moving parts must agree.\n\n## Alternatives\nFor a genuine time-lapse use saved milestones and their dates. If you have only the final project, show the parts by switching collections. Caption that as a breakdown. If the mesh cannot be split, compare one material or light at a time.\n\nThe 3D Viewport View menu offers Viewport Render Animation. Use camera view, disable overlays for a clean pass, and check the first image. The active view can differ from the scene camera. For the final shot render from the scene camera. Keep editor footage with a visible timeline as a separate angle if it helps explain the work.\n\n## Worked example\nAt 24 fps save frames 1 through 96 for each four-second take. Put the arch, surface chips, plants, caretaker and atmosphere in separate collections. Keep the camera and key light outside them. Write each sequence to its own directory, with the same zero-padded frame pattern. For final renders use collection hide_render. Hiding an object in the viewport alone can leave it in a render. Check objects linked into multiple collections.\n\nOpen with the finished arch and the question for 2 seconds. Cut to a low-detail silhouette. At frames 25, 49 and 73 of the move switch to successively richer takes at those exact frames. Add edge damage, a layer of hanging plants, then the caretaker. Replay the whole move with light and haze. End on a matched pair with and without the figure. Ask which cue gave away the size.\n\n## Failure modes\n- The arch jumps. Compare transforms, focal length and frame number before adjusting the transition.\n- Exposure changes between passes. Lock the display transform.\n- A hidden collection still affects the image. Check linked duplicates, instances and cached simulations.\n- The reveal looks like a loading screen. Combine minor passes and keep a visible decision at each cut.\n\n## Checks\n- Inspect frames 1, 48 and 96 in every take. Overlay the silhouettes at half opacity.\n- Verify 96 unique files per take, with no missing numbers or stale frames.\n- At phone size, ask 1 viewer to point out the scale cue before seeing the explanation.\n- Proof: tests/unit/process-video.test.ts checks discovery. tests/unit/process-video/scene.py renders two stills in Blender 4.0.1 to check visibility and framing. For a fixed edit, render only the stage needed at each frame. In the Solstice trial, two 96-frame moves and one extra still covered the build, sunset and keeper comparison. Check the pair before adding labels.",
+    "sources": [
+      "https://github.com/blender/blender/blob/v4.5.0/scripts/startup/bl_ui/space_view3d.py",
+      "https://github.com/blender/blender/blob/v4.5.0/source/blender/makesrna/intern/rna_scene.cc",
+      "https://github.com/blender/blender/blob/v4.5.0/source/blender/makesrna/intern/rna_collection.cc"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested"
+  },
+  {
+    "id": "custom/marketing/app-walkthrough",
+    "title": "Record a privacy-safe app demo that explains a real decision",
+    "summary": "Show the action, the choice you made and a result the viewer can check. Cut a separate version for each store.",
+    "when": "Record desktop software or a phone app for a short social walkthrough without revealing private work.",
+    "keywords": [
+      "app walkthrough",
+      "desktop recording",
+      "screen capture",
+      "privacy",
+      "demo account",
+      "OBS window capture",
+      "product reel",
+      "software tutorial",
+      "store preview",
+      "recording mode"
+    ],
+    "body": "## Decision\nA social clip can show the person making a decision. A store preview needs to demonstrate the product on its target device. Plan separate edits before filming. For a general shot list see custom/media-production/product-demo-that-shows-the-product.\n\nStart from a disposable profile populated only with invented projects. Use a conspicuous fictional name like Lime Lantern so the viewer can see what changes. Never rely on a blur added at the end to protect real customer data.\n\n## Alternatives\nFor a social walkthrough, capture one application window in OBS. A window source limits the area captured, but anything printed inside that window can still be visible. If an essential native dialog disappears, capture it separately on a clean desktop. Review the recording for blank areas. Disable notifications and mute desktop audio unless it contributes to the demonstration.\n\nFor an Apple App Store preview use footage captured on the target device. Apple allows up to 3 previews per supported language, each up to 30 seconds. For Google Play, show the app or game itself early and plan for muted playback. Check current store requirements before export.\n\n## Worked example\nMake a 16-second Nightport desktop demonstration on an isolated profile. Ask \"Can I share this workspace without showing client names?\" Start with a close crop of a fictional project name. Open the command palette and choose Recording mode. Use strict masking. Return to the exact same framing and hold on the replacement name. Then reveal the important limit. A deliberately typed fictional name in a message remains visible. Say \"This is why I use a demo workspace.\" Finish with three actions on a readable card. Use fake data, enable strict masking, review the export.\n\nTime captions to the click and the visible result. Highlight one control per shot. For a team handoff wait for the actual response or label a time cut. Keep product controls distinguishable from editorial arrows and captions. Show a feature on the platform and build where it works.\n\n## Failure modes\n- A model repeats a name. Recording mode cannot rewrite replies or command output. Replace the fixture and record again.\n- A dialog shows recent folders. Use a clean OS profile or omit the dialog.\n- A desktop shrinks beyond recognition. Crop to a meaningful neighborhood around the action.\n- A comparison sounds absolute. Name the tested version, action and constraint, and link the evidence in the description.\n\n## Checks\n- Freeze the first and last frame of every cut plus 1 frame on either side. Inspect tabs, notifications and the taskbar.\n- Play on a phone at 0 volume. Can someone describe the change and its limitation?\n- Ask 2 viewers to repeat the action. Reshoot the first step where either hesitates.\n- Compare 2 openings with the same middle and ending. Count specific questions separately from generic reactions. Feed traffic can differ, so repeat before choosing a default.",
+    "sources": [
+      "https://obsproject.com/kb/window-capture-sources",
+      "https://developer.apple.com/app-store/app-previews/",
+      "https://support.google.com/googleplay/android-developer/answer/9866151?hl=en"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "source"
+  }
+]

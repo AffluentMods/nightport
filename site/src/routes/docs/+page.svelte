@@ -1,4 +1,5 @@
 <script>
+	import GetHelp from '$lib/components/GetHelp.svelte';
 	import Shot from '$lib/components/Shot.svelte';
 	import { GUIDE, guideHref } from '$lib/guide.js';
 	import { SITE_URL } from '$lib/site.js';
@@ -46,8 +47,8 @@
 <Shot name="guide-home" alt="Home in Nightport: a job written in the box, with the project Skylark and an AI picked under it, and the Start chat button." caption="The job, the folder and the AI. That is all a chat needs." />
 <div class="note">
 	<strong>It works on its own at first.</strong> New Claude, Codex and Gemini chats start on Auto: they
-	change files and run commands without asking. To be asked, pick <strong>Ask first</strong> under the
-	message box. <a href={`${guideHref('chats')}#permissions`}>What each AI may do on each setting</a>.
+	change files and run commands without asking. For tighter limits, pick <strong>Ask first</strong>
+	under the message box. <a href={`${guideHref('chats')}#permissions`}>What each AI may do on each setting</a>.
 </div>
 
 <h2 id="changes">4. Check what it did</h2>
@@ -84,6 +85,8 @@
 		</li>
 	{/each}
 </ul>
+
+<GetHelp />
 
 <style>
 	.title {

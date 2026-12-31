@@ -1,0 +1,31 @@
+[
+  {
+    "id": "custom/marketing/hold-through-reveal",
+    "title": "Keep viewers through the reveal in a short video",
+    "summary": "Test two opening hooks on identical footage. Separate early swipes from a retention dip before the payoff and count replies about the actual work.",
+    "when": "People swipe away from Reels, Shorts or TikTok, leave before the reveal or watch without talking about the decision.",
+    "keywords": [
+      "swiping away",
+      "reels",
+      "shorts",
+      "TikTok",
+      "video hooks",
+      "opening",
+      "viewer retention",
+      "drop off",
+      "audience",
+      "payoff",
+      "reveal",
+      "comments",
+      "pacing",
+      "watch time"
+    ],
+    "sources": [
+      "https://support.google.com/youtube/answer/12220281?hl=en",
+      "https://support.google.com/youtube/answer/9314415?hl=en"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision\nWatch once muted on a phone. Pause after the first visible action. Can a stranger name the thing that might change and why they want to see it? If they see only an editor full of panels, crop to the result and one control. If they understand the question but leave halfway, inspect the wait between proof and payoff before changing the opening.\n\nFor a process clip, choose a decision the viewer can judge. \"I spent three days building this\" asks for credit. \"Why add a person?\" lets someone look for a clue. Show a real change, including the version you rejected. Label a staged breakdown as a reconstruction. Get permission before using client footage.\n\n## Worked example\nSolstice is a 14 second Blender breakdown at 24 fps. A red keeper under an arch gives the viewer a familiar size. Test whether asking about the person leads to more viewers reaching the comparison than asking about the whole scene.\n\n| Time | Picture | What to learn |\n| --- | --- | --- |\n| 0 to 2 s | Same finished gate. Opening A asks \"Does it feel huge?\" Opening B asks \"Why add a person?\" | Broad impression versus a specific decision |\n| 2 to 6 s | Block the arch, inlay gold, add vines, place the keeper | Each second changes something visible |\n| 6 to 10 s | Sunset camera move | Does the finished shot hold attention or delay the answer? |\n| 10 to 12 s | Matched view without the figure | Establish the comparison |\n| 12 to 14 s | Same view with the keeper, starting on frame 288 | Let viewers judge scale |\n\nKeep sound, timing, cover, caption, crop and final question fixed. The closing A and B labels refer to empty and occupied views inside both edits. Use separate filenames for the opening variants. An example caption is \"What made the gate feel bigger to you?\" A useful reply might credit the path, contradicting the creator's hypothesis.\n\n## Test before posting\n1. Check both files at phone size under the intended interface overlays. Keep the clue clear of buttons and text. Show just one opening per fresh viewer. Ask what they expect to happen. Afterwards ask what changed, without naming the keeper.\n2. Compare decoded frames. For this edit the changed indices should be exactly 0 through 47. Force a fresh keyframe at 48 with fixed quantization and identical encoder settings to limit differences leaking past the cut. Check the actual hashes. Copy audio unchanged and compare its packet payload.\n3. In a small private screening randomly assign one cut per person and allow skipping. Record how many starters reached the occupied view and how many explained a specific visual choice without prompting. Keep a separate count for confusion. Use no names.\n\n```sh\nffmpeg -v error -i Solstice-A.mp4 -map 0:v -f framemd5 A.txt\nffmpeg -v error -i Solstice-B.mp4 -map 0:v -f framemd5 B.txt\n```\n\n## Interpret the result\nChoose one primary measure before looking. For a screening, use people reaching 12 seconds divided by starters. In a fictional trial, 15 of 25 for A and 18 of 25 for B means 60% and 72%, a 12 percentage point gap. Three people could erase it. Report counts and run another independent trial before adopting a pattern. A zero denominator means unknown.\n\nFor a platform test use its own definitions. YouTube Shorts \"Stayed to watch\" measures getting past the initial seconds. Engaged views exclude loops. Neither counts people reaching second 12. Use the retention curve at the reveal if available. YouTube's highlighted key moments require at least 60 seconds and 100 views, so do not depend on them for this clip. If reach is available, count distinct substantive commenters per 1000 accounts reached over the same window. Keep raw views, replays and unique reach separate.\n\n## Failure modes and next cut\n- Strong opening, drop at second 7. Try shortening the sunset hold in a separate edit. Keep the winning question fixed and move the measurement to the new reveal time.\n- A spike at the cut may mean confusion. Ask viewers to describe the difference. If they miss the figure, hold the matched pair longer or enlarge the subject.\n- More comments but all ask what is happening. Code those as confusion. For an app demo compare the same task before and after one click. For sound design solo one stem then return to the mix with readable layer labels.\n- Different traffic sources, times or audiences can dominate a pair of organic uploads. Treat results as observational. Never promise a viral outcome or infer causality from two post totals.\n\n## Checks\nThe local Solstice pair decoded to 336 frames each, with 288 identical frames after the opening and matching audio. No audience test was run. Proof: tests/unit/hold-through-reveal.test.ts verifies discovery and the illustrative arithmetic. See custom/marketing/blender-breakdown for camera matching."
+  }
+]

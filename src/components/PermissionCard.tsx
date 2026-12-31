@@ -100,7 +100,7 @@ export function PermissionCard({ request, providerName, cwd, onAnswer }: Props) 
           <span className={`badge ${request.risk.once ? 'error' : 'warn'}`}>{request.risk.label}</span>
           <span className="small-label">
             {request.risk.once
-              ? 'It may be impossible to undo, so your yes counts for this one time.'
+              ? 'Even on Auto and Full auto this asks each time: it may be impossible to undo. Your yes covers this one step.'
               : "Nightport's own rules read this from the command."}
           </span>
         </div>

@@ -429,6 +429,18 @@ function ChatRow({
       onDragStart={(e) => lift(e, CHAT_DRAG, chat.id)}
       {...slot?.props}
     >
+      {rows.picked.size > 0 && (
+        <button
+          type="button"
+          className="batch-tick"
+          data-testid={note === undefined ? `pick-chat-${chat.id}` : undefined}
+          aria-label={`Select ${r.name(chat.title)} for editing`}
+          aria-pressed={rows.picked.has(chat.id)}
+          title={rows.picked.has(chat.id) ? 'Remove from selection' : 'Add to selection'}
+        >
+          <span>{rows.picked.has(chat.id) && <Icon name="check" size={14} />}</span>
+        </button>
+      )}
       <button
         type="button"
         className={`row-main chat-row ${selected ? 'selected' : ''}`}
@@ -1059,6 +1071,16 @@ function ChatFolder({
       )}
       {open && (
         <ul className={`tree nested ${tail.at ? 'drop-into' : ''}`} {...tail.props}>
+          {huddles.map((h) => (
+            <li key={`huddle-${h.id}`}>
+              <HuddleRow
+                huddle={h}
+                selected={selectedHuddleId === h.id}
+                onOpen={() => onOpenHuddle(h)}
+                onDelete={onDeleteHuddle ? () => onDeleteHuddle(h) : undefined}
+              />
+            </li>
+          ))}
           {/* One row per chat, one model icon and its own name. Same-work chats on different
               models (Add Trio) sit together in model order; the open chat's header switches
               between them. */}
@@ -1080,17 +1102,7 @@ function ChatFolder({
                 />
               </li>
             ))}
-          {huddles.map((h) => (
-            <li key={`huddle-${h.id}`}>
-              <HuddleRow
-                huddle={h}
-                selected={selectedHuddleId === h.id}
-                onOpen={() => onOpenHuddle(h)}
-                onDelete={onDeleteHuddle ? () => onDeleteHuddle(h) : undefined}
-              />
-            </li>
-          ))}
-          {inside.length === 0 && (
+          {inside.length === 0 && huddles.length === 0 && (
             <li className="hint">Empty. Drag a chat here, or use New chat in this folder in its menu.</li>
           )}
           {inside.length > 0 && (
@@ -1290,6 +1302,16 @@ function ProjectGroup({
       </div>
       {(under.length > 0 || rooms.length > 0) && (
         <ul className="tree nested">
+          {rooms.map((h) => (
+            <li key={`huddle-${h.id}`}>
+              <HuddleRow
+                huddle={h}
+                selected={selectedHuddleId === h.id}
+                onOpen={() => onOpenHuddle(h)}
+                onDelete={onDeleteHuddle ? () => onDeleteHuddle(h) : undefined}
+              />
+            </li>
+          ))}
           {under.map((c) => (
             <li key={c.id}>
               <ChatRow
@@ -1300,16 +1322,6 @@ function ProjectGroup({
                 activity={activity[c.id]}
                 onOpen={() => onOpenChat(c.id)}
                 rows={rows}
-              />
-            </li>
-          ))}
-          {rooms.map((h) => (
-            <li key={`huddle-${h.id}`}>
-              <HuddleRow
-                huddle={h}
-                selected={selectedHuddleId === h.id}
-                onOpen={() => onOpenHuddle(h)}
-                onDelete={onDeleteHuddle ? () => onDeleteHuddle(h) : undefined}
               />
             </li>
           ))}
@@ -1741,19 +1753,41 @@ export function Sidebar(props: Props) {
     ];
   };
   const [picked, setPicked] = useState(new Set<number>());
-  const [editing, setEditing] = useState<Chat[] | null>(null);
+  const [editing, setEditing] = useState<{ chats: Chat[]; fromSelection: boolean } | null>(null);
   const anchor = useRef<HTMLElement | null>(null);
-  const available = new Map([...pinned.starred, ...pinned.recent, ...all].map((c) => [c.id, c]));
-  const chosen = [...picked].flatMap((id) => available.get(id) ?? []);
+  const scopeProjectId = props.scope?.project.id ?? null;
+  useEffect(() => {
+    setPicked(new Set());
+    anchor.current = null;
+  }, [scopeProjectId]);
+  useEffect(() => {
+    const live = new Set<number>(
+      [...pinned.starred, ...pinned.recent, ...Object.values(chats).flat()].map((c) => c.id),
+    );
+    setPicked((cur) => {
+      if (!cur.size) return cur;
+      let changed = false;
+      const next = new Set<number>();
+      for (const id of cur) {
+        if (live.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : cur;
+    });
+  }, [chats, pinned.starred, pinned.recent]);
   const clearSelection = () => {
     setPicked(new Set());
     anchor.current = null;
   };
   const selectRow = (event: React.MouseEvent<HTMLElement>) => {
     if (isRemote || editing) return;
-    const row = (event.target as HTMLElement).closest<HTMLElement>('[data-batch-chat]');
+    const target = event.target as Element;
+    const tick = target.closest('.batch-tick');
+    const row = tick
+      ? tick.parentElement?.querySelector<HTMLElement>('[data-batch-chat]')
+      : target.closest<HTMLElement>('[data-batch-chat]');
     if (!row) return;
-    const toggle = event.ctrlKey || event.metaKey;
+    const toggle = event.ctrlKey || event.metaKey || (!!tick && !event.shiftKey);
     if (!toggle && !event.shiftKey) {
       clearSelection();
       anchor.current = row;
@@ -1777,180 +1811,6 @@ export function Sidebar(props: Props) {
       anchor.current = row;
     }
     setPicked(next);
-  };
-  const rows: RowTools = {
-    picked,
-    leadByProject: new Map(everyRow.flatMap((row) => (row.lead ? [[row.project.id, row.lead.id] as const] : []))),
-    openMenu: context.open,
-    scheduleOf: (id) => props.schedules?.get(id),
-    renamingChat,
-    renamed: (chat, title) => {
-      setRenamingChat(null);
-      if (title && title !== chat.title) props.onChatAction(chat, 'rename', title);
-    },
-    chatMenu: (c) => {
-      const group = picked.has(c.id) && chosen.length > 1;
-      const edit: MenuItem = {
-        id: 'edit',
-        label: group ? `Edit ${chosen.length} chats` : 'Edit chat',
-        icon: 'settings',
-        testId: 'chat-menu-edit',
-        run: () => setEditing(group ? chosen : [c]),
-      };
-      if (group) return [edit, { id: 'clear', label: 'Clear selection', run: clearSelection }];
-      const items: MenuItem[] = [
-        {
-          id: 'open',
-          label: 'Open',
-          icon: 'chevronRight',
-          testId: 'chat-menu-open',
-          run: () => props.onOpenChat(c.id),
-        },
-        ...(!isRemote ? [edit] : []),
-        ...leadItems(c),
-        ...(props.onMoveProjectChat
-          ? [
-              {
-                id: 'move-project',
-                label: 'Move to project...',
-                icon: 'folder' as const,
-                testId: 'chat-menu-move-project',
-                run: () => setMoving({ chat: c, to: null }),
-              },
-            ]
-          : []),
-        {
-          id: 'rename',
-          label: 'Rename',
-          hint: r.on ? RENAME_LOCKED : undefined,
-          icon: 'pencil',
-          disabled: r.on,
-          testId: 'chat-menu-rename',
-          run: () => {
-            if (r.on) return;
-            const f = folders.find((x) => x.id === c.listFolderId);
-            if (f?.collapsed && outside(c)) props.onToggleFolder(f);
-            setRenamingChat(c.id);
-          },
-        },
-        {
-          id: 'star',
-          label: c.starred ? 'Remove from Favorites' : 'Add to Favorites',
-          icon: 'star',
-          testId: 'chat-menu-star',
-          run: () => props.onChatAction(c, c.starred ? 'unstar' : 'star'),
-        },
-        {
-          id: 'folder',
-          label: 'Show its files',
-          icon: 'folder',
-          testId: 'chat-menu-folder',
-          run: () => props.onChatAction(c, 'reveal'),
-        },
-        {
-          id: 'split',
-          label: 'Open in split view',
-          icon: 'panel',
-          testId: 'chat-menu-split',
-          run: () => props.onChatAction(c, 'split'),
-        },
-        ...(isChatSnoozed(c, activity[c.id])
-          ? [
-              {
-                id: 'unsnooze',
-                label: 'Wake from snooze',
-                hint: c.snoozedUntil ? formatSnoozeUntil(c.snoozedUntil) : undefined,
-                icon: 'clock' as const,
-                testId: 'chat-menu-unsnooze',
-                run: () => props.onChatAction(c, 'unsnooze'),
-              },
-            ]
-          : [
-              {
-                id: 'snooze-1h',
-                label: 'Snooze 1 hour',
-                icon: 'clock' as const,
-                testId: 'chat-menu-snooze-1h',
-                run: () => props.onChatAction(c, 'snooze1h'),
-              },
-              {
-                id: 'snooze-tomorrow',
-                label: 'Snooze until tomorrow 9 AM',
-                icon: 'clock' as const,
-                testId: 'chat-menu-snooze-tomorrow',
-                run: () => props.onChatAction(c, 'snoozeTomorrow'),
-              },
-            ]),
-        {
-          id: 'sleep',
-          label: 'Put to sleep',
-          hint: activity[c.id]?.busy ? 'working' : 'frees memory',
-          disabled: Boolean(activity[c.id]?.busy || (activity[c.id]?.waiting ?? 0) > 0),
-          icon: 'pause',
-          testId: 'chat-menu-sleep',
-          run: () => props.onChatAction(c, 'sleep'),
-        },
-        ...((c.provider === 'claude' || c.provider === 'codex' || c.provider === 'gemini' || c.provider === 'api') &&
-        !c.helperOf &&
-        props.onHuddleChat
-          ? [
-              {
-                id: 'huddle',
-                label: 'Huddle',
-                icon: 'opinion' as const,
-                testId: 'chat-menu-huddle',
-                run: () => props.onHuddleChat?.(c),
-              },
-            ]
-          : []),
-        ...(props.onDistillChat
-          ? [
-              {
-                id: 'distill',
-                label: 'Save what it learned as a note',
-                icon: 'notes' as const,
-                testId: 'chat-menu-distill',
-                run: () => props.onDistillChat?.(c),
-              },
-            ]
-          : []),
-        {
-          id: 'new-here',
-          label: `New chat in ${r.name(projectName(c.projectId)) || 'this folder'}`,
-          icon: 'plus',
-          separatorBefore: true,
-          testId: 'chat-menu-new-here',
-          run: () =>
-            props.onNewChat(c.projectId, false, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
-        },
-        {
-          id: 'worktree',
-          label: 'New worktree chat here',
-          icon: 'branch',
-          testId: 'chat-menu-worktree',
-          run: () =>
-            props.onNewChat(c.projectId, true, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
-        },
-        {
-          id: 'archive',
-          label: 'Archive',
-          icon: 'archive',
-          separatorBefore: true,
-          testId: 'chat-menu-archive',
-          run: () => props.onChatAction(c, 'archive'),
-        },
-        {
-          id: 'delete',
-          label: 'Delete',
-          icon: 'trash',
-          danger: true,
-          testId: 'chat-menu-delete',
-          run: () => props.onChatAction(c, 'delete'),
-        },
-      ];
-      const main = ['open', 'edit', 'rename', 'star', 'split', 'huddle', 'unsnooze', 'archive'];
-      return items.map((item) => (main.includes(item.id) ? item : { ...item, secondary: true }));
-    },
   };
   const projectName = (id: number) => projects.find((p) => p.id === id)?.name ?? '';
   // The list, as Claude's: my folders and the chats not in one, by their latest message.
@@ -2197,12 +2057,214 @@ export function Sidebar(props: Props) {
   const scope = props.scope ?? null;
   const scopeRow = scope && everyRow.find((e) => e.project.id === scope.project.id);
   const scopeLead = scopeRow && scopeRow.chats.length > 1 ? (scopeRow.lead?.id ?? null) : null;
+  const available = new Map([...pinned.starred, ...pinned.recent, ...all].map((c) => [c.id, c]));
+  const visibleChatIds = new Set<number>();
+  if (scope) {
+    for (const c of all) if (c.projectId === scope.project.id) visibleChatIds.add(c.id);
+  } else {
+    if (favoritesOpen) for (const c of pinned.starred) visibleChatIds.add(c.id);
+    if (recentsOpen) {
+      for (const { row, shown } of shownRows) {
+        const wide = openProjects.includes(row.project.id) || filtering;
+        const under = wide
+          ? shown.filter((c, i) => filtering || i < MAX_UNDER || c.id === selectedChatId || c.id === renamingChat)
+          : shown.filter((c) => (c.id === selectedChatId && c.id !== row.lead?.id) || c.id === renamingChat);
+        for (const c of under) visibleChatIds.add(c.id);
+      }
+      for (const e of folderEntries) if (!e.folder.collapsed) for (const c of e.inside) visibleChatIds.add(c.id);
+      for (const c of found.loose) visibleChatIds.add(c.id);
+    }
+  }
+  const chosen = [...picked].flatMap((id) => (visibleChatIds.has(id) ? (available.get(id) ?? []) : []));
+  const visiblePicked = new Set(chosen.map((c) => c.id));
+  const rows: RowTools = {
+    picked: visiblePicked,
+    leadByProject: new Map(everyRow.flatMap((row) => (row.lead ? [[row.project.id, row.lead.id] as const] : []))),
+    openMenu: context.open,
+    scheduleOf: (id) => props.schedules?.get(id),
+    renamingChat,
+    renamed: (chat, title) => {
+      setRenamingChat(null);
+      if (title && title !== chat.title) props.onChatAction(chat, 'rename', title);
+    },
+    chatMenu: (c) => {
+      const group = visiblePicked.has(c.id) && chosen.length > 1;
+      const edit: MenuItem = {
+        id: 'edit',
+        label: group ? `Edit ${chosen.length} chats` : 'Edit chat',
+        icon: 'settings',
+        testId: 'chat-menu-edit',
+        run: () => setEditing({ chats: group ? chosen : [c], fromSelection: visiblePicked.has(c.id) }),
+      };
+      if (group) return [edit, { id: 'clear', label: 'Clear selection', run: clearSelection }];
+      const items: MenuItem[] = [
+        {
+          id: 'open',
+          label: 'Open',
+          icon: 'chevronRight',
+          testId: 'chat-menu-open',
+          run: () => props.onOpenChat(c.id),
+        },
+        ...(!isRemote ? [edit] : []),
+        ...leadItems(c),
+        ...(props.onMoveProjectChat
+          ? [
+              {
+                id: 'move-project',
+                label: 'Move to project...',
+                icon: 'folder' as const,
+                testId: 'chat-menu-move-project',
+                run: () => setMoving({ chat: c, to: null }),
+              },
+            ]
+          : []),
+        {
+          id: 'rename',
+          label: 'Rename',
+          hint: r.on ? RENAME_LOCKED : undefined,
+          icon: 'pencil',
+          disabled: r.on,
+          testId: 'chat-menu-rename',
+          run: () => {
+            if (r.on) return;
+            const f = folders.find((x) => x.id === c.listFolderId);
+            if (f?.collapsed && outside(c)) props.onToggleFolder(f);
+            setRenamingChat(c.id);
+          },
+        },
+        {
+          id: 'star',
+          label: c.starred ? 'Remove from Favorites' : 'Add to Favorites',
+          icon: 'star',
+          testId: 'chat-menu-star',
+          run: () => props.onChatAction(c, c.starred ? 'unstar' : 'star'),
+        },
+        {
+          id: 'folder',
+          label: 'Show its files',
+          icon: 'folder',
+          testId: 'chat-menu-folder',
+          run: () => props.onChatAction(c, 'reveal'),
+        },
+        {
+          id: 'split',
+          label: 'Open in split view',
+          icon: 'panel',
+          testId: 'chat-menu-split',
+          run: () => props.onChatAction(c, 'split'),
+        },
+        ...(isChatSnoozed(c, activity[c.id])
+          ? [
+              {
+                id: 'unsnooze',
+                label: 'Wake from snooze',
+                hint: c.snoozedUntil ? formatSnoozeUntil(c.snoozedUntil) : undefined,
+                icon: 'clock' as const,
+                testId: 'chat-menu-unsnooze',
+                run: () => props.onChatAction(c, 'unsnooze'),
+              },
+            ]
+          : [
+              {
+                id: 'snooze-1h',
+                label: 'Snooze 1 hour',
+                icon: 'clock' as const,
+                testId: 'chat-menu-snooze-1h',
+                run: () => props.onChatAction(c, 'snooze1h'),
+              },
+              {
+                id: 'snooze-tomorrow',
+                label: 'Snooze until tomorrow 9 AM',
+                icon: 'clock' as const,
+                testId: 'chat-menu-snooze-tomorrow',
+                run: () => props.onChatAction(c, 'snoozeTomorrow'),
+              },
+            ]),
+        {
+          id: 'sleep',
+          label: 'Put to sleep',
+          hint: activity[c.id]?.busy ? 'working' : 'frees memory',
+          disabled: Boolean(activity[c.id]?.busy || (activity[c.id]?.waiting ?? 0) > 0),
+          icon: 'pause',
+          testId: 'chat-menu-sleep',
+          run: () => props.onChatAction(c, 'sleep'),
+        },
+        ...((c.provider === 'claude' || c.provider === 'codex' || c.provider === 'gemini' || c.provider === 'api') &&
+        !c.helperOf &&
+        props.onHuddleChat
+          ? [
+              {
+                id: 'huddle',
+                label: 'Huddle',
+                icon: 'opinion' as const,
+                testId: 'chat-menu-huddle',
+                run: () => props.onHuddleChat?.(c),
+              },
+            ]
+          : []),
+        ...(props.onDistillChat
+          ? [
+              {
+                id: 'distill',
+                label: 'Save what it learned as a note',
+                icon: 'notes' as const,
+                testId: 'chat-menu-distill',
+                run: () => props.onDistillChat?.(c),
+              },
+            ]
+          : []),
+        {
+          id: 'new-here',
+          label: `New chat in ${r.name(projectName(c.projectId)) || 'this folder'}`,
+          icon: 'plus',
+          separatorBefore: true,
+          testId: 'chat-menu-new-here',
+          run: () =>
+            props.onNewChat(c.projectId, false, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
+        },
+        {
+          id: 'worktree',
+          label: 'New worktree chat here',
+          icon: 'branch',
+          testId: 'chat-menu-worktree',
+          run: () =>
+            props.onNewChat(c.projectId, true, c.provider, c.claudeAccount ?? undefined, undefined, c.listFolderId, c),
+        },
+        {
+          id: 'archive',
+          label: 'Archive',
+          icon: 'archive',
+          separatorBefore: true,
+          testId: 'chat-menu-archive',
+          run: () => props.onChatAction(c, 'archive'),
+        },
+        {
+          id: 'delete',
+          label: 'Delete',
+          icon: 'trash',
+          danger: true,
+          separatorBefore: true,
+          testId: 'chat-menu-delete',
+          run: () => props.onChatAction(c, 'delete'),
+        },
+      ];
+      const main = ['open', 'edit', 'rename', 'star', 'split', 'huddle', 'unsnooze', 'archive'];
+      return items.map((item) => (main.includes(item.id) ? item : { ...item, secondary: true }));
+    },
+  };
   return (
     <nav
       onClickCapture={selectRow}
-      onKeyDownCapture={(e) => {
-        if (!editing && e.key === 'Escape' && picked.size && !(e.target as HTMLElement).closest('[role=menu]'))
-          clearSelection();
+      onKeyDown={(e) => {
+        if (
+          e.defaultPrevented ||
+          editing ||
+          e.key !== 'Escape' ||
+          !picked.size ||
+          (e.target as HTMLElement).closest('input, textarea, select, dialog, [role=menu]')
+        )
+          return;
+        clearSelection();
       }}
       className="sidebar"
       data-testid="sidebar"
@@ -2224,7 +2286,11 @@ export function Sidebar(props: Props) {
       {props.top}
       {chosen.length > 0 && (
         <div className="batch-bar">
-          <button className="primary small" data-testid="bulk-edit" onClick={() => setEditing(chosen)}>
+          <button
+            className="primary small"
+            data-testid="bulk-edit"
+            onClick={() => setEditing({ chats: chosen, fromSelection: true })}
+          >
             Edit {chosen.length} selected
           </button>
           <button className="secondary small" onClick={clearSelection}>
@@ -2234,11 +2300,12 @@ export function Sidebar(props: Props) {
       )}
       {editing && (
         <BulkChats
-          chats={editing}
+          chats={editing.chats}
           busy={(id) => !!(activity[id]?.busy || activity[id]?.background || activity[id]?.waiting)}
           close={(done) => {
+            const shouldClear = done && editing.fromSelection;
             setEditing(null);
-            if (done) clearSelection();
+            if (shouldClear) clearSelection();
           }}
         />
       )}

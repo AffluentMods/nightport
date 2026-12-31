@@ -3,6 +3,11 @@
 import { WorkspaceChecks } from './WorkspaceChecks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TrioAccount } from '../../electron/chat/trio';
+import { BulkChats } from '../components/BulkChats';
+import { isRemote } from '../remote/bridge';
+import type { Chat } from '../../electron/shared/types';
+import { api, unwrap } from '../api';
+import type { ModelOption, EffortLevel } from '../../electron/shared/types';
 import type { Project } from '../../electron/shared/types';
 import { useModelChoices } from '../modelChoices';
 import { useRedactor } from '../recording';
@@ -118,6 +123,21 @@ export function GameStudioDialog({
   onClose,
 }: GameStudioDialogProps) {
   const rec = useRedactor();
+  const [editing, setEditing] = useState<Chat | null>(null);
+  const [opening, setOpening] = useState<number | null>(null);
+  async function editChat(id: number) {
+    setOpening(id);
+    try {
+      const chats = await unwrap(api.chats.list({ projectId: project.id }));
+      const chat = chats.find((c) => c.id === id);
+      if (!chat) throw Error('This chat is no longer in the project.');
+      setEditing(chat);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to open chat');
+    } finally {
+      setOpening(null);
+    }
+  }
   const { choices, connected } = useModelChoices(claudeAccounts);
   const joinableChoices = useMemo(() => choices.filter((c) => canJoin(c.provider)), [choices]);
   const defaultChoice = useMemo(
@@ -174,14 +194,31 @@ export function GameStudioDialog({
     };
   }, []);
 
+  type Picks = Record<string, Pick<StudioSeat, 'model' | 'effort'>>;
+  const [picks, setPicks] = useState<Picks>({});
+  const [catalog, setCatalog] = useState<Record<string, ModelOption[]>>({});
+  const pending = useRef(new Set<string>());
+  const loadModels = useCallback((provider: StudioSeat['provider']) => {
+    if (pending.current.has(provider)) return;
+    pending.current.add(provider);
+    void unwrap(api.providers.models({ provider }))
+      .catch(() => [])
+      .then((list) => {
+        pending.current.delete(provider);
+        setCatalog((old) => ({ ...old, [provider]: list }));
+      });
+  }, []);
   const createSeats = useMemo<Record<string, StudioSeat>>(() => {
     const map: Record<string, StudioSeat> = {};
     for (const [roleId, choiceKey] of Object.entries(createSeatKeys)) {
       const choice = joinableChoices.find((c) => c.key === choiceKey);
-      if (choice) map[roleId] = seatFromSpec(choice.spec);
+      if (choice) map[roleId] = { ...seatFromSpec(choice.spec), ...picks[roleId] };
     }
     return map;
-  }, [createSeatKeys, joinableChoices]);
+  }, [createSeatKeys, joinableChoices, picks]);
+  useEffect(() => {
+    for (const seat of Object.values(createSeats)) if (!catalog[seat.provider]) loadModels(seat.provider);
+  }, [createSeats, catalog, loadModels]);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -487,11 +524,11 @@ export function GameStudioDialog({
     schedulePreview(mode, next, activeCreateSeats, true, explicitWorkspaces);
   };
 
-  const seatsFromKeys = (keys: Record<string, string>): Record<string, StudioSeat> => {
+  const seatsFromKeys = (keys: Record<string, string>, options = picks): Record<string, StudioSeat> => {
     const map: Record<string, StudioSeat> = {};
     for (const [roleId, choiceKey] of Object.entries(keys)) {
       const choice = joinableChoices.find((c) => c.key === choiceKey);
-      if (choice) map[roleId] = seatFromSpec(choice.spec);
+      if (choice) map[roleId] = { ...seatFromSpec(choice.spec), ...options[roleId] };
     }
     return map;
   };
@@ -518,7 +555,9 @@ export function GameStudioDialog({
     );
   };
 
-  const pickSpecialistSeat = (changeId: string, roleId: StudioRoleId, choiceKey: string) => {
+  const pickSpecialistSeat = (changeId: string, roleId: StudioRoleId, choiceKey: string, pick: Picks[string] = {}) => {
+    const options = { ...picks, [roleId]: pick };
+    setPicks(options);
     const nextKeys = { ...createSeatKeys };
     const wasSelected = selectedIds.has(changeId);
     let nextSelected = selectedIds;
@@ -536,7 +575,11 @@ export function GameStudioDialog({
     setCreateSeatKeys(nextKeys);
     // Convenience seat choice for an unticked specialist stays local until ticked.
     if (wasSelected) {
-      const nextActiveSeats = selectedCreateSeats(preview?.changes ?? [], nextSelected, seatsFromKeys(nextKeys));
+      const nextActiveSeats = selectedCreateSeats(
+        preview?.changes ?? [],
+        nextSelected,
+        seatsFromKeys(nextKeys, options),
+      );
       schedulePreview(
         mode,
         assignmentsEdited.current ? assignments : undefined,
@@ -631,6 +674,7 @@ export function GameStudioDialog({
       workspacesEdited.current = false;
       touchedTicks.current.clear();
       setCreateSeatKeys({});
+      setPicks({});
       setAssignments({});
       setWorkspaces(res.status.workspaces ?? []);
       const restored = res.status.mode ?? 'studio';
@@ -1119,22 +1163,39 @@ export function GameStudioDialog({
                                       : `${c.messages} ${c.messages === 1 ? 'message' : 'messages'}`}
                                 </span>
                               </div>
-                              <Select
-                                aria-label={`Specialist role for ${rec.name(c.title)}`}
-                                value={picked}
-                                disabled={busy}
-                                onChange={(e) =>
-                                  changeChatRole(c.chatId, (e.target.value || null) as StudioRoleId | null)
-                                }
-                                data-testid={`gs-chat-role-${c.chatId}`}
-                              >
-                                <option value="">Keep as general chat</option>
-                                {chatRoles.map((r) => (
-                                  <option key={r.id} value={r.id}>
-                                    {r.name}
-                                  </option>
-                                ))}
-                              </Select>
+                              <div className="gs-pickers">
+                                <Select
+                                  aria-label={`Specialist role for ${rec.name(c.title)}`}
+                                  value={picked}
+                                  disabled={busy}
+                                  onChange={(e) =>
+                                    changeChatRole(c.chatId, (e.target.value || null) as StudioRoleId | null)
+                                  }
+                                  data-testid={`gs-chat-role-${c.chatId}`}
+                                >
+                                  <option value="">Keep as general chat</option>
+                                  {chatRoles.map((r) => (
+                                    <option key={r.id} value={r.id}>
+                                      {r.name}
+                                    </option>
+                                  ))}
+                                </Select>
+                                {!isRemote && (
+                                  <button
+                                    type="button"
+                                    className="ghost small"
+                                    disabled={busy || c.working || opening !== null}
+                                    data-testid={`gs-edit-chat-${c.chatId}`}
+                                    onClick={() => void editChat(c.chatId)}
+                                  >
+                                    {c.working
+                                      ? 'Finish work to edit'
+                                      : opening === c.chatId
+                                        ? 'Opening?'
+                                        : 'Edit AI and model'}
+                                  </button>
+                                )}
+                              </div>
                             </li>
                           );
                         })}
@@ -1153,7 +1214,7 @@ export function GameStudioDialog({
                           data-testid="gs-toggle-specialists"
                         >
                           <Icon name={showSpecialists ? 'chevronDown' : 'chevronRight'} size={14} />
-                          <span>Add missing specialists (optional)</span>
+                          <span>Add specialists and choose models</span>
                           <span className="gs-disclosure-meta">
                             {selectedCreateChanges.length} of {createChanges.length} selected
                           </span>
@@ -1165,6 +1226,9 @@ export function GameStudioDialog({
                               const roleId = ch.roleId;
                               const seatKey = roleId ? (createSeatKeys[roleId] ?? defaultChoice?.key ?? '') : '';
                               const checked = selectedIds.has(ch.id) && Boolean(roleId && createSeats[roleId]);
+                              const seat = roleId && checked ? createSeats[roleId] : undefined;
+                              const models = seat ? catalog[seat.provider] : undefined;
+                              const selectedModel = models?.find((m) => m.value === seat?.model);
                               const canPick = ch.supported && joinableChoices.length > 0;
                               return (
                                 <li key={ch.id} className="gs-map-row">
@@ -1187,21 +1251,85 @@ export function GameStudioDialog({
                                     </span>
                                   </label>
                                   {roleId && (
-                                    <Select
-                                      aria-label={`AI for ${role?.name ?? roleId}`}
-                                      value={seatKey}
-                                      disabled={busy || !canPick}
-                                      onChange={(e) => pickSpecialistSeat(ch.id, roleId, e.target.value)}
-                                      data-testid={`gs-create-seat-${roleId}`}
-                                    >
-                                      {joinableChoices.length === 0 && <option value="">No AI connected</option>}
-                                      {joinableChoices.map((c) => (
-                                        <option key={c.key} value={c.key}>
-                                          {c.label}
-                                          {connected[c.key] === false ? ' (not connected)' : ''}
-                                        </option>
-                                      ))}
-                                    </Select>
+                                    <div className={seat ? 'gs-pickers gs-configured' : 'gs-pickers'}>
+                                      {seat && <span>AI</span>}{' '}
+                                      <Select
+                                        aria-label={`AI for ${role?.name ?? roleId}`}
+                                        value={seatKey}
+                                        disabled={busy || !canPick}
+                                        onChange={(e) => pickSpecialistSeat(ch.id, roleId, e.target.value)}
+                                        data-testid={`gs-create-seat-${roleId}`}
+                                      >
+                                        {joinableChoices.length === 0 && <option value="">No AI connected</option>}
+                                        {joinableChoices.map((c) => (
+                                          <option key={c.key} value={c.key}>
+                                            {c.label}
+                                            {connected[c.key] === false ? ' (not connected)' : ''}
+                                          </option>
+                                        ))}
+                                      </Select>
+                                      {seat && (
+                                        <>
+                                          <span>Model</span>
+                                          <Select
+                                            aria-label={`Model for ${role?.name ?? roleId}`}
+                                            data-testid={`gs-model-${roleId}`}
+                                            disabled={busy || !models?.length}
+                                            value={seat.model ?? ''}
+                                            onChange={(e) =>
+                                              pickSpecialistSeat(
+                                                ch.id,
+                                                roleId,
+                                                seatKey,
+                                                e.target.value ? { model: e.target.value } : {},
+                                              )
+                                            }
+                                          >
+                                            <option value="">{!models ? 'Loading models?' : 'Default model'}</option>
+                                            {models?.map((m) => (
+                                              <option key={m.value} value={m.value}>
+                                                {m.displayName}
+                                              </option>
+                                            ))}
+                                          </Select>
+                                          {models?.length === 0 && (
+                                            <button
+                                              type="button"
+                                              className="ghost small"
+                                              onClick={() => loadModels(seat.provider)}
+                                            >
+                                              Retry loading models
+                                            </button>
+                                          )}
+                                          {selectedModel && selectedModel.efforts.length > 0 && (
+                                            <>
+                                              <span>Effort</span>
+                                              <Select
+                                                aria-label={`Effort for ${role?.name ?? roleId}`}
+                                                data-testid={`gs-effort-${roleId}`}
+                                                disabled={busy}
+                                                value={seat.effort ?? ''}
+                                                onChange={(e) =>
+                                                  pickSpecialistSeat(ch.id, roleId, seatKey, {
+                                                    model: seat.model,
+                                                    ...(e.target.value
+                                                      ? { effort: e.target.value as EffortLevel }
+                                                      : {}),
+                                                  })
+                                                }
+                                              >
+                                                <option value="">Default effort</option>
+                                                {selectedModel.efforts.map((e) => (
+                                                  <option key={e} value={e}>
+                                                    {e}
+                                                  </option>
+                                                ))}
+                                              </Select>
+                                            </>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
                                   )}
                                 </li>
                               );
@@ -1297,7 +1425,18 @@ export function GameStudioDialog({
                               </div>
                               <p className="gs-item-summary">
                                 {selectedCreateChanges
-                                  .map((c) => (c.roleId ? (studioRole(c.roleId)?.name ?? c.label) : c.label))
+                                  .map((c) => {
+                                    if (!c.roleId) return c.label;
+                                    const seat = activeCreateSeats[c.roleId];
+                                    return [
+                                      studioRole(c.roleId)?.name ?? c.label,
+                                      joinableChoices.find((x) => x.key === createSeatKeys[c.roleId!])?.label,
+                                      seat?.model ?? 'Default model',
+                                      seat?.effort,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' ? ');
+                                  })
                                   .join(', ')}
                               </p>
                             </div>
@@ -1704,6 +1843,24 @@ export function GameStudioDialog({
           )}
         </footer>
       </div>
+      {editing && (
+        <BulkChats
+          standalone
+          chats={[editing]}
+          busy={(id) => !!preview?.chats.find((c) => c.chatId === id)?.working}
+          close={(done) => {
+            setEditing(null);
+            if (done)
+              void loadPreviewNow(
+                mode,
+                assignmentsEdited.current ? assignments : undefined,
+                activeCreateSeats,
+                true,
+                explicitWorkspaces,
+              );
+          }}
+        />
+      )}
     </dialog>
   );
 }

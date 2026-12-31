@@ -72,12 +72,15 @@ export function KnowledgePane({
     };
   }, [projectId, again]);
 
-  // The Brain's own keys for its search.
+  // Keep Ctrl+K for the global command palette; "/" focuses local guide search.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('dialog:modal')) return;
-      const slash = e.key === '/' && !isTyping(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey;
-      if (!slash && !(e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey))) return;
+      if (
+        e.defaultPrevented ||
+        document.querySelector('dialog:modal, [aria-modal="true"]:not([data-testid="settings-pane"])')
+      )
+        return;
+      if (e.key !== '/' || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault();
       searchRef.current?.focus();
       searchRef.current?.select();
@@ -86,13 +89,6 @@ export function KnowledgePane({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const pick = (next: Place) => {
-    cameFrom.current = null;
-    setQuery('');
-    setGuide(null);
-    setPlace(next);
-    setOpen((cur) => new Set([...(cur ?? []), next.workspace]));
-  };
   const read = (id: string) => {
     cameFrom.current = id;
     setGuide(id);
@@ -113,6 +109,15 @@ export function KnowledgePane({
   useEffect(() => {
     if (!guide && !place && !query.trim() && cameFrom.current) settled();
   }, [guide, place, query, settled]);
+  const pick = (next: Place) => {
+    cameFrom.current = null;
+    setQuery('');
+    setGuide(null);
+    setPlace(next);
+    setOpen((cur) => new Set([...(cur ?? []), next.workspace]));
+    // The topic on the page already, picked again: nothing loads that would bring its guides into view.
+    if (!guide && !query.trim() && place?.workspace === next.workspace && place.topic === next.topic) settled();
+  };
   const toggle = (id: WorkspaceId) =>
     setOpen((cur) => {
       const next = new Set(cur);
@@ -159,6 +164,9 @@ export function KnowledgePane({
                 maxLength={500}
                 placeholder="Search every kind of work"
                 aria-label="Search the guides"
+                aria-keyshortcuts="/"
+                title="Search the guides (press /)"
+                style={!query ? { paddingRight: 34 } : undefined}
                 data-testid="knowledge-search"
                 onChange={(e) => ask(e.target.value)}
                 onKeyDown={(e) => {
@@ -171,6 +179,27 @@ export function KnowledgePane({
                   }
                 }}
               />
+              {!query && (
+                <kbd
+                  aria-hidden="true"
+                  data-testid="knowledge-search-hint"
+                  style={{
+                    position: 'absolute',
+                    right: 9,
+                    top: '50%',
+                    translate: '0 -50%',
+                    padding: '1px 5px',
+                    border: '1px solid var(--color-border-subtle)',
+                    borderRadius: 4,
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 'var(--text-xs)',
+                    color: 'var(--color-text-3)',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  /
+                </kbd>
+              )}
             </div>
           </div>
           <p className="kn-lead" data-testid="knowledge-lead">

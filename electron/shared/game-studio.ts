@@ -444,6 +444,8 @@ export interface StudioPreview {
 
 /** An AI for a new chat, as for a team's new builder. */
 export interface StudioSeat {
+  model?: string;
+  effort?: import('./types').EffortLevel;
   provider: ProviderId;
   claudeAccount?: string | null;
   codexAccount?: string | null;

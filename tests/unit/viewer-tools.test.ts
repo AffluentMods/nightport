@@ -60,9 +60,14 @@ test('desktop media only, concealed during recording', async () => {
 test('browser snapshot serves only its one address, no scripts or disk paths', async () => {
   await openBrowserPreview({ kind: 'html', text: '<h1>Hello</h1><script>bad()</script>', size: 38 }, async (url) => {
     expect((await fetch(new URL('/else', url))).status).toBe(404);
+    const head = await fetch(url, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe('');
     const res = await fetch(url);
     expect(res.headers.get('content-security-policy')).toContain("default-src 'none'");
-    expect(await res.text()).toContain('&lt;script&gt;');
+    const html = await res.text();
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).toContain('Show in folder');
     await expect(fetch(url)).rejects.toThrow();
   });
 });

@@ -1,3 +1,5 @@
+import { createZestSshIpcHandlers } from '../zestssh/ipc';
+import type { ZestSshConnector } from '../zestssh/connector';
 import { Verification } from '../workspaces/verification';
 import { runGit } from '../git';
 import { findOnPath, nodeProgram } from '../providers/find';
@@ -102,7 +104,7 @@ import {
 import { laterWords, nudgeText, queueText, queuedAnswer, readText, stamp } from '../chat/crew-queue';
 import { namesChat, othersLine, othersText, placeName as placeWords, sameTitle, wrongChat } from '../chat/crew-reach';
 import { AnswerWatch, AnswersBack, aboutLine, answerWords, type Answer } from '../chat/answers';
-import { MAX_BUILDERS, Teams } from '../chat/teams';
+import { MAX_BUILDERS, Teams, turnSigns } from '../chat/teams';
 import { isEditorProvider } from '../editors';
 import { jobText, teamNote } from '../chat/team-words';
 import { NO_CHATS, roleNotice, rolesInPlan } from '../chat/roles';
@@ -164,6 +166,8 @@ import { graphForPhone } from '../link/phone-graph';
 import { isPhoneSecretPath } from '../link/phone-safe';
 import type { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
+import type { ModelPerformanceReport } from '../shared/model-performance';
 import { assetFile, assetUses, copyAssetTo } from '../assets/asset-actions';
 import { listNotes, searchMessages } from '../memory/tools';
 import { findInChat } from '../store/find';
@@ -177,7 +181,7 @@ import { changeRoute, routeAndSend, titleFrom } from '../router/send';
 import type { Secrets } from '../secrets';
 import type { VaultIndexer } from '../vault/indexer';
 import { VAULT, absOf } from '../vault/layout';
-import { sharedMediaDir } from '../chat/shared-media';
+import { sharedMediaDir, studioLibrary } from '../chat/shared-media';
 import {
   WORKING_CLEANUP_KEY,
   WORKING_KEEP_DAYS,
@@ -261,6 +265,7 @@ import { BroadcastDispatcher } from '../chat/broadcast';
 import { AutoArchiver } from '../chat/auto-archive';
 import type { BroadcastSnapshot } from '../shared/broadcast';
 import { Storage } from '../storage';
+import { createDriveArchiveControl } from './drive-control';
 import { Store, UserError } from '../store/repo';
 import type { History } from '../store/history';
 import type { ChatManager } from '../chat/manager';
@@ -394,6 +399,7 @@ export interface IpcDeps {
   /** Runs GitHub's own program; null when it isn't installed. */
   gh: Gh;
   providerStatus(): Promise<ProviderStatus[]>;
+  zestssh: ZestSshConnector;
   db: DatabaseSync;
   toolEventLogFile: string;
   /** Test builds only: write exports and backups here instead of asking with a dialog. */
@@ -743,6 +749,11 @@ export function registerIpc(deps: IpcDeps): {
     return ensureGeneralProject();
   });
 
+  const driveControl = createDriveArchiveControl(deps.window, [deps.info.userData, deps.folders.root]);
+  handle('driveArchive:run', (input, { remote }) => {
+    if (remote) throw new UserError('Drive archives are only available on desktop.');
+    return driveControl(input);
+  });
   handle('projects:pickFolder', async () => {
     const options: OpenDialogOptions = { title: 'Choose a folder to work in', properties: ['openDirectory'] };
     const win = deps.window();
@@ -1997,6 +2008,7 @@ export function registerIpc(deps: IpcDeps): {
     ended: (item) => chats.turnEnd(item)?.end ?? null,
     resume: (builder, text) => chats.send(builder.id, text, []).id,
     helpers: (id) => chats.hasHelpers(id),
+    signs: (id) => turnSigns(chats.work(id), chats.waitingPermissions().find((w) => w.chatId === id)?.count ?? 0),
     stopped: isStopped,
     tellLead: (lead, from, about, text, quiet) => {
       try {
@@ -2212,6 +2224,7 @@ export function registerIpc(deps: IpcDeps): {
     // What it's been working in, so two chats don't change one file at once.
     const changing = c.id === from.id ? [] : chats.changingNow(c.id);
     const tags = [
+      ...(c.teamRoleName?.trim() ? [`role ${c.teamRoleName.trim()}`] : []),
       busy
         ? `working${doing ? ` on ${doing}` : ''}${waitingTarget !== undefined ? ` (waiting for chat ${waitingTarget}'s reply)` : ''}`
         : 'idle',
@@ -3443,6 +3456,7 @@ export function registerIpc(deps: IpcDeps): {
               place: placeOf(c),
               project: projectName(c),
               tags: [
+                ...(c.teamRoleName?.trim() ? [`role ${c.teamRoleName.trim()}`] : []),
                 modelOf(c),
                 chats.isBusy(c.id) ? 'working' : 'idle',
                 ...(c.pausedAt ? ['paused by the user'] : []),
@@ -4083,6 +4097,45 @@ export function registerIpc(deps: IpcDeps): {
     windows: [],
     note,
     checkedAt: Date.now(),
+  });
+  const ssh = createZestSshIpcHandlers(deps.zestssh);
+  handle('zestssh:status', ssh['zestssh:status']);
+  handle('zestssh:refresh', ssh['zestssh:refresh']);
+  handle('zestssh:configure', ssh['zestssh:configure']);
+  handle('zestssh:disconnect', ssh['zestssh:disconnect']);
+  handle('zestssh:listHostAliases', ssh['zestssh:listHostAliases']);
+  handle('zestssh:listChatGrants', ssh['zestssh:listChatGrants']);
+  handle('zestssh:getChatGrant', ssh['zestssh:getChatGrant']);
+  handle('zestssh:setChatGrant', (input) => {
+    deps.store.getChat(input.chatId);
+    return ssh['zestssh:setChatGrant'](input);
+  });
+  handle('zestssh:revokeChatGrant', ssh['zestssh:revokeChatGrant']);
+  let measuring: Promise<ModelPerformanceReport> | undefined;
+  handle('usage:modelPerformance', () => {
+    if (measuring) return measuring;
+    const file = deps.db.location();
+    if (!file) throw new Error('Model comparison requires a saved database.');
+    measuring = new Promise<ModelPerformanceReport>((resolve, reject) => {
+      const script = path
+        .join(__dirname, 'performance-worker.cjs')
+        .replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+      const worker = new Worker(script, { workerData: file });
+      const fail = () => reject(new Error('Could not measure local model performance.'));
+      const timer = setTimeout(() => {
+        fail();
+        void worker.terminate();
+      }, 60000);
+      worker.once('message', resolve);
+      worker.once('error', fail);
+      worker.once('exit', () => {
+        clearTimeout(timer);
+        fail();
+      });
+    }).finally(() => {
+      measuring = undefined;
+    });
+    return measuring;
   });
   handle('usage:report', () => ({
     ...usageReport(deps.db),
@@ -7411,6 +7464,10 @@ export function registerIpc(deps: IpcDeps): {
     assetUses(assetRoot(projectId).path, relPath, (cwd, args) => git.run(cwd, args, { allowFail: true })),
   );
   handle('artworkVault:copyToProject', async ({ projectId, relPath, toProjectId }) => {
+    if (toProjectId === 0 && studioLibrary(sharedMediaDir(deps.folders.root)))
+      throw new UserError(
+        'Shared is a reviewed studio library. Stage new work in asset-review beside assets and check the source rights first.',
+      );
     if (toProjectId === projectId) throw new UserError('It is in that project already.');
     const copied = await copyAssetTo(assetRoot(projectId), relPath, assetRoot(toProjectId, true), (abs) =>
       cardGuard().denied(abs),
@@ -7632,6 +7689,8 @@ export function registerIpc(deps: IpcDeps): {
       });
       try {
         followFolders([chat.id]);
+        if (!profile && seat.model)
+          return store.setChatOptions(chat.id, { model: seat.model, effort: seat.effort ?? null, ultra: false });
         return profile ? store.setChatProfile(chat.id, profile.id) : chat;
       } catch (e) {
         undoMade([chat], null);

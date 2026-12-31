@@ -2,16 +2,22 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Answer } from '../../electron/chat/answers';
 import { cleanFile, sharedFile, TEAM_TOOL_DEF, teamArgs, teamZodShape } from '../../electron/chat/team-tool';
-import { isStuck, listText, tally, taskText, teamNote } from '../../electron/chat/team-words';
+import { howLong, isStuck, listText, tally, taskText, teamNote, teamReference } from '../../electron/chat/team-words';
 import {
   IDEAS_A_DAY,
+  LOOK_GAP_MS,
+  LOST_MS,
   MAX_BUILDERS,
   MAX_NUDGES,
   MAX_OPEN_TASKS,
+  MAX_STALL_WORDS,
   PLAN_EVERY_MS,
+  QUIET_MS,
   STILL_MS,
   TEAM_LIMIT,
   Teams,
+  turnSigns,
+  type TurnSigns,
 } from '../../electron/chat/teams';
 import { openDatabase } from '../../electron/store/db';
 import { Store } from '../../electron/store/repo';
@@ -43,6 +49,8 @@ let w: {
   helpers: Set<number>;
   stopped: Set<number>;
   changed: number;
+  /** What each running turn shows of itself. */
+  signs: Map<number, TurnSigns>;
   /** How full the weekly plan is; null when nobody says. */
   week: number | null;
 };
@@ -65,6 +73,7 @@ const make = () =>
       turn: (c) => ({ item: w.turn.get(c) ?? null, busy: w.busy.has(c) }),
       ended: (item) => w.ended.get(item) ?? null,
       helpers: (c) => w.helpers.has(c),
+      signs: (c) => w.signs.get(c) ?? null,
       stopped: (c) => w.stopped.has(c),
       send: (_lead, to, text) => {
         if (w.fail) throw new Error(w.fail);
@@ -108,6 +117,7 @@ beforeEach(() => {
     helpers: new Set(),
     stopped: new Set(),
     changed: 0,
+    signs: new Map(),
     week: null,
   };
   teams = make();
@@ -260,7 +270,9 @@ describe('handing out', () => {
   it('sends each builder one task at once, and the next when it is free', () => {
     const out = run({ action: 'hand_out', tasks: [task('Map'), task('Truck'), task('Sound')] });
     expect(w.sent.map((s) => s.to)).toEqual([b1, b2]);
-    expect(out).toContain(`Sent, and being built now: 1 by chat ${b1}, 2 by chat ${b2}.`);
+    expect(out).toContain(
+      `Sent, and being built now: 1 by Chat ${b1} - Harbor Game builder 1, 2 by Chat ${b2} - Harbor Game builder 2.`,
+    );
     expect(out).toContain('2 being built, 1 waiting');
     expect(state(3)).toMatchObject({ state: 'waiting', chatId: null });
 
@@ -268,6 +280,17 @@ describe('handing out', () => {
     expect(state(1).state).toBe('check');
     // It went to whoever was free, without the lead having to do anything.
     expect(state(3)).toMatchObject({ state: 'doing', chatId: b1 });
+  });
+
+  it('checks the objective only when the last open task is accepted', () => {
+    run({ action: 'hand_out', tasks: [task('Map'), task('Lights')] });
+    report(b1, said('Map ready.'));
+    report(b2, said('Lights ready.'));
+    expect(run({ action: 'accept', task: 1 })).not.toContain('Check the original goal');
+    const end = run({ action: 'accept', task: 2 });
+    expect(end).toContain('Check the original goal');
+    expect(end).toContain('integration');
+    expect(w.sent).toHaveLength(2);
   });
 
   it('never gives a task to a chat that is busy with something else', () => {
@@ -306,7 +329,7 @@ describe('handing out', () => {
     run({ action: 'hand_out', tasks: [task('Menu', { files: ['src/ui'] }), task('Truck', { files: ['src/truck'] })] });
     expect(w.sent[1]!.text).toContain("Task 2 on the team's work list: Truck");
     expect(w.sent[1]!.text).toContain('Yours to change for this task: src/truck.');
-    expect(w.sent[1]!.text).toContain(`1 "Menu" (chat ${b1}, in src/ui)`);
+    expect(w.sent[1]!.text).toContain(`1 "Menu" (Chat ${b1} - Harbor Game builder 1, in src/ui)`);
     expect(w.sent[1]!.text).toContain(`It goes to chat ${lead} by itself`);
   });
 
@@ -323,7 +346,7 @@ describe('handing out', () => {
   it('is only the lead’s to do, and a builder can read the list', () => {
     run({ action: 'hand_out', tasks: [task('Map')] });
     expect(() => run({ action: 'accept', task: 1 }, b1)).toThrow("Only the team's lead");
-    expect(run({ action: 'list' }, b1)).toContain(`1. being built: "Map" (chat ${b1})`);
+    expect(run({ action: 'list' }, b1)).toContain(`1. being built: "Map" (Chat ${b1} - Harbor Game builder 1)`);
     const other = store.createChat(projectId, 'Not on it', 'claude').id;
     expect(() => run({ action: 'list' }, other)).toThrow("isn't on a team");
   });
@@ -338,6 +361,31 @@ describe('handing out', () => {
     w.busy.add(b1).add(b2);
     run({ action: 'hand_out', tasks: [task('A'), task('B', { after: [1] }), task('C', { after: [2] })] });
     expect(() => run({ action: 'change', task: 1, after: [3] })).toThrow("Task 1 can't come after itself");
+  });
+
+  it('uses a specific role, falls back to the title for generic builders and preserves unknown IDs', () => {
+    const c = store.getChat(b1);
+    const current = teams.get(id);
+    const ref = (teamRoleName: string) =>
+      teamReference(current, b1, () => ({ ...c, title: 'Environment Art', teamRoleName }));
+    expect(ref('World Builder')).toBe(`Chat ${b1} - World Builder`);
+    expect(ref('Builder 2')).toBe(`Chat ${b1} - Environment Art`);
+    expect(teamReference(current, 999, () => null)).toBe('Chat 999');
+  });
+
+  it('keeps the current job beside its chat number through assignment, list and review', () => {
+    run({ action: 'job', to: b1, name: 'World Builder' });
+    const ref = `Chat ${b1} - World Builder`;
+    expect(run({ action: 'hand_out', tasks: [task('Map', { to: b1 })] })).toContain(ref);
+    expect(run({ action: 'list' }, b2)).toContain(`"Map" (${ref})`);
+    for (const idOfChat of [lead, b1])
+      expect(teamNote(teams.get(id), { id: idOfChat }, (c) => store.getChat(c), false)).toContain(
+        'Task 92 (Chat 123 - World Builder)',
+      );
+    run({ action: 'job', to: b1, name: 'Level Artist' });
+    report(b1, said('Map done.'));
+    expect(w.told[0]!.text).toContain(`Chat ${b1} - Level Artist`);
+    expect(run({ action: 'list' })).toContain(`"Map" (Chat ${b1} - Level Artist; says: Map done.)`);
   });
 
   it('gives a builder its job', () => {
@@ -655,6 +703,271 @@ describe('when it waits', () => {
   });
 });
 
+describe('a builder that may stand still', () => {
+  const MIN = 60_000;
+  beforeEach(() => {
+    run({ action: 'hand_out', tasks: [task('Map', { to: b1, files: ['maps'] })] });
+    teams.look();
+  });
+
+  /** Time goes by, looked at every ten seconds as the timer does every second. */
+  const pass = (ms: number) => {
+    for (const end = w.now + ms; w.now < end; ) {
+      w.now = Math.min(end, w.now + 10_000);
+      teams.look();
+    }
+  };
+  const shows = (activity: TurnSigns['activity'], more: Partial<TurnSigns> = {}) =>
+    void w.signs.set(b1, { activity, since: w.now, cards: 0, tasks: false, ...more });
+  const list = (who = lead) => run({ action: 'list' }, who);
+  /** Its turn ended, and the word of it never came. */
+  const lose = (end: 'done' | 'stopped' = 'done') => {
+    w.busy.delete(b1);
+    w.signs.delete(b1);
+    w.ended.set(w.sent[0]!.item, end);
+  };
+  /** Nothing was stopped, given on or taken back. */
+  const untouched = () => {
+    expect(state(1)).toMatchObject({ state: 'doing', chatId: b1 });
+    expect(w.sent).toHaveLength(1);
+    expect(teams.get(id).paused).toBeNull();
+  };
+
+  it('tells the lead once when a turn has no new step for long, and leaves the work alone', () => {
+    shows({ kind: 'thinking' });
+    pass(QUIET_MS - 10_000);
+    expect(w.nudges).toEqual([]);
+    pass(10_000);
+    expect(w.nudges).toHaveLength(1);
+    expect(w.nudges[0]).toContain('has been thinking for 20 min with no new step');
+    expect(w.nudges[0]).toContain(`message_chat chat ${b1}`);
+    expect(w.nudges[0]).not.toContain('send_back 1');
+    expect(list()).toContain('may have stalled: thinking for 20 min');
+    pass(QUIET_MS * 3);
+    expect(w.nudges).toHaveLength(1);
+    untouched();
+  });
+
+  it('refuses to give work on that may only be slow, and says how it stands', () => {
+    shows({ kind: 'writing' });
+    pass(QUIET_MS);
+    for (const args of [
+      { action: 'accept', task: 1 },
+      { action: 'send_back', task: 1, note: 'x' },
+      { action: 'change', task: 1, to: b2 },
+      { action: 'drop', task: 1 },
+    ])
+      expect(() => run(args)).toThrow('may have stalled: writing for 20 min');
+    untouched();
+  });
+
+  it.each<[string, TurnSigns['activity'], Partial<TurnSigns>, string]>([
+    [
+      'a card that waits for me',
+      { kind: 'waiting', tool: 'Bash' },
+      { cards: 1 },
+      'waiting for the user to answer a card',
+    ],
+    // Another tool of the same step ended meanwhile, so the turn says it thinks.
+    ['a card beside other steps', { kind: 'thinking' }, { cards: 1 }, 'waiting for the user to answer a card'],
+    ['a long command', { kind: 'tool', tool: 'Bash' }, {}, 'working: Bash has run for 5 h'],
+    ['a command beside others', { kind: 'thinking' }, { tasks: true }, 'something it started still runs'],
+  ])('never takes %s for a stall', (_what, activity, more, words) => {
+    shows(activity, more);
+    pass(300 * MIN);
+    expect(list()).toContain(words);
+    expect(list()).not.toContain('stand still');
+    expect(w.nudges).toEqual([]);
+    untouched();
+  });
+
+  it('never takes subagents, or a turn it can not see into, for a stall', () => {
+    pass(300 * MIN);
+    expect(w.nudges).toEqual([]);
+    w.busy.delete(b1);
+    w.helpers.add(b1);
+    pass(300 * MIN);
+    expect(list()).toContain('something it started still runs');
+    expect(w.nudges).toEqual([]);
+    untouched();
+  });
+
+  it('leaves a chat I paused alone, and says nothing while the team is paused', () => {
+    store.setPaused(b1, true);
+    lose();
+    pass(60 * MIN);
+    expect(list()).toContain('the user paused its chat');
+    expect(() => run({ action: 'change', task: 1, to: b2 })).toThrow('the user paused its chat');
+    store.setPaused(b1, false);
+    teams.setPaused(id, true);
+    pass(60 * MIN);
+    expect(w.nudges).toEqual([]);
+    expect(state(1)).toMatchObject({ state: 'doing', chatId: b1 });
+  });
+
+  it('starts the clock again after the PC slept', () => {
+    shows({ kind: 'thinking' });
+    pass(MIN);
+    w.now += 9 * 60 * MIN;
+    teams.look();
+    expect(w.nudges).toEqual([]);
+    lose();
+    teams.look();
+    w.now += LOOK_GAP_MS + LOST_MS;
+    teams.look();
+    expect(w.nudges).toEqual([]);
+    expect(() => run({ action: 'accept', task: 1 })).toThrow("isn't finished");
+  });
+
+  it('counts what a turn waits for, and no server left running in the background', () => {
+    const turn = {
+      chatId: b1,
+      provider: 'claude' as const,
+      startedAt: 1,
+      activity: { kind: 'thinking' as const },
+      activitySince: 2,
+      toolUses: 0,
+    };
+    const ran = (kind: 'shell' | 'agent', background: boolean) => [
+      { chatId: b1, taskId: 'x', kind, description: '', background, startedAt: 1, lastTool: null, summary: null },
+    ];
+    const tasks = (running: ReturnType<typeof ran>) => turnSigns({ turn, running }, 0)?.tasks;
+    expect(tasks([])).toBe(false);
+    expect(tasks(ran('shell', true))).toBe(false);
+    expect(tasks(ran('shell', false))).toBe(true);
+    expect(tasks(ran('agent', true))).toBe(true);
+    expect(turnSigns({ turn: null, running: ran('agent', true) }, 1)).toBeNull();
+  });
+
+  it('judges a command by what is so that moment, not by the last look', () => {
+    // Its turn ended a second ago, after an hour of work.
+    shows({ kind: 'tool', tool: 'Bash' });
+    pass(60 * MIN);
+    lose();
+    expect(() => run({ action: 'accept', task: 1 })).toThrow("isn't finished");
+    // And the PC has just woken, before the first look.
+    teams.look();
+    pass(MIN);
+    w.now += 9 * 60 * MIN;
+    expect(() => run({ action: 'accept', task: 1 })).toThrow("isn't finished");
+    untouched();
+  });
+
+  it('is told again when it went on and stands still once more, a few times at most', () => {
+    for (let i = 0; i < MAX_STALL_WORDS + 2; i++) {
+      shows({ kind: 'tool', tool: 'Bash' });
+      pass(MIN);
+      shows({ kind: 'thinking' });
+      pass(QUIET_MS);
+    }
+    expect(w.nudges).toHaveLength(MAX_STALL_WORDS);
+  });
+
+  it('waits until the lead is free, and leaves one I stopped or paused alone', () => {
+    shows({ kind: 'thinking' });
+    w.busy.add(lead);
+    pass(QUIET_MS);
+    w.busy.delete(lead);
+    w.stopped.add(lead);
+    pass(MIN);
+    w.stopped.clear();
+    store.setPaused(lead, true);
+    pass(MIN);
+    expect(w.nudges).toEqual([]);
+    store.setPaused(lead, false);
+    pass(10_000);
+    expect(w.nudges).toHaveLength(1);
+  });
+
+  it('sees a turn that ended without a word, and waits for the lead to decide', () => {
+    run({ action: 'hand_out', tasks: [task('Lights', { to: b2, files: ['maps/lights'] })] });
+    lose();
+    teams.look();
+    pass(LOST_MS - 10_000);
+    expect(w.nudges).toEqual([]);
+    expect(() => run({ action: 'send_back', task: 1, note: 'x' })).toThrow('being built right now');
+    pass(10_000);
+    expect(w.nudges[0]).toContain('no report reached the list');
+    expect(w.nudges[0]).toContain('send_back 1');
+    // Its files are still its own: nobody was let in.
+    expect(state(2).holds).toBe('1 is in maps/lights');
+    untouched();
+  });
+
+  it('goes on with the same builder when the lead sends it back, and hears nothing of the old turn', () => {
+    lose();
+    pass(LOST_MS + 10_000);
+    run({ action: 'send_back', task: 1, note: 'Go on from the door.' });
+    expect(w.sent.map((s) => s.to)).toEqual([b1, b1]);
+    expect(w.sent[1]!.text).toContain('Go on from the door.');
+    teams.finished(w.sent[0]!.item, said('Late word of the old turn.'));
+    expect(state(1)).toMatchObject({ state: 'doing', chatId: b1 });
+    expect(w.told).toEqual([]);
+    report(b1, said('Map is in.'));
+    expect(state(1)).toMatchObject({ state: 'check', report: 'Map is in.' });
+    expect(w.told).toHaveLength(1);
+  });
+
+  it('goes to another builder once, and what I write to the old one does not bring it back', () => {
+    lose();
+    pass(LOST_MS + 10_000);
+    run({ action: 'change', task: 1, to: b2 });
+    expect(state(1)).toMatchObject({ state: 'doing', chatId: b2 });
+    w.busy.add(b1);
+    w.turn.set(b1, 900);
+    teams.follow(b1);
+    teams.finished(w.sent[0]!.item, said('Late.'));
+    teams.finished(900, said('Late too.'));
+    expect(state(1)).toMatchObject({ state: 'doing', chatId: b2 });
+    expect(w.sent.map((s) => s.to)).toEqual([b1, b2]);
+  });
+
+  it('can be accepted as it is, and keeps its task when it works again just before', () => {
+    lose();
+    pass(LOST_MS + 10_000);
+    w.busy.add(b1);
+    expect(() => run({ action: 'accept', task: 1 })).toThrow('being built');
+    w.busy.delete(b1);
+    expect(run({ action: 'accept', task: 1 })).toContain('Accepted task 1');
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it('says that I stopped it, and gives that chat nothing new by itself', () => {
+    lose('stopped');
+    w.stopped.add(b1);
+    pass(LOST_MS + 10_000);
+    expect(w.nudges[0]).toContain('That chat was stopped by the user, so leave it alone');
+    expect(w.nudges[0]).not.toContain('send_back 1');
+    run({ action: 'drop', task: 1 });
+    run({ action: 'hand_out', tasks: [task('Truck', { to: b1 })] });
+    expect(state(2).holds).toBe('its chat was stopped');
+  });
+
+  it('can be let go when its chat was deleted', () => {
+    lose();
+    store.archiveChat(b1);
+    store.deleteChatForever(b1);
+    pass(LOST_MS + 10_000);
+    expect(w.nudges[0]).toContain('its chat is gone');
+    run({ action: 'change', task: 1, to: b2 });
+    expect(state(1)).toMatchObject({ state: 'doing', chatId: b2 });
+  });
+
+  it('is shown to the lead with what to do, and to a builder without', () => {
+    shows({ kind: 'thinking' });
+    pass(QUIET_MS);
+    expect(list()).toContain('Seems to stand still:');
+    expect(list(b2)).toContain('may have stalled');
+    expect(list(b2)).not.toContain('Seems to stand still:');
+    expect([59_000, 5 * MIN, 60 * MIN, 125 * MIN].map(howLong)).toEqual([
+      'under a minute',
+      '5 min',
+      '1 h',
+      '2 h 5 min',
+    ]);
+  });
+});
+
 describe('who is on it', () => {
   it('hands the work of a builder that left to the others', () => {
     run({ action: 'hand_out', tasks: [task('Map', { to: b1 }), task('Truck', { to: b2 }), task('Sound', { to: b1 })] });
@@ -793,7 +1106,7 @@ describe('the words', () => {
     expect(note()).toContain('- The work as you start here: 1 being built, 1 waiting. It moves on while you talk');
     const on = teams.get(id).tasks[0]!.chatId!;
     report(on, said('Map is in. Walked it.'));
-    expect(note()).toMatch(new RegExp(`For you: task 1 [^.]*\\(chat ${on}\\)\\.`));
+    expect(note()).toMatch(new RegExp(`For you: task 1 [^.]*\\(Chat ${on} - Harbor Game builder [12]\\)\\.`));
   });
 
   it('count the list, and say why nothing goes out', () => {

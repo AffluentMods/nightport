@@ -146,6 +146,12 @@ describe.skipIf(!existsSync(LAB))('found by the words people use', () => {
     ? (JSON.parse(readFileSync(path.join(LAB, 'asked.json'), 'utf8')) as Record<string, string>)
     : {};
 
+  it('finds the live migration guide when ALTER hangs', () => {
+    for (const query of ['alter hangs', 'alter stuck waiting', 'alter freezes my app']) {
+      expect(ask(query, 'backend').hits[0]?.id, query).toBe('backend/migrations/rolling-schema');
+    }
+  });
+
   it('has 40 to 75 plain words for each guide, each once', () => {
     expect(Object.keys(words).sort()).toEqual(entries.map((e) => e.id).sort());
     for (const [id, line] of Object.entries(words)) {

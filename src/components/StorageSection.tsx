@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AppInfo, StorageCopy, StorageReport } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
-import { useRedactor } from '../recording';
+import type { DriveArchiveView, NightportApi } from '../../electron/shared/types';
+import { isRemote } from '../remote/bridge';
+import { useRecording, useRedactor } from '../recording';
 import { AutoArchivedList, AutoArchiveSettingsCard, useAutoArchive } from './AutoArchiveControl';
 import { confirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
@@ -40,6 +42,7 @@ export function StorageSection({
   onBackup(): void;
   onError(message: string): void;
 }) {
+  const recording = useRecording().state.on;
   const r = useRedactor();
   const [report, setReport] = useState<StorageReport | null>(null);
   const [looking, setLooking] = useState(false);
@@ -193,8 +196,82 @@ export function StorageSection({
         )}
       </SettingsGroup>
 
+      {!recording && !isRemote && <DriveArchiveSettings />}
       <AutoArchiveSettingsCard ctrl={autoArchive} id="settings-auto-archive" />
       <AutoArchivedList ctrl={autoArchive} />
     </div>
+  );
+}
+
+function DriveArchiveSettings() {
+  const [view, setView] = useState<DriveArchiveView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function run(input: Parameters<NightportApi['driveArchive']['run']>[0]) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      setView(await unwrap(api.driveArchive.run(input)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not open this archive.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details
+      className="set-card"
+      data-testid="drive-archive"
+      onToggle={(e) => {
+        if (e.currentTarget.open && !view && !busy) void run({ action: 'list' });
+      }}
+    >
+      <summary>Google Drive asset archive</summary>
+      <p>
+        Choose a synced folder for this session. Nightport keeps the originals and checks local copies only. Check
+        Google Drive separately for upload status and free space.
+      </p>
+      <fieldset disabled={busy} style={{ padding: 0, border: 0, minWidth: 0 }}>
+        {view?.folder ? (
+          <>
+            <p style={{ overflowWrap: 'anywhere' }}>{view.folder}</p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <button type="button" className="secondary" onClick={() => void run({ action: 'archive' })}>
+                Copy asset folder
+              </button>
+              <button type="button" className="secondary" onClick={() => void run({ action: 'list' })}>
+                Refresh list
+              </button>
+            </div>
+          </>
+        ) : (
+          <button type="button" className="secondary" onClick={() => void run({ action: 'enable' })}>
+            Choose Drive folder and enable
+          </button>
+        )}
+        {(view?.folder || error) && (
+          <button type="button" className="secondary" onClick={() => void run({ action: 'disable' })}>
+            Turn off archive
+          </button>
+        )}
+        <p role="status">{busy ? 'Working...' : error || view?.message}</p>
+        {view?.folder && view.records.length === 0 && <p>No archives in this folder yet.</p>}
+        {view?.records.map(({ archiveId, sourceLabel, createdAt, fileCount, totalBytes }) => (
+          <SettingRow
+            key={archiveId}
+            label={sourceLabel}
+            hint={new Date(createdAt).toLocaleString() + ' / ' + fileCount + ' files / ' + roomWords(totalBytes)}
+          >
+            <button type="button" className="secondary" onClick={() => void run({ action: 'verify', archiveId })}>
+              Verify locally
+            </button>
+            <button type="button" className="secondary" onClick={() => void run({ action: 'restore', archiveId })}>
+              Restore to folder
+            </button>
+          </SettingRow>
+        ))}
+      </fieldset>
+    </details>
   );
 }

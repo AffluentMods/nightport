@@ -61,6 +61,8 @@ export function checksForChange(info: GameInfo, changed: string[]): { ids: GameC
 }
 
 export class GameLoop {
+  /** Only the newest turn checking a folder can start a run after Git answers. */
+  private readonly scanning = new Map<string, symbol>();
   /** How often each chat's work failed since I last wrote; a builder's by its task (key). */
   private readonly tries = new Map<string, number>();
   /** Runs that began after a builder's turn, and what it was on: the list says something else by the time they end. */
@@ -110,33 +112,39 @@ export class GameLoop {
     const work = copy ? null : this.workOf(chatId);
     const tries = this.tries.get(this.key(chatId, work)) ?? 0;
     if (tries >= MAX_TRIES || this.d.shared(chatId)) return;
-    const { games } = this.d;
-    const info = await games.info(dir, this.d.tests(projectId), projectId);
-    if (!info || games.runningIn(dir)) return;
-    const last = games
-      .runsNow(projectId, 40, dir)
-      .find((r) => r.copy === copy && (!copy || r.chatId === chatId) && runState(r) !== 'stopped');
-    const changed = last ? await games.changedSince(last.id, dir) : await games.changedNow(dir);
-    if (!changed?.length) return;
-    const { ids, assets } = checksForChange(info, changed);
-    if (!ids.length) return;
-    // Git took its time: the next builder may be in these files by now, or a run of its own going. The end of that
-    // turn checks these changes along with its own.
-    if (this.d.shared(chatId) || !this.d.on(chatId) || games.runningIn(dir)) return;
-    if (work) this.starting.set(chatId, work);
+    const scan = Symbol();
+    this.scanning.set(dir, scan);
     try {
-      const run = await games.start({
-        projectId,
-        chatId,
-        dir,
-        copy,
-        asked: 'auto',
-        ids,
-        ...(assets ? { assets } : {}),
-      });
-      if (work && run.endedAt === null) this.work.set(run.id, work);
+      const { games } = this.d;
+      const info = await games.info(dir, this.d.tests(projectId), projectId);
+      if (!info || this.scanning.get(dir) !== scan || games.runningIn(dir)) return;
+      const last = games
+        .runsNow(projectId, 40, dir)
+        .find((r) => r.copy === copy && (!copy || r.chatId === chatId) && runState(r) !== 'stopped');
+      const changed = last ? await games.changedSince(last.id, dir) : await games.changedNow(dir);
+      if (!changed?.length || this.scanning.get(dir) !== scan) return;
+      const { ids, assets } = checksForChange(info, changed);
+      if (!ids.length) return;
+      // Git took its time: the next builder may be in these files by now, or a run of its own going. The end of that
+      // turn checks these changes along with its own.
+      if (this.d.shared(chatId) || !this.d.on(chatId) || games.runningIn(dir)) return;
+      if (work) this.starting.set(chatId, work);
+      try {
+        const run = await games.start({
+          projectId,
+          chatId,
+          dir,
+          copy,
+          asked: 'auto',
+          ids,
+          ...(assets ? { assets } : {}),
+        });
+        if (work && run.endedAt === null) this.work.set(run.id, work);
+      } finally {
+        this.starting.delete(chatId);
+      }
     } finally {
-      this.starting.delete(chatId);
+      if (this.scanning.get(dir) === scan) this.scanning.delete(dir);
     }
   }
 

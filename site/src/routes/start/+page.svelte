@@ -1,4 +1,5 @@
 <script>
+	import GetHelp from '$lib/components/GetHelp.svelte';
 	import { SITE_URL } from '$lib/site.js';
 	import { GUIDE, guideHref } from '$lib/guide.js';
 	import { prompt, handoff } from '$lib/assistant.js';
@@ -34,7 +35,7 @@
 			<ol>
 				<li><strong>Choose a setup.</strong> Tell your AI about your computer, tools and first task. Keep keys and sign-in details private.</li>
 				<li><strong><a href="/download">Install Nightport</a>.</strong> Connect one AI in Settings under AIs and accounts. Select <strong>Check all</strong> for signed-in tools. For an API or local model, use <strong>Test</strong> and <a href="/docs/guide/start#api-keys">create a profile</a>.</li>
-				<li><strong>Bring the note over.</strong> Review the handoff your AI writes. Press <kbd>Ctrl+J</kbd> in Nightport and paste it into <a href="/docs/guide/anywhere#ask-nightport">Ask Nightport</a>. Review each proposed change. New chats can start on Auto. Select <strong>Ask first</strong> under the message box before sending work if you want approval prompts.</li>
+				<li><strong>Bring the note over.</strong> Review the handoff your AI writes. Press <kbd>Ctrl+J</kbd> in Nightport and paste it into <a href="/docs/guide/anywhere#ask-nightport">Ask Nightport</a>. Review each proposed change. New chats can start on Auto. Select <strong>Ask first</strong> under the message box before sending work if you want tighter limits. <a href="/docs/guide/chats#permissions">What each AI may do</a>.</li>
 			</ol>
 			<a href="/docs">Follow the manual setup guide</a>
 		</div>
@@ -57,6 +58,7 @@
 		</div>
 		<p><a href="/llms.txt">AI index</a> &nbsp; / &nbsp; <a href="/llms-full.txt">All desktop help in one file</a> &nbsp; / &nbsp; <a href="/compare">Compare apps</a></p>
 	</section>
+	<GetHelp title="Setup not working?" />
 </div>
 
 <style>

@@ -409,8 +409,8 @@ Report in a short table: name, from, to, why, risk.`,
 3. Take away before you add: one main button, no number or badge that answers no question, no text said twice.
 4. Give it air and order: line things up, group what belongs together, keep one spacing scale.
 5. Use real words. Buttons say what they do. No made-up numbers, quotes or customers.
-6. Draw every state: empty, loading, error, very long text, one item, hundreds.
-7. Build it, take a picture at a wide and a narrow size, and look at it. Fix what looks wrong and look again.
+6. Start with safe defaults. Reveal advanced choices on request. Keep costs, permissions and recovery visible.
+7. Check empty, loading, error, long text and crowded states. Try the first task by keyboard at wide, narrow and 200% zoom. Inspect the pictures, fix and repeat.
 
 Avoid what every generated page has: three equal cards, purple gradients, tiny capital labels, emoji as icons.`,
   },
@@ -454,7 +454,7 @@ Report what blocks someone first, with the place, the measured value and the fix
 3. Buttons name the action and the thing: "Delete chat", not "OK".
 4. An error says what happened, why if that helps, and what to do next. No blame, no codes alone.
 5. Cut filler: "simply", "just", "seamless", "powerful", "in order to", "please note". Cut every sentence that says nothing new.
-6. Avoid what sounds generated: lists of three, "not only, but also", grand endings, praise.
+6. Read the label without context. Can a new user predict the result, cost and how to undo it? Test the error with a failed attempt.
 7. Keep the facts and the user's own voice. Never add a claim.
 8. Use the same word for the same thing everywhere.
 

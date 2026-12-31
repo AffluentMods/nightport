@@ -1,0 +1,31 @@
+[
+  {
+    "id": "custom/media-production/video-continuity",
+    "title": "Generate a consistent character across video shots and repair flicker",
+    "summary": "Plan a camera move, pass a reference frame between takes and find props that change during an AI video cut.",
+    "when": "The outfit drifts, a hand warps or a slow push in looks like a zoom. Compare takes before committing to an edit.",
+    "keywords": [
+      "video generation",
+      "image to video",
+      "camera movement",
+      "consistent character",
+      "props",
+      "flicker",
+      "cuts",
+      "prompt",
+      "dolly",
+      "zoom",
+      "AI video",
+      "continuity",
+      "reference frame"
+    ],
+    "sources": [
+      "https://cloud.google.com/vertex-ai/generative-ai/docs/video/video-gen-prompt-guide",
+      "https://ffmpeg.org/ffmpeg-filters.html#select_002c-aselect",
+      "https://ffmpeg.org/ffmpeg-filters.html#tile"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision\nWatch the cut with the sound off. What should the viewer recognize in a quarter second? For a courier delivering the last light to a flooded station, keep the amber lantern, its bent handle and the courier's red right glove visible. If the story depends on the exact shape of the lantern mechanism, render that insert with the same 3D asset. Use generated footage for mist and distant motion. Record actual software for a product demo.\n\n## Worked example\nMake a 4 second test at 24 fps before extending the scene. The edit has 96 frames numbered 0 to 95. Draw two stills side by side at phone size. Cover the courier's face. If the direction of travel or identity is unclear, change the pose or light before generating motion.\n\nWrite down what survives the cut. The courier wears a charcoal oilskin with one brass clasp. Red glove on the right hand, bent handle in that glove. Blue window light from screen left, warm light below the chin. Keep the camera on the same side of the walk from left to right. Save a clean reference you have rights to, its crop, the model version and the settings with the take. A repeated seed alone cannot guarantee identity.\n\n1. Frames 0 to 47. For text to video, combine those fixed details with this direction. \"Medium profile. The courier lifts the lantern to chest height. The camera travels slowly forward at a fixed focal length. A nearby railing slides past the left edge. The far windows barely move.\" This is a dolly in. Compare the railing against the window. If the whole image just grows together, test a closer railing or a real camera path. A lens zoom from a stationary camera keeps the perspective.\n2. Frames 48 to 95. Pick a sharp frame just before the hand stops. For image to video, if supported, start from a crop with room above the handle. Try \"Locked close shot. The lantern finishes rising. Its handle settles once. Mist passes behind it.\" Keep the starting height and motion direction from the outgoing shot. Leave extra frames on both takes for trimming. Cut on the lift, then play at full speed to catch repeated motion.\n3. Change one thing per retry. If the clasp duplicates during the push, try a locked camera with the same action and reference. If both fail at the hand crossing the coat, change the blocking so the hand crosses sky. Preserve the approved opening. Never feed a warped frame into the next shot.\n\n## Inspect and repair\nFor a 24 fps edit, make a grid of frames 42 through 53 with FFmpeg. Read left to right. The cut falls between the two rows. Run on a new output path.\n\n```sh\nffmpeg -i edit.mkv -vf \"select=between(n\\,42\\,53),scale=240:-2,tile=6x2\" -frames:v 1 cut.png\n```\n\n- Compare the last two images above with the first two below. Trace the grip, handle, gaze, horizon and shadow direction. A crop change is fine. A glove swapping hands requires a different take or insert. Mirroring also swaps lighting and any text.\n- A one-frame brightness jump on a stationary wall needs a check against the light source. Inspect a fixed patch before and after the jump. If the entire exposure pulses, match exposure across the shot. If only the fingers melt, exposure correction cannot help. Trim, replace the short interval with a motivated detail shot or regenerate that action. Interpolating through broken anatomy can spread it.\n- If the actor pauses twice, trim the duplicate hold on the incoming side. Keep room tone continuous through the cut. Watch once without the grid, then inspect every frame of the delivery encode. A clean seam says nothing about the rest of the shot.\n\n## Failure check for a cut that hides a reversal\nMark the lantern centre in frames 46, 47, 48 and 49. Compare the direction from 46 to 47 with the direction from 48 to 49. Ignore the jump across the cut because the new framing changes screen coordinates. If the hand carries the light rightward in one shot and leftward in the next, check for a camera-axis crossing. A neutral head-on insert can reorient the viewer. If the glove actually changes hands behind an obstruction, inspect the exit using custom/media-production/character-occlusion.\n\n## Checks\nShow an unlabeled A/B to a fresh viewer. Ask which hand held the lantern, where the courier went and where motion jumped. Keep the simpler take if the moving camera hides the action. Record the rejected frame and the repair beside the edit.\n\nProof: tests/unit/video-continuity.test.ts checks discovery. Run python tests/unit/video-continuity/seam.py with FFmpeg and Pillow for a lossless synthetic cut with a one-frame defect and a clean control. This verifies frame selection and layout only. Generated performance and visual quality require review."
+  }
+]

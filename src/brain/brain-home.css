@@ -1,0 +1,259 @@
+/* The Brain's first page: a search, then plain lists. The app's own tokens, flat, nothing under 12px. */
+
+.bh {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.bh-page {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 40px 28px 48px;
+}
+
+.bh ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bh-head {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bh-head h1 {
+  padding: 0 2px;
+  overflow-wrap: anywhere;
+}
+
+.bh-search {
+  position: relative;
+}
+
+.bh-search > svg {
+  position: absolute;
+  left: 15px;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--color-text-3);
+  pointer-events: none;
+}
+
+.bh-search > kbd {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.bh-search input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px 0 42px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-lg);
+  background: var(--color-control);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+}
+
+.bh-search input:placeholder-shown {
+  padding-right: 44px;
+}
+
+.bh-search input::placeholder {
+  color: var(--color-text-3);
+}
+
+.bh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bh-actions button {
+  min-height: 32px;
+  padding: 0 12px;
+}
+
+.bh-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+  color: var(--color-danger);
+}
+
+.bh-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  margin-top: 32px;
+}
+
+.bh-two {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 28px 32px;
+  align-items: start;
+}
+
+.bh-two > :only-child {
+  grid-column: 1 / -1;
+}
+
+.bh-list h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 0 10px;
+  font-size: var(--text-base);
+}
+
+.bh-count {
+  color: var(--color-text-3);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.bh-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-md);
+}
+
+.bh-row:hover {
+  background: var(--color-hover);
+}
+
+button.bh-open,
+button.bh-open:hover {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 5px 10px;
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 400;
+  text-align: left;
+}
+
+.bh-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  color: var(--color-text-2);
+}
+
+.bh-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.bh-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.4;
+}
+
+.bh-name,
+.bh-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bh-name {
+  font-weight: 500;
+}
+
+.bh-line,
+.bh-aside,
+.bh-state {
+  font-size: var(--text-sm);
+}
+
+.bh-line {
+  color: var(--color-text-2);
+}
+
+.bh-aside {
+  flex: none;
+  color: var(--color-text-3);
+}
+
+.bh-state {
+  flex: none;
+  font-weight: 500;
+}
+
+.bh-state.needs {
+  color: var(--color-warn);
+}
+
+.bh-state.works {
+  color: var(--color-ok);
+}
+
+button.bh-map {
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+  margin-right: 6px;
+  color: var(--color-text-3);
+}
+
+.bh-more {
+  margin: 4px 0 0 2px;
+}
+
+.bh-empty {
+  max-width: 56ch;
+  padding: 0 2px;
+}
+
+.bh-empty h2 {
+  margin-bottom: 6px;
+}
+
+.bh-empty p {
+  color: var(--color-text-2);
+}
+
+.bh-empty button {
+  margin-top: 14px;
+}
+
+@container brain (max-width: 760px) {
+  .bh-page {
+    padding: 24px 16px 32px;
+  }
+
+  .bh-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Very narrow, or a large text size: the time gives its room to the name. */
+@container brain (max-width: 420px) {
+  .bh-aside {
+    display: none;
+  }
+}

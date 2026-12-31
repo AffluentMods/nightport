@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 
-/** Phone-width screens: the sidebar becomes a drawer over the page (see .app.narrow in styles.css). */
-export const NARROW_QUERY = '(max-width: 760px)';
+/** Narrow windows and phone screens: the sidebar becomes an overlay drawer so main panes stay reachable. */
+export const NARROW_QUERY = '(max-width: 860px)';
 
 export const isNarrow = (): boolean => typeof window !== 'undefined' && window.matchMedia(NARROW_QUERY).matches;
 
-/** True while the page is phone-width; follows rotation and window resizes. */
+/** True while the page is narrow enough for the overlay sidebar drawer; follows rotation and window resizes. */
 export function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(isNarrow);
   useEffect(() => {

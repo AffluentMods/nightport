@@ -39,7 +39,7 @@ import { AppLinks } from './components/FileLinks';
 import { api, unwrap } from './api';
 import { useRecording, useRecordingNames, useRedactor } from './recording';
 import type { Crew, ModelProfile } from '../electron/shared/profiles';
-import { FirstRunOnboarding } from './components/FirstRunOnboarding';
+import { FirstRunOnboarding, isVerifiedCliReady } from './components/FirstRunOnboarding';
 import { GetStartedPane } from './components/GetStartedPane';
 import { GuideCard, HelpPane } from './help/HelpPane';
 import { Tour, markTourSeen, tourSeen } from './help/Tour';
@@ -89,7 +89,7 @@ import { OrchestratorPane } from './components/OrchestratorPane';
 import { NotePane } from './components/NotePane';
 import { CommandPalette, type Command } from './components/CommandPalette';
 import { WindowBar, TopBar, type Location } from './components/TitleBar';
-import { isNarrow, useNarrow } from './remote/useNarrow';
+import { useNarrow } from './remote/useNarrow';
 import { AppStatusBar, SidebarStatus, TodayTokens, UsageLine } from './components/StatusBar';
 import { useModelName } from './components/ChatMark';
 import { Icon } from './components/Icon';
@@ -206,7 +206,7 @@ export function App() {
   useEffect(() => {
     if (!noKeys) return;
     unwrap(api.providers.status())
-      .then((all) => setCliReady(all.some((s) => s.ok && (s.id === 'claude' || s.id === 'codex' || s.id === 'gemini'))))
+      .then((all) => setCliReady(all.some(isVerifiedCliReady)))
       .catch(() => setCliReady(false));
   }, [noKeys]);
   const needsOnboarding = noKeys && cliReady === false;
@@ -539,12 +539,14 @@ export function App() {
     setUsageFor(account);
   };
   const [palette, setPalette] = useState<Command[] | null>(null);
-  // On a phone-width screen the sidebar is a drawer: closed at first, and closed again on each move.
+  // On a phone-width screen the sidebar is a drawer: closed at first, and closed again on each move. What I chose for
+  // a wide window is kept apart from it, so it is as I left it once there is room again.
   const narrow = useNarrow();
-  const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
-  useEffect(() => {
-    if (narrow) setSidebarOpen(false);
-  }, [narrow, view]);
+  const [wideSidebar, setWideSidebar] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => setDrawerOpen(false), [narrow, view]);
+  const sidebarOpen = narrow ? drawerOpen : wideSidebar;
+  const setSidebarOpen = narrow ? setDrawerOpen : setWideSidebar;
   const [setups, setSetups] = useState(0);
   const showingNeeds = pageView.kind === 'needs';
   // Those come from outside the app, with no event: looked for as Needs you does (SetupProposals.tsx).
@@ -1899,6 +1901,15 @@ export function App() {
   const cardsWaiting = Object.values(activity).reduce((n, a) => n + a.waiting, 0);
   // Huddles whose rounds are over wait for me too: end them, or keep talking.
   const checking = useRunningChecks();
+  const currentHuddle = pageView.kind === 'huddle' ? pageView.huddleId : null;
+  const topHuddles = huddleList
+    .filter((h) => h.status === 'running' || h.ready || h.id === currentHuddle)
+    .sort(
+      (a, b) =>
+        Number(b.id === currentHuddle) - Number(a.id === currentHuddle) ||
+        Number(!!b.ready) - Number(!!a.ready) ||
+        b.startedAt - a.startedAt,
+    );
   const huddlesWaiting = useMemo(() => huddleList.filter((h) => h.ready), [huddleList]);
   const huddleProject = useCallback((h: HuddleSummary) => projectOfHuddle(h, chats), [chats]);
   const needsYou = cardsWaiting + reviewsWaiting + huddlesWaiting.length + setups;
@@ -2334,8 +2345,11 @@ export function App() {
             onOpenChecks={() => setView({ kind: 'checks' })}
           />
           <main className="main">
-            {!isRemote && openChatTabs.length > 0 && (
+            {!isRemote && (openChatTabs.length > 0 || topHuddles.length > 0) && (
               <TabStrip
+                huddles={topHuddles}
+                currentHuddle={currentHuddle}
+                openHuddle={openHuddle}
                 tabs={openChatTabs}
                 pins={tabPins}
                 onMove={(from, to) => setOpenTabIds((ids) => moveTab(ids, from, to))}
@@ -2401,6 +2415,27 @@ export function App() {
                   onDismiss={() => {
                     setOnboardingDismissed(true);
                     setOnboardingOpen(false);
+                  }}
+                  onUseCli={async (provider) => {
+                    const show = opening();
+                    const pid = newChatProject?.id ?? (await unwrap(api.projects.general())).id;
+                    if (!newChatProject) await loadProjects();
+                    const chat = await unwrap(
+                      api.chats.create({
+                        projectId: pid,
+                        worktree: false,
+                        provider,
+                      }),
+                    );
+                    await loadChats(pid).catch(() =>
+                      setChats((prev) => ({
+                        ...prev,
+                        [pid]: [...(prev[pid] ?? []).filter((c) => c.id !== chat.id), chat],
+                      })),
+                    );
+                    setOnboardingDismissed(true);
+                    setOnboardingOpen(false);
+                    show({ kind: 'chat', chatId: chat.id });
                   }}
                   onComplete={({ profile }: { profile: ModelProfile }) => {
                     setOnboardingDismissed(true);

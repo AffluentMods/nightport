@@ -697,7 +697,7 @@
 
 .core-card {
   height: 22px;
-  max-width: 210px;
+  max-width: min(210px, 100%);
   padding: 0 6px 0 4px;
   font-size: 12.5px;
   font-weight: 600;
@@ -1738,6 +1738,7 @@
 }
 
 .core-main {
+  container-type: inline-size;
   position: relative;
   flex: 1;
   min-width: 0;

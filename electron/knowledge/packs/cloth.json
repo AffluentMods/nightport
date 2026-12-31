@@ -1,0 +1,32 @@
+[
+  {
+    "id": "game/animation/cloth-cape",
+    "title": "Pin a cape at the shoulders and bake the cloth in Blender",
+    "summary": "Isolate collar drift, a hem that clips through the floor and a stale simulation cache using three short bakes.",
+    "when": "A cloak falls off the character, passes through the torso or keeps replaying old folds after an edit.",
+    "keywords": [
+      "cloth simulation",
+      "cape",
+      "cloak",
+      "Blender",
+      "pin group",
+      "shoulders",
+      "hem",
+      "floor collision",
+      "cloth cache",
+      "bake",
+      "self collision",
+      "drape"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/4.0/physics/cloth/settings/shape.html",
+      "https://docs.blender.org/manual/en/4.0/physics/cloth/settings/collisions.html",
+      "https://docs.blender.org/manual/en/4.0/physics/cloth/settings/cache.html",
+      "https://docs.blender.org/manual/en/4.0/physics/cloth/settings/physical_properties.html",
+      "https://docs.blender.org/api/4.0/bpy.types.ClothSettings.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision\nFor a fixed camera shot, bake a repeatable drape in Blender. For a playable character who can turn at any moment, use this shot to judge the shape and timing. Build the live cape with the target engine's cloth solver or a short chain of animated bones. A Blender point cache does not travel with an ordinary skeletal export. Check a turn and a sudden stop in the destination before dressing the entire cast.\n\n## Worked example\nMake a copy. Start with a single sheet of evenly spaced quads, one metre wide and about 1.6 metres long. Keep thickness and smoothing after Cloth. Apply scale on the unrigged test panel. Lay it out behind the shoulders, clear of the body. Give it a slight downward slope so gravity has room to swing the hem down. Set 24 fps and use frames 1 through 48.\n\n1. Leave the character out. On the panel add Cloth. Create a vertex group called Neck. In Edit Mode select just the top row and assign weight 1. In Physics, Cloth, Shape choose Neck under Pin Group. Deselect everything and use Select on the group to confirm exactly which points belong. A named group alone does nothing until the modifier uses it.\n2. Play from frame 1. The collar should stay put while the rest swings. If the whole sheet drops, check the group assignment. If it stays as stiff as a board, check for weights covering the whole sheet before reducing bending stiffness. Tension resists stretch. Bending resists folding.\n3. Add a broad ground plane at Z = 0. Give the plane Collision physics. On the cape enable Object Collisions. Start with 0.01 m outer thickness on the plane and 0.01 m collision distance on the cloth. At this scale a small visible gap is expected. Measure it before adding thickness to the rendered cape.\n4. Bring the body back as a smooth collision proxy following the rig. Keep it available to the solver. Put the deformation driving the pinned strip before Cloth on the cape. Check that strip with Cloth disabled during a shoulder turn, then enable Cloth and recompute from the start. If the strip is already wrong, correct the rig weights first.\n\n## Failure modes\n- The cape snaps away on frame 2. Check the starting pose from the side and inside the collar. A point already inside a collider cannot reliably choose the outside. Separate surfaces and give the fabric several settling frames.\n- The cloth cuts through on a fast turn. Try the same turn at half speed. If that helps, increase simulation Quality Steps, then collision Quality separately. Compare at the original speed after each change. Avoid hiding tunneling with a margin that makes the cloth hover.\n- The cloak passes through itself. Enable Self Collisions only after body contact works. Inspect a folded corner. An excessive separation distance compared with adjacent point spacing can force the sheet apart.\n- A changed pose still shows yesterday's folds. In Cache use Free Bake for a baked run, clear any stale preview and go back to the start. Confirm the frame range, rig action, topology and upstream subdivision levels. Keep preview and render subdivision equal. Save a working copy before baking to disk. Scrub a late frame and return to an earlier one after baking. Reopen the saved project to check disk persistence before handing it off.\n\n## Checks\nRun this in a fresh background process. It resets the scene. It uses an in-memory cache and needs no character files.\n\n```sh\nblender --background --factory-startup --python-exit-code 1 -P tests/unit/knowledge/creative/cape.py\n```\n\nThe Blender 4.0.1 fixture uses 11 by 17 vertices with the collar at 1.2 m, 8 quality steps and collision quality 4. Each trial starts fresh. It measures every frame at the original vertices, then jumps back to frame 26 to check replay.\n\n- With no pins or floor the collar moved more than 6 m. A stationary sheet here would indicate a broken test.\n- With 11 pinned points and no floor the lowest point reached Z = -0.40617 m. The collar stayed within 1 mm.\n- With the same pins and ground collision the lowest point stayed at Z = 0.01995 m. The check allows 1 mm penetration and requires the hem to come within 8 cm. A cape frozen in the air would fail.\n\nThese numbers describe this grid and solver version. The test leaves self collision off. It does not check a moving rig, disk persistence or game playback.\n\n- Proof: tests/unit/cloth-cape.test.ts checks search and reading. The separate Blender command checks pinning, ground contact and cached playback."
+  }
+]

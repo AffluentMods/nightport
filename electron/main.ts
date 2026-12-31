@@ -1,3 +1,6 @@
+import { ZestSshConnector } from './zestssh/connector';
+import { CipherZestSshSecretStore } from './zestssh/storage';
+import { desktopTransport } from './zestssh/http';
 import { ASSISTANT_BRIEF } from './chat/assistant';
 import {
   BrowserWindow,
@@ -759,6 +762,15 @@ function main(): void {
       decrypt: (b) => safeStorage.decryptString(b),
     };
     const secrets = new Secrets(path.join(userData, 'keys'), cipher);
+    const zestssh = new ZestSshConnector({
+      stateStore: store,
+      secretStore: new CipherZestSshSecretStore(path.join(userData, 'keys'), cipher),
+      transport: desktopTransport,
+    });
+    void zestssh.init().catch(() => log.warn('zestssh_init_failed', {}));
+    store.onForgetZestSsh = (id) => {
+      void zestssh.forgetChat(id).catch(() => log.warn('zestssh_cleanup_failed', { chatId: id }));
+    };
     const mcpServers = new McpServers(store, secrets);
     // My browser, through the Nightport extension: the built-in MCP server "browser" while it's on.
     browser = layer.browser({
@@ -1737,6 +1749,7 @@ function main(): void {
     if (account?.status().signedIn) void account.accessToken().catch(() => undefined);
 
     const ipc = registerIpc({
+      zestssh,
       perfOp: (name) => perfMonitor?.beginOp(name) ?? (() => undefined),
       watch: watchFolders,
       keepAwake,

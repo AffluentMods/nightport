@@ -1,6 +1,7 @@
 <script>
 	// /faq: common questions, answered from what the app and the account really do
 	// (electron/account, the docs pages).
+	import GetHelp from '$lib/components/GetHelp.svelte';
 	import { SITE_URL } from '$lib/site.js';
 	import { FAQ_GROUPS as groups } from '$lib/faq.js';
 </script>
@@ -33,6 +34,7 @@
 			More detail: <a href="/pricing">pricing</a>, <a href="/account">your account</a>,
 			<a href="/docs/security">privacy and security in the app</a>.
 		</p>
+		<GetHelp title="Question not here?" />
 	</article>
 </div>
 

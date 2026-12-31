@@ -1,0 +1,36 @@
+[
+  {
+    "id": "backend/data-modelling/recurring-meetings",
+    "title": "Schedule recurring meetings for guests across time zones",
+    "summary": "Keep a weekly appointment at the same local hour through daylight saving changes. Handle missing and repeated hours, moved dates and changes in time zone law.",
+    "when": "A calendar event shifts by an hour for some guests, a weekly meeting goes missing at DST or someone wants to move one occurrence.",
+    "keywords": [
+      "recurring meeting",
+      "repeating appointments",
+      "guests",
+      "time zones",
+      "daylight saving",
+      "DST",
+      "calendar event",
+      "weekly",
+      "recurrence",
+      "RRULE",
+      "TZID",
+      "EXDATE",
+      "fold",
+      "zoneinfo",
+      "iCalendar"
+    ],
+    "sources": [
+      "https://www.rfc-editor.org/rfc/rfc5545#section-3.3.5",
+      "https://www.rfc-editor.org/rfc/rfc5545#section-3.3.10",
+      "https://www.rfc-editor.org/rfc/rfc5545#section-3.8.4.4",
+      "https://www.rfc-editor.org/rfc/rfc5545#section-3.8.5.3",
+      "https://docs.python.org/3/library/zoneinfo.html",
+      "https://www.iana.org/time-zones/"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision and alternatives\nAsk the organizer which clock should stay fixed. A Monday class at 09:00 in New York follows the school clock. A maintenance call at 14:00 UTC follows a global clock. Both start together on March 2, 2026. A week later the class starts an hour before the call. Saving only the first instant loses that choice.\n\nFor the class, store a stable series UID, local start 2026-03-02 09:00, IANA zone America/New_York, rule FREQ=WEEKLY;COUNT=5 and duration. Specify whether the end means 60 elapsed minutes or a particular wall time. For elapsed minutes add to the UTC instant. For a wall end resolve both boundaries and check their order. Keep guests and responses under the series, with overrides per occurrence. Resolve each start once, then display that instant in each guest's zone with the local date. A traveler changing display zone never moves the class.\n\nFor the maintenance call use a UTC start and UTC recurrence. Keep an all-day holiday as a date. A floating time without a zone means each reader's own clock and can put guests in different calls. Reject ambiguous abbreviations like CST at entry.\n\n## Worked example\nNew York advances March 8. London advances March 29. Watch what happens to the London guest even though the teacher never changes the schedule.\n\n| Monday in 2026 | New York | UTC | Europe/London | Asia/Kathmandu |\n| --- | --- | --- | --- | --- |\n| March 2 | 09:00 | 14:00 | 14:00 | 19:45 |\n| March 9, 16, 23 | 09:00 | 13:00 | 13:00 | 18:45 |\n| March 30 | 09:00 | 13:00 | 14:00 | 18:45 |\n\nTry this bounded weekly example with Python 3.9+ and an installed IANA database (system data or the tzdata package). Pass a naive local datetime. Try both readings and round-trip each through UTC. An invented time in a spring gap comes back as a different clock reading. Deduplicate in UTC so the two readings of a repeated hour stay distinct.\n\n```python\nfrom datetime import datetime, timedelta, timezone\nfrom zoneinfo import ZoneInfo\n\ndef readings(local, zone):\n    if local.tzinfo is not None:\n        raise ValueError(\"expected a local clock reading\")\n    candidates = {local.replace(tzinfo=zone, fold=f).astimezone(timezone.utc)\n                  for f in (0, 1)}\n    return sorted(t for t in candidates\n                  if t.astimezone(zone).replace(tzinfo=None) == local)\n\ndef weekly(start, tzid, count, excluded=()):\n    if not 1 <= count <= 52:\n        raise ValueError(\"expected 1 to 52 starts\")\n    zone = ZoneInfo(tzid)\n    remaining = count\n    for week in range(104):\n        key = start + timedelta(weeks=week)\n        options = readings(key, zone)\n        if not options:\n            if week == 0:\n                raise ValueError(\"choose a valid first start\")\n            continue\n        remaining -= 1\n        if key not in excluded:\n            yield key, options[0]\n        if remaining == 0:\n            return\n    raise ValueError(\"expansion limit reached\")\n\nfor key, instant in weekly(datetime(2026, 3, 2, 9), \"America/New_York\", 5):\n    print(key.date(), instant.astimezone(ZoneInfo(\"Europe/London\")))\n```\n\n## Failure modes\n- Adding 168 elapsed hours to March 2 gives 10:00 New York on March 9. Advance calendar dates in the series zone before conversion.\n- A weekly 02:30 starting March 1 skips March 8 in New York. Generated nonexistent times and impossible dates like February 30 do not spend COUNT under RFC 5545 section 3.3.10. Three starts land March 1, 15 and 22. EXDATE removes March 15 after counting, leaving two. Merge extra RDATE starts without duplicates and let exclusions win.\n- A typed first start in a gap gets a correction prompt here. Imported explicit DATE-TIME values with TZID have a different rule under section 3.3.5. Apply the offset before the gap. For a doubled 01:30 on November 1 the first reading wins (05:30 UTC). Show the other reading (06:30 UTC) if offering a deliberate reschedule. Verify recipient calendar behavior on import.\n- Moving March 16 to Tuesday should leave one meeting. Key the override by UID and original RECURRENCE-ID (Monday 09:00 in the series zone), store Tuesday separately and replace the original when expanding. Match the original value type and zone. Include moves into the requested window even when the old date falls outside it. Replaying the same revision must leave one reminder.\n- Local laws change. Cache a bounded horizon with series revision and zone database version. After updating rules reload zone objects, recompute future local commitments and compare instants by original key. Replace pending reminders for changed starts and flag affected guests for review. Preserve past attendance and fixed UTC commitments.\n\n## Checks\nRun python tests/unit/knowledge/backend/meetings.py offline. Compare the five Mondays, gap, fold, exclusions and a half-hour transition. Search and reading checks live in tests/unit/recurring-meetings.test.ts. The example covers weekly starts only. Use a calendar library for imported zone definitions, arbitrary rules and exceptions. No invitations or calendar providers are involved."
+  }
+]

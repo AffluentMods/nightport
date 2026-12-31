@@ -58,7 +58,7 @@ Hold back what wasn't asked for: menus, saves, shops and online play each need a
 4. Floaty: more gravity on the way down than up, and a shorter jump when the button is let go. Stiff: quick speeding up and slowing down, not none.
 5. Weak: layer sound, a short pause of a few frames, a flash, a reaction of what was hit, a small camera or controller shake. Sound does the most for the least work.
 6. Never shake or move the camera in a headset, and let people turn shake and flashes off on a screen.
-7. Change one thing at a time. Leave each number where it can be tuned, with its old value in your report, so the user can compare.
+7. Replay the same input before and after one tweak on target hardware. Compare response frames and player misses. Keep the old value for rollback.
 
 You can't feel it. Say what you changed and what to try, and let the user judge.`,
   },
@@ -147,7 +147,8 @@ In your report, name what you tested with two clients and what you didn't.`,
 3. Model: real size in the engine's units, facing the engine's way, pivot where it is held or stands. No hidden faces, no stray parts, one material where it can be.
 4. Cost: simpler versions for the distance on anything seen from afar, plain shapes for collision, never the full model. Textures only as large as they are seen, in powers of two, packed where the project packs them.
 5. Reuse a material the game has before adding another.
-6. Generated or bought: check its licence allows this use, and keep where it came from beside it. Paid generation needs the user's yes, with the price.
+6. For mechanical parts, furniture and architecture use Blender directly. For organic sculpts use Blender or an approved generator followed by scripted Blender cleanup and manual checks. Read game/mesh-preparation/cleanup-in-a-fixed-order. Keep raw output out of games and stores. For a source pack check each input for standalone redistribution and sublicensing rights.
+Generated or bought: check its licence allows this use, and keep where it came from beside it. Paid generation needs the user's yes, with the price.
 7. Bring it in through the engine's own import, then look at it in the game's light, not alone in a viewer.
 8. Report: triangles, texture sizes, materials, file size, and the budget it had.`,
   },

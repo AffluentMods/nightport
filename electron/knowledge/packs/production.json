@@ -1,17 +1,35 @@
 [
   {
     "id": "game/asset-pipeline/generated-mesh-handoff",
-    "title": "Take a generated mesh through Blender into a game",
-    "summary": "Choose between Tripo, Meshy and a manual blockout. Verify the imported asset and the rights to use it.",
-    "when": "An AI model looks good in the generator but arrives at the wrong scale, has too many vertices or costs more than expected.",
-    "keywords": ["Tripo3D", "Meshy", "Blender", "GLB", "generated model", "PBR", "retopology"],
-    "body": "## Decision\nKeep the existing toolchain. Start with a manual silhouette for a background prop. For an approved generation job, choose one service, confirm API access separately from the website and get a total cost limit. Do not upload reference art without permission. Save the generation settings and applicable license with the source. Check redistribution separately before including raw assets.\n\n## Worked example\nFor a two metre gate, put a reference cube beside the mesh. At the review date Tripo H3.5 standard textured image to 3D listed $0.30 plus $0.10 per attempt. Three attempts would be $1.20 before extra operations. Meshy API requires Pro or higher and uses plan credits. Recheck current terms. Keep the original, clean a copy in Blender, check normals, unwrap and bake. Export GLB, then load it into an empty target scene.\n\n## Failure checks\nMeasure height and hinge pivot against the blockout. Walk through the open gate and try the closed collider. Inspect normal maps under moving light. Compare imported triangle, vertex and memory counts with the project budget. UV seams and flat shading can split vertices. Reject missing textures even if the Blender viewport looks correct.",
+    "title": "Choose Blender or Tripo and Meshy for game assets",
+    "summary": "Model mechanical props in Blender. Clean organic sculpts, budget material slots and verify collision and resale rights.",
+    "when": "Choose how to build a game prop or creature, or repair generated meshes before import.",
+    "keywords": [
+      "Tripo3D",
+      "Meshy",
+      "Blender",
+      "GLB",
+      "generated model",
+      "PBR",
+      "retopology",
+      "hard surface",
+      "furniture",
+      "organic",
+      "Quest",
+      "material slots",
+      "draw calls",
+      "kit_palette",
+      "collision hull"
+    ],
+    "body": "## Decision\nUse the studio's two routes. Build furniture, architecture and hard surface parts directly in Blender by hand or with procedural geometry. Never send these through Tripo or Meshy for this workflow. A straight handle on an organic shape still belongs in Blender. Start from measured dimensions and a blockout, apply scale, keep planes flat, bevel edges to catch a highlight and make lettering a crisp stencil. Model the interior if a player can open it. Separate hinges, switches and drawers at their real axes.\n\nFor creatures, statues, foliage, skulls, plush toys and folded cloth, compare a hand sculpt with an approved paid Tripo or Meshy draft. Choose by usable silhouette and repair time. Check plan and API access separately, set a total cost cap including retries and never upload unapproved references. Save the terms. A paid plan alone does not clear raw redistribution. Record commercial game use separately from standalone resale. Reserve premium_original for reviewed, entirely human-authored Blender originals with clear rights to every component. Cleaning a generated mesh does not qualify it.\n\n## Worked example\nBlock out a two metre cabinet with a hinged door and an ornamental skull. Make a hollow shell, separate door and knob in Blender. Use a centred box on a solid prop with a centred origin. On the cabinet fit separate collision boxes to the sides and back. Offset the door box from its hinge so it follows the swing. A single hull across the opening stops the player reaching inside.\n\nUse a shared PBR palette such as kit_palette. Map body, bolts and trim to different swatches with UVs. Share one opaque material and reserve a second for glass if necessary. Remove unused slots and inspect imported sections on every moving piece. Aim for 1 to 3 material slots per PC prop and 1 to 2 on Quest or mobile. These are studio budgets. Multiple meshes, depth and shadow passes can still multiply draws. Compare the same populated camera view on the target device before and after consolidation.\n\n## Blender cleanup pass\nAllow five minutes for initial triage on the skull. Never ship a raw generation. Set scale against the cabinet and place the pivot at bottom centre for a resting prop or at the intended socket for an attachment. Repair holes, normals and intersections. Replace melted bolts or straps with clean geometry. Decimate a copy for a static sculpt while protecting silhouette and UV seams. Retopologise deforming regions around joints. Build PC and standalone headset LODs and a tight simple collision hull. Remove baked shadows and highlights from base colour, unwrap and rebake detail, then tune roughness and metallic under moving lights. If it needs more time, rebuild or continue repair.\n\n## Failure checks\nExport FBX or GLB and reimport into an empty target scene. Measure height, open the door through its full arc and reach for the shelf with the collider visible. Drop the freestanding object on a level plane and check for floating. Inspect LOD transitions at gameplay distance, missing textures and reversed normals. Count triangles, split vertices, material slots and memory after import. Reject a lower LOD that introduces extra sections or visible holes. Save a preview PNG, editable source, export settings and licence record for review.",
     "sources": [
       "https://developers.tripo3d.ai/en/pricing",
       "https://docs.meshy.ai/en/api/pricing",
-      "https://docs.blender.org/manual/en/4.5/addons/import_export/scene_gltf2.html"
+      "https://docs.blender.org/manual/en/4.5/addons/import_export/scene_gltf2.html",
+      "https://docs.blender.org/manual/en/latest/modeling/modifiers/generate/decimate.html",
+      "https://dev.epicgames.com/documentation/en-us/unreal-engine/fbx-static-mesh-pipeline-in-unreal-engine"
     ],
-    "reviewed": "2026-12-29",
+    "reviewed": "2026-12-31",
     "evidence": "source"
   },
   {

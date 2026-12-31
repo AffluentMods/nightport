@@ -4,7 +4,8 @@
 	// folder's logs/ (electron/main.ts), plus each chat's own logs/ (electron/chat/folders.ts).
 	import ContactEmail from '$lib/components/ContactEmail.svelte';
 	import Placeholder from '$lib/components/Placeholder.svelte';
-	import { REPO_URL, SITE_URL, SOURCE_VERSION, SPONSORS_URL } from '$lib/site.js';
+	import { DISCORD_URL, REPO_URL, SITE_URL, SOURCE_VERSION, SPONSORS_URL } from '$lib/site.js';
+	import { guideHref } from '$lib/guide.js';
 	import { LATEST_VERSION } from '$lib/latest.js';
 </script>
 
@@ -12,7 +13,7 @@
 	<title>Support: Nightport</title>
 	<meta
 		name="description"
-		content="Get help with Nightport: the questions and answers, how to write to us, where the app keeps its logs, and what it runs on."
+		content="Get help with Nightport: ask on Discord, write to us, fix a common problem, and see where the app keeps its logs and what it runs on."
 	/>
 	<link rel="canonical" href={`${SITE_URL}/support`} />
 </svelte:head>
@@ -27,20 +28,30 @@
 	</header>
 
 	<ul class="ways">
+		<li class="ask">
+			<h2>Ask on Discord</h2>
+			<p>Best for how-to questions, ideas and bugs you can describe in public. Leave out account details, keys and logs.</p>
+			<a class="btn btn-primary" href={DISCORD_URL} rel="noopener noreferrer">Join Discord</a>
+		</li>
+		<li class="ask">
+			<h2>Write to us</h2>
+			<p>Best for your account, billing, a log, or anything you'd rather not post in public.</p>
+			<span class="mail"><ContactEmail subject="Nightport support" /></span>
+		</li>
+		<li>
+			<h2>Something isn't working</h2>
+			<p>An AI that isn't signed in, a plan that is used up, or files a chat can't see.</p>
+			<a href={guideHref('trouble')}>Open the fixes</a>
+		</li>
+		<li>
+			<h2>Your first ten minutes</h2>
+			<p>From install to your first huddle, step by step.</p>
+			<a href="/docs">Open the guide</a>
+		</li>
 		<li>
 			<h2>Questions and answers</h2>
 			<p>Keys, sign-ins, huddles, the phone and what it costs.</p>
 			<a href="/faq">Read the answers</a>
-		</li>
-		<li>
-			<h2>Your first ten minutes</h2>
-			<p>From install to your first huddle, step by step, and a guide to everything else.</p>
-			<a href="/docs">Open the guide</a>
-		</li>
-		<li>
-			<h2>Write to us</h2>
-			<p>Account, billing, a bug, or anything you'd rather not post in public.</p>
-			<span><ContactEmail subject="Nightport support" /></span>
 		</li>
 		<li>
 			<h2>A security problem</h2>
@@ -48,6 +59,7 @@
 			<a href="/security-disclosure">How to report it</a>
 		</li>
 	</ul>
+
 
 	<article class="prose more">
 		<h2 id="before">Before you write</h2>
@@ -128,6 +140,18 @@
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-lg);
 		background: var(--color-chrome);
+	}
+	.ways .ask {
+		border-color: var(--color-brand-line);
+		background: var(--color-raised);
+	}
+	.ways a {
+		justify-self: start;
+	}
+	.mail {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
 	}
 	.ways h2 {
 		font-size: 1.1rem;

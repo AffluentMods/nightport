@@ -152,6 +152,7 @@ const toChat = (r: ChatRow): Chat => ({
 });
 
 export class Store {
+  onForgetZestSsh?: (id: number) => void;
   constructor(private readonly db: DatabaseSync) {}
 
   listProjects(): Project[] {
@@ -652,6 +653,7 @@ export class Store {
       reset();
       forgetWorkspaceGrant(this, id);
       forgetChatServers(this, id);
+      this.onForgetZestSsh?.(id);
       this.db
         .prepare(
           "UPDATE chats SET project_id=?,list_folder_id=NULL,list_ord=NULL,allow_edits=0,permission_mode='default' WHERE id=?",
@@ -914,6 +916,7 @@ export class Store {
         );
       forgetWorkspaceGrant(this, id);
       forgetChatServers(this, id);
+      this.onForgetZestSsh?.(id);
       for (const sql of [
         'DELETE FROM attachments WHERE chat_id = ?',
         'DELETE FROM tool_events WHERE chat_id = ?',
@@ -933,6 +936,7 @@ export class Store {
       .prepare("UPDATE chats SET archived_at = datetime('now') WHERE id = ? AND archived_at IS NULL")
       .run(id);
     if (r.changes === 0) throw new UserError('That chat no longer exists.');
+    this.onForgetZestSsh?.(id);
   }
 
   /** Marks a turn as running (set on send, cleared when it ends) for crash recovery. */

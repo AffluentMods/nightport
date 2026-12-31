@@ -1,0 +1,55 @@
+[
+  {
+    "id": "game/rigging/face-shapes-and-correctives",
+    "title": "Blend shapes for a talking face in Blender",
+    "summary": "Build lip shapes, combine a jaw and a smile, then catch silent glTF export errors.",
+    "when": "A mouth pinches when two sliders move together, a corrective vanishes or ARKit controls move the wrong side.",
+    "keywords": [
+      "shape keys",
+      "morph targets",
+      "blendshapes",
+      "ARKit",
+      "jawOpen",
+      "mouthSmileLeft",
+      "corrective shapes",
+      "facial rig",
+      "lip sync",
+      "glTF"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/latest/animation/shape_keys/introduction.html",
+      "https://docs.blender.org/manual/en/latest/animation/shape_keys/workflow.html",
+      "https://docs.blender.org/manual/en/latest/addons/scene_gltf2.html",
+      "https://developer.apple.com/documentation/arkit/arfaceanchor/blendshapelocation"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Choose the controls\nFreeze topology before sculpting. Keep a neutral Basis with a real lip seam and enough loops to roll the lip over the teeth. For a few scripted lines start with a jaw hinge, lip seal, wide smile and round pucker. Parent lower teeth to the jaw. Check a profile view for sliding teeth. For live capture map each input by name and test the actor's left in an unmirrored view. A jaw bone can consume jawOpen. Driving the same rotation again with a morph doubles the drop. Test mouthClose with the jaw still open.\n\n## Map the 52 ARKit inputs\nExpand each paired stem with Left and Right. For example eyeBlinkLeft and eyeBlinkRight are two channels. Paired stems are eyeBlink, eyeLookDown, eyeLookIn, eyeLookOut, eyeLookUp, eyeSquint, eyeWide, browDown, browOuterUp, cheekSquint, noseSneer, mouthSmile, mouthFrown, mouthDimple, mouthStretch, mouthPress, mouthLowerDown and mouthUpperUp. The remaining names are browInnerUp, cheekPuff, jawForward, jawLeft, jawRight, jawOpen, mouthClose, mouthFunnel, mouthPucker, mouthLeft, mouthRight, mouthRollLower, mouthRollUpper, mouthShrugLower, mouthShrugUpper and tongueOut. Log missing and duplicate mappings. Test one channel at a time before blending. A stylised rig can share shapes deliberately.\n\n## Worked example with a crease\nUse only relative shapes for this exercise, including the jaw. Raise jawOpen and mouthSmileLeft separately and together. If a cheek folds only in combination, duplicate the mixed pose and smooth just that fold. At each vertex subtract the uncorrected mixed position from the sculpt and add the difference to Basis for the new key. A corner at 10 mm in neutral, 14 in the mix and 13 after repair needs 9 in the key. Storing 13 repeats part of the smile. Drive the key with jawOpen times mouthSmileLeft. Two half sliders give 0.25. Inspect intermediate poses. With a bone, first transform the correction back into rest space. Invert the rotation for a rigid jaw vertex. Blended skin weights require the local blended deformation or a corrective sculpt tool.\n\n## Diagnose shape export failures\nStore each final displacement against Basis with any vertex mask baked into the displacement. Unmute required targets, enable shape keys and avoid applying topology modifiers on export. Sample driven weights for a clip and implement the product in engine for live input. A Blender driver is not a glTF runtime control. Compare the neutral mesh, names, individual extremes and mixed poses before accepting the file. For 10,000 exported vertices and 52 dense float32 position targets allow 6,240,000 bytes before normals, seams and compression. Profile active faces on the device separately.\n\n## Check the file\nIn a fresh directory from the repo root run blender -b --factory-startup --python-exit-code 1 -P tests/unit/process-video/face_lab.py -- out/face-study then node tests/unit/process-video/check_face.mjs out/face-study. Use a new output path per run. The Blender 5.3.1 mouth patch matched in good.glb. A vertex group and a changed relative key each caused up to 11.5 mm deviation. Muting a key lost the right smile. This checks exported geometry on synthetic poses. Check teeth, animation timing and engine playback on your character separately. Search checks live in tests/unit/character-export.test.ts."
+  },
+  {
+    "id": "game/rigging/hair-cards",
+    "title": "Make hair cards from groom strands in Blender",
+    "summary": "Turn clumps into curved strips, bake strand detail and check cutout edges in a GLB.",
+    "when": "A groom is too expensive for real time, hair folds at bends or the scalp shows through distant mips.",
+    "keywords": [
+      "hair cards",
+      "groom",
+      "hair strands",
+      "Curves",
+      "scalp",
+      "alpha cutout",
+      "tangent normal",
+      "clumps",
+      "hair atlas"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/latest/render/cycles/baking.html",
+      "https://docs.blender.org/manual/en/latest/addons/scene_gltf2.html",
+      "https://docs.godotengine.org/en/stable/tutorials/3d/standard_material_3d.html",
+      "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Choose a silhouette\nKeep the source groom. Use a dense cap under the part, broad overlapping locks for volume and a few narrow flyaways at the outline. Mark the part and hairline before grouping. Separate neighbouring roots that flow in opposite directions. If a curl doubles back over itself, split it into smaller locks or keep geometry. One flat strip cannot describe every angle.\n\n## Worked example with a lock\nOrder points root to tip and sample each strand at equal distances along its length. Trace a centre line through the bundle. At each station take the local tangent and a vector out from the head. Their cross product gives a width direction. If nearly parallel, project the previous width onto the new tangent plane and normalise. Reverse a width vector if its dot product with the last is negative. Otherwise the two edges can swap and fold. Offset the centre both ways to surround the clump and taper the tip. Join adjacent pairs with two triangles. Eight segments cost 16 triangles per complete strip. Map V along the length and U across it. Mark the roots in a test texture to spot reversed islands.\n\n## Bake the strand detail\nFor a reusable straight lock, flatten the strand bundle into strip space while retaining small depth differences. Convert a copy of the curves to thin mesh tubes for Cycles. Select those meshes first and the UV strip last. Make a new image texture node active on the strip. Use Selected to Active. Set cage extrusion just beyond the tallest fibre and ray distance to cover both sides. Isolate adjacent locks if rays hit the wrong one. Bake white emission against clear black for coverage and tangent Normal into a separate non-colour image. Keep normal data out of display transforms. Dilate colour beyond the alpha edge without widening alpha. Pack several widths and densities with gutters.\n\n## Diagnose cutout and shading failures\nExport tangents, UVs, two-sided material and alpha MASK. Start at cutoff 0.5. Look against light and dark skies and orbit from above. If the part opens, correct the underlayer or redistribute roots before adding flyaways. If strips become rectangles inspect the opacity channel and imported material. If highlights invert, test a known bent lock under moving light before changing the green channel. Inspect reduced mips for lost coverage. Compare the fraction above cutoff per mip with the base level and adjust alpha coverage during mip generation. Check GPU time with overlapping layers on screen. Triangle count alone misses overdraw.\n\n## Check the export\nFrom the repo root run blender -b --factory-startup --python-exit-code 1 -P tests/unit/process-video/hair_cards.py -- out/hair-study then blender -b --factory-startup --python-exit-code 1 -P tests/unit/process-video/check_cards.py -- out/hair-study --budget 1500 --test. Pick a fresh output folder. Blender 5.3.1 turned 2,000 synthetic strands into 60 cards and 930 triangles. The checker caught 12 planted faults including inverted normals and dark edges. The budget is for this exercise. A small scalp intersection remained in the original study. Inspect the actual head in motion at each target distance before shipping. Search checks live in tests/unit/character-export.test.ts."
+  }
+]

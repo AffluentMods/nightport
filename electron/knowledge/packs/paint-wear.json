@@ -1,0 +1,33 @@
+[
+  {
+    "id": "game/materials/paint-wear",
+    "title": "Make painted steel edge wear follow contact in Blender",
+    "summary": "Compare a silver stripe against broken enamel chips on a steel switch. Build a contact mask and tune the reflections.",
+    "when": "Every bevel looks equally scratched, chipped paint looks plastic or the exposed edge resembles chrome trim.",
+    "keywords": [
+      "Blender",
+      "painted metal",
+      "edge wear",
+      "chipped paint",
+      "enamel",
+      "steel",
+      "contact mask",
+      "procedural material",
+      "scratches",
+      "roughness",
+      "metallic",
+      "Noise Texture",
+      "bevel"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/4.0/render/shader_nodes/shader/principled.html",
+      "https://docs.blender.org/manual/en/4.0/render/shader_nodes/textures/noise.html",
+      "https://docs.blender.org/manual/en/4.0/render/shader_nodes/converter/math.html",
+      "https://docs.blender.org/manual/en/4.0/render/shader_nodes/input/texture_coordinate.html",
+      "https://docs.blender.org/manual/en/4.0/render/cycles/baking.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decide where contact happens\nImagine a steel stop switch on a workbench. An operator braces a palm on the front lip, slightly left of centre, and hits the button. Mark that reach on a reference photo. Look for a polished patch, a few chips where a tool struck, and untouched enamel behind the button. If nothing could have scraped the rear seam, leave it painted. A rim light also draws a bright line. Move the light first. Real damage stays registered to the object even when its highlight moves.\n\n## Worked example with a uniform stripe\nIn Blender 4.0 use metres. Make a cube 240 by 160 by 80 mm along local X, Y and Z. Apply Scale, bevel 5 mm with six segments and add weighted normals. Front faces negative Y. Light from above left with a broad area light and give the steel a bright card or second light to reflect. Lock camera, exposure, samples and light positions for both versions.\n\nConnect two Principled BSDFs to Mix Shader, then Material Output Surface. First use teal enamel (linear RGB 0.012, 0.14, 0.16, Metallic 0, Roughness 0.42). Second use neutral steel (0.55, 0.57, 0.59, Metallic 1, Roughness 0.27). These are starting values for this shot. Intact opaque paint hides the conductive substrate. A pale stripe painted into Base Color alone cannot give you its reflections.\n\nUse Texture Coordinate Generated into Separate XYZ. On this box each axis runs from 0 to 1. Multiply Math Less Than (Y, 0.052) by Greater Than (Z, 0.92). Feed this lip mask to Mix Shader Fac. That selects the intersection of the front 8.32 mm and upper 6.4 mm. Render it. The uninterrupted silver line can read as a manufactured trim strip.\n\n## Break the line where the hand lands\n1. Subtract 0.42 from X, take Absolute, then Less Than 0.26. Multiply into the lip mask. That protects both ends and offsets the patch. Preview the mask through Emission at strength 1. White should occupy only the intended lip. For a curved handle paint the contact zone by hand in a non-color mask. A bounding box test can catch unrelated faces.\n2. Use Texture Coordinate Object from the housing itself into a 3D Noise Texture, Scale 145 and Detail 4. Pass Fac through Greater Than 0.52. Multiply this result by the restricted lip mask and reconnect the result to Mix Shader Fac. The threshold cuts holes in the contact patch. Raise it for less exposure. Lower the noise scale for larger islands. Object space keeps the grain in proportion across the long and short axes when scale is applied.\n3. For a handled but unchipped area, try varying just the enamel roughness, for example 0.42 to 0.32 under a broad soft thumb mask. Keep Metallic at zero there. If every contact reveals bare steel, the story becomes impact damage. If the edge resembles confetti, paint out most clusters and inspect the silhouette at actual playback size.\n\n## Compare results and diagnose failures\nAt phone size the control showed one bright rail. The second render kept a broken glint near the hand and a clean teal right end. At full size check that the screw slots, button and back edge have not acquired chips. A dark exposed patch can simply be reflecting a dark room. Check the mask before changing the metal colour. For a moving shot test grazing angles for crawling dots. Enlarge or simplify tiny chips if they vanish between frames. For engine use bake the mask to a non-color texture on the final UVs and rebuild the material blend in the target shader. Recheck distant mips. The procedural Blender graph alone is not a portable game material.\n\n## Bake the worn metal for a game\nSave a material copy before changing its output. Mix enamel and steel colours with the same chip mask that drives the shader. Connect that colour to Emission at strength 1 and bake Emit to an active, unconnected image texture on the UV mesh. A diffuse bake can leave conductive areas black. Repeat with the metal mask itself, then mixed roughness, each to its own Non-Color image. Restore the surface shader. For glTF use sRGB for base colour and pack roughness in green and metallic in blue as linear data. Bake tangent normals separately for bevel detail.\n\nReimport into an empty scene with the same lighting and view transform. Compare a protected patch, a fully exposed chip and a transition at grazing angles. If only midtones shift, check the packed texture colour space. If the intact paint reflects differently, match the dielectric IOR before repainting. Inspect the smallest required mip. At 2048 a 16 pixel gutter becomes just one pixel at 128. Enlarge the padding or regroup islands if neighbouring paint leaks in.\n\n## Check the render\nRun blender -b --factory-startup --python-exit-code 1 -P tests/unit/process-video/paint-wear.py -- ./wear in a fresh output folder. Open Switch.blend to edit the nodes. Run python tests/unit/process-video/check-wear.py ./wear with NumPy and Pillow. The fixed camera check samples neutral highlights across the lip and checks an unchanged area. In this 720 by 540 fixture the fraction of bright neutral pixels in the middle strip fell from 47 to 22 percent and the protected right end fell below 4 percent. It cannot judge the story, validate engine export or guarantee temporal stability. Search checks live in tests/unit/paint-wear.test.ts."
+  }
+]

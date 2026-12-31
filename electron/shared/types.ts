@@ -1,3 +1,9 @@
+import type { ZestSshIpcHandlers } from '../zestssh/ipc';
+type ZestSshApi = {
+  [K in keyof ZestSshIpcHandlers as K extends `zestssh:${infer N}` ? N : never]: (
+    ...args: Parameters<ZestSshIpcHandlers[K]>
+  ) => Promise<Result<Awaited<ReturnType<ZestSshIpcHandlers[K]>>>>;
+};
 import type { RecordingState, RedactLevel } from './recording';
 // Types shared by the main process, the preload script and the renderer.
 // Type-only apart from a few constant lists: nothing here may import runtime code, so the renderer
@@ -2439,8 +2445,13 @@ export interface NightportApi {
     /** Throws a draft's chat away. */
     draftEnd(input: { chatId: number }): Promise<Result<null>>;
   };
+  zestssh: ZestSshApi;
+  driveArchive: {
+    run(input: import('../ipc/contract').Input<'driveArchive:run'>): Promise<Result<DriveArchiveView>>;
+  };
   usage: {
     report(): Promise<Result<UsageReport>>;
+    modelPerformance(): Promise<Result<import('./model-performance').ModelPerformanceReport>>;
     /** Claude's plan windows. With refresh, asks Claude Code now (it may start Claude Code briefly). */
     /** A Claude account's plan windows (none or null: the default account). */
     plan(input: { refresh: boolean; accountId?: string | null }): Promise<Result<PlanUsage>>;
@@ -4123,4 +4134,10 @@ export interface AppAsk {
   confirm: string;
   cancel?: string;
   danger?: boolean;
+}
+
+export interface DriveArchiveView {
+  folder: string | null;
+  records: { archiveId: string; sourceLabel: string; createdAt: string; fileCount: number; totalBytes: number }[];
+  message: string;
 }

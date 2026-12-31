@@ -594,7 +594,15 @@ export function previewInputsKey(
     .sort()
     .map((roleId) => {
       const s = createSeats[roleId]!;
-      return [roleId, s.provider, s.claudeAccount ?? null, s.codexAccount ?? null, s.profileId ?? null];
+      return [
+        roleId,
+        s.provider,
+        s.claudeAccount ?? null,
+        s.codexAccount ?? null,
+        s.profileId ?? null,
+        s.model ?? null,
+        s.effort ?? null,
+      ];
     });
   return JSON.stringify({
     mode,

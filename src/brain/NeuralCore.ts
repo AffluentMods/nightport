@@ -946,6 +946,8 @@ export class NeuralCore {
           this.rebuildEdges();
           this.rebuildClusterHalos();
           this.applyVisualState();
+          // The shape moved every node: one picked before it came is flown to again, where it is now.
+          if (this.visual.selectedId) this.flyToNode(this.visual.selectedId);
         }
         this.lastLobeSig = '';
         this.syncLobeField();

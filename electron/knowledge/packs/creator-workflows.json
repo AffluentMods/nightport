@@ -1,0 +1,141 @@
+[
+  {
+    "id": "game/environment-art/forest-path",
+    "title": "Scatter a forest around a clear path with Blender Geometry Nodes",
+    "summary": "Move a trail without reshuffling surviving trees. Budget for crowns and check the result at player height.",
+    "when": "How do I scatter trees along a forest path in Blender?",
+    "keywords": [
+      "Blender",
+      "Geometry Nodes",
+      "forest scatter",
+      "trees",
+      "path",
+      "trail",
+      "clearance",
+      "stable ID",
+      "Poisson disk",
+      "instances",
+      "foliage",
+      "slope",
+      "canopy",
+      "random seed"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/4.0/modeling/geometry_nodes/point/distribute_points_on_faces.html",
+      "https://docs.blender.org/manual/en/4.0/modeling/geometry_nodes/utilities/random_value.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decide where trees can grow\nDraw the player corridor at eye height before choosing the tree count. A metre of clearance at the trunk does little if a branch fills the view. Mark a turn, a distant landmark and one spot where you deliberately want concealment. Compare a plain sparse stand against the same number of trees clustered away from those sightlines.\n\n## Worked example with an editable path\nRun blender -b --factory-startup --python-exit-code 1 -P tests/unit/process-video/forest-path.py -- ./forest in Blender 4.0.1. Open Forest.blend. Select the grid in the Outliner and open Geometry Nodes. The cones stand in for one metre radius crowns. The final path centre is X = 3 m. Try changing it back to 0.\n\n1. Start with a fixed 40 m square grid at unit scale. Feed Group Input Geometry to Distribute Points on Faces in Poisson Disk mode. Set Distance Min to 2 m, Density Max to 2 and Seed to 17. Minimum distance separates centres. Large variants can still overlap.\n2. On the resulting points use Position through Separate XYZ. Subtract the path centre from X, take Absolute and use Less Than 2.5 as Delete Geometry Selection on the point domain. The exclusion is a 1.5 m half path plus a 1 m crown. For a curved trail replace that distance with Geometry Proximity against the edges of a resampled path converted to mesh edges. Work in the same coordinates and flatten both inputs for a plan distance.\n3. Convert Points to Vertices for inspection. Feed the vertices to Instance on Points, then supply a cone with its origin at the base via Object Info. For variants drive Random Value ID with the stable point ID. Use different seeds for scale and yaw. A new index after deletion can reroll every surviving tree.\n4. For uneven terrain, distribute on an unchanged proxy and raycast down to the detailed surface. Reject misses. For a 30 degree slope limit, require the normalized hit normal dotted with local up to be at least 0.866. A downward projection cannot pick the right floor under an overhang without another constraint.\n\n## Failure checks\nOur two straight paths produced 249 and 254 trees. All 230 shared IDs retained their positions. Check size as well as position. Feed ID into the ID socket of Random Value set to Float, Min 0.65, Max 1 and Seed 29. Connect Value to Instance on Points Scale. The maximum keeps our one metre crown allowance valid. As a negative control, substitute Index after deletion. In Blender 4.0.1 only 14 of 230 shared trees kept their size with Index. All 230 kept it with ID. The saved graph uses ID. If you raise Max to 1.4, widen the exclusion to 2.9 m for this path and revisit spacing.\n\nThe script also checks the clearance and final instance count. Expect counts to vary by version. If editing one bend rearranges distant trees, inspect topology, seed and deletion order. Apply thinning for previews only after placement. Before export reopen a small test in the target engine and compare count, scale, pivot and a known ID. A viewport branch may silently export fewer trees.\n\nAt three eye-height cameras compare the path bend and landmark with and without crowns. Widen one side locally if a sightline disappears. Keep instances until the target requires meshes. Measure memory on a small patch before realizing the whole forest. The automatic check covers the flat graph and cone instances only.\n\nForest search queries in tests/unit/creator-workflows.test.ts."
+  },
+  {
+    "id": "custom/media-production/character-occlusion",
+    "title": "Keep a character consistent through occlusion and two video cuts",
+    "summary": "Separate foreground motion from the performance. Inspect the exit frame and repair only the broken interval.",
+    "when": "Why does my character change after walking behind a pillar?",
+    "keywords": [
+      "character",
+      "occlusion",
+      "pillar",
+      "hidden face",
+      "identity drift",
+      "video",
+      "walking behind",
+      "disappears",
+      "reappears",
+      "glove",
+      "foreground",
+      "guide frame",
+      "compositing"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/4.0/compositing/types/color/mix/alpha_over.html",
+      "https://ffmpeg.org/ffmpeg-filters.html#overlay"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Choose the easier shot\nWhen a courier passes behind a post, decide whether they touch it. With no interaction and a locked camera, shoot or generate the uninterrupted walk, then place the post over it in the edit. Keep a clean background. For a hand that wraps around the post, split the near fingers into a foreground matte or stage a practical take. A single overlay would cut off the hand.\n\n## Worked example at 24 frames per second\nPlan 144 frames numbered 0 through 143. Use a wide view for 0 to 47, a sideways track for 48 to 95 and a close shot for 96 to 143. Cut in the editor. Start each shot with an approved view. Record the courier's left glove, brass clasp and direction of travel. Write left relative to the wearer so a reverse angle cannot silently swap the glove.\n\nIn the middle shot hide the torso on frames 66 through 77. In Blender feed the walk to the background Image of Alpha Over and the isolated post to the foreground Image. Set Fac to 1. Check alpha convention on a bright and a dark frame. For a moving camera track the base and top of the post and check parallax before adding motion blur. Restore contact shadows on their receiving surface.\n\nIf the occluder must be generated, check which controls the exact model and endpoint accept today. Where supported pin a clean exit view at frame 78 or split the shot at full cover and align the two visible strides by hand. Save model version, prompt, source rights, frame rate, seed if available and accepted frames. Avoid feeding a damaged exit into the next shot.\n\n## Check the encoded cut\nRun python tests/unit/process-video/occlusion.py from the repository with FFmpeg and Python on PATH. A 24 fps test strip puts a moving marker under an opaque post for frames 66 to 77 and cuts at 48 and 96. Decode the export. Check all 144 frames, including the last visible centre at x 200 on frame 65 and the first clear one at x 252 on frame 78. A three-frame slip at four pixels per frame leaves a 12 pixel jump. Fix the source alignment before feathering the matte. This checks editorial timing on markers. Repeat with cleared takes and review the actual silhouette, hands and contact sound.\n\n## Failure checks\nStep through 64 to 81 at full size. Check the glove before and after cover, clasp colour, foot phase and travel direction. Do not score an invisible feature as correct. At 4 pixels of horizontal travel per frame, a landmark at X 200 on frame 65 should emerge around X 252 on frame 78 if speed and camera remain fixed. Reset the prediction at a cut. Inspect both sides of frames 48 and 96 and listen for a doubled heel strike.\n\nIf a badge changes, repair the visible patch and feather inside the garment. If anatomy or perspective changes, replace the take. Watch again in motion. Compare matched attempts by usable seconds per attempt including repair time. Our offline test rejects a planted position jump and a glove swap. It cannot score anatomy or establish which generator works best.\n\nPosition and glove checks in tests/unit/creator-workflows.test.ts."
+  },
+  {
+    "id": "custom/marketing/steam-demo-outreach",
+    "title": "Plan Steam Next Fest demo outreach and measure creator visits",
+    "summary": "Check eligibility, pitch a playable moment and distinguish tracked wishlists from demo players.",
+    "when": "How do I get creators to play my Steam Next Fest demo?",
+    "keywords": [
+      "Steam Next Fest",
+      "demo",
+      "creators",
+      "outreach",
+      "press kit",
+      "wishlists",
+      "streamers",
+      "festival",
+      "registration",
+      "eligibility",
+      "UTM",
+      "indie game",
+      "pitch"
+    ],
+    "sources": [
+      "https://partner.steamgames.com/doc/marketing/upcoming_events/nextfest",
+      "https://partner.steamgames.com/doc/marketing/upcoming_events/nextfest/june_2027",
+      "https://partner.steamgames.com/doc/marketing/utm_analytics"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decide whether to use your one entry\nOpen the current Steamworks event page and the game's registration checklist. Confirm the base game has never participated, stays unreleased through the festival and has a public store presence. Check the demo runs on a clean machine. If players cannot find the interesting moment without coaching, consider a smaller playtest before committing the entry.\n\nFor June 2027, Valve lists registration by April 25 at 11:59 pm PDT, required submissions by May 24 and the festival from June 14 to June 21 at 10 am PDT on both dates. Recheck the linked edition before scheduling. Work backward from any earlier press preview. Reserve time for a rejected build, fixes and another review. A submission deadline does not guarantee approval.\n\n## Worked example for a two-player recovery demo\nChoose ten creators whose recent videos include co-op mishaps. Watch enough to name one relevant moment. Record preferred contact channel, language, audience fit, embargo and whether they accept pitches. Remove anyone who declines. For each community read its current promotion rules and obtain moderator approval where required.\n\nExample pitch for a fictional build: \"Your crew tried to carry a piano up the stairs. In our two-player demo, dropping the fridge wakes the floor below. The first lift takes about three minutes. Here are the uncut attempt and the public demo. Would this suit your next co-op night?\" Substitute real evidence. State hardware, player count and any payment or key arrangement. Never condition access on a positive review.\n\nPut a one-sentence description, clean play clip, screenshots, transparent logo, build instructions, known issues, contact and permitted use together at a stable public address. Test every link signed out. For a community post, show one failed lift and the revised grip. Ask where the second player lost sight of the handle. Compare with a straight trailer under similar distribution.\n\n## Check what the links actually measure\nTag the store link with utm_source for channel, utm_medium for format and utm_campaign for edition. Avoid personal identifiers. Example counts of 300 total visits, 230 trusted and 80 tracked with 8 attributed wishlists give 10 percent per tracked visit. Report all denominators. Steam filters suspicious traffic and tracked visits require sign-in. Valve lists wishlists, purchases and activations within 72 hours. Measure demo starts separately. A wishlist cannot prove a download or a completed session.\n\n## Rehearse link tracking before outreach\nBuild a link from the verified store address. For example use utm_source=coop_channel, utm_medium=video and utm_campaign=demo_june. Paste the final link from the draft into a URL parser. Require each tag exactly once and confirm the app number. Test a deliberately broken redirect with a second question mark where an ampersand belongs. It can leave a working store page and lose the medium. Check again after any link shortener. Use the same release and time window across placements and record missing tags as unknown.\n\n## Failure diagnosis\nFew replies suggest checking relevance and the first sentence. Visits without starts call for checking platform requirements and the demo button. Starts without a first lift point to onboarding. Compare creator coverage, visits and first-play milestones separately. Volunteer postmortems cannot predict your results. The arithmetic test uses invented counts and sends no messages.\n\nTracked visit denominator in tests/unit/creator-workflows.test.ts."
+  },
+  {
+    "id": "custom/marketing/fair-comparisons",
+    "title": "Build a software comparison page with reproducible benchmarks",
+    "summary": "Show a rival win, count failed tasks and distinguish downloads from qualified installs.",
+    "when": "How do I compare my app against a competitor fairly?",
+    "keywords": [
+      "competitor",
+      "rival",
+      "comparison page",
+      "benchmark",
+      "software",
+      "cold start",
+      "qualified installs",
+      "download",
+      "low traffic",
+      "evidence",
+      "advertising",
+      "side by side"
+    ],
+    "sources": ["https://www.law.cornell.edu/cfr/text/16/14.15", "https://www.law.cornell.edu/cfr/text/16/465.6"],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Choose a buyer decision\nSay who wrote the page and which products you sell. Under US FTC guidance a comparison should be truthful with its basis clear. Do not present a page you control as an independent review site. For other jurisdictions or paid ads check applicable rules and current ad policy separately. Keep a short requirements table for hard constraints such as platform and license. Lead with a few tasks the buyer can reproduce.\n\n## Worked example with fictional apps\nCompare two tools on opening a supplied folder, finding a specific error and exporting a report. Publish date, exact builds, operating system, hardware, dataset hash, cache state, network, account level, plugins, permitted shortcuts and time limit. Give both the same preparation. Alternate order. Start a cold start timer at launch and stop when a known command produces the correct result. Record installation, login and warm repeats separately. Label a fresh profile distinctly from a reboot.\n\nFor the export task, suppose A succeeds in 12, 14 and 16 seconds. B succeeds in 9 and 11 seconds and times out once at 60. Show both outcomes above the fold. B has the faster successful median at 10 seconds against 14. A completed all three attempts. With three runs neither claim supports a universal winner. Include the failure video, raw times and a rerun recipe. Explain which user should pick B. Retire the row when either build changes until you rerun it.\n\n## Verify qualified adoption\nDefine one useful action before counting. Example: an opted-in first launch opens the sample folder and exports one valid report within seven days. Use an aggregate campaign report where available. If you only observe file requests, label them downloads and leave installs unknown. Never connect individual browsing and desktop activity by fingerprinting. Keep the installer identical across variants.\n\nAt low traffic test understanding first. Ask fresh participants which product fits a given requirement, where a claim came from and what exception matters. Record wrong answers separately from preference. Compare a task-first and a table-first page with the same evidence. Pick the observation window and decision rule in advance. A few successful interviews cannot establish conversion lift.\n\n## Put uncertainty beside the result\nSuppose 4 of 100 eligible visitors complete the action on A and 6 of 100 on B. The difference is two percentage points. Approximate 95 percent Wilson intervals are 1.6 to 9.8 percent and 2.8 to 12.5 percent. Show counts beside rates. Those marginal intervals describe each rate separately. They are not a significance test for the difference. Decide the sample and stopping rule before assignment. If traffic cannot support it, run a comprehension study instead. Ask readers which product finished more attempts and which was faster when it succeeded. Record incorrect answers separately from preference.\n\n## Failure checks\nReject screenshots from a different build, mixed cold and warm times, missing timeouts and claims with no reproducible input. Check that the competitor win remains visible at phone width. The offline test verifies the invented medians and completion counts. No actual products were ranked.\n\nMedian and timeout examples in tests/unit/creator-workflows.test.ts."
+  },
+  {
+    "id": "custom/media-production/vertical-walkthrough",
+    "title": "Keep captions and app controls readable in vertical walkthroughs",
+    "summary": "Preview social overlays and check the real phone crop, line breaks and contrast with sound off.",
+    "when": "Why are my reel captions hidden by buttons?",
+    "keywords": [
+      "vertical video",
+      "captions",
+      "subtitles",
+      "safe zones",
+      "Reels",
+      "Shorts",
+      "TikTok",
+      "buttons",
+      "hidden",
+      "text cut off",
+      "phone",
+      "readable",
+      "walkthrough",
+      "overlays"
+    ],
+    "sources": [
+      "https://support.google.com/google-ads/answer/13547298?hl=en",
+      "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Choose the one action to show\nA viewer should see the pointer land, the control change and the resulting state. Crop to that cluster before sizing the caption. Compare a steady two-line phrase against rapid word changes. If viewers have to read a moving label while tracking a cursor, hold the frame longer or remove a sentence.\n\n## Worked example for a 12 second app clip\nShow the changed state for two seconds, repeat the action over six seconds and hold the result for four. For example, start with a masked project name, turn recording mode on in a disposable profile, then point out what remains visible. Keep all footage safe even when the feature is off. Check the clip muted before adding voice.\n\nUse a 1080 by 1920 preview measured from the top left. As a conservative working overlay derived from ad layouts, try X 120 to 888 at Y 288 to 840, narrowing to X 120 to 780 through Y 1248. Keep any box crossing Y 840 inside the narrower span. These are exercise coordinates. Ordinary posts, ad formats, captions, device crops, product links and languages can change the occupied area. Check each target's current preview. Protecting only the bottom fifth leaves too much exposed in this example.\n\nPut the action in the upper area and a caption panel at (140, 930), width 620 and height 170. Start at 56 pixels with two lines. Measure the rendered glyphs including outlines and accents in the actual font. Try \"Hide project names\" and \"before recording\" on separate lines. If it wraps again, shorten the phrase. A fixed character count cannot predict width. Use an opaque backing if moving imagery makes the letters disappear. Use 4.5 to 1 as a working normal-text contrast target borrowed from WCAG. It does not certify video accessibility.\n\n## Check the actual type\nIn the lower band the available width is 660 pixels. Measure the rendered text including padding and stroke in the export font. In a browser wait for document.fonts.ready and compare scrollWidth with clientWidth. Two lines with the same character count can differ sharply in width. Try twenty capital W characters and twenty lowercase i characters in a 56 px sans serif face. If the former spills, rephrase or break the line. Avoid hiding it with overflow clipping. On opaque backgrounds check normal text against 4.5 to 1 contrast. For footage sample the brightest and darkest frames behind each phrase or use a solid backplate.\n\n## Failure checks\nRender the final encode with the real font. Inspect the first, middle and last frame of each caption, plus the longest translation and the transition into the next shot. Check a 360 by 640 preview and an actual phone in the target app. Watch for duplicated platform captions, cropped headings and controls behind the action rail. Move the crop if the button is tiny even when the box fits. Ask a fresh viewer to identify what changed with sound off.\n\nThe offline test accepts the sample panel, rejects an overwide box crossing the step and rejects a bottom caption. It only checks rectangles. No platform preview or human reading test is implied.\n\nCaption rectangle boundaries in tests/unit/creator-workflows.test.ts."
+  }
+]

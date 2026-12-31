@@ -1,0 +1,32 @@
+[
+  {
+    "id": "game/environment-art/trim-sheet",
+    "title": "Make a trim sheet for modular walls and beams",
+    "summary": "Paint repeating texture strips, lay out UVs at the same scale on different lengths and measure when a neighboring band bleeds into view.",
+    "when": "You want to reuse one texture on a kit of rails, wall panels and door frames, or a trim changes color at a distance.",
+    "keywords": [
+      "trim sheet",
+      "trim texture",
+      "modular walls",
+      "beams",
+      "UV strips",
+      "texel density",
+      "texture atlas",
+      "padding",
+      "texture bleeding",
+      "mipmaps",
+      "Follow Active Quads",
+      "Blender",
+      "repeating texture"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/4.0/modeling/meshes/editing/uv.html",
+      "https://docs.blender.org/manual/en/4.0/render/shader_nodes/textures/image.html",
+      "https://docs.blender.org/manual/en/4.0/render/cycles/baking.html",
+      "https://docs.blender.org/manual/en/4.0/modeling/meshes/uv/editing.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision and alternatives\nLay the kit pieces side by side. Mark surfaces that share a cross section but differ in length. A brass rail that runs round a room is a good trim. An inscription above one door needs a reserved patch in an atlas or a decal. A broad expanse of brick may be better served by a texture that tiles in both directions. Choose a target density by checking a sample at the closest playable camera distance. A shared image alone does not promise fewer draws. Count material slots and inspect a captured frame.\n\n## Worked example\nBuild a 512 by 256 image for enamel borders. Let U run along the rail and V across its height. Pick 256 texels per metre for this exercise. One image width then covers 2 m. Each 0.375 m high face needs 96 pixels. Reserve two 128 pixel bands with 16 pixels of edge extension above and below each painted area. Count rows from the bottom in UV space. In an editor with its origin at the top, the lower band appears second.\n\n1. Paint a 128 by 96 tile with a centered diamond on teal and horizontal brass lines. Repeat it four times across the lower band. Make a second tile with a circle on red for the upper band. Keep the top and bottom profiles consistent where parts should meet. Offset the image horizontally by half a width with wrapping and inspect the old seam in the middle. Paint across that join and reverse the offset. Check that a highlight continues in the same direction.\n2. Fill rows 16 through 111 and 144 through 239 with artwork. Copy each outer painted row into its own 16 adjacent padding rows. Do this in every map. Never fill the gap with black or stretch an entire band to absorb its padding. If baking a sculpted profile in Cycles, reserve room for the bake margin. Inspect the result for one strip growing into another. Check the horizontal join again after baking.\n3. In Blender use a UV map and Image Texture with Extension set to Repeat. It repeats the whole image on both axes. A shift in V can land on an entirely different band. Set base color to sRGB for a standard color PNG. Treat roughness and normal data as Non-Color. Feed tangent normals through a Normal Map node and check under a moving light.\n4. Select the long face of the rail. For a run of quads, unwrap first, straighten the reference quad to a rectangle and select it last so it is active. Use UV > Follow Active Quads. Check spacing against actual edge lengths. Split at end caps or branches that interrupt a continuous run. Keep the caps on their own islands.\n5. Set the lower V interval to 16/256 through 112/256, or 0.0625 to 0.4375. Use 0.5625 to 0.9375 for the upper band. These are boundaries, not row centers. Use U span = length in metres times density divided by image width. A 1 m piece spans 0.5, a 2 m piece spans 1 and a 4 m piece spans 2. Keep the same start phase where identical modules meet. For a continuation start at the previous end U modulo 1. Avoid packing the finished strips back into the unit square.\n6. Place the long and short rails together. Count eight diamonds along 4 m and two along 1 m. Both should have the same motif width. Check the other side for reversed lettering or inverted bevels. Reused texture UVs can overlap. If the destination bakes unique lightmaps, supply a separate non-overlapping channel with its own padding.\n\n## Failure modes\n- One motif becomes a long smear. Check the imported sampler for clamping, then check the exported U span. A forced fit to 0 through 1 changes scale.\n- A bright line appears only from far away. Temporarily color each band differently, including its padding. Inspect successive mip levels and a grazing camera angle with shipping compression. Move the sampling edge inward, increase edge extension or separate incompatible bands. Recalculate density if the useful strip height changes.\n- Why 16 pixels can still fail. At mip 5 a texel covers 32 source rows. The sample at V = 0.4375 lands at the center of the last lower-band texel in an eight-row image. At mip 6 the image has four rows. The sample coordinate is 0.4375 times 4 minus 0.5 = 1.25. Bilinear sampling now gives the neighboring band 25 percent weight. Without padding, V = 0.5 mixes the two evenly even at full size. Trilinear blending and angled footprints can expose trouble sooner.\n\n## Checks\nRun in a fresh background Blender process. The script starts with an empty scene.\n\n```sh\nblender --background --factory-startup --python-exit-code 1 -P tests/unit/knowledge/creative/trim.py\n```\n\nAppend -- followed by a new output directory to save the packed scene, PNG and preview. The Blender 4.0.1 example checks UV loops on three flat faces, reads back the color image and checks its repeated edges and padding. A separate box-filter calculation tags rows by band so matching brass colors cannot conceal a leak. The fixture covers base color and the stated filtering model. Verify the imported material, normal orientation and compression on the target device.\n\n- Proof: tests/unit/trim-sheet.test.ts checks discovery and reading. The Blender command checks geometry and texture data."
+  }
+]

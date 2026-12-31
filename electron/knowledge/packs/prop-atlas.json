@@ -1,0 +1,31 @@
+[
+  {
+    "id": "game/environment-art/prop-atlas",
+    "title": "Pack separate prop textures into an atlas and remap their UVs",
+    "summary": "Combine several unique images in one texture while preserving the face coordinates, orientation and padding of each patch.",
+    "when": "Props need a shared material, an atlas tile is upside down or adjacent tiles leak at a corner.",
+    "keywords": [
+      "prop atlas",
+      "texture atlas",
+      "pack separate images",
+      "remap UV coordinates",
+      "rectangle",
+      "gutters",
+      "adjacent tiles",
+      "texture bleed",
+      "shared material",
+      "Blender",
+      "combine textures",
+      "props"
+    ],
+    "sources": [
+      "https://docs.blender.org/api/4.0/bpy.types.Mesh.html",
+      "https://docs.blender.org/manual/en/4.0/modeling/meshes/uv/editing.html",
+      "https://docs.blender.org/manual/en/4.0/render/cycles/baking.html",
+      "https://docs.blender.org/manual/en/4.0/render/shader_nodes/textures/image.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision and alternatives\nPut signs seen together in the same room on one page. Keep a distant building on its own if sharing would load a large image for a single small sign. Group by shader, opacity, sampler behavior and expected viewing distance. Profile material switches, draw calls and resident bytes on the destination. Three meshes can still issue three draws after sharing a material.\n\nUse a trim sheet for a molding that repeats beyond one UV unit. For a unique compass face, preserve the whole illustration inside a bounded rectangle. If the source tiles, split at tile boundaries and remap each part, bake the visible repeats to a new image or keep that material separate. Wrapping the full page repeats every prop. Taking the fractional part at each vertex can collapse an entire face when both ends land on zero.\n\n## Worked example\nThe Harbor kit starts with three flat signs. Mark the top left of each with a square before checking orientation. Preserve the existing Local UV channel and duplicate it as Atlas. Work in a copy and keep the original material assignments until the comparison passes.\n\n1. Use a 512 by 256 page. Each cell gets 16 extra pixels on all four sides. The 224 by 224 Compass occupies a 256 square cell on the left. Two 224 by 96 signs use the right column. Tide sits below Ember. The content rectangles cover 93,184 of 131,072 pixels, about 71 percent. The rest buys filtering space.\n2. Record each content rectangle as (left, bottom, width, height) in pixels. Compass is (16, 16, 224, 224), Tide is (272, 16, 224, 96) and Ember is (272, 144, 224, 96). Use the lower left as origin. For a top-down image editor the top row is page height minus bottom minus height. Ember starts at row 16 from the top. Leave rotation off.\n3. Copy pixels into each rectangle at native size. Extend the nearest edge across each gutter and the nearest corner into each corner square. For existing painted images this step moves the actual artwork. Blender's Pack Islands rearranges UVs. It does not move painted pixels with them. For a fresh bake, pack before baking and check the bake margin against the available space.\n4. For each polygon select its rectangle by the original material. For each face corner read (u,v) from Local. Write U = (left + u times width) / 512 and V = (bottom + v times height) / 256 to Atlas. Two faces sharing a vertex may use different coordinates there. In Blender use polygon loop indices to address the UV layer. For Ember the local point (0.25, 0.75) lands at (0.640625, 0.84375). The first pixel center starts half a pixel inside the rectangle. Adding a second half-pixel offset to every coordinate shifts the image.\n5. Point the shared shader at the new page and choose Atlas as its render UV layer. Reuse the same normalized rectangles on every associated map. Keep base color in its intended color space and treat normal and roughness values as data. Preserve a separate lightmap channel when required. Verify the UV set selected after export. Leave the new page out of any later automatic repack.\n\n## Failure modes\n- One wrong sign. Check its material-to-rectangle lookup before editing UVs. A swapped top and bottom pair usually means a mismatch between pixel and UV origins. A square in the wrong corner indicates a flip or a rotation.\n- A fine line only at a distance. Label each patch and its gutters with a different flat color. Inspect the individual mip levels, then restore trilinear filtering, compression and the shipping camera angle. Clamping protects the outer page edge only.\n- A corner fails while an edge seems fine. Downsample the uncompressed ownership mask with two by two box averages. At the lower left of Ember the 16 pixel border isolates the patch through mip 5 under bilinear sampling. At mip 6 its corner is a quarter texel inside both boundaries. The weight from Ember is 0.75 times 0.75. That leaves 43.75 percent from other cells, even if their borders look identical. Use a wider gutter, move the sampled boundary inward or give distant props separate pages. Test again after each layout change.\n\n## Checks\nRun the fixture in a fresh Blender background process. It resets the scene. In a terminal with Blender on the path use this command. Omit the final double dash and directory for checks without files.\n\n```sh\nblender -b --factory-startup --python-exit-code 1 --python tests/unit/knowledge/creative/atlas.py -- HarborDemo\n```\n\nOpen Harbor.blend and compare the three sign faces to the original PNGs. Check that the top-left squares stay in place. Toggle the render UV layer back to Local for a negative control. Each sign should now sample the whole page. Restore Atlas before export.\n\n- Proof: tests/unit/prop-atlas.test.ts checks discovery and reading. The Blender 4.0.1 fixture checks every mapped pixel center on the three quads, rejects a tiled input and measures corner leakage on a binary mask. It covers base color with unrotated patches. Engine compression, normal maps and draw counts need their own measurements."
+  }
+]

@@ -7,10 +7,20 @@ import {
   type TeamPause,
   type TeamTask,
   type TeamTaskState,
+  type TurnActivity,
 } from '../shared/types';
 import type { Answer } from './answers';
-import { replyText } from './crew';
+import { CHAT_REFERENCES, replyText } from './crew';
 import { TEAM_TOOL } from './team-tool';
+
+/** Use the live assignment, keeping the numeric id for routing and duplicate names. */
+export function teamReference(team: Team, id: number, chat: (id: number) => Chat | null): string {
+  const c = chat(id);
+  const role = team.jobs[id]?.name.trim() || c?.teamRoleName?.trim();
+  const title = c?.title.trim();
+  const label = (role && !/^Builder \d+$/i.test(role) ? role : title || role)?.replace(/\s+/g, ' ');
+  return `Chat ${id}${label ? ' - ' + label : ''}`;
+}
 
 export const named = (t: Pick<TeamTask, 'n' | 'title'>) => `task ${t.n} "${t.title}"`;
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -56,9 +66,16 @@ export const PAUSE_WORDS: Record<TeamPause, string> = {
 };
 
 /** A task as its builder gets it, under the line that says who sent it. */
-export function taskText(t: TeamTask, lead: Pick<Chat, 'id'>, others: readonly TeamTask[], proof = ''): string {
+export function taskText(
+  t: TeamTask,
+  lead: Pick<Chat, 'id'>,
+  others: readonly TeamTask[],
+  proof = '',
+  reference = (id: number) => `chat ${id}`,
+): string {
   const mates = others.map(
-    (o) => `${o.n} "${o.title}" (chat ${o.chatId}${o.files.length ? `, in ${o.files.join(', ')}` : ''})`,
+    (o) =>
+      `${o.n} "${o.title}" (${o.chatId === null ? 'unassigned' : reference(o.chatId)}${o.files.length ? `, in ${o.files.join(', ')}` : ''})`,
   );
   return [
     `Task ${t.n} on the team's work list: ${t.title}`,
@@ -88,18 +105,20 @@ export function resultText(
   ok: boolean,
   tasks: readonly TeamTask[],
   proof = '',
+  builder = `Chat ${by.id}`,
 ): string {
   const said = a.text ? `\n\n${replyText(by, a.model ?? PROVIDER_NAMES[by.provider], a.text)}` : '';
   const other = `Another builder can take the task: change ${t.n}, with to.`;
+  const owner = ` Assigned to ${builder}.`;
   const what = ok
-    ? `${cap(named(t))} is ready for you to check.`
+    ? `${cap(named(t))} is ready for you to check.${owner}`
     : a.end === 'stopped'
-      ? `Chat ${by.id} was stopped by the user while it was on ${named(t)}, so leave that chat alone unless they say so. ${other}`
+      ? `${builder} was stopped by the user while it was on ${named(t)}, so leave that chat alone unless they say so. ${other}`
       : a.end === 'error'
-        ? `Chat ${by.id} failed on ${named(t)}: ${a.error ?? 'its turn failed.'} It gets nothing more until you send it something. ${other}`
+        ? `${builder} failed on ${named(t)}: ${a.error ?? 'its turn failed.'} It gets nothing more until you send it something. ${other}`
         : a.text
-          ? `${cap(named(t))} is stuck. Clear what it needs, then send_back ${t.n} with your answer, or change it.`
-          : `Chat ${by.id} ended its turn on ${named(t)} without a report. Look at what it did.`;
+          ? `${cap(named(t))} is stuck. Clear what it needs, then send_back ${t.n} with your answer, or change it.${owner}`
+          : `${builder} ended its turn on ${named(t)} without a report. Look at what it did.`;
   return (
     `${what}${said}\n\n${ok && proof ? `${proof}\n\n` : ''}` +
     (ok
@@ -127,6 +146,94 @@ export function stillText(open: readonly TeamTask[], why: string): string {
   );
 }
 
+/**
+ * How the builder of a task that is out stands, as far as Nightport can see. Only the last two may be a stall, and
+ * neither is proof of one. `ms`: how long it has been so.
+ */
+export type BuilderHealth =
+  /** Its turn runs, or it is between two steps. Also when nothing says what the turn is doing. */
+  | { kind: 'working' }
+  /** A long command, build or tool call is still work. */
+  | { kind: 'step'; tool: string; ms: number }
+  /** Its subagents, or a command it waits for beside others. */
+  | { kind: 'helpers' }
+  | { kind: 'checks' }
+  /** A card there waits for me. */
+  | { kind: 'card' }
+  /** I paused its chat. */
+  | { kind: 'paused' }
+  | { kind: 'elsewhere' }
+  /** Its turn runs, and has begun no new step for a long while. */
+  | { kind: 'quiet'; doing: Exclude<TurnActivity['kind'], 'tool' | 'waiting'>; ms: number }
+  /** Its turn is over, and no report of it reached the list. `stopped`: I stopped it. */
+  | { kind: 'lost'; stopped: boolean; ms: number };
+
+export type Stall = Extract<BuilderHealth, { kind: 'quiet' | 'lost' }>;
+export const isStall = (h: BuilderHealth): h is Stall => h.kind === 'quiet' || h.kind === 'lost';
+
+/** "24 min", "1 h 5 min". */
+export function howLong(ms: number): string {
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return 'under a minute';
+  const rest = min % 60;
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${rest ? ` ${rest} min` : ''}`;
+}
+
+const DOING = { starting: 'starting', thinking: 'thinking', writing: 'writing' } as const;
+
+/** What follows "on 3" in the list; '' when there is nothing to add. */
+export function healthWords(h: BuilderHealth): string {
+  switch (h.kind) {
+    case 'working':
+      return '';
+    case 'step':
+      return `, working: ${h.tool} has run for ${howLong(h.ms)}`;
+    case 'helpers':
+      return ', working: something it started still runs';
+    case 'checks':
+      return ', waiting for its game checks';
+    case 'card':
+      return ', waiting for the user to answer a card in its chat (not stalled, and not yours to answer)';
+    case 'paused':
+      return ', but the user paused its chat';
+    case 'elsewhere':
+      return ', and busy with something else in its chat';
+    case 'quiet':
+      return `, may have stalled: ${DOING[h.doing]} for ${howLong(h.ms)} with no new step`;
+    case 'lost':
+      return `, stands still: its turn ended ${howLong(h.ms)} ago${h.stopped ? ' when the user stopped it' : ''} and no report came`;
+  }
+}
+
+/** A task that seems to stand still, and what its lead may do about it. */
+export function stallLine(t: Pick<TeamTask, 'n' | 'title'>, builder: string, chatId: number | null, h: Stall): string {
+  if (h.kind === 'quiet')
+    return (
+      `- ${cap(named(t))} (${builder}): its turn still runs, but it has been ${DOING[h.doing]} for ${howLong(h.ms)} with no ` +
+      'new step. It may only be slow, so the task and its files stay with it. ' +
+      `Look at what it did last, and message_chat chat ${chatId} to ask where it stands. If that brings nothing, ask the user ` +
+      'to look at that chat and stop it there: you then hear that it stopped, and can give the task to someone else. ' +
+      "Don't hand the same work out twice meanwhile."
+    );
+  return (
+    `- ${cap(named(t))} (${builder}): its turn ended ${howLong(h.ms)} ago and no report reached the list, so nobody is ` +
+    'building it. The task and its files stay with it until you decide. Look at what is there first. ' +
+    `Then accept ${t.n} if it is right, ` +
+    (h.stopped
+      ? `or give it to another builder (change ${t.n}, with to). That chat was stopped by the user, so leave it alone unless they say so.`
+      : `send_back ${t.n} with a note so the same builder goes on, or give it to another one (change ${t.n}, with to).`)
+  );
+}
+
+/** What the lead gets, once, when a builder seems to stand still. */
+export function stallText(lines: readonly string[], tasks: readonly TeamTask[]): string {
+  return (
+    `From Nightport (management): ${lines.length === 1 ? 'a task seems' : 'some tasks seem'} to stand still. Nightport ` +
+    `stopped nothing and gave nothing to anyone else.\n${lines.join('\n')}\n` +
+    `The list: ${tally(tasks)}. ${TEAM_TOOL} (list) shows how it stands now.`
+  );
+}
+
 /** What a builder is on the team, after its AI: the job its lead gave it, else its own role. */
 const jobOf = (team: Team, c: Chat) => {
   const job = team.jobs[c.id]?.name ?? c.teamRoleName?.trim();
@@ -144,10 +251,17 @@ export function listText(
   me: number,
   chat: (id: number) => Chat | null,
   stateOf: (chatId: number) => string,
+  stalls: readonly string[] = [],
 ): string {
   const who = (id: number | null) => {
     const c = id === null ? null : chat(id);
     return c ? `chat ${c.id} "${c.title}"` : 'nobody right now';
+  };
+  const labels = new Map<number, string>();
+  const reference = (id: number) => {
+    const label = labels.get(id) ?? teamReference(team, id, chat);
+    labels.set(id, label);
+    return label;
   };
   const crew = team.builders.map((b) => {
     const c = chat(b);
@@ -158,7 +272,7 @@ export function listText(
     .map((t) => {
       const open = t.state !== 'done';
       const more = [
-        t.chatId !== null ? `chat ${t.chatId}` : t.state === 'waiting' ? 'whoever is free' : '',
+        t.chatId !== null ? reference(t.chatId) : t.state === 'waiting' ? 'whoever is free' : '',
         t.holds ?? '',
         open && t.files.length ? `files: ${t.files.join(', ')}` : '',
         (t.state === 'stuck' || t.state === 'check') && t.report
@@ -170,18 +284,22 @@ export function listText(
   return [
     me === team.leadChatId ? 'You lead this team.' : `Your lead is ${who(team.leadChatId)}.`,
     team.paused ? PAUSE_WORDS[team.paused] : '',
+    CHAT_REFERENCES,
     `Builders:\n${crew.join('\n') || '- none'}`,
     lines.length ? `Work list (${tally(team.tasks)}):\n${lines.join('\n')}` : 'The work list is empty.',
+    stalls.length ? `Seems to stand still:\n${stalls.join('\n')}` : '',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
 /** The tasks that wait for the lead: stuck ones and ones to check, a few by number. */
-function needsLead(tasks: readonly TeamTask[]): string {
+function needsLead(tasks: readonly TeamTask[], reference: (id: number) => string): string {
   const mine = tasks.filter((t) => t.state === 'stuck' || t.state === 'check').slice(0, 6);
   if (!mine.length) return '';
-  const words = mine.map((t) => `task ${t.n} ${STATE_WORDS[t.state]}${t.chatId === null ? '' : ` (chat ${t.chatId})`}`);
+  const words = mine.map(
+    (t) => `task ${t.n} ${STATE_WORDS[t.state]}${t.chatId === null ? '' : ` (${reference(t.chatId)})`}`,
+  );
   return ` For you: ${words.join(', ')}.`;
 }
 
@@ -218,6 +336,7 @@ export function teamNote(
     return `chat ${c.id} "${c.title}" (${PROVIDER_NAMES[c.provider]}${jobOf(team, c)})`;
   };
   const same =
+    `- ${CHAT_REFERENCES}\n` +
     '- Everyone on the team works in this same folder at the same time. Change only the files that are yours for the task ' +
     "at hand, and never run what touches the others' work: git checkout, switch, stash, reset or clean, or a formatter " +
     `over the whole project.\n${COMMIT_WORDS}`;
@@ -227,7 +346,7 @@ export function teamNote(
         `${team.builders.map(name).join(', ') || 'nobody yet'}. You keep the plan and the design whole, hand out the work and check it.`,
       ...(team.tasks.length
         ? [
-            `- The work as you start here: ${tally(team.tasks)}.${needsLead(team.tasks)} It moves on while you talk, so ` +
+            `- The work as you start here: ${tally(team.tasks)}.${needsLead(team.tasks, (id) => teamReference(team, id, chat))} It moves on while you talk, so ` +
               (chats
                 ? `read the list (${TEAM_TOOL}, list) before you say how it stands.`
                 : 'say that this is how it stood then.'),
@@ -283,6 +402,7 @@ export function teamNote(
               'The building stays with your team.',
           ]
         : []),
+      '- A progress question leaves the goal active. Answer briefly and continue authorized work. When the list empties, check the combined result against the request before declaring completion.',
       '- Tell the user in a few lines when something worth seeing works, and ask them, at the end of your turn, only what ' +
         `they alone can decide.${chats ? ' submit_for_review hands in a build or a design for them to look at.' : ''}`,
       "- Leading grants nothing: what the user's rules keep for them (publishing, spending, deleting) still needs them, for " +

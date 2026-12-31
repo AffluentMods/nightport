@@ -1,0 +1,809 @@
+/* Huddle room setup and running states redesign.
+   All selectors are scoped under .room so they cleanly override legacy .room-* rules
+   in src/styles.css regardless of stylesheet bundle order, using semantic theme tokens only. */
+
+/* ---------- Header: clear identity, semantic status, grouped controls ---------- */
+
+.room .room-head {
+  gap: 10px 14px;
+  padding: 10px 20px;
+  background: var(--color-chrome);
+}
+
+.room .room-head-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.room .room-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+
+.room .room-head-divider {
+  width: 1px;
+  height: 18px;
+  margin-inline: 2px;
+  background: var(--color-border-subtle);
+  flex: none;
+}
+
+.room .room-status {
+  gap: 7px;
+  min-height: 28px;
+  padding: 0 11px;
+  border-color: var(--color-border-subtle);
+  background: var(--color-raised);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.room .room-status.running {
+  border-color: color-mix(in oklch, var(--color-ok) 34%, var(--color-border-subtle));
+  background: var(--color-ok-soft);
+  color: var(--color-ok);
+}
+
+.room .room-status.paused {
+  border-color: color-mix(in oklch, var(--color-warn) 38%, var(--color-border-subtle));
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+}
+
+.room .room-status.agreed {
+  border-color: color-mix(in oklch, var(--color-ok) 34%, var(--color-border-subtle));
+}
+
+.room .room-status.timeout,
+.room .room-status.stopped {
+  border-color: color-mix(in oklch, var(--color-warn) 34%, var(--color-border-subtle));
+}
+
+.room button.room-people-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 34px;
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.room button.room-people-toggle:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.room button.room-people-toggle.on {
+  border-color: var(--color-border-subtle);
+  background: var(--color-raised);
+  color: var(--color-text);
+}
+
+.room .room-people-alert {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-warn);
+  flex: none;
+}
+
+/* Narrow header: clean two-row flow with zero clipping or crowding */
+.room.narrow .room-head {
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 14px;
+}
+
+.room.narrow .room-head-id {
+  flex: 1 1 180px;
+}
+
+.room.narrow .room-head-actions {
+  width: 100%;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.room.narrow .room-head-divider {
+  display: none;
+}
+
+/* ---------- Setup workspace: centered, calm, logically grouped ---------- */
+
+.room.room--setup .room-log {
+  display: flex;
+  flex-direction: column;
+  padding: 20px 20px 16px;
+}
+
+.room.room--setup .room-setup {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.room.room--setup .room-empty {
+  margin: 0;
+  padding: 4px 4px 2px;
+  gap: 8px;
+  text-align: center;
+}
+
+.room.room--setup .room-empty-faces {
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.room.room--setup .room-empty h3 {
+  margin: 2px 0 0;
+  font-size: var(--text-xl);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.room.room--setup .room-empty-lead {
+  max-width: 540px;
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+/* Progressive disclosure for secondary setup explanation */
+.room .room-setup-more {
+  max-width: 540px;
+  margin-top: 2px;
+  text-align: left;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.room .room-setup-more summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-2);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.room .room-setup-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.room .room-setup-more summary:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.room .room-setup-more summary:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.room .room-setup-more[open] {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-chrome);
+}
+
+.room .room-setup-more[open] summary {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.room .room-setup-more p {
+  margin: 0;
+  color: var(--color-text-2);
+  line-height: 1.5;
+}
+
+/* Setup cards: logical grouping for Participants and Goal/Rules */
+.room .room-setup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-chrome);
+  box-shadow: var(--shadow-raised);
+}
+
+.room.room--setup .room-who,
+.room.room--setup .room-mode {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.room.room--setup .room-who {
+  gap: 10px;
+}
+
+.room.room--setup .room-who-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.room.room--setup .room-who-label {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.room.room--setup .room-who-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--color-raised);
+  border: 1px solid var(--color-border-subtle);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-2);
+}
+
+.room.room--setup .room-who-hint {
+  flex: 1 1 200px;
+  text-align: right;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.room.narrow.room--setup .room-who-hint {
+  flex-basis: 100%;
+  text-align: left;
+}
+
+.room.room--setup .room-crew-row {
+  margin-bottom: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.room.room--setup .room-who-list {
+  gap: 8px;
+}
+
+.room.room--setup .room-who-chip {
+  min-height: 32px;
+  padding: 4px 11px 4px 6px;
+  border-radius: 999px;
+  background: var(--color-raised);
+  color: var(--color-text);
+  transition:
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.room.room--setup .room-who-chip.in {
+  border-color: color-mix(in oklch, var(--color-brand) 48%, var(--color-border-button));
+  background: var(--color-raised);
+}
+
+.room.room--setup .room-who-chip.in:hover:not(:disabled) {
+  border-color: color-mix(in oklch, var(--color-brand) 68%, var(--color-border-button));
+  background: var(--color-hover);
+}
+
+.room.room--setup .room-who-chip.lead {
+  border-color: var(--color-border-subtle);
+  background: var(--color-page);
+}
+
+.room.room--setup .room-who-chip.out {
+  padding-inline-start: 11px;
+  border-style: dashed;
+  border-color: var(--color-border-button);
+  background: transparent;
+  color: var(--color-text-2);
+}
+
+.room.room--setup .room-who-chip.out:hover:not(:disabled) {
+  border-style: solid;
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.room.room--setup .room-who-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Goal & Rules card */
+.room.room--setup .room-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.room .room-goal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.room .room-goal-title {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.room.room--setup .room-mode .segmented {
+  flex: none;
+}
+
+.room.room--setup .room-mode-hint {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  line-height: 1.45;
+}
+
+/* Progressive disclosure rules strip inside Goal card */
+.room .room-rules-disclosure {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.room .room-rules-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 28px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.room .room-rules-summary::-webkit-details-marker {
+  display: none;
+}
+
+.room .room-rules-summary:hover {
+  background: var(--color-hover);
+}
+
+.room .room-rules-summary:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.room .room-rules-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-2);
+}
+
+.room .room-rules-disclosure[open] .room-rules-chevron {
+  transform: rotate(90deg);
+}
+
+.room .room-rules-chevron {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.room .room-rules-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.room .room-rules-pill.custom {
+  color: var(--color-brand-text);
+  font-weight: 550;
+}
+
+.room .room-rules-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-brand);
+  flex: none;
+}
+
+.room.room--setup .room-rules {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-page);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.room.room--setup .room-rules label {
+  gap: 10px;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.room.narrow.room--setup .room-rules {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* ---------- Standing / Agreement bar (running & paused) ---------- */
+
+.room .room-stand {
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-chrome);
+}
+
+.room .room-stand-inner {
+  width: 100%;
+  max-width: 820px;
+  margin-inline: auto;
+  display: grid;
+  gap: 8px;
+}
+
+.room .room-stand-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.room .room-stand-open {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-color: var(--stand-accent, var(--color-warn));
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+}
+
+.room .room-stand-open p {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-text);
+}
+
+.room .room-stand-open .row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.room.narrow .room-stand {
+  padding: 8px 14px;
+}
+
+.room.narrow .room-stand-open .row-actions {
+  margin-left: 0;
+  width: 100%;
+  justify-content: flex-end;
+}
+
+/* ---------- Live conversation reading flow ---------- */
+
+.room.room--live .room-log {
+  padding: 18px 20px 14px;
+}
+
+.room.room--live .room-log > :is(.room-msg, .room-divider, .room-outcome, .perm-card) {
+  width: 100%;
+  max-width: 820px;
+  margin-inline: auto;
+}
+
+.room.room--live .room-msg {
+  margin-top: 16px;
+  padding: 4px 12px;
+  border-radius: var(--radius-md);
+}
+
+.room.room--live .room-line {
+  margin: 0 -12px 0 -64px;
+  padding: 2px 12px 2px 64px;
+}
+
+.room.room--live .room-line:hover {
+  background: color-mix(in oklch, var(--color-text) 3.5%, transparent);
+}
+
+.room.room--live .room-divider {
+  margin: 22px auto 10px;
+}
+
+.room button.room-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  background: var(--color-chrome);
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-weight: 550;
+}
+
+.room button.room-fold:hover {
+  border-color: var(--color-border-button);
+  background: var(--color-raised);
+  color: var(--color-text);
+}
+
+/* Final outcome / plan milestone card */
+.room .room-outcome {
+  margin: 18px auto 10px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in oklch, var(--color-brand) 35%, var(--color-border-subtle));
+  border-top: 3px solid var(--color-brand);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  box-shadow: var(--shadow-raised);
+}
+
+.room .room-outcome-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.room .room-outcome-head h3 {
+  font-size: var(--text-md);
+  font-weight: 650;
+  color: var(--color-text);
+}
+
+/* ---------- Composer: centered, single obvious primary action ---------- */
+
+.room .room-composer {
+  padding: 10px 20px 14px;
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-page);
+}
+
+.room .room-composer-inner {
+  width: 100%;
+  max-width: 820px;
+  margin-inline: auto;
+}
+
+.room.room--setup .room-composer-inner {
+  max-width: 720px;
+}
+
+.room .room-input {
+  align-items: center;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-raised);
+}
+
+.room .room-input:focus-within {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-brand) 22%, transparent);
+}
+
+.room button.room-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: auto;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.room button.room-send:hover:not(:disabled) {
+  background: var(--color-brand-hover);
+}
+
+.room button.room-send:disabled {
+  background: var(--color-raised);
+  color: var(--color-text-3);
+  border: 1px solid var(--color-border-subtle);
+  cursor: default;
+}
+
+.room button.room-send:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.room.room--setup button.room-send.room-send-primary {
+  height: 38px;
+  padding: 0 16px;
+  font-size: var(--text-base);
+}
+
+.room .room-setup-blocker {
+  margin: 6px 4px 0;
+  font-size: var(--text-xs);
+  color: var(--color-warn);
+}
+
+.room.narrow .room-composer {
+  padding: 8px 14px 12px;
+}
+
+.room.narrow .room--live-send-label {
+  display: none;
+}
+
+.room.narrow button.room-send:not(.room-send-primary) {
+  width: 36px;
+  padding: 0;
+}
+
+/* ---------- Members column / drawer ---------- */
+
+.room .room-people {
+  width: 264px;
+  padding: 14px 10px;
+}
+
+.room .room-strip {
+  margin-bottom: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  transition:
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.room .room-strip.active {
+  border-color: color-mix(in oklch, var(--color-brand) 36%, var(--color-border-subtle));
+  background: color-mix(in oklch, var(--color-brand) 7%, var(--color-raised));
+}
+
+.room .room-strip.open {
+  border-color: var(--color-border-subtle);
+  background: var(--color-raised);
+}
+
+.room .room-strip.asking {
+  border-color: color-mix(in oklch, var(--color-warn) 48%, var(--color-border-subtle));
+  background: var(--color-warn-soft);
+}
+
+.room .room-strip.asking .room-strip-doing {
+  color: var(--color-warn);
+  font-weight: 600;
+}
+
+/* Always keep the stop button reachable for actively working members */
+.room .room-strip.active .room-strip-tools {
+  opacity: 1;
+  pointer-events: auto;
+  background: transparent;
+}
+
+.room .room-strip-body {
+  padding: 4px 10px 10px 16px;
+  margin: 0 8px 6px 22px;
+  border-left: 2px solid var(--color-border-subtle);
+}
+
+.room .room-strip-role {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-hover);
+  color: var(--color-text-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* Typing strip: vertically steady without injecting content when empty */
+.room .room-typing {
+  max-width: 820px;
+  width: 100%;
+  margin-inline: auto;
+}
+
+/* ---------- Compact density, reduced motion, high contrast ---------- */
+
+html[data-density='compact'] .room .room-setup-card {
+  padding: 11px 13px;
+  gap: 8px;
+}
+
+html[data-density='compact'] .room.room--setup .room-who-chip {
+  min-height: 28px;
+  padding: 2px 9px 2px 5px;
+}
+
+html[data-density='compact'] .room.room--setup .room-who-chip.out {
+  padding-inline-start: 9px;
+}
+
+html[data-density='compact'] .room .room-head {
+  min-height: 46px;
+  padding-block: 7px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room .room-rules-chevron,
+  .room button.room-send,
+  .room .room-strip,
+  .room.room--setup .room-who-chip {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .room .room-setup-card,
+  .room .room-stand-open,
+  .room .room-outcome,
+  .room .room-strip.active,
+  .room .room-strip.asking,
+  .room.room--setup .room-who-chip,
+  .room button.room-fold {
+    border: 1px solid CanvasText;
+  }
+}

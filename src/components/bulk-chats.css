@@ -1,6 +1,36 @@
 ﻿.sidebar .chat-line.batch-picked {
   background: var(--color-selected);
-  box-shadow: inset 3px 0 var(--color-brand);
+}
+.sidebar .chat-line.selected:has(.batch-tick) {
+  background: transparent;
+}
+.sidebar .chat-line.selected.batch-picked {
+  background: var(--color-selected);
+}
+.sidebar button.batch-tick {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  flex: 0 0 26px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.batch-tick > span {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--color-text-3);
+}
+.batch-tick:hover > span {
+  border-color: var(--color-brand);
+}
+.batch-tick[aria-pressed='true'] > span {
+  background: var(--color-brand);
+  border-color: var(--color-brand);
+  color: var(--color-on-brand);
 }
 .batch-bar,
 .batch-actions {

@@ -21,7 +21,7 @@ import type {
 } from '../providers/types';
 import type { SessionKnowledge } from '../knowledge/chat';
 import type { Tier2ToolDeps } from '../providers/tier2';
-import { fullAutoAsks, riskOf } from '../shared/risk';
+import { fullAutoAsks, isDangerous, riskOf } from '../shared/risk';
 import { PROVIDER_NAMES, authorOf, isAutoMode, isReplyAuthor } from '../shared/types';
 import type {
   Chat,
@@ -76,6 +76,8 @@ interface Live {
   freeTimer?: ReturnType<typeof setTimeout>;
   draft: string;
   pending: Map<string, PermissionRequest>;
+  /** The routine ones among them (request id to tool): no gate holds these, only the mode the chat was in. */
+  routine: Map<string, string>;
   /** When its last turn began or ended. */
   usedAt: number;
   /** The same for what I allowed once, kept over a new session of the chat: a restart is no use of it. */
@@ -121,6 +123,40 @@ interface Live {
 export function isUntrustedMcp(tool: string, trusted: readonly string[]): boolean {
   const m = /^mcp__(.+?)__/.exec(tool);
   return Boolean(m && !trusted.includes(m[1]!));
+}
+
+/** Claude's hook gives this reason for every such step (claude.ts); the card says which one it is. */
+const FULL_AUTO_REASON = /^Full auto still asks before /;
+
+/** The provider's own word that a person has to answer. */
+const personSays = (provider: ProviderId, own?: string): string =>
+  `${PROVIDER_NAMES[provider]} says a person has to answer this one, so it asks in every mode and your yes covers this one step.${own ? ` ${own}` : ''}`;
+
+/** Why a card is up although the chat goes on by itself with routine steps; null when there is nothing to add. */
+function whyAsks(a: {
+  request: PermissionRequest;
+  provider: ProviderId;
+  must: MustAsk | null;
+  /** Full auto, or its team lead's Full auto, stops at this step. */
+  stops: boolean;
+  once: boolean;
+  published: boolean;
+  viaLead: boolean;
+}): string | null {
+  const { tool, description } = a.request;
+  const own = description && !FULL_AUTO_REASON.test(description) ? description : undefined;
+  if (a.must) return personSays(a.provider, own);
+  const and = (why: string) => (own ? `${why} ${own}` : why);
+  if (tool === CREW_TOOLS.huddle) return and('Opening a huddle asks every time, in every mode: it starts other chats.');
+  if (tool === CREW_TOOLS.askAssistant)
+    return and('Handing setup to Ask Nightport asks every time, in every mode: it can change your tools.');
+  // What can't be taken back has its label and its line on the card already (PermissionCard, the phone's page).
+  if (!a.stops || a.once) return null;
+  const mode = a.viaLead ? "This task goes by its team lead's Full auto, which" : 'Full auto';
+  const what = a.published
+    ? 'this publishes or sends something out of this PC'
+    : "this tool's name or what it was given says it deletes, sends, publishes or pays";
+  return and(`${mode} runs routine steps by itself, but ${what}, so your yes covers this one step.`);
 }
 
 /** Asks Claude for Ultracode in one message, as in Claude Code. */
@@ -1139,6 +1175,7 @@ export class ChatManager {
       usedAt: Date.now(),
       idleSince: Date.now(),
       pending: new Map(),
+      routine: new Map(),
       studioDecide: new Map(),
       browserAsks: new Set(),
       mcpOnce: new Set(),
@@ -1625,6 +1662,7 @@ export class ChatManager {
     const browserAsk = live?.browserAsks.has(requestId) ?? false;
     const phone = live?.androidAsks.get(requestId);
     const mcpServer = live?.mcpAsks.get(requestId);
+    live?.routine.delete(requestId);
     if (!live || !live.session.answerPermission(requestId, answer)) {
       if (asked) this.discardTarget.get(asked)?.();
       if (studioDecide && answer.allow) studioDecide(false);
@@ -1728,6 +1766,49 @@ export class ChatManager {
     }
   }
 
+  /**
+   * The mode a chat's steps go by: its own, or on a task of a team its lead's as that is now. Only on that
+   * task's own turn, and never over a builder in Plan or Accept edits.
+   */
+  private modeOf(chat: Chat): { mode: ChatPermissionMode; leadId: number | null } {
+    const own = { mode: chat.permissionMode, leadId: null };
+    const item = this.turnItems.get(chat.id);
+    if (item === undefined || chat.permissionMode === 'plan' || chat.permissionMode === 'acceptEdits') return own;
+    const leadId = this.deps.taskLead?.(chat.id, item) ?? null;
+    if (leadId === null) return own;
+    const lead = this.deps.store.getChat(leadId);
+    return lead.projectId === chat.projectId ? { mode: lead.permissionMode, leadId } : own;
+  }
+
+  /**
+   * I put a chat on Auto or Full auto: the routine cards already up in it, and in builders on a task of
+   * its, are answered as the same step would be from now on. Whatever has a gate of its own stays up.
+   */
+  private answerRoutine(changed: number): void {
+    for (const live of [...this.live.values()]) {
+      if (!live.routine.size || !live.session.alive) continue;
+      const { mode, leadId } = this.modeOf(this.deps.store.getChat(live.chatId));
+      if (!isAutoMode(mode) || (leadId ?? live.chatId) !== changed) continue;
+      const trusted = this.deps.trustedMcpServers?.();
+      for (const [id, tool] of [...live.routine]) {
+        // On Auto a tool server I added has its own first question.
+        if (mode !== 'fullAuto' && trusted && isUntrustedMcp(tool, trusted)) continue;
+        live.routine.delete(id);
+        const asked = live.pending.get(id);
+        if (!asked || !live.session.answerPermission(id, { allow: true })) continue;
+        live.mcpAsks.delete(id);
+        this.deps.log.info('permission_auto_allowed', { chatId: live.chatId, tool, why: 'mode-changed', leadId });
+        if (live.pending.delete(id))
+          this.deps.emit(live.chatId, {
+            kind: 'permission-resolved',
+            requestId: id,
+            toolUseId: asked.toolUseId,
+            allowed: true,
+          });
+      }
+    }
+  }
+
   async setOptions(
     chatId: number,
     opts: {
@@ -1789,6 +1870,7 @@ export class ChatManager {
       if (rest.effort !== undefined || rest.ultra !== undefined) await live.session.setEffort(chat.effort, chat.ultra);
       if (opts.permissionMode !== undefined) await live.session.setPermissionMode(opts.permissionMode);
     }
+    if (opts.permissionMode !== undefined) this.answerRoutine(chatId);
     return chat;
   }
 
@@ -2391,7 +2473,8 @@ export class ChatManager {
               if (g.kind === 'card') {
                 // A phone on USB asks once per chat, on Full auto too: unlike a page in my browser,
                 // nothing says whether its screen shows my bank. An emulator goes without a card.
-                const onAuto = isAutoMode(this.deps.store.getChat(chatId).permissionMode);
+                const by = this.modeOf(this.deps.store.getChat(chatId));
+                const onAuto = isAutoMode(by.mode);
                 const { phone } = g;
                 if (!onAuto) live.androidPhones.clear();
                 if (!must && onAuto && (!phone || live.androidPhones.has(phone))) {
@@ -2408,9 +2491,11 @@ export class ChatManager {
                   onAuto && phone && !must
                     ? g.description.replace(
                         'A phone on USB asks at every step, looking included, unless the chat is on Auto.',
-                        "This chat is on Auto: say yes and it won't ask again for this phone until the chat closes.",
+                        `${by.leadId === null ? 'This chat is on Auto' : "This task goes by its team lead's Auto"}: say yes and it won't ask again for this phone until the chat closes.`,
                       )
-                    : g.description;
+                    : must
+                      ? `${g.description} ${personSays(provider, e.request.description)}`
+                      : g.description;
                 const request = { ...e.request, canRemember: false, description };
                 live.pending.set(request.requestId, request);
                 if (g.decide) live.studioDecide.set(request.requestId, g.decide);
@@ -2426,7 +2511,11 @@ export class ChatManager {
               }
               // It only looks, which goes without a card, but the provider wants a person's answer.
               if (must && g.kind === 'read') {
-                const request = { ...e.request, canRemember: false };
+                const request = {
+                  ...e.request,
+                  canRemember: false,
+                  description: personSays(provider, e.request.description),
+                };
                 live.pending.set(request.requestId, request);
                 this.deps.log.info('permission_asked', { chatId, tool: request.tool });
                 this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
@@ -2457,15 +2546,13 @@ export class ChatManager {
         const browser = memory || huddle ? null : (this.deps.browserAct?.(e.request.tool, e.request.input) ?? null);
         // Follow the live lead policy only on a tracked task. Provider restrictions and
         // owner-only gates remain in force. Never transfer file, browser or server grants.
-        const item = this.turnItems.get(chatId);
-        const leadId =
-          item === undefined || chat.permissionMode === 'plan' || chat.permissionMode === 'acceptEdits'
-            ? null
-            : this.deps.taskLead?.(chatId, item);
-        const lead = leadId != null ? this.deps.store.getChat(leadId) : null;
-        const mode = lead && lead.projectId === chat.projectId ? lead.permissionMode : chat.permissionMode;
+        const { mode, leadId } = this.modeOf(chat);
         const fullAuto = mode === 'fullAuto';
         const auto = isAutoMode(mode);
+        // What Full auto stops at holds for a chat I put on it myself, also on a task of a lead on Auto.
+        const stops = fullAuto || (auto && chat.permissionMode === 'fullAuto');
+        // A page, a file or a click that Full auto asks about each time.
+        const sensitive = Boolean(browser && (browser.guarded || browser.upload || browser.risky));
         if (!auto) live.browserOpen = false;
         // Asked only for a server's tool: most steps are the model's own Bash, Edit or Write.
         const trusted = e.request.tool.startsWith('mcp__') ? this.deps.trustedMcpServers?.() : undefined;
@@ -2495,32 +2582,42 @@ export class ChatManager {
             : browser
               ? browser.allowed && !browser.risky
                 ? 'site'
-                : fullAuto && !browser.guarded && !browser.upload && !browser.risky
+                : fullAuto && !sensitive
                   ? 'full-auto-browser'
-                  : !fullAuto && auto && live.browserOpen
+                  : !fullAuto && auto && live.browserOpen && !(stops && sensitive)
                     ? 'browser'
                     : null
-              : fullAuto
-                ? dangerous
-                  ? null
-                  : untrusted
+              : stops && dangerous
+                ? null
+                : fullAuto
+                  ? untrusted
                     ? 'full-auto-mcp'
                     : 'full-auto'
-                : // Auto answers what it asks, but not a step that can't be taken back: that yes is mine, each time.
-                  mode === 'auto' && !untrusted && !once
-                  ? 'auto'
-                  : serverOpen && !once
-                    ? 'server'
-                    : file && !once && isAlwaysAllowed(this.deps.store, file)
-                      ? 'file'
-                      : null;
+                  : // Auto answers what it asks, but not a step that can't be taken back: that yes is mine, each time.
+                    mode === 'auto' && !untrusted && !once
+                    ? 'auto'
+                    : serverOpen && !once
+                      ? 'server'
+                      : file && !once && isAlwaysAllowed(this.deps.store, file)
+                        ? 'file'
+                        : null;
         if (why) {
           this.deps.log.info('permission_auto_allowed', { chatId, tool: e.request.tool, why, leadId });
           queueMicrotask(() => live.session.answerPermission(e.request.requestId, { allow: true }));
           return;
         }
-        const browserSite =
-          browser && !must && !browser.guarded && !browser.upload && !browser.risky && !once ? browser.site : undefined;
+        const browserSite = browser && !must && !sensitive && !once ? browser.site : undefined;
+        // Said of the mode it goes by: a builder on Ask first is not on Auto itself.
+        const onAuto = leadId === null ? 'This chat is on Auto' : "This task goes by its team lead's Auto";
+        const explains = whyAsks({
+          request: e.request,
+          provider,
+          must,
+          stops: stops && dangerous,
+          once,
+          published: isDangerous(risk),
+          viaLead: leadId !== null && chat.permissionMode !== 'fullAuto',
+        });
         const asks = memory
           ? {
               ...e.request,
@@ -2528,7 +2625,7 @@ export class ChatManager {
               description: `This changes your memory (about-me or rules), which every chat reads. It always asks.${e.request.description ? ` ${e.request.description}` : ''}`,
             }
           : huddle
-            ? { ...e.request, canRemember: false }
+            ? { ...e.request, canRemember: false, description: explains ?? e.request.description }
             : browser
               ? // Never "Allow for this chat" on browser steps; non-guarded sites offer "Always allow <site>".
                 {
@@ -2536,20 +2633,31 @@ export class ChatManager {
                   canRemember: false,
                   ...(browserSite ? { browserSite } : {}),
                   description: must
-                    ? browser.description
-                    : auto && !fullAuto
-                      ? `${browser.description} This chat is on Auto: say yes and it won't ask again for your browser, on any page, files it sends there included, until the chat closes. Close Nightport's tab group to stop it.`
-                      : fullAuto
-                        ? `${browser.description} Full auto still asks on mail, money and sign-in pages, before it sends a file, and before a click that buys, pays, deletes or publishes.`
+                    ? `${browser.description} ${personSays(provider, e.request.description)}`
+                    : stops && sensitive
+                      ? `${browser.description} Full auto asks each time ${
+                          browser.upload
+                            ? 'before it sends a file'
+                            : browser.risky
+                              ? 'before a click that buys, pays, deletes or publishes, or that answers Yes for you'
+                              : "on mail, money, sign-in and settings pages, and on one it hasn't seen"
+                        }, so your yes covers this one step.`
+                      : auto && !fullAuto
+                        ? `${browser.description} ${onAuto}: say yes and it won't ask again for your browser, on ${stops ? 'ordinary pages' : 'any page, files it sends there included'}, until the chat closes. Close Nightport's tab group to stop it.`
                         : browser.description,
                 }
-              : server && !once
-                ? { ...e.request, canRemember: false, mcpServer: server, description: mcpAskText(server) }
-                : // A step that may only be allowed once carries no file: a yes to that file would answer it too.
-                  file && !once
-                  ? { ...e.request, file }
-                  : must || (fullAuto && dangerous)
-                    ? { ...e.request, canRemember: false }
+              : server && !once && !(stops && dangerous)
+                ? {
+                    ...e.request,
+                    canRemember: false,
+                    mcpServer: server,
+                    description: mcpAskText(server).replace('This chat is on Auto', onAuto),
+                  }
+                : must || (stops && dangerous)
+                  ? { ...e.request, canRemember: false, description: explains ?? e.request.description }
+                  : // A step that may only be allowed once carries no file: a yes to that file would answer it too.
+                    file && !once
+                    ? { ...e.request, file }
                     : e.request;
         const request: PermissionRequest = risk ? { ...asks, risk, canRemember: asks.canRemember && !once } : asks;
         live.pending.set(request.requestId, request);
@@ -2558,8 +2666,10 @@ export class ChatManager {
           this.discardTarget.set(request, () => {
             if (this.discardTarget.delete(request)) discard();
           });
-        if (browser && auto && !fullAuto && !must) live.browserAsks.add(request.requestId);
-        if (key && !once) live.mcpAsks.set(request.requestId, key);
+        if (browser && auto && !fullAuto && !must && !(stops && sensitive)) live.browserAsks.add(request.requestId);
+        if (key && !once && !(stops && dangerous)) live.mcpAsks.set(request.requestId, key);
+        // No gate of its own holds it: it goes by itself once I put the chat on Auto (answerRoutine).
+        if (!must && !huddle && !browser && !dangerous) live.routine.set(request.requestId, request.tool);
         this.deps.log.info('permission_asked', { chatId, tool: request.tool });
         this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
         emit({ kind: 'permission', request });
@@ -2581,6 +2691,7 @@ export class ChatManager {
         const asked = live.pending.get(e.requestId);
         if (asked && !e.allowed) this.discardTarget.get(asked)?.();
         live.pending.delete(e.requestId);
+        live.routine.delete(e.requestId);
         live.browserAsks.delete(e.requestId);
         live.androidAsks.delete(e.requestId);
         live.mcpAsks.delete(e.requestId);

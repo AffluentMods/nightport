@@ -56,6 +56,29 @@ function found(set: Question['set'], kind: Question['kind'], inWorkspace = true)
 }
 
 describe('questions in everyday words', () => {
+  it('keeps the same confidence when requesting more alternatives', () => {
+    const changed: string[] = [];
+    for (const kind of ['plain', 'keywords'] as const) {
+      let total = 0,
+        right = 0,
+        sureRight = 0,
+        sureWrong = 0;
+      for (const q of questions.filter((q) => q.set === 'held-out' && q.kind === kind)) {
+        const workspace = workspaceOf(catalog.entries.get(q.expect[0]!)!);
+        const access = { allowRoblox: workspace === 'roblox', workspaces: [workspace] };
+        const one = searchKnowledge(catalog, { query: q.query, limit: 1 }, access, NOW);
+        const many = searchKnowledge(catalog, { query: q.query }, access, NOW);
+        if (one.gap?.level !== many.gap?.level) changed.push(q.query);
+        total++;
+        if (q.expect.includes(many.hits[0]?.id ?? '')) {
+          right++;
+          if (!many.gap) sureRight++;
+        } else if (!many.gap) sureWrong++;
+      }
+      if (process.env.KNOWLEDGE_NUMBERS) console.log(kind, { total, right, sureRight, sureWrong });
+    }
+    expect(changed).toEqual([]);
+  });
   it.each(['held-out', 'tuning'] as const)('finds the guide in the first five for nine of ten (%s)', (set) => {
     for (const inWorkspace of [true, false]) {
       const { questions: n, first, inFive } = found(set, 'plain', inWorkspace);

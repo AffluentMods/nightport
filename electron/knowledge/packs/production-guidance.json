@@ -1,0 +1,52 @@
+[
+  {
+    "id": "custom/media-production/live-captions-during-a-stream",
+    "title": "Provide live captions during a stream",
+    "summary": "Choose a captioner or monitored feed, rehearse outages and correct the replay.",
+    "when": "A live audience needs accessible speech, captions lag or the feed has stopped.",
+    "keywords": [
+      "CART",
+      "live captions",
+      "streaming",
+      "real time subtitles",
+      "captioner",
+      "deaf",
+      "outage",
+      "transcript",
+      "WebVTT"
+    ],
+    "sources": [
+      "https://www.w3.org/WAI/WCAG22/Understanding/captions-live.html",
+      "https://www.ncra.org/docs/default-source/uploadedfiles/governmentrelations/guidelines-for-cart-captioners.pdf",
+      "https://www.w3.org/TR/webvtt1/"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Choose a service\nWCAG 1.2.4 covers captions for live audio in synchronised media at level AA. When someone requests CART, arrange a qualified real-time captioner. Confirm language, access needs and format with the audience. For other events compare human coverage with monitored automatic captions on the actual speakers and jargon. Name one operator to watch the viewer feed and one person to pause the presentation. Arrange a tested backup and a private way to signal faults. Signing and captions serve different needs.\n\n## Worked example\nBefore a product stream give the captioner names, commands, prices and the running order. Send a clean mix including remote guests. Connect the caption output to the platform's live caption input and select the correct language. Confirm consent before routing audio externally. Prefer selectable captions when receivers support them. If burning in text, reserve space away from controls and explain that viewers cannot resize it independently.\n\nJoin as a viewer on another device. Enable captions. Speak a name, a number and a sentence with a negation. Switch speakers, play a meaningful alert and pause. Check speaker labels, alert description, line breaks and whether the prior cue clears. Record the received picture, sound and captions together with permission. For each marker subtract the audible word time from the first readable text time. Compare median, slowest delays and the longest speech interval without updates. A stream delay helps only if the caption feed can be timed independently. Retest both directions.\n\n## Failure response\nIf words stop coming while someone speaks, announce the interruption visually, pause essential content, switch to the backup, confirm it on the receiving device and repeat missed instructions. A working encoder meter cannot confirm delivery. Correct dangerous errors immediately in text and speech. If delay grows, inspect queue backlog and clocks before adding any fixed offset.\n\n## Checks and replay\nRun python tests/unit/process-video/live_captions.py in the repository. The synthetic 222-word exercise tests a lost negation, an outage, late bursts and corrections. Losing one word in a safety instruction can reverse its meaning even with low overall error. The 10 second silence alarm in the exercise is a proposed test setting. Agree service targets with users and captioners before going live. Check that the backup catches a deliberate interruption during rehearsal.\n\nKeep the original recording and caption log private. Correct omissions against the recording, retime the replay WebVTT and review names, numbers and speaker changes. Bind approval to that exact revision and repeat review after edits. The offline exercise uses simulated feeds. A captioner and Deaf or hard of hearing viewers should assess the actual stream. Search checks live in tests/unit/production-guidance.test.ts."
+  },
+  {
+    "id": "custom/media-production/repair-lip-sync",
+    "title": "Measure and fix lip sync drift in FFmpeg and Blender",
+    "summary": "Separate fixed offsets, clock errors and missing timestamps using decoded picture and sound.",
+    "when": "Audio starts in sync but drifts, a voice arrives late after export or a cut breaks timing.",
+    "keywords": [
+      "lip sync",
+      "audio drift",
+      "FFmpeg",
+      "Blender VSE",
+      "VFR",
+      "frame rate",
+      "audio offset",
+      "clapperboard",
+      "timestamp"
+    ],
+    "sources": [
+      "https://ffmpeg.org/ffmpeg-filters.html#fps",
+      "https://ffmpeg.org/ffmpeg-filters.html#asetrate",
+      "https://ffmpeg.org/ffmpeg.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decide what moved\nCompare local wired playback with the delivered file on another device. If only Bluetooth is late, avoid baking that delay into the master. Use claps or flash and beep markers near the start, middle and end. Subtract picture presentation time from sound onset. Positive means sound late. Compare a constant error with a slope or a sudden step. Read timestamps on variable frame rate footage. Counting frames assumes equal spacing.\n\n## Worked example\nWith Python and FFmpeg on PATH run python tests/unit/process-video/sync_clips.py out/sync-study in the repo with a fresh destination. Then run python tests/unit/process-video/sync_measure.py out/sync-study/good.mp4 out/sync-study/late.mp4 out/sync-study/clock.mp4. This measures synthetic flashes and beeps only. From inside the output folder try these repairs.\n\nFor late.mp4 all 28 markers were about 120 ms late. With known excess silence at the start and zero-based streams use ffmpeg -i late.mp4 -c:v copy -af \"atrim=start=0.12,asetpts=PTS-STARTPTS\" -c:a pcm_s16le aligned.mov. If the offset is in timestamps alone, shift timestamps instead of cutting real speech. For sound 80 ms early try adelay=80:all=1.\n\nFor clock.mp4 the error grew from 2.1 to 116.4 ms. Divide the change in seconds by elapsed picture time between markers. Here the slope is about 0.002. The synthetic 48 kHz clock needs 48000 times 1.002 or 48096. Run ffmpeg -i clock.mp4 -c:v copy -af \"asetrate=48096,aresample=48000\" -c:a pcm_s16le rate.mov. This changes pitch slightly. If pitch must stay fixed, test atempo=1.002 and measure again. It left about 20 ms of early sound here.\n\n## Blender handoff and failures\nFor a step at a cut look for missing packets or an edit gap. Repair that interval only. If timestamps describe the gap, test aresample=async=1:min_hard_comp=0.01:first_pts=0 on a copy. It can insert silence or discard samples. It cannot infer an independent clock fault with smooth timestamps.\n\nBefore editing variable rate video on a 30 fps timeline, compare the original against a copy converted with -vf fps=30:start_time=0 and PCM audio. This example assumes a common zero origin. Preserve intentional track offsets. In Blender set the exact project rate before importing, including the fractional base for 30000/1001. Use 48 kHz audio throughout, check strip starts against waveforms, render a short section and check the encoded result again. Avoid raw AAC intermediates that lose encoder delay metadata.\n\n## Checks\nRun the same meter on aligned.mov and rate.mov. Worst errors here were 0.1 and 0.3 ms. Check marker counts too. Half a frame at 30 fps is about 16.7 ms, an exercise target. Check the real delivery on speech, especially visible consonants, at each edit and at the tail. These numbers describe generated fixtures, not viewer perception. Search checks live in tests/unit/production-guidance.test.ts."
+  }
+]

@@ -5,11 +5,27 @@
 // Only a tracked builder turn can use its lead's routine Auto decisions. Owner cards still need me.
 // The words the models get are in team-words.ts, the tool and its arguments in team-tool.ts. No Electron imports.
 import type { DatabaseSync } from 'node:sqlite';
-import type { Chat, Team, TeamPause, TeamTask, TeamTaskState } from '../shared/types';
+import type { Chat, ChatWork, Team, TeamPause, TeamTask, TeamTaskState, TurnActivity } from '../shared/types';
 import { UserError } from '../store/repo';
 import type { Answer, TurnEnd } from './answers';
 import { sharedFile, type TaskInput, type TeamArgs } from './team-tool';
-import { cap, isStuck, listText, named, PAUSE_WORDS, resultText, stillText, tally, taskText } from './team-words';
+import {
+  type BuilderHealth,
+  cap,
+  healthWords,
+  isStall,
+  isStuck,
+  listText,
+  named,
+  PAUSE_WORDS,
+  resultText,
+  stallLine,
+  stallText,
+  stillText,
+  tally,
+  taskText,
+  teamReference,
+} from './team-words';
 
 import { MAX_BUILDERS, MAX_ACTIVE_BUILDERS } from '../shared/team-limits';
 export { MAX_BUILDERS };
@@ -23,6 +39,14 @@ export const IDEAS_A_DAY = 5;
 export const STILL_MS = 5000;
 /** Times in a row the lead is told so with nothing coming of it, before the team waits for me. */
 export const MAX_NUDGES = 3;
+/** How long a turn may go without a new step (a tool, a reply) before it may have stalled. A step itself has no limit. */
+export const QUIET_MS = 20 * 60_000;
+/** The same for a task whose turn is over and brought no report: longer than answers.ts waits for a command. */
+export const LOST_MS = 5 * 60_000;
+/** Not looked for this long (the PC slept, the team was paused): what was timed before doesn't count. */
+export const LOOK_GAP_MS = 30_000;
+/** How often a lead hears of the same turn, when it goes on in between and stands still again. */
+export const MAX_STALL_WORDS = 3;
 /** How often a team with a limit on the weekly plan is held against it. */
 export const PLAN_EVERY_MS = 60_000;
 /** What is kept of a report on the list (the lead gets all of it). */
@@ -243,6 +267,29 @@ export interface TaskProofs {
   teamOver(teamId: number): void;
 }
 
+/** What a chat's running turn shows of itself. */
+export interface TurnSigns {
+  activity: TurnActivity;
+  /** When it began that. */
+  since: number;
+  /** Cards in that chat that wait for me. */
+  cards: number;
+  /** Something it started and waits for still runs, such as a subagent or a command beside others. */
+  tasks: boolean;
+}
+
+/** The signs of a chat's turn, from what the task board knows of it (tasks.ts) and its cards that wait. */
+export function turnSigns(work: Pick<ChatWork, 'turn' | 'running'>, cards: number): TurnSigns | null {
+  if (!work.turn) return null;
+  return {
+    activity: work.turn.activity,
+    since: work.turn.activitySince,
+    cards,
+    // A command left running in the background (a dev server) says nothing about the turn.
+    tasks: work.running.some((r) => r.kind !== 'shell' || !r.background),
+  };
+}
+
 export interface TeamDeps {
   /** The chat, or null when it's gone or archived. */
   chat(id: number): Chat | null;
@@ -260,6 +307,8 @@ export interface TeamDeps {
   resume?(builder: Chat, text: string): number;
   /** Subagents of the chat still work: they wake it when they are done. */
   helpers(chatId: number): boolean;
+  /** What the chat's running turn is at; null when none runs. Left out, a running turn is never taken for stalled. */
+  signs?(chatId: number): TurnSigns | null;
   /** I stopped the chat's last turn, and it has done nothing since. */
   stopped(chatId: number): boolean;
   /** Tells the lead something, in its queue; quiet leaves it there without starting a turn. */
@@ -317,6 +366,18 @@ interface Out {
   missed?: string;
 }
 
+/** A task that is out, as it was last looked at. */
+interface Watched {
+  /** The chat, the message its turn is for, and whether it works. A new one starts the clock again. */
+  turn: string;
+  works: boolean;
+  since: number;
+  seen: number;
+  /** The lead was told that it stands still, and how often for this turn. */
+  told: boolean;
+  times: number;
+}
+
 /** The list as far as the lead can move it: the same twice means nothing happened in between. */
 const shape = (team: Team) => JSON.stringify(team.tasks.map((t) => [t.n, t.state, t.chatId, t.after]));
 
@@ -342,6 +403,8 @@ export class Teams {
   private readonly still = new Map<number, { shape: string; since: number; told: boolean }>();
   /** Times in a row the lead was told that nobody works, with no result since. */
   private readonly nudged = new Map<number, number>();
+  /** The tasks that are out, by team and number: how long each has been as it is. */
+  private readonly watched = new Map<string, Watched>();
   /** When a team's weekly plan was last looked at. */
   private readonly planSeen = new Map<number, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -556,7 +619,13 @@ export class Teams {
     const team = this.store.of(chatId);
     if (!team) throw new UserError("This chat isn't on a team.");
     if (args.action === 'list')
-      return listText(this.withHolds(team), chatId, (id) => this.d.chat(id), this.stateOf(team));
+      return listText(
+        this.withHolds(team),
+        chatId,
+        (id) => this.d.chat(id),
+        this.stateOf(team),
+        team.leadChatId === chatId ? this.stalls(team).map((s) => s.line) : [],
+      );
     if (team.leadChatId !== chatId)
       throw new UserError(
         `Only the team's lead${team.leadChatId === null ? '' : ` (chat ${team.leadChatId})`} changes the work list. ` +
@@ -571,17 +640,22 @@ export class Teams {
       return `Chat ${args.to} is your ${args.name} now. It hears of it with its next message.`;
     }
     const t = this.task(team, args.task);
+    // Its turn is over and nothing came of it: the lead decides about it as about any that is stuck.
+    if (t.state === 'doing') this.letGo(team, t);
     const doing = t.state === 'doing';
+    const how = doing ? healthWords(this.health(team, t)) : '';
     const proofs = this.d.proofs?.(team) ?? null;
     switch (args.action) {
       case 'accept':
         if (doing || t.state === 'waiting')
-          throw new UserError(`${cap(named(t))} isn't finished: it is ${doing ? 'being built' : 'waiting'}.`);
+          throw new UserError(`${cap(named(t))} isn't finished: it is ${doing ? `being built${how}` : 'waiting'}.`);
         this.store.setTask(team.id, t.n, { state: 'done', note: null });
         return this.after(team, `Accepted ${named(t)}.`);
       case 'send_back':
         if (doing)
-          throw new UserError(`${cap(named(t))} is being built right now: message_chat chat ${t.chatId} instead.`);
+          throw new UserError(
+            `${cap(named(t))} is being built right now${how}: message_chat chat ${t.chatId} instead.`,
+          );
         {
           const no = proofs?.mayGoBack(team.id, t.n);
           if (no) throw new UserError(no);
@@ -594,7 +668,7 @@ export class Teams {
       case 'drop': {
         if (doing)
           throw new UserError(
-            `${cap(named(t))} is being built right now: message_chat chat ${t.chatId} to stop it first.`,
+            `${cap(named(t))} is being built right now${how}: message_chat chat ${t.chatId} to stop it first.`,
           );
         if (t.state === 'done') throw new UserError(`${cap(named(t))} is accepted already.`);
         const next = team.tasks.filter((o) => isOpen(o) && o.after.includes(t.n)).map((o) => o.n);
@@ -608,7 +682,7 @@ export class Teams {
       case 'change': {
         if (t.state !== 'waiting' && t.state !== 'stuck')
           throw new UserError(
-            `${cap(named(t))} has gone out already: message_chat its builder, or send it back once it reports.`,
+            `${cap(named(t))} has gone out already${how}: message_chat its builder, or send it back once it reports.`,
           );
         const { to, proof, ...rest } = args.change;
         if (to) this.builder(team, to);
@@ -685,12 +759,16 @@ export class Teams {
     const out = now.tasks.filter((t) => t.state === 'doing' && !before.has(t.n));
     return [
       said,
-      out.length ? `Sent, and being built now: ${out.map((t) => `${t.n} by chat ${t.chatId}`).join(', ')}.` : '',
+      out.length
+        ? `Sent, and being built now: ${out.map((t) => `${t.n} by ${t.chatId === null ? 'unassigned' : teamReference(now, t.chatId, (c) => this.d.chat(c))}`).join(', ')}.`
+        : '',
       now.paused ? PAUSE_WORDS[now.paused] : '',
       `The list: ${tally(now.tasks)}.`,
-      now.tasks.some((t) => t.state === 'doing')
-        ? 'Reports come to you here as messages: go on with your own part, or end your turn.'
-        : '',
+      !now.paused && team.tasks.some(isOpen) && !now.tasks.some(isOpen)
+        ? 'Check the original goal against the actual result, including any outstanding integration and verification. Continue authorized unfinished work now. If complete, report the evidence. If blocked, explain exactly what is needed. Do not invent more work.'
+        : now.tasks.some((t) => t.state === 'doing')
+          ? 'Reports arrive automatically. Continue independent work now. End your turn only if you need to wait for reports.'
+          : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -741,9 +819,125 @@ export class Teams {
   private stateOf(team: Team): (chatId: number) => string {
     return (id) => {
       const t = team.tasks.find((o) => o.state === 'doing' && o.chatId === id);
-      if (t) return `on ${t.n}${this.outOf(id)?.[1].parked ? ', waiting for its game checks' : ''}`;
+      if (t) return `on ${t.n}${healthWords(this.health(team, t))}`;
       return this.off(id) ?? (this.d.free(id) ? 'free' : 'busy with something else');
     };
+  }
+
+  // ---------- A builder that may stand still ----------
+
+  /** The task's turn as it is this moment, and whether anything there works or is about to. */
+  private turnOf(t: TeamTask): { turn: string; works: boolean } {
+    if (t.chatId === null) return { turn: '', works: false };
+    const { item, busy } = this.d.turn(t.chatId);
+    const works =
+      busy ||
+      this.d.helpers(t.chatId) ||
+      (this.d.chat(t.chatId) !== null && !this.d.free(t.chatId)) ||
+      Boolean([...this.sent.values()].find((s) => s.chatId === t.chatId && (s.parked || s.held)));
+    return { turn: `${t.chatId}:${item ?? ''}`, works };
+  }
+
+  /** Times what a team has out. Nothing is judged by a moment nobody looked: a PC that slept is no stall. */
+  private observe(team: Team): void {
+    const now = this.now();
+    const out = new Set<string>();
+    for (const t of team.tasks) {
+      if (t.state !== 'doing') continue;
+      const key = `${team.id}:${t.n}`;
+      out.add(key);
+      const { turn, works } = this.turnOf(t);
+      const was = this.watched.get(key);
+      if (was?.turn !== turn) this.watched.set(key, { turn, works, since: now, seen: now, told: false, times: 0 });
+      else {
+        if (was.works !== works || now - was.seen > LOOK_GAP_MS) was.since = now;
+        was.works = works;
+        was.seen = now;
+        if (was.told && !isStall(this.health(team, t))) was.told = false;
+      }
+    }
+    for (const key of this.watched.keys()) if (key.startsWith(`${team.id}:`) && !out.has(key)) this.watched.delete(key);
+  }
+
+  /**
+   * How the builder of a task that is out stands. A card of mine, a pause, a long command, subagents and game checks
+   * are no stall, however long they take: only a turn without a new step, or one that is over and brought nothing.
+   */
+  health(team: Team, t: TeamTask): BuilderHealth {
+    const now = this.now();
+    const { turn, works } = this.turnOf(t);
+    const seen = this.watched.get(`${team.id}:${t.n}`);
+    const since = seen?.turn === turn && seen.works === works && now - seen.seen <= LOOK_GAP_MS ? seen.since : now;
+    const id = t.chatId;
+    if (id !== null) {
+      if (this.outOf(id)?.[1].parked) return { kind: 'checks' };
+      const signs = this.d.turn(id).busy ? (this.d.signs?.(id) ?? null) : null;
+      if (signs && (signs.cards > 0 || signs.activity.kind === 'waiting')) return { kind: 'card' };
+      if (this.d.chat(id)?.pausedAt) return { kind: 'paused' };
+      if (this.d.helpers(id) || signs?.tasks) return { kind: 'helpers' };
+      if (signs?.activity.kind === 'tool')
+        return { kind: 'step', tool: signs.activity.tool, ms: Math.max(0, now - signs.since) };
+      if (this.d.turn(id).busy) {
+        const ms = signs ? now - Math.max(signs.since, since) : 0;
+        return signs && signs.activity.kind !== 'waiting' && ms >= QUIET_MS
+          ? { kind: 'quiet', doing: signs.activity.kind, ms }
+          : { kind: 'working' };
+      }
+      if (works) return { kind: 'elsewhere' };
+    }
+    const ms = now - since;
+    return ms >= LOST_MS ? { kind: 'lost', stopped: id !== null && this.d.stopped(id), ms } : { kind: 'working' };
+  }
+
+  /** The tasks of a team that seem to stand still, each with what its lead may do. */
+  private stalls(team: Team): { key: string; line: string }[] {
+    return team.tasks.flatMap((t) => {
+      const h = t.state === 'doing' ? this.health(team, t) : null;
+      if (!h || !isStall(h)) return [];
+      const who = t.chatId === null ? 'its chat is gone' : teamReference(team, t.chatId, (c) => this.d.chat(c));
+      return [{ key: `${team.id}:${t.n}`, line: stallLine(t, who, t.chatId, h) }];
+    });
+  }
+
+  /** Tells a lead that is free of what seems to stand still. It only tells: no turn is stopped, no task moves. */
+  private tellStalls(team: Team, lead: Chat): void {
+    const fresh = this.stalls(team).filter(({ key }) => {
+      const w = this.watched.get(key);
+      return w && !w.told && w.times < MAX_STALL_WORDS;
+    });
+    if (!fresh.length || !this.d.free(lead.id) || this.d.stopped(lead.id)) return;
+    for (const { key } of fresh) {
+      const w = this.watched.get(key)!;
+      w.told = true;
+      w.times++;
+    }
+    this.d.nudge(
+      lead,
+      stallText(
+        fresh.map((s) => s.line),
+        team.tasks,
+      ),
+    );
+    this.d.log('team_stall_told', { id: team.id, tasks: fresh.length });
+  }
+
+  /**
+   * The lead decides about a task whose turn is over without a report: it is stuck from here on, and a word that
+   * still comes of the old turn is no report any more. Anything that may still work keeps its task.
+   */
+  private letGo(team: Team, t: TeamTask): void {
+    const h = this.health(team, t);
+    if (h.kind !== 'lost') return;
+    for (const [item, s] of this.sent) if (s.team === team.id && s.n === t.n) this.sent.delete(item);
+    if (t.chatId !== null) {
+      this.unheard(team.id, t.chatId);
+      if (h.stopped) this.resting.set(t.chatId, 'its chat was stopped');
+    }
+    this.watched.delete(`${team.id}:${t.n}`);
+    t.state = 'stuck';
+    this.store.setTask(team.id, t.n, { state: 'stuck', report: 'Its turn ended and no report reached the list.' });
+    this.d.log('team_task_let_go', { id: team.id, task: t.n, chatId: t.chatId });
+    this.tell(team.id);
   }
 
   private start(): void {
@@ -770,12 +964,14 @@ export class Teams {
     this.bringMissed();
     let going = this.missed.size > 0 || [...this.sent.values()].some((s) => s.parked);
     for (const team of this.store.all()) {
+      this.observe(team);
       if (team.paused || !team.tasks.some(isOpen)) continue;
       going = true;
       const lead = team.leadChatId === null ? null : this.d.chat(team.leadChatId);
       if (!lead || lead.pausedAt) continue;
       void this.checkPlan(team, lead);
       if (this.sendWhatCan(team, lead)) this.tell(team.id);
+      this.tellStalls(team, lead);
       this.checkStill(team.id, lead);
     }
     if (!going) this.close();
@@ -840,6 +1036,7 @@ export class Teams {
             lead,
             team.tasks.filter((o) => o.state === 'doing'),
             this.d.proofs?.(team)?.forBuilder(team.id, t.n),
+            (id) => teamReference(team, id, (c) => this.d.chat(c)),
           ),
         );
         this.broke.delete(to.id);
@@ -1190,7 +1387,15 @@ export class Teams {
         lead,
         by,
         `${t.n}. ${t.title}`,
-        resultText(t, by, a, ok, now.tasks, this.d.proofs?.(team)?.forLead(team.id, t.n)),
+        resultText(
+          t,
+          by,
+          a,
+          ok,
+          now.tasks,
+          this.d.proofs?.(team)?.forLead(team.id, t.n),
+          teamReference(now, by.id, () => by),
+        ),
         now.paused !== null,
       );
     this.look();

@@ -762,7 +762,7 @@ function Preview({
             onClick={() => void unwrap(api.chatFiles.open({ chatId, path, browser: true })).catch(report)}
           >
             {' '}
-            <Icon name="external" size={13} /> Open in browser
+            <Icon name="external" size={13} /> {preview.kind === 'html' ? 'Browser snapshot' : 'Open in browser'}
           </button>
         )}
         {opensInApp(realName) && (
@@ -785,6 +785,12 @@ function Preview({
           Show in folder
         </button>
       </div>
+      {preview.kind === 'html' && !isRemote && !rec.on && (
+        <p className="small-label" data-testid="html-snapshot-help">
+          The browser snapshot opens once. For linked images, videos or styles, choose Show in folder and open the
+          original HTML file if you trust it.
+        </p>
+      )}
       {absolute(path) && (
         <p className="small-label file-full-path" title={rec.path(path)}>
           {rec.path(path)}

@@ -430,17 +430,40 @@ button.team-person-name:hover {
 }
 
 .team-requests {
-  max-height: min(32vh, 340px);
+  max-height: clamp(228px, 43vh, 340px);
+  scroll-padding-block-end: 72px;
   overflow: auto;
-  padding: 10px 12px;
+  padding: 6px 12px 0;
   border-bottom: 1px solid var(--color-border-subtle);
   overflow-wrap: anywhere;
 }
 .team-requests > strong {
-  display: block;
+  float: left;
+  margin: 5px 10px 4px 0;
   color: var(--color-brand-text);
-  margin-bottom: 4px;
 }
 .team-requests button.ghost {
   white-space: normal;
+}
+
+/* Each decision stays with its own request as the command scrolls underneath. */
+.team-requests .permission-card {
+  clear: both;
+  padding: 8px 12px 0;
+  gap: 6px;
+}
+.team-requests .permission-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-raised);
+}
+.team-requests .tool-io {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.team-requests input {
+  scroll-margin-block-end: 8px;
 }

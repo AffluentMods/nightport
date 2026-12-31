@@ -1,0 +1,31 @@
+[
+  {
+    "id": "game/lighting/glossy-black-prop",
+    "title": "Light a glossy black product on black in Blender",
+    "summary": "Shape the reflections on a dark perfume bottle with two rectangular lights. Keep the label clear and the middle black at phone size.",
+    "when": "A black object disappears against a dark background, the rim looks like neon or the floor reflection steals attention in a product shot.",
+    "keywords": [
+      "Blender",
+      "glossy",
+      "black on black",
+      "product photography",
+      "strip lights",
+      "reflections",
+      "perfume bottle",
+      "dark prop",
+      "rim light",
+      "area light",
+      "silhouette",
+      "roughness",
+      "Cycles"
+    ],
+    "sources": [
+      "https://docs.blender.org/manual/en/latest/render/lights/light_object.html",
+      "https://docs.blender.org/manual/en/latest/render/shader_nodes/shader/principled.html",
+      "https://docs.blender.org/manual/en/4.5/render/color_management.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision\nHide the label. Can you still tell the cap from the shoulder and follow the bottle down to its base? A dark glossy curve shows the studio around it. Give it a long bright rectangle to reflect and an empty dark space between the highlights. Raising exposure also lifts the label, floor and background.\n\nUse rectangular Area lights as luminous cards for a controlled studio shot. For a physically motivated interior, place a white card where the bottle can reflect it and illuminate that card with an existing source. A matte fabric needs a different approach. Try raking light to reveal weave or a brighter backdrop for separation.\n\n## Worked example\nNOCT 07 is an original opaque lacquer bottle with a fluted cap. This is a studio model at enlarged scale. Coordinates below are Blender units. Carry the proportions to another scene and meter the power again.\n\n1. In Cycles, put the base at the origin. Body radius 0.88, total height 3.09. Roll the shoulder inward over several rings. A knife edge gives a highlight nowhere to travel. Use Principled BSDF with linear RGB (0.008, 0.009, 0.012), metallic 0 and roughness 0.18 for the body. Use a rougher cap at 0.36 so the ribs catch small separate glints.\n2. Place the camera at (0, -9, 3.55), aim at (0, 0, 1.52), set 76 mm and frame 4:5. Lock AgX, exposure 0, camera and material settings. Use a nearly black world and matte floor. Render a base frame with just the first light below.\n3. In each Area light choose Rectangle. Aim local negative Z at (0, 0, target height) with local Y up the card. The strips stand just above the floor. Their bottom edges are at 0.04.\n\n| Light | Position | Width x height | Power | Target height |\n| --- | --- | --- | --- | --- |\n| Base | 0, -4, 5 | 4 x 2 | 205 W | 1 |\n| Cool strip | -2.8, 1, 2.34 | 1.15 x 4.6 | 390 W | 2.34 |\n| Warm edge | 2.1, 1.65, 2.24 | 0.55 x 4.4 | 340 W | 2.24 |\n\n4. Add the left strip first. Watch its reflection from the camera while orbiting it around the bottle and aiming it back at the axis. Move toward the camera if the highlight slips off the side. Move behind the bottle if it crosses the lettering. Adjust width for the band you want, then trim power. A narrower panel can brighten the reflection at the same wattage.\n5. Add the narrower right edge to separate the far side. Leave an uninterrupted dark area behind the name. Toggle each strip off. If the image works with one, keep one. The saved scene uses linear light colors (1, 0.91, 0.78), (0.56, 0.76, 1) and (1, 0.60, 0.28) in table order.\n\n## Failure modes\n- Two white rails make the bottle look flat. Break symmetry with unequal widths. Check the shoulder before reducing roughness. Roughness changes every reflected shape at once.\n- Both sides fade halfway down. Check the reflection of the lower end of each strip. In a test with the cards raised too high, the vertical bands broke near the label. Lower the bottom edge while keeping the top above the cap.\n- A bright wedge on the floor pulls the eye away. The first trial had this problem. A matte diffuse sweep in both comparison frames reduced it. If the floor has to stay polished, flag the spill with a dark panel outside the camera frame and recheck the bottle.\n- For a turntable, inspect the brightest and darkest angles. A still can hide a reflection crossing the logo midway through a move. For transparent perfume glass also test thickness, refraction and a transmitted backlight separately.\n\n## Alternatives for a moving shot\nCompare two equal-length tests with the same exposure. In one, keep the bottle still and slide the reflection card. In the other, turn the bottle under a fixed card. The first gives control over where the glint crosses a legible label. The second reveals the side profile and the seam. If the shot must demonstrate the cap geometry, prefer the turn. If the viewer needs to read a name, hold the label still for the reading interval and move the highlight off the letters.\n\n## Checks\nRender both frames with the same seed, 48 samples and denoising at 1080 x 1350. Reduce to 360 x 450 with Lanczos. Inspect the outline, cap ribs and main name. The tiny bottom lettering is decoration at this scale. Put essential copy elsewhere.\n\nIn this pair, measure the median green byte in each column over rows 215 through 254. Take the highest median in columns 90 through 109 and 250 through 269. Sample column 180 for the center. Left, center and right changed from 4, 9, 4 to 222, 9, 241. The center stayed dark while both sides gained definition. These are display values for this crop, not universal brightness targets.\n\nProof: tests/unit/glossy-black-prop.test.ts checks discovery. Run blender -b --factory-startup --python-exit-code 1 -P tests/unit/process-video/black-prop.py -- ./noct-test in a fresh folder, then python tests/unit/process-video/check-black-prop.py ./noct-test with FFmpeg installed. Blender 4.0.1 generated the pair. The saved Noct.blend opens with both strips enabled for rendering. Disable their camera icons in the Outliner to recreate the base."
+  }
+]

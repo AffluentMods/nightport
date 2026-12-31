@@ -1,9 +1,11 @@
 import {
   type CSSProperties,
+  type ReactNode,
   lazy,
   Suspense,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -44,12 +46,13 @@ import { type StepFiles, StepFilesContext } from './ToolCard';
 import { PermissionCard } from './PermissionCard';
 import { Composer } from './Composer';
 import { ContextRing } from './ContextRing';
-import { ModelPicker, type UltraChoice } from './ModelMenu';
+import { EFFORT_WORDS, ModelPicker, type UltraChoice } from './ModelMenu';
 import { NewChatSetup, StarterSkills } from './NewChatSetup';
 import { ChangesPane } from './ChangesPane';
 import { CopyBar } from './CopyBar';
 import './studio.css';
 import './chat-workspace.css';
+import './chat-pane-redesign.css';
 import { LoadFailed } from './LoadFailed';
 import { useSettled } from './useSettled';
 import { DevicePane } from './DevicePane';
@@ -175,6 +178,189 @@ const MODES: { value: ChatPermissionMode; label: string }[] = [
   { value: 'auto', label: 'Auto' },
   { value: 'fullAuto', label: 'Full auto' },
 ];
+
+export interface PermissionSummary {
+  label: string;
+  detail: string;
+  tone: 'calm' | 'plan' | 'caution';
+}
+
+/** Plain-language meaning and calm visual tone for each chat permission mode. */
+export function permissionSummary(mode: ChatPermissionMode): PermissionSummary {
+  switch (mode) {
+    case 'acceptEdits':
+      return {
+        label: 'Accept edits',
+        detail: 'Edits files automatically; still asks before running commands.',
+        tone: 'caution',
+      };
+    case 'plan':
+      return {
+        label: 'Plan only',
+        detail: 'Reads and plans without changing files or running commands.',
+        tone: 'plan',
+      };
+    case 'auto':
+      return {
+        label: 'Auto',
+        detail: 'Runs edits and commands automatically within Nightport safety rules.',
+        tone: 'caution',
+      };
+    case 'fullAuto':
+      return {
+        label: 'Full auto',
+        detail: 'Runs edits and commands without asking first.',
+        tone: 'caution',
+      };
+    default:
+      return {
+        label: 'Ask first',
+        detail: 'Asks before editing files or running commands.',
+        tone: 'calm',
+      };
+  }
+}
+
+/**
+ * Grouped composer control clusters: AI + model in one calm capsule, permissions/access in a quiet
+ * secondary group. Keeps all interactive elements directly reachable for keyboard and existing flows.
+ */
+export function ComposerControlBar({
+  who,
+  modelControl,
+  hasModelControl = true,
+  safetyControls,
+  safetyTone = 'calm',
+}: {
+  who: ReactNode;
+  modelControl: ReactNode;
+  hasModelControl?: boolean;
+  safetyControls?: ReactNode;
+  safetyTone?: PermissionSummary['tone'];
+}) {
+  return (
+    <>
+      <span className="cpr-group cpr-model-group" role="group" aria-label="AI and model" data-testid="cpr-model-group">
+        {who}
+        {hasModelControl && <span className="cpr-model-divider" aria-hidden="true" />}
+        {modelControl}
+      </span>
+      {safetyControls && (
+        <span
+          className="cpr-group cpr-mode-group"
+          role="group"
+          aria-label="Permissions and access"
+          data-tone={safetyTone}
+          data-testid="cpr-mode-group"
+        >
+          <span className="cpr-mode-icon" aria-hidden="true">
+            <Icon name="shield" size={12} />
+          </span>
+          {safetyControls}
+        </span>
+      )}
+    </>
+  );
+}
+
+export interface ShortcutHint {
+  key: string;
+  label: string;
+}
+
+/** Context-aware composer shortcuts: idle omits stop advice; busy distinguishes Enter queue vs Ctrl+Enter send now. */
+export function composerShortcutHints(busy: boolean): readonly ShortcutHint[] {
+  if (busy) {
+    return [
+      { key: 'Enter', label: 'queue' },
+      { key: 'Ctrl+Enter', label: 'send now' },
+      { key: 'Shift+Enter', label: 'new line' },
+      { key: 'Esc', label: 'stop in box / close details' },
+    ];
+  }
+  return [
+    { key: 'Enter', label: 'send' },
+    { key: 'Shift+Enter', label: 'new line' },
+    { key: '@', label: 'link file or chat' },
+    { key: '/', label: 'commands' },
+    { key: 'Esc', label: 'close details' },
+  ];
+}
+
+/**
+ * Progressively disclosed details strip shown above the composer only when the user opens Details.
+ * Never steals focus from the message box.
+ */
+export function ComposerDetailsStrip({
+  id,
+  busy,
+  aiLabel,
+  modelLabel,
+  permissionText,
+  onClose,
+}: {
+  id: string;
+  busy: boolean;
+  aiLabel: string;
+  modelLabel: string;
+  permissionText: string;
+  onClose(returnFocus: boolean): void;
+}) {
+  const shortcuts = composerShortcutHints(busy);
+  return (
+    <div className="cpr-details-wrap">
+      <div
+        id={id}
+        className="cpr-details-panel"
+        role="region"
+        aria-label="Chat options and shortcuts"
+        data-testid="composer-details-panel"
+        data-busy={busy ? 'true' : 'false'}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose(true);
+          }
+        }}
+      >
+        <div className="cpr-details-head">
+          <span className="cpr-details-title">Chat controls and shortcuts</span>
+          <button
+            type="button"
+            className="ghost icon-only"
+            aria-label="Close chat details"
+            onClick={() => onClose(true)}
+            data-testid="composer-details-close"
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+        <div className="cpr-details-grid">
+          <div className="cpr-detail-item">
+            <span className="cpr-detail-k">AI &amp; model</span>
+            <span className="cpr-detail-v" data-testid="composer-details-model">
+              {aiLabel} · {modelLabel}
+            </span>
+          </div>
+          <div className="cpr-detail-item">
+            <span className="cpr-detail-k">Permissions</span>
+            <span className="cpr-detail-v" data-testid="composer-details-permissions">
+              {permissionText}
+            </span>
+          </div>
+        </div>
+        <div className="cpr-shortcuts" aria-label="Composer shortcuts" data-testid="composer-details-shortcuts">
+          {shortcuts.map((s) => (
+            <span key={s.key}>
+              <kbd>{s.key}</kbd> {s.label}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function credentialLabel(credential: string | null): string {
   switch (credential) {
@@ -1387,84 +1573,107 @@ export function ChatPane({
     switchTo,
   ]);
 
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsId = useId();
+  const detailsToggleRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setDetailsOpen(false);
+  }, [chatId]);
+
+  const permInfo = permissionSummary(chatPermissionMode);
+  const hasModelControl = chatProvider !== 'api' || profiles.length > 0;
+  const hasSafetyControls = chatProvider === 'api' || modes.length > 0;
+
   const controls = useMemo(
     () => (
-      <>
-        {who}
-        {chatProvider === 'api' ? (
-          profiles.length > 0 && (
-            <label className="control chat-profile-picker" title="Switch model profile for this chat">
-              <Select
-                aria-label="Model profile"
-                value={chatProfileId ?? ''}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  const other = others.find((o) => `to:${o.key}` === v);
-                  if (other) void switchTo(other);
-                  else if (v) void switchProfile(v);
-                }}
-                data-testid="chat-profile-select"
-              >
-                {!chatProfile && <option value="">Choose a profile...</option>}
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.model})
-                  </option>
-                ))}
-                {others.length > 0 && (
-                  <optgroup label="Switch to another AI">
-                    {others.map((o) => (
-                      <option key={o.key} value={`to:${o.key}`}>
-                        {o.name}
+      <ComposerControlBar
+        who={who}
+        hasModelControl={hasModelControl}
+        modelControl={
+          chatProvider === 'api' ? (
+            profiles.length > 0 && (
+              <label className="control chat-profile-picker" title="Switch model profile for this chat">
+                <Select
+                  aria-label="Model profile"
+                  value={chatProfileId ?? ''}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    const other = others.find((o) => `to:${o.key}` === v);
+                    if (other) void switchTo(other);
+                    else if (v) void switchProfile(v);
+                  }}
+                  data-testid="chat-profile-select"
+                >
+                  {!chatProfile && <option value="">Choose a profile...</option>}
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.model})
+                    </option>
+                  ))}
+                  {others.length > 0 && (
+                    <optgroup label="Switch to another AI">
+                      {others.map((o) => (
+                        <option key={o.key} value={`to:${o.key}`}>
+                          {o.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </Select>
+              </label>
+            )
+          ) : (
+            <ModelPicker
+              providerName={providerName}
+              models={models}
+              loadingModels={loadingModels}
+              onRetry={() => retryModels((n) => n + 1)}
+              chosen={chatModel}
+              sessionModel={sessionModel}
+              effort={chatEffort}
+              efforts={efforts}
+              ultra={ultra}
+              // Ultra goes along to a model that has it too.
+              onModel={(v) =>
+                void setOptions({
+                  model: v,
+                  ...(ultra?.on && models.find((m) => m.value === v)?.ultra ? { ultra: true } : {}),
+                })
+              }
+              onEffort={(level) => void setOptions({ effort: level })}
+              onUltra={(on) => void setOptions({ ultra: on })}
+              others={others}
+              onSwitch={(to) => void switchTo(to)}
+            />
+          )
+        }
+        safetyTone={modes.length > 0 ? permInfo.tone : 'calm'}
+        safetyControls={
+          hasSafetyControls ? (
+            <>
+              {chatProvider === 'api' && (
+                <WorkspaceAccessButton chatId={chatId} profileId={chatProfileId} onError={report} />
+              )}
+              {modes.length > 0 && (
+                <label className="control" title="Permissions: what the model may do without asking">
+                  <Select
+                    aria-label="Permissions"
+                    value={chatPermissionMode}
+                    onChange={(e) => void setOptions({ permissionMode: e.target.value as ChatPermissionMode })}
+                    data-testid="mode-select"
+                  >
+                    {modes.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
                       </option>
                     ))}
-                  </optgroup>
-                )}
-              </Select>
-            </label>
-          )
-        ) : (
-          <ModelPicker
-            providerName={providerName}
-            models={models}
-            loadingModels={loadingModels}
-            onRetry={() => retryModels((n) => n + 1)}
-            chosen={chatModel}
-            sessionModel={sessionModel}
-            effort={chatEffort}
-            efforts={efforts}
-            ultra={ultra}
-            // Ultra goes along to a model that has it too.
-            onModel={(v) =>
-              void setOptions({
-                model: v,
-                ...(ultra?.on && models.find((m) => m.value === v)?.ultra ? { ultra: true } : {}),
-              })
-            }
-            onEffort={(level) => void setOptions({ effort: level })}
-            onUltra={(on) => void setOptions({ ultra: on })}
-            others={others}
-            onSwitch={(to) => void switchTo(to)}
-          />
-        )}
-        {chatProvider === 'api' && <WorkspaceAccessButton chatId={chatId} profileId={chatProfileId} onError={report} />}
-        {modes.length > 0 && (
-          <label className="control" title="Permissions: what the model may do without asking">
-            <Select
-              aria-label="Permissions"
-              value={chatPermissionMode}
-              onChange={(e) => void setOptions({ permissionMode: e.target.value as ChatPermissionMode })}
-              data-testid="mode-select"
-            >
-              {modes.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </Select>
-          </label>
-        )}
-      </>
+                  </Select>
+                </label>
+              )}
+            </>
+          ) : undefined
+        }
+      />
     ),
     [
       chatEffort,
@@ -1475,10 +1684,13 @@ export function ChatPane({
       chatProfileId,
       chatProvider,
       efforts,
+      hasModelControl,
+      hasSafetyControls,
       models,
       loadingModels,
       modes,
       others,
+      permInfo.tone,
       profiles,
       providerName,
       report,
@@ -1500,47 +1712,63 @@ export function ChatPane({
   const snapCredential = snap?.session.credential ?? null;
   const shrink = roomToSave(snapUsage) && !snap?.busy;
   const meter = useMemo(
-    () =>
-      snapUsage ? (
-        <span className="composer-meter-group">
-          <ContextRing
-            provider={chatProvider}
-            usage={snapUsage}
-            credential={snapCredential}
-            limits={limits}
-            onOpenUsage={openChatUsage}
-          />
-          {shrink &&
-            (chatProvider === 'claude' ? (
-              <button
-                type="button"
-                className="ghost small compact-btn"
-                title="Claude sums up this chat so far and goes on from the summary, with room again. Uses some of your plan."
-                onClick={() => void send('/compact')}
-                data-testid="composer-compact"
-              >
-                Compact
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="ghost small compact-btn"
-                title="Puts a request for a short summary in the message box. Take the answer into a new chat to go on with room again."
-                onClick={() => setFill((f) => ({ text: SUM_UP, n: (f?.n ?? 0) + 1 }))}
-                data-testid="composer-sum-up"
-              >
-                Sum up
-              </button>
-            ))}
-        </span>
-      ) : null,
-    [chatProvider, limits, openChatUsage, send, shrink, snapCredential, snapUsage],
+    () => (
+      <span className="cpr-meta-group">
+        {snapUsage && (
+          <span className="composer-meter-group">
+            <ContextRing
+              provider={chatProvider}
+              usage={snapUsage}
+              credential={snapCredential}
+              limits={limits}
+              onOpenUsage={openChatUsage}
+            />
+            {shrink &&
+              (chatProvider === 'claude' ? (
+                <button
+                  type="button"
+                  className="ghost small compact-btn"
+                  title="Claude sums up this chat so far and goes on from the summary, with room again. Uses some of your plan."
+                  onClick={() => void send('/compact')}
+                  data-testid="composer-compact"
+                >
+                  Compact
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ghost small compact-btn"
+                  title="Puts a request for a short summary in the message box. Take the answer into a new chat to go on with room again."
+                  onClick={() => setFill((f) => ({ text: SUM_UP, n: (f?.n ?? 0) + 1 }))}
+                  data-testid="composer-sum-up"
+                >
+                  Sum up
+                </button>
+              ))}
+          </span>
+        )}
+        <button
+          ref={detailsToggleRef}
+          type="button"
+          className="ghost small cpr-details-toggle"
+          aria-expanded={detailsOpen}
+          aria-controls={detailsId}
+          title={detailsOpen ? 'Hide chat details and shortcuts' : 'Show chat details and shortcuts'}
+          onClick={() => setDetailsOpen((o) => !o)}
+          data-testid="composer-details-toggle"
+        >
+          <Icon name={detailsOpen ? 'chevronDown' : 'info'} size={13} />
+          <span className="cpr-details-word">Details</span>
+        </button>
+      </span>
+    ),
+    [chatProvider, detailsId, detailsOpen, limits, openChatUsage, send, shrink, snapCredential, snapUsage],
   );
 
   if (!snap || !chat)
     return (
       <section
-        className="chat"
+        className="chat chat-redesign"
         data-testid={secondary ? 'split-chat-pane' : 'chat-pane'}
         data-chat-page={chatId}
         ref={chatRef}
@@ -1623,7 +1851,7 @@ export function ChatPane({
 
   return (
     <section
-      className={`chat ${secondary ? 'is-secondary' : ''}`}
+      className={`chat chat-redesign ${secondary ? 'is-secondary' : ''}`}
       data-testid={secondary ? 'split-chat-pane' : 'chat-pane'}
       data-chat-page={chatId}
       ref={chatRef}
@@ -2260,6 +2488,32 @@ export function ChatPane({
             onPicking={() => onChanged(chat)}
             onError={onError}
           />
+
+          {detailsOpen && (
+            <ComposerDetailsStrip
+              id={detailsId}
+              busy={snap.busy}
+              aiLabel={claudeName ? `${providerName} (${rec.name(claudeName)})` : providerName}
+              modelLabel={
+                chatProfile
+                  ? `${rec.name(chatProfile.name)} (${chatProfile.model})`
+                  : `${model?.displayName ?? answersOn ?? 'Default model'}${
+                      ultra?.on ? ` · ${ultra.name}` : chatEffort ? ` · ${EFFORT_WORDS[chatEffort]} effort` : ''
+                    }`
+              }
+              permissionText={
+                modes.length > 0
+                  ? `${permInfo.label}: ${permInfo.detail}`
+                  : readOnly
+                    ? 'Read-only chat: cannot edit files or run commands.'
+                    : permInfo.detail
+              }
+              onClose={(returnFocus) => {
+                setDetailsOpen(false);
+                if (returnFocus) detailsToggleRef.current?.focus();
+              }}
+            />
+          )}
 
           <Composer
             chatId={chatId}

@@ -2,19 +2,18 @@
 	import { SITE_URL } from '$lib/site.js';
 
 	const choices = [
-		['Nightport', 'Keep decisions with the work', 'Ask several models to discuss a plan in a huddle, keep the decision in Markdown and review changes beside the chat. You can also connect a local model through Ollama.', '/features', 'Nightport features'],
-		['Orca', 'Delegate from an issue or conversation', 'Ask a bot in Slack, Linear or GitHub to work on a pull request. Open the work in Orca to take over, switching between chat and the underlying CLI.', 'https://github.com/stablyai/orca', 'Orca features'],
-		['T3 Code', 'Manage agents across computers', 'Connect subscriptions you already use and work with agents on different computers from one interface. Try this if you regularly move between machines.', 'https://t3.codes/', 'T3 Code overview'],
-		['Vibe Kanban', 'Start from a task board', 'Prioritize issues, assign work and give an agent a workspace with a branch, terminal and development server. Review the diff and leave inline feedback.', 'https://github.com/BloopAI/vibe-kanban', 'Vibe Kanban overview'],
+		['Nightport', 'Keep decisions with the work', 'Ask several models to discuss a plan in a huddle, keep the decision in Markdown and review changes beside the chat. Runs on Windows and Linux. The Mac and phone apps are not out yet.', '/features', 'Nightport features'],
+		['Orca', 'Delegate from an issue or conversation', 'Ask a bot in Slack, Linear or GitHub to work on a pull request, or run several agents side by side, each in its own Git worktree. It has Mac and phone apps today.', 'https://orca.dev/', 'Orca website'],
+		['T3 Code', 'Manage agents across computers', 'Connect subscriptions you already use and follow agents on different computers from one inbox, including from your phone. Try this if you regularly move between machines.', 'https://t3.codes/', 'T3 Code website'],
 		['VS Code with Copilot', 'Stay close to your editor', 'Use the editor for hands-on changes and the agents interface for parallel sessions, worktrees and pull request review. Try this first if your team already works in VS Code.', 'https://code.visualstudio.com/docs/copilot/overview', 'VS Code documentation'],
-		['Cursor', 'Mix code completion and agent work', 'Use Tab completion for small edits, then move a larger task into an agent workflow. Compare its worktrees and cloud agents if you often delegate longer changes.', 'https://cursor.com/docs', 'Cursor documentation'],
-		['OpenAI desktop app', 'Keep Codex projects together', 'Move between parallel projects, create and review files and follow long-running tasks. Try this if you mostly use Codex and want to stay in OpenAI’s own app.', 'https://developers.openai.com/codex/app/', 'OpenAI documentation']
+		['Cursor', 'Delegate from inside an editor', 'Make targeted edits yourself and hand larger tasks to agents, including cloud agents that run in parallel on their own computers. It also reviews pull requests on GitHub.', 'https://cursor.com/', 'Cursor website'],
+		['ChatGPT desktop app', 'Keep Codex projects together', 'Choose Codex in the sidebar for coding, run projects in parallel and follow long tasks. Try this if you mostly use Codex and want to stay in OpenAI’s own app.', 'https://learn.chatgpt.com/docs/app', 'ChatGPT documentation']
 	];
 </script>
 
 <svelte:head>
 	<title>Nightport vs Orca, T3 Code and other AI coding apps</title>
-	<meta name="description" content="Compare Nightport with Orca, T3 Code, Vibe Kanban, VS Code, Cursor and OpenAI for everyday coding workflows." />
+	<meta name="description" content="Compare Nightport with Orca, T3 Code, VS Code, Cursor and the ChatGPT desktop app for everyday coding workflows." />
 	<link rel="canonical" href={SITE_URL + '/compare'} />
 </svelte:head>
 
@@ -30,16 +29,21 @@
 			<div>
 				<h3>{task}</h3>
 				<p>{detail}</p>
-				<a href={href}>{source} <span aria-hidden="true">↗</span></a>
+				{#if name === 'Orca' || name === 'T3 Code'}
+					<p><a href={name === 'Orca' ? '/compare/orca' : '/compare/t3-code'}>Nightport and {name} side by side <span aria-hidden="true">→</span></a></p>
+				{/if}
+				<a {href}>{source} <span aria-hidden="true">{index === 0 ? '→' : '↗'}</span></a>
 			</div>
 		</article>
 	{/each}
-	<p class="note">Reviewed December 29, 2026. These examples draw on each product’s documentation. Features overlap, and availability can vary by platform and plan.</p>
+	<p class="note">Checked December 31, 2026 against each product’s own pages. Features overlap, and availability can vary by platform and plan.</p>
 	<section>
 		<h2>Try the same task in two apps.</h2>
 		<p>Ask each to explain a small project, propose one change and wait for approval. Come back tomorrow. Can you find the reasoning, see what changed and ask a second model to review it?</p>
-		<a class="btn btn-primary" href="/start">Set up Nightport with your AI</a>
-		<a href="/docs/security">Review privacy and permissions</a>
+		<div class="next">
+			<a class="btn btn-primary" href="/start">Set up Nightport with your AI</a>
+			<a href="/docs/security">Review privacy and permissions</a>
+		</div>
 	</section>
 </div>
 
@@ -52,6 +56,6 @@
 	p { color:var(--color-text-2); line-height:1.65; margin:8px 0 14px }
 	.note { font-size:.9rem; color:var(--color-text-3); margin-top:20px }
 	section { margin-top:56px; max-width:70ch }
-	.btn { margin:8px 20px 8px 0 }
+	.next { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; margin-top:20px }
 	@media(max-width:640px) { article { grid-template-columns:1fr; gap:12px } }
 </style>

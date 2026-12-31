@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { SharedMediaNews, sharedMediaDir, sharedMediaNote } from '../../electron/chat/shared-media';
 import type { ProviderId } from '../../electron/shared/types';
@@ -15,6 +17,19 @@ const settings = () => {
 describe('the folder of media every project shares', () => {
   it('is at the top of the Nightport folder, out of the library no chat may change', () => {
     expect(path.relative(path.join('C:', 'Nightport'), DIR)).toBe('assets');
+  });
+
+  it('keeps studio rules local and respects read-only chats', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'np-studio-'));
+    try {
+      expect(sharedMediaNote(dir, true)).not.toContain('premium_original');
+      writeFileSync(path.join(dir, '.studio-library-v1'), '');
+      expect(sharedMediaNote(dir, true)).toContain('free_cc0');
+      expect(sharedMediaNote(dir, true)).toContain('premium_original');
+      expect(sharedMediaNote(dir, false)).not.toContain('Stage candidates');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('is named to a chat, with adding only where the chat may change files', () => {

@@ -6,7 +6,7 @@ see `edition.config.ts`); the scripts refuse a package that holds private code.
 
 | Platform | Built on | Script | What it makes (in `out/release/`) | Signed by |
 |---|---|---|---|---|
-| Windows x64 | a Windows PC | `scripts/release/build-windows.ps1` | `Nightport-<version>-Setup-x64.exe` (Inno Setup) | the maintainer: Azure Trusted Signing, through the script's hook |
+| Windows x64 | a Windows PC | `scripts/release/build-windows.ps1` | `Nightport-<version>-Setup-x64.exe` (Inno Setup) | the maintainer: Certum SimplySign, through the script's hook |
 | Linux x64 | Ubuntu (WSL works) | `scripts/release/build-linux.sh` | `nightport_<version>_amd64.deb`, `Nightport-<version>-x86_64.AppImage` | not signed (see below) |
 | macOS (universal) | a Mac | `scripts/release/build-mac.sh`, then `notarize-mac.sh` | `Nightport-<version>-mac-universal.dmg` | the maintainer: Developer ID, notarized by Apple |
 
@@ -47,25 +47,59 @@ sign-ins on this PC too; No is the default, and a silent uninstall keeps them. T
 edition's Inno `AppId` is `{6E2C1B9A-4F7D-4C3E-9A51-2D8B7E0F3C64}`: never change it, or Windows
 treats the next version as a different app.
 
-### Signing
+### Signing the next Windows release (1.8)
 
-Signing is off unless `NIGHTPORT_SIGNTOOL` is set to a sign command with `$f` where the file
-goes. Then the script signs `Nightport.exe` before packing it, and ISCC signs Setup and its
-uninstaller with the same command. With Azure Trusted Signing (the signtool and dlib from
-Microsoft's Trusted Signing client tools, and a `metadata.json` naming the account and
-certificate profile, all kept outside the repo):
+Use Affluent Labs LLC's Certum SimplySign cloud certificate for every public release.
+The current certificate expires 2027-12-31 at 07:13:17 UTC. Confirm the thumbprint
+again on renewal. Keep portal links, credentials and OTPs out of the repository.
+SimplySign Desktop is installed on the release PC. Confirm the session is connected
+before each build and reconnect interactively if needed. The public
+certificate alone cannot sign. If disconnected, stop the release and reconnect.
+Unsigned test installers, including the initial local 1.7.5 build, must stay private.
 
-```powershell
-$env:NIGHTPORT_SIGNTOOL = '"<path>\signtool.exe" sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib "<path>\Azure.CodeSigning.Dlib.dll" /dmdf "<path>\metadata.json" $f'
-powershell -ExecutionPolicy Bypass -File scripts\release\build-windows.ps1
-Remove-Item Env:NIGHTPORT_SIGNTOOL
-```
+Run from the repository root in a fresh PowerShell window with the Windows SDK installed.
 
-Sign in for Trusted Signing first (for example `az login`). Then check:
+~~~powershell
+$ErrorActionPreference = 'Stop'
+$id = 'DA7B940934A31AE0EBC89702872FD5F09CF1E6F3'
+$cert = Get-Item "Cert:\CurrentUser\My\$id"
+if (!$cert.HasPrivateKey -or $cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -le (Get-Date)) {
+    throw 'Check SimplySign Desktop connection and certificate validity.'
+}
+$sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64"
+$tool = Join-Path $sdk 'signtool.exe'
+if (!(Test-Path $tool)) { throw 'Missing Windows SDK SignTool' }
+$env:Path = "$sdk;$env:Path"
+$env:NIGHTPORT_SIGNTOOL = 'signtool.exe sign /sha1 ' + $id + ' /fd SHA256 /tr http://time.certum.pl /td SHA256 $f'
+try {
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release\build-windows.ps1
+    if ($LASTEXITCODE) { throw 'Signed build failed' }
+} finally { Remove-Item Env:NIGHTPORT_SIGNTOOL }
+$version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+function Assert-NightportSignature([string]$file) {
+    & $tool verify /pa /v $file
+    if ($LASTEXITCODE) { throw "Verification failed for $file" }
+    $sig = Get-AuthenticodeSignature -LiteralPath $file
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $id -or !$sig.TimeStamperCertificate) {
+        throw "Check signer and timestamp for $file"
+    }
+}
+Assert-NightportSignature 'out\Nightport-win32-x64\Nightport.exe'
+Assert-NightportSignature "out\release\Nightport-$version-Setup-x64.exe"
+~~~
 
-```powershell
-signtool verify /pa /v out\release\Nightport-<version>-Setup-x64.exe
-```
+Test the signed installer in a clean Windows profile. For a default per-user
+install, run the following with the verification function, SDK path and certificate
+thumbprint from above. Adjust the directory if Setup used a different destination.
+Only prepare the separately signed updater manifest after these checks pass.
+
+~~~powershell
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\Nightport'
+Assert-NightportSignature (Join-Path $installDir 'Nightport.exe')
+$uninstallers = @(Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' -File)
+if ($uninstallers.Count -ne 1) { throw 'Expected one uninstaller in the clean test install' }
+Assert-NightportSignature $uninstallers[0].FullName
+~~~
 
 ## Linux (WSL)
 
@@ -137,7 +171,7 @@ open it without a warning.
 
 The maintainer does these by hand:
 
-1. **Signing**: Windows (Azure Trusted Signing) and macOS (Developer ID), above.
+1. **Signing**: Windows (Certum SimplySign) and macOS (Developer ID), above.
 2. **Notarization**: macOS, above.
 3. **Uploads to R2**: the files in each machine's `out/release/`, copied to `site/downloads/` and sent
    to the downloads bucket with `npm run upload -- <file> [file...]` in `site/`.

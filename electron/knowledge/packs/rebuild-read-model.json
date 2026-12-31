@@ -1,0 +1,32 @@
+[
+  {
+    "id": "backend/data-modelling/rebuild-read-model",
+    "title": "Replay the event log to rebuild a read model while queries stay live",
+    "summary": "Keep reads live during a CQRS projection rebuild. Resume at a checkpoint, catch up with new writes, compare both versions and switch back safely.",
+    "when": "A changed view needs the whole event log, replay crashes halfway or a replacement falls behind before cutover.",
+    "keywords": [
+      "read model",
+      "replay",
+      "event sourcing",
+      "CQRS",
+      "projection",
+      "checkpoint",
+      "event log",
+      "shadow view",
+      "catch up",
+      "rebuild",
+      "switch read models",
+      "rollback",
+      "downtime",
+      "materialized view"
+    ],
+    "sources": [
+      "https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing",
+      "https://sqlite.org/lang_transaction.html",
+      "https://sqlite.org/isolation.html"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested",
+    "body": "## Decision\nA warehouse dashboard counts available crates. The team changed its storage layout. Emptying the live count and replaying six months of receipts would show customers an empty warehouse. Keep A serving, build B from a retained log and switch a single routing record after checking both. A read model is the queryable result of applying events. CQRS separates that read path from commands that change the business.\n\nFirst prove the log is sufficient. Can you recover opening quantities, deletions and old event versions? If a queue has discarded acknowledged messages, take a consistent snapshot with its matching source position and consume changes after that position. Without either history or a coordinated snapshot, stop. A short maintenance window can be cheaper than operating two copies for a small table.\n\n## Worked example\nUse SQLite on a disposable database. This small model has one warehouse, one ordered writer and one event per consecutive integer starting at 1. The log is immutable. An event delivered twice retains the same position. This is a source contract, not a property of SQL sequence generators.\n\n```sql\nCREATE TABLE events(pos INTEGER PRIMARY KEY, delta INTEGER NOT NULL);\nCREATE TABLE stock(version TEXT PRIMARY KEY, qty INTEGER NOT NULL, checkpoint INTEGER NOT NULL);\nCREATE TABLE route(singleton INTEGER PRIMARY KEY CHECK(singleton=1), active TEXT NOT NULL);\nINSERT INTO stock VALUES ('A',0,0),('B',0,0);\nINSERT INTO route VALUES (1,'A');\nINSERT INTO events VALUES (1,10),(2,-3);\n```\n\nBind :target to A or B. Process one position per transaction for clarity. The quantity and checkpoint change in the same statement. A missing next position changes zero rows. Compare the checkpoint with the source head to distinguish a gap from being caught up. Retry a busy writer with a bounded wait. Roll back an open transaction on failure.\n\n```sql\nBEGIN IMMEDIATE;\nUPDATE stock SET qty=qty+e.delta, checkpoint=e.pos\nFROM events AS e\nWHERE version=:target AND e.pos=checkpoint+1;\nCOMMIT;\n```\n\nRun twice for A. Start B and pause after the first event. Append (3,5) while A is live. Apply the next event to A. A now serves 12 while B still holds 10. Two more steps bring B to 12. A fixed initial high-water mark of 2 would have exposed 7 instead. Continue tailing from the durable checkpoint with the same consumer. Do not stop at the initial mark and then subscribe only to new arrivals.\n\nRead with one statement so a request sees one version. Pin longer reads to one snapshot. Include the version in cache keys and pagination tokens.\n\n```sql\nSELECT qty FROM stock JOIN route ON active=version;\n```\n\nFor cutover bind :old to A and :new to B. The short write transaction excludes competing SQLite writers while it checks the current head and flips the pointer. Require exactly one changed route row and a successful commit. Zero means keep serving the current version and investigate. Here the expected quantity is also cheap to recompute independently.\n\n```sql\nBEGIN IMMEDIATE;\nUPDATE route SET active=:new\nWHERE active=:old AND :new<>:old AND EXISTS (\n  SELECT 1 FROM stock a JOIN stock b ON a.checkpoint=b.checkpoint\n  WHERE a.version=:old AND b.version=:new AND a.qty=b.qty\n    AND b.checkpoint=(SELECT coalesce(max(pos),0) FROM events)\n    AND b.qty=(SELECT coalesce(sum(delta),0) FROM events)\n);\nCOMMIT;\n```\n\n## Failure modes\n- A full scan under the write lock blocks ingestion. At scale compare outside the lock at an identical source boundary. Check missing and extra keys in both directions, quantities per warehouse and representative queries. Equal totals hide swapped rows. For intentional changes compare with expected fixtures. Fence stale workers by generation and verify the compared revision and tail before switching.\n- A broker and database cannot share this SQLite lock. Record a checkpoint per partition, compare at the same vector of offsets and use the source's resume semantics. Never infer commit order from a timestamp or the largest allocated ID. Deduplicate repeated event IDs at different offsets with a unique receipt per projection in the same transaction.\n- Replaying commands sends duplicate emails or shipments. Run only projection logic with external side effects disabled. Use historical prices from events. Stop on unknown schemas and preserve the failing position.\n- If 6000 events remain, the writer adds 80 per second and B consumes 100, allow about 300 seconds at that rate. If consumption falls to 80, catch-up stalls. Monitor reader latency and storage headroom before adding load.\n\n## Checks\nInterrupt the update before commit. Verify neither field advances. Resume twice and check that the second pass adds nothing. Withhold position 4 before delivering position 5 and verify the switch fails. Corrupt B at the same checkpoint and verify rejection. Keep A consuming during the rollback window. After another write, reverse the route only when A has caught up and passed the same checks. Retire A after old readers and caches expire.\n\nProof: tests/unit/rebuild-read-model.test.ts runs these statements offline. The example tests one SQLite writer and logical interruptions. It does not simulate a power loss or a distributed broker."
+  }
+]

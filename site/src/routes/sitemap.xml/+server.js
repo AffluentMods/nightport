@@ -11,6 +11,8 @@ const PAGES = [
 	'/features',
 	'/start',
 	'/compare',
+	'/compare/orca',
+	'/compare/t3-code',
 	'/pricing',
 	'/download',
 	'/changelog',

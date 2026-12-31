@@ -23,7 +23,7 @@ export async function openBrowserPreview(p: FilePreview, launch: (url: string) =
           : '<pre>' + escape(p.text) + '</pre>';
   const token = '/' + randomUUID();
   const server = createServer((req, res) => {
-    if (req.method !== 'GET' || req.url !== token || req.headers.host !== host) {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || req.url !== token || req.headers.host !== host) {
       res.writeHead(404).end();
       return;
     }
@@ -36,8 +36,16 @@ export async function openBrowserPreview(p: FilePreview, launch: (url: string) =
       'X-Content-Type-Options': 'nosniff',
       Connection: 'close',
     });
+    // A metadata check must not consume the one-time navigation.
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
     res.end(
       '<!doctype html><title>Nightport preview</title><style>body{margin:0;background:#12141a;color:#eee;display:grid;min-height:100vh;place-items:center}iframe{border:0;background:white;width:100%;height:100vh}video,img{max-width:100%;max-height:100vh}pre{max-width:90vw;white-space:pre-wrap;overflow-wrap:anywhere}</style>' +
+        (p.kind === 'html'
+          ? '<aside style="font:14px system-ui;padding:10px">One-time snapshot. For linked files, use Show in folder in Nightport and open the original HTML if you trust it.</aside>'
+          : '') +
         body,
     );
     server.close();
