@@ -149,8 +149,8 @@
 			title: 'Your phone and your browser',
 			items: [
 				{
-					name: 'Phone apps, coming soon',
-					text: 'Free Android and iOS apps that chat on your own keys, and pair with your computer by QR code to follow and drive its chats, on your home network or your own Tailscale.'
+					name: 'Android on Google Play',
+					text: 'Chat with your own keys or scan a QR code to manage desktop chats over your home network or Tailscale. iOS is coming soon.'
 				},
 				{
 					name: 'Away from home, coming later',

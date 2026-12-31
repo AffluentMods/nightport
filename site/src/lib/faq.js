@@ -56,7 +56,7 @@ export const FAQ_GROUPS = [
 		items: [
 			{
 				q: 'Is there a phone app?',
-				a: 'Free Android and iOS apps are coming soon. They chat on your own keys by themselves, and pair with your computer to follow and drive its chats.'
+				a: 'Get the free Android app on Google Play. Chat with your own keys or pair with your computer to follow and manage its chats. iOS is coming soon.'
 			},
 			{
 				q: 'Can my phone reach my computer away from home?',

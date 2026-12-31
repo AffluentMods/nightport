@@ -132,7 +132,7 @@
 						<h3>Android</h3>
 						<p class="muted small">Google Play</p>
 					</div>
-					<span class="btn" aria-disabled="true">Coming soon</span>
+					<a class="btn" href="https://play.google.com/store/apps/details?id=com.affluentlabs.nightport">Get it on Google Play</a>
 				</li>
 				<li class="row">
 					<div class="what">

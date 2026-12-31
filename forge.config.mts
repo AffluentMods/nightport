@@ -5,8 +5,9 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { defaultSanitizePackageJson } from '@electron/packager';
-import { chmodSync, cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, globSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import {
   EDITION,
   isBuildOnly,
@@ -52,6 +53,37 @@ const dropPrivateOnly = (pkg: Record<string, unknown>) => {
 
 const config: ForgeConfig = {
   packagerConfig: {
+    // The terminal helper and our Node workers resolve against app.asar.unpacked.
+    osxUniversal: { mergeASARs: true },
+    // Only intermediate universal slices. Electron's arm64 archive includes
+    // ad hoc resource manifests missing on x64. They describe the unmerged
+    // files. The release script signs and verifies the merged app afterwards.
+    afterComplete: [
+      async ({ platform, buildPath }) => {
+        if (platform !== 'darwin' || !path.basename(path.dirname(buildPath)).startsWith('electron-packager-universal-'))
+          return;
+        const root = path.join(buildPath, 'Nightport.app');
+        // Electron's Intel helpers ship unsigned. The merged framework is
+        // re-sealed by Packager before the final Developer ID signing pass.
+        for (const file of globSync('Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/*', {
+          cwd: root,
+        })) {
+          execFileSync('/usr/bin/codesign', ['--sign', '-', '--force', path.join(root, file)]);
+        }
+        execFileSync('/usr/bin/codesign', [
+          '--sign',
+          '-',
+          '--force',
+          '--deep',
+          path.join(root, 'Contents/Frameworks/Electron Framework.framework'),
+        ]);
+        for (const file of globSync('Contents/**/_CodeSignature/CodeResources', { cwd: root })) {
+          const dest = path.join(buildPath, '..', 'slice-manifests', path.basename(buildPath), file);
+          mkdirSync(path.dirname(dest), { recursive: true });
+          renameSync(path.join(root, file), dest);
+        }
+      },
+    ],
     asar: { unpack: `{${unpack.join(',')}}` },
     executableName: 'Nightport',
     sanitizePackageJson: [defaultSanitizePackageJson, dropPrivateOnly],
@@ -90,7 +122,14 @@ const config: ForgeConfig = {
         throw new Error(`The terminal's native part is missing: ${native}. Run npm ci on this system.`);
       // npm's copy of it isn't marked as a program, and macOS then can't start a shell.
       const helper = path.join(path.dirname(native), 'spawn-helper');
-      if (existsSync(helper)) chmodSync(helper, 0o755);
+      if (platform === 'darwin') {
+        // Universal packaging merges Mach-O slices by relative path. node-pty checks
+        // build/Release first, so both slices and the helper must land there together.
+        chmodSync(helper, 0o755);
+        const build = path.join(pty, 'build');
+        mkdirSync(build, { recursive: true });
+        renameSync(path.dirname(native), path.join(build, 'Release'));
+      } else if (existsSync(helper)) chmodSync(helper, 0o755);
       for (const name of RUNTIME_PACKAGES) {
         const copied = path.join(buildPath, 'node_modules', name, 'package.json');
         if (!existsSync(copied)) {

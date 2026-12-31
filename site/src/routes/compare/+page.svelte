@@ -2,7 +2,7 @@
 	import { SITE_URL } from '$lib/site.js';
 
 	const choices = [
-		['Nightport', 'Keep decisions with the work', 'Ask several models to discuss a plan in a huddle, keep the decision in Markdown and review changes beside the chat. Runs on Windows and Linux. The Mac and phone apps are not out yet.', '/features', 'Nightport features'],
+		['Nightport', 'Keep decisions with the work', 'Ask several models to discuss a plan in a huddle, keep the decision in Markdown and review changes beside the chat. Runs on Windows and Linux. Android is on Google Play. Mac and iOS are coming soon.', '/features', 'Nightport features'],
 		['Orca', 'Delegate from an issue or conversation', 'Ask a bot in Slack, Linear or GitHub to work on a pull request, or run several agents side by side, each in its own Git worktree. It has Mac and phone apps today.', 'https://orca.dev/', 'Orca website'],
 		['T3 Code', 'Manage agents across computers', 'Connect subscriptions you already use and follow agents on different computers from one inbox, including from your phone. Try this if you regularly move between machines.', 'https://t3.codes/', 'T3 Code website'],
 		['VS Code with Copilot', 'Stay close to your editor', 'Use the editor for hands-on changes and the agents interface for parallel sessions, worktrees and pull request review. Try this first if your team already works in VS Code.', 'https://code.visualstudio.com/docs/copilot/overview', 'VS Code documentation'],

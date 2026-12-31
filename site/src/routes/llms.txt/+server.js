@@ -17,7 +17,7 @@ export function GET() {
 Read the relevant plain text section below. For first use start with start.txt and /docs. Ask which computer, AI and tools the person already uses. Keep credentials out of chat. After verifying one AI with Check all or testing a model connection and creating a profile, prepare a short handoff for Ask Nightport (Ctrl+J). See anywhere.txt for its capabilities.
 
 ## Product
-- [Features](${SITE_URL}/features): models and sign-ins, profiles and crews, huddles where several models talk a question through, Needs you, Ask Nightport, reminders, notes and memory in plain Markdown, the Brain, skills and tool servers (MCP), the phone apps (coming soon), the browser extension
+- [Features](${SITE_URL}/features): models and sign-ins, profiles and crews, huddles where several models talk a question through, Needs you, Ask Nightport, reminders, notes and memory in plain Markdown, the Brain, skills and tool servers (MCP), Android on Google Play and upcoming iOS support, the browser extension
 - [Pricing](${SITE_URL}/pricing): everything is free; you pay your AI providers directly
 - [Download](${SITE_URL}/download): Windows installer, Linux AppImage and .deb, with SHA-256 checksums
 - [Changelog](${SITE_URL}/changelog)

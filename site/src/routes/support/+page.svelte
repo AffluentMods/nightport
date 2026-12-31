@@ -92,7 +92,7 @@
 			<li><strong>macOS:</strong> not out yet.</li>
 			<li><strong>Linux:</strong> the AppImage on most distributions, or the <code>.deb</code> on Debian and Ubuntu. Saving a key needs a running keyring, such as GNOME Keyring or KWallet: without one, Nightport refuses to save keys rather than keep them in plain text.</li>
 			<li><strong>Models:</strong> an API key from at least one provider, Ollama on your own computer, or Claude Code, Codex or Antigravity installed and signed in.</li>
-			<li><strong>Phones:</strong> the Android and iOS apps are coming soon. They pair with your computer over your home network or your own Tailscale.</li>
+			<li><strong>Phones:</strong> Get <a href="/download#phones">Nightport for Android</a> and pair over your home network or Tailscale. iOS is coming soon.</li>
 		</ul>
 
 		<h2 id="source">Source code</h2>

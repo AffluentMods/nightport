@@ -54,7 +54,7 @@
 
 		<h2 id="phone">Sign in on your phone</h2>
 		<p>
-			The phone apps sign in with the same Google or Apple account, in the app itself. The phone apps are not out yet.
+			The Android app works without a Nightport account. Account sign-in is coming later.
 		</p>
 
 		<h2 id="sign-out">Sign out</h2>
