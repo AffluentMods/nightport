@@ -89,7 +89,7 @@
 		<h2 id="runs-on">What Nightport runs on</h2>
 		<ul>
 			<li><strong>Windows:</strong> 64-bit Windows 10 or 11, with the installer.</li>
-			<li><strong>macOS:</strong> In final testing for macOS 13 or later on Apple silicon or Intel.</li>
+			<li><strong>macOS:</strong> 13 or later on Apple silicon or Intel.</li>
 			<li><strong>Linux:</strong> the AppImage on most distributions, or the <code>.deb</code> on Debian and Ubuntu. Saving a key needs a running keyring, such as GNOME Keyring or KWallet: without one, Nightport refuses to save keys rather than keep them in plain text.</li>
 			<li><strong>Models:</strong> an API key from at least one provider, Ollama on your own computer, or Claude Code, Codex or Antigravity installed and signed in.</li>
 			<li><strong>Phones:</strong> Get <a href="/download#phones">Nightport for Android</a> and pair over your home network or Tailscale. iOS is coming soon.</li>

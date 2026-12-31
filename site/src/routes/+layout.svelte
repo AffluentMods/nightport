@@ -16,7 +16,7 @@
 		{ href: '/features', label: 'Features', note: 'Everything it does, on one page' },
 		{ href: '/#tour', label: 'Tour', note: 'Explore five real workflows' },
 		{ href: '/docs/security', label: 'Privacy and security', note: 'What leaves your computer, and what never does' },
-		{ href: '/download', label: 'Download', note: 'Windows and Linux, with checksums' }
+		{ href: '/download', label: 'Download', note: 'Windows, macOS and Linux, with checksums' }
 	].filter((item) => item.href !== '/#tour' || page.url.pathname !== '/'));
 
 	const nav = [

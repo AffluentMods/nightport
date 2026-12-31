@@ -21,7 +21,7 @@
 <h2 id="install">1. Install it</h2>
 <p>
 	On the <a href="/download">downloads page</a>, choose the Windows installer or an AppImage or
-	<code>.deb</code> package on Linux. The Mac version is in final testing. The first time it opens, <strong>Take the
+	<code>.deb</code> package on Linux. On a Mac, open the disk image and drag Nightport to Applications. The first time it opens, <strong>Take the
 	tour</strong> on Home shows where everything is in about a minute.
 </p>
 

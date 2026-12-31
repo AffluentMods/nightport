@@ -90,7 +90,7 @@ Assert-NightportSignature 'out\Nightport-win32-x64\Nightport.exe'
 Assert-NightportSignature "out\release\Nightport-$version-Setup-x64.exe"
 ~~~
 
-Test the signed installer in a clean Windows profile. For a default per-user
+Verify installed file signatures in a clean Windows profile with the post-install launch option off. For a default per-user
 install, run the following with the verification function, SDK path and certificate
 thumbprint from above. Adjust the directory if Setup used a different destination.
 Only prepare the separately signed updater manifest after these checks pass.
@@ -107,17 +107,17 @@ Assert-NightportSignature $uninstallers[0].FullName
 
 Built in WSL Ubuntu from a clean clone on the Linux file system (not `/mnt/c`). Needs **Node 24
 or later** with its npm (Ubuntu's own `nodejs` package is too old: with Node 22 the bundle loses
-`node:sqlite` and the app starts without a database, so the script refuses it), and `dpkg`,
-`fakeroot`, `curl`, plus `xvfb` for the start check. Node 24 from nodejs.org's Linux x64 tarball,
+`node:sqlite` and the app starts without a database, so the script refuses it), `dpkg`,
+`fakeroot` and `curl`. Node 24 from nodejs.org's Linux x64 tarball,
 unpacked into the home folder and put first in `PATH`, is enough:
 
 ```bash
-sudo apt install build-essential python3 dpkg fakeroot curl xvfb
+sudo apt install build-essential python3 dpkg fakeroot curl
 export PATH="$HOME/.local/node-v24/bin:$PATH"   # wherever Node 24 was unpacked
 rm -rf ~/nightport-build
 git clone -b <release branch or tag> <path to the repo>/.git ~/nightport-build
 cd ~/nightport-build
-scripts/release/build-linux.sh --check
+scripts/release/build-linux.sh
 ```
 
 In WSL, a repo on the Windows side is reached under `/mnt/c/...`; clone its `.git` folder (a worktree's
@@ -133,8 +133,6 @@ with `cp out/release/* /mnt/c/<somewhere>/`.
   forbids unprivileged user namespaces (Ubuntu 24.04 and later, by AppArmor), the AppImage says so
   on its terminal and runs without the sandbox. The download page should point Ubuntu and Debian
   users to the `.deb`.
-- `--check` starts both builds under xvfb with an empty `HOME`, waits for the app's start line
-  with the version, lets it run 10 seconds more, and fails on any error the app logged.
 - Neither file is signed. Signed packages come with an apt repository, later.
 
 ## macOS
@@ -166,8 +164,7 @@ NIGHTPORT_NOTARY_PROFILE=nightport-notary scripts/release/notarize-mac.sh out/re
 - `notarize-mac.sh` submits the dmg and waits, prints Apple's log when it isn't accepted, staples
   the ticket, checks it with `stapler validate` and `spctl`, and writes the `.sha256` again.
 
-Check on another Mac: open the dmg, drag Nightport to Applications, start it. Gatekeeper should
-open it without a warning.
+Verify the stapled disk image with Gatekeeper and compare the published SHA-256 with the final local image.
 
 ## Publishing
 

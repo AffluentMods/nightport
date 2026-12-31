@@ -7,7 +7,7 @@ export const prerender = true;
 export function GET() {
 	const body = `# Nightport
 
-> Nightport is a free, open-source (GPL-3.0) desktop app for Windows and Linux, made by Affluent Labs LLC, that puts the AI models you use in one place. It uses Claude Code, Codex and Antigravity if they are installed and signed in, API keys for Anthropic, OpenAI, Google Gemini, OpenRouter or any OpenAI-compatible service, and Ollama on your own computer. Keys are saved encrypted with the operating system's own protection, chats go straight from the computer to the provider, and there are no analytics, telemetry or crash reports. No account is needed. There is no paid plan. Check the download page for currently available platforms.
+> Nightport is a free, open-source (GPL-3.0) desktop app for Windows, macOS and Linux, made by Affluent Labs LLC, that puts the AI models you use in one place. It uses Claude Code, Codex and Antigravity if they are installed and signed in, API keys for Anthropic, OpenAI, Google Gemini, OpenRouter or any OpenAI-compatible service, and Ollama on your own computer. Keys are saved encrypted with the operating system's own protection, chats go straight from the computer to the provider, and there are no analytics, telemetry or crash reports. No account is needed. There is no paid plan. Check the download page for currently available platforms.
 
 ## Set up with an AI
 - [Guided setup and handoff](${SITE_URL}/start)

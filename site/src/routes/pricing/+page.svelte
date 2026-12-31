@@ -5,7 +5,7 @@
 	const HIGHLIGHTS = ['No account needed', 'No paid plan or trial', 'Open source under the GPL-3.0'];
 
 	const app = [
-		'The whole desktop app on Windows and Linux',
+		'The whole desktop app on Windows, macOS and Linux',
 		'Claude Code, Codex and Antigravity on the plans you already have',
 		'API keys for Anthropic, OpenAI, Gemini, OpenRouter and any OpenAI-compatible service',
 		'Ollama and other models on your own computer',

@@ -8,7 +8,7 @@ export const FAQ_GROUPS = [
 		items: [
 			{
 				q: 'What is Nightport?',
-				a: 'A desktop app for Windows and Linux that puts the AI models you use in one place: chats on each of them, huddles where several talk a question through, and your notes, skills and tools. It is free and open source under the GPL-3.0.'
+				a: 'A desktop app for Windows, macOS and Linux that puts the AI models you use in one place: chats on each of them, huddles where several talk a question through, and your notes, skills and tools. It is free and open source under the GPL-3.0.'
 			},
 			{
 				q: 'Do I need an account?',

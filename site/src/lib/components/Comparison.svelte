@@ -10,7 +10,7 @@
 
 	/** What Nightport does, in the order of `rows`. */
 	const OURS = [
-		'Windows and Linux. macOS is in final testing.',
+		'Windows, macOS and Linux.',
 		'Android is on Google Play. iOS is coming soon.',
 		'Claude Code, Codex and Antigravity, your own API keys, or a local model through Ollama.',
 		'A chat can work in its own Git copy. Compare gives one task to two to four AIs, each in its own copy.',
