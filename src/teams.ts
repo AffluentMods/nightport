@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import type {
   Chat,
+  ChatSnapshot,
   HivemindMemberSpec,
   ProviderId,
   Team,
@@ -84,12 +85,39 @@ export const PAUSED: Record<Exclude<TeamPause, 'plan'>, string> = {
   error: "A task couldn't be sent: the lead's chat says why. Press Go on once that is fixed.",
 };
 
-/** Until I say yes to the plan: whether there is one to read yet. */
-export function planWords(tasks: readonly TeamTask[]): string {
+/** How far a lead is that has no work list yet. */
+export type LeadState = 'unasked' | 'writing' | 'stopped' | 'answered';
+
+/** Read from its chat, of which the newest items are enough. */
+export function leadState(c: Pick<ChatSnapshot, 'busy' | 'items' | 'hasEarlier' | 'interrupted'>): LeadState {
+  if (c.busy) return 'writing';
+  const sent = c.items.filter((i) => i.type === 'tool' || (!i.held && (i.author !== 'app' || i.kind === 'error')));
+  if (!sent.length && !c.hasEarlier) return 'unasked';
+  const last = sent.at(-1);
+  // Its own words end a turn that went well. An error, a step or my message at the end means it broke off, and
+  // what it was saying when I pressed Stop is marked so (ChatManager, 'done').
+  const own =
+    last?.type === 'message' &&
+    last.author !== 'app' &&
+    last.author !== 'affluent' &&
+    !last.text.endsWith('*(stopped)*');
+  return own && !c.interrupted ? 'answered' : 'stopped';
+}
+
+/** Until I say yes to the plan: whether there is one to read yet, and if not, why. */
+export function planWords(tasks: readonly TeamTask[], lead: LeadState): string {
   const n = tasks.filter(isOpenTask).length;
-  return n
-    ? `The plan is ready: ${n} ${n === 1 ? 'task' : 'tasks'}. To change it, write to the lead.`
-    : 'The lead is writing the plan. No builder starts until you say yes.';
+  if (n) return `The plan is ready: ${n} ${n === 1 ? 'part' : 'parts'}. To change it, write to the lead.`;
+  switch (lead) {
+    case 'unasked':
+      return 'Nothing is sent yet. Tell the lead what to build, and it writes the plan.';
+    case 'writing':
+      return 'The lead is writing the plan. No builder starts until you say yes.';
+    case 'stopped':
+      return 'The lead stopped, and there is no plan yet. Its chat says why. Try again there, or write to it.';
+    case 'answered':
+      return 'The lead answered, and there is no plan yet. Read what it says in its chat and write back.';
+  }
 }
 
 /** Where a task stands, and what holds a waiting one. */
@@ -221,6 +249,49 @@ export function toSeat(key: SeatKey, specs: ReadonlyMap<string, HivemindMemberSp
   return specs.get(key.slice(4)) ?? null;
 }
 
+/** The choice (modelChoices.ts) that a chat I already have runs on, as far as a team can have one. */
+const choiceOf = (c: Pick<Chat, 'provider' | 'claudeAccount' | 'codexAccount'>): string =>
+  c.provider === 'claude'
+    ? `claude:${c.claudeAccount ?? 'default'}`
+    : c.provider === 'codex' && c.codexAccount
+      ? `codex:${c.codexAccount}`
+      : c.provider;
+
+/** Each place ("the lead", "builder 2") whose AI isn't connected, by that AI's name. Empty when all are there. */
+export function missingAis(
+  seats: readonly SeatKey[],
+  choices: readonly { key: string; label: string }[],
+  connected: Readonly<Record<string, boolean>>,
+  chats: readonly Pick<Chat, 'id' | 'provider' | 'claudeAccount' | 'codexAccount'>[],
+  /** What the places are called, when they aren't a lead and its builders. */
+  called?: readonly string[],
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  seats.forEach((seat, i) => {
+    const chat = chats.find((c) => chatSeat(c.id) === seat);
+    const key = chat ? choiceOf(chat) : seat.slice(4);
+    if (connected[key] !== false) return;
+    const name = choices.find((c) => c.key === key)?.label ?? key;
+    out.set(name, [...(out.get(name) ?? []), called?.[i] ?? (i ? `builder ${i}` : 'the lead')]);
+  });
+  return out;
+}
+
+const listed = (words: readonly string[]) =>
+  words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+
+/** Why a team can't be made yet, and what to do about it; null when nothing is missing. */
+export function missingWords(missing: ReadonlyMap<string, readonly string[]>): string | null {
+  if (!missing.size) return null;
+  const names = [...missing.keys()];
+  const places = [...missing].map(([name, at]) => (names.length > 1 ? `${listed(at)} (${name})` : listed(at)));
+  const one = names.length === 1;
+  return (
+    `${listed(names)} ${one ? "isn't" : "aren't"} connected. Connect ${one ? 'it' : 'them'} in Settings, ` +
+    `Your AIs, or pick another AI for ${listed(places)}.`
+  );
+}
+
 type SeatChat = Pick<Chat, 'id' | 'provider' | 'title' | 'teamRoleName'>;
 
 /**
@@ -247,6 +318,33 @@ export function defaultTeam(
   return {
     lead: newSeat(pool[0]!.key),
     builders: Array.from({ length: BUILDERS }, (_, i) => newSeat(pool[(i + 1) % pool.length]!.key)),
+  };
+}
+
+/**
+ * Who a job is split between: the folder's own chats when it has enough of them, else one that leads, one that
+ * builds and one that tests, each on another AI as far as I have them, since a model overlooks its own mistakes.
+ * Claude leads when it is there.
+ */
+export function startTeam(
+  models: readonly { key: string; provider: ProviderId; off: boolean }[],
+  here: readonly SeatChat[],
+): { lead: SeatKey; builders: { seat: SeatKey; role: string }[] } {
+  const own = defaultTeam(models, here);
+  if (own.lead.startsWith('chat:'))
+    return { lead: own.lead, builders: own.builders.map((seat) => ({ seat, role: 'builder' })) };
+  const can = models.filter((m) => canJoin(m.provider));
+  const on = can.some((m) => !m.off) ? can.filter((m) => !m.off) : can.slice(0, 1);
+  const order: ProviderId[] = ['claude', 'codex', 'gemini'];
+  const one = order.flatMap((p) => on.find((m) => m.provider === p) ?? []);
+  if (!one.length) return { lead: '', builders: [] };
+  const at = (i: number) => newSeat(one[i % one.length]!.key);
+  return {
+    lead: at(0),
+    builders: [
+      { seat: at(1), role: 'builder' },
+      { seat: at(2), role: 'tester' },
+    ],
   };
 }
 

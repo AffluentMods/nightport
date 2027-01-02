@@ -5,12 +5,13 @@
   "license": "GPL-3.0-only",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build",
+    "demo": "node scripts/build-demo.mjs",
+    "build": "npm run demo && vite build",
     "preview": "vite preview",
     "predeploy": "node scripts/predeploy-git.mjs",
-    "deploy": "vite build && wrangler deploy",
+    "deploy": "npm run build && wrangler deploy",
     "postdeploy": "node scripts/postdeploy-check.mjs",
-    "cf:dev": "vite build && wrangler dev",
+    "cf:dev": "npm run build && wrangler dev",
     "upload": "node scripts/upload-downloads.mjs"
   },
   "devDependencies": {

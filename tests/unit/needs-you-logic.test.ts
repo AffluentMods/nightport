@@ -10,6 +10,7 @@ describe('NeedsYouPane helpers', () => {
         handoffsWaiting: 0,
         setupProposals: 0,
         huddlesWaiting: 0,
+        notesWaiting: 0,
       }),
     ).toBe(0);
 
@@ -20,6 +21,7 @@ describe('NeedsYouPane helpers', () => {
         handoffsWaiting: 0,
         setupProposals: 2,
         huddlesWaiting: 0,
+        notesWaiting: 0,
       }),
     ).toBe(2);
 
@@ -30,6 +32,7 @@ describe('NeedsYouPane helpers', () => {
         handoffsWaiting: 1,
         setupProposals: 1,
         huddlesWaiting: 1,
+        notesWaiting: 0,
       }),
     ).toBe(6);
   });

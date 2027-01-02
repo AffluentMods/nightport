@@ -6,8 +6,10 @@ import os from 'node:os';
 import { X509Certificate, createHash, createPrivateKey, randomUUID } from 'node:crypto';
 import QRCode from 'qrcode';
 import type {
+  ArchiveCheck,
   Chat,
   ChatSnapshot,
+  ChatTrouble,
   ChatWork,
   EffortLevel,
   FileDiff,
@@ -18,9 +20,13 @@ import type {
   HuddleState,
   KnowledgeGraph,
   LinkPairing,
+  TypedPairingView,
   LinkStatus,
   ModelOption,
   PhoneChanges,
+  PhoneUndoDone,
+  PhoneUndoList,
+  PhoneUndoPlan,
   PlanUsage,
   ProjectFolder,
   ProviderAccountInfo,
@@ -40,6 +46,7 @@ import type { StudioStatus } from '../shared/game-studio';
 import type { RelayView } from '../shared/types';
 import type { Connection, Crew, ModelProfile } from '../shared/profiles';
 import { activityWords, toolWords } from '../shared/activity-words';
+import { isUsageLimit } from '../shared/trouble';
 import { costWords, planWord, windowShort, windowTitle } from '../shared/usage-words';
 import { UserError } from '../store/repo';
 import type { SnapshotCache } from '../computers/cache';
@@ -49,7 +56,10 @@ import { pcAddresses } from '../remote/wire';
 import { fingerprintOf, makeLinkCert, type LinkCert } from './cert';
 import { BROADCAST_CHATS, LINK_API_VERSION, LinkCore, type LinkApi, type LinkFile } from './core';
 import { resolveLead } from './lead';
+import { phoneLibrary } from './phone-library';
 import { generateKeyPair, keyPairFrom, type KeyPair } from './noise';
+import { portHolder } from './port-holder';
+import { type CodePlace, TYPED_PAIRING, TypedPairing } from './typed-pairing';
 import { RelayFront } from './relay-front';
 import type { RelaySocket, RelayStatus } from './relay';
 import {
@@ -62,6 +72,7 @@ import {
   phonePermission,
   phoneText,
 } from './phone-safe';
+import { modeFromPhone, NOT_FROM_PHONE } from './phone-switch';
 import { DEFAULT_LINK_PORT, LinkError, LinkServer, invalid } from './server';
 
 export const LINK_KEY = 'desktopLink';
@@ -75,7 +86,7 @@ const SEQ_KEY = 'desktopLinkSeq';
  * A desktop error sentence the phone may see: plain words only. Anything that looks like a path,
  * an address, a key or a long diagnostic becomes a general sentence instead.
  */
-export function phoneSafe(message: string, fallback = "The PC couldn't do that."): string {
+export function phoneSafe(message: string, fallback = "Your computer couldn't do that."): string {
   if (
     message.length > 200 ||
     /[A-Za-z]:[\\/]|\\|(^|\s)\/[^\s]*\/|https?:\/\/|[A-Za-z0-9_+/=-]{32,}|\bsk-[A-Za-z0-9]|@[A-Za-z0-9-]+\./.test(
@@ -138,6 +149,8 @@ const PC_ID_KEY = 'desktopLinkPcId';
 /** A task's id, as Claude Code gives them. */
 const TASK_ID = /^[\w.:@-]{1,200}$/;
 const HUDDLE_POLL_MS = 3000;
+/** Of how many chats a list says how they ended: the newest. */
+const ENDINGS_READ = 60;
 /** How long a phone's question about usage waits for a plan's limits: without them it gets the rest. */
 const PLAN_WAIT_MS = 8000;
 const RECHECK_MS = 60_000;
@@ -175,12 +188,33 @@ interface Settings {
 export interface LinkSettings {
   enabled: boolean;
   listen: string | null;
+  /** Another port than the usual one, from when that was taken. Phones that are paired know this one. */
+  port?: number;
 }
+
+/** Windows also keeps some ports for itself, and then says that it isn't allowed. */
+const isTaken = (e: unknown) => ['EADDRINUSE', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '');
+
+const takenWords = (by: string | null): string => {
+  const who =
+    by === null
+      ? 'Another program, perhaps a second Nightport,'
+      : /^nightport$/i.test(by)
+        ? 'Another Nightport that is open'
+        : `Another program, ${by},`;
+  return `${who} uses the connection your phone needs. Close it and press Try again.`;
+};
 
 export type LinkCall = (channel: string, input: unknown) => Promise<Result<unknown>> | undefined;
 
 /** A project as `projects:list` gives it, as far as a phone's list needs it. */
 type LedProject = Pick<Project, 'id' | 'name' | 'leadChatId'> & { pinned?: boolean; general?: boolean };
+
+/** How long a stopped huddle may take to wind down (it ends by itself after 15 s). */
+const STOPS_WITHIN_S = 20;
+
+/** The model on a key a chat runs on, for a phone. */
+const keyProfile = (c: Chat): string | null => (c.provider === 'api' ? c.profileId : null);
 
 /** One who takes part in a huddle, for a phone. */
 interface HuddleMember {
@@ -204,6 +238,8 @@ export interface LinkServiceDeps {
   isTemp?(chatId: number): boolean;
   /** A temporary chat that belongs to a huddle (never the assistant's or a skill draft's scratch chat). */
   isHuddleChat?(chatId: number): boolean;
+  /** Whether a chat was archived, itself or with its project. */
+  putAway?(chatId: number): 'chat' | 'project' | null;
   changed?(): void;
   appVersion: string;
   edition: 'public' | 'private';
@@ -232,9 +268,14 @@ export interface LinkServiceDeps {
   /** For tests: how often another PC is read, and the waits after a failure. */
   computersEveryMs?: number;
   computersWaitsMs?: number[];
+  /** Pairing by a typed code: off while TYPED_PAIRING is. Tests turn it on here. */
+  typedPairing?: boolean;
+  /** What the page shows of it changed. */
+  typed?(view: TypedPairingView): void;
   /** For tests. */
   interfaces?: () => ReturnType<typeof os.networkInterfaces>;
   port?: number;
+  portHolder?: (port: number) => Promise<string | null>;
   hostOverride?: string;
 }
 
@@ -246,10 +287,19 @@ const ms = (sqlite: string) => {
 };
 
 /** The kinds of chat the phone tells apart. */
+/** What a phone hears about a chat that was put away on the PC while it still had it open. */
+const PUT_AWAY = {
+  chat: 'This chat is archived, so it is closed on a phone. On your computer you can bring it back from Archived chats.',
+  project:
+    "This chat's project was removed from Nightport, so the chat is closed on a phone. Add the project again on your computer first.",
+} as const;
 /** The PC's own providers a phone may start a chat with (a profile chat is the other way). */
 /** Why a phone's yes is refused, in the words the phone shows under the card. */
-const TOO_LONG_FOR_A_PHONE = 'This is too long to show whole on a phone. Read it and allow it on the PC.';
+const TOO_LONG_FOR_A_PHONE = 'This is too long to show whole on a phone. Read it and allow it on your computer.';
 const PHONE_PROVIDERS = ['claude', 'codex', 'gemini'] as const;
+const UNDO_HOW = ['undoTo', 'bringBack', 'finish'] as const;
+/** Who can take a chat over from a phone: those, and the AI on this PC. A model profile goes by its id. */
+const SWITCH_TO = [...PHONE_PROVIDERS, 'ollama'] as const;
 
 const kindOf = (c: Chat): 'profile' | 'subscription' | 'local' =>
   c.provider === 'api' ? 'profile' : c.provider === 'ollama' ? 'local' : 'subscription';
@@ -259,6 +309,10 @@ function accountMark(c: Chat): string | null {
   const id = c.provider === 'codex' ? c.codexAccount : c.provider === 'claude' ? c.claudeAccount : null;
   return id ? createHash('sha256').update(`${c.provider}:${id}`).digest('hex').slice(0, 12) : null;
 }
+
+/** Why a chat stands still, for a phone: when its plan is back, and when it goes on by itself. */
+const troubleShape = (t: ChatTrouble | null) =>
+  t && { kind: t.kind, backAt: t.backAt, goesOnAt: t.goesOn === null ? null : t.goesOn.at };
 
 /** One of a chat's tasks on a phone's list. Its texts can name files: they go out as a permission card's do. */
 function phoneTask(t: Omit<RunningTask, 'agents'> & Pick<RunningTask, 'agents'>) {
@@ -301,6 +355,8 @@ export class LinkService {
   readonly core: LinkCore;
   /** My other PCs: who may read this one's workspace, and those this one reads (electron/computers). */
   readonly computers: Computers;
+  /** Pairing by a typed code; null while it is switched off. */
+  readonly typed: TypedPairing | null;
   private server: LinkServer | null = null;
   /** Whether the server that runs serves phones, or only my other PCs. */
   private servesPhones = false;
@@ -317,6 +373,10 @@ export class LinkService {
   /** The relay front, when a relay address and a sign-in were given. */
   private relayFront: RelayFront | null = null;
   private problem: string | null = null;
+  /** The port another program has, so that nothing listens. */
+  private taken: { port: number; by: string | null } | null = null;
+  /** I said to take another port, though paired phones don't know it. */
+  private elsewhere = false;
   private host: string | null = null;
   private port: number;
   private timer: NodeJS.Timeout | null = null;
@@ -353,15 +413,41 @@ export class LinkService {
           return null;
         }
       },
+      fingerprint: () => {
+        const kept = this.keptCert();
+        return kept && Buffer.from(kept.fingerprint, 'base64url');
+      },
+      onSamePhone: () => deps.changed?.(),
       lastSeq: () => deps.settings.getSetting<number>(SEQ_KEY, 0),
-      onPaired: (d) => {
+      onPaired: () => {
+        deps.changed?.();
+        this.typed?.spentElsewhere();
+      },
+      // Not when it is let in: a phone that couldn't keep its key says no after all.
+      onFirstUse: (d) => {
+        this.typed?.forget(d.id);
         deps.notify(
           'A phone paired with Nightport',
-          `${d.name} can now use your chats. Remove it in Settings, Devices and phone, if that wasn't you.`,
+          `${d.name} can now use your chats. Remove it in Settings, Your phone, if that wasn't you.`,
         );
         deps.changed?.();
       },
     });
+    this.typed =
+      (deps.typedPairing ?? TYPED_PAIRING)
+        ? new TypedPairing({
+            pcName: () => this.pcName(),
+            full: () => this.devices.full,
+            spent: () => this.core.cancelToken(),
+            admit: (phone) => {
+              const answer = this.core.admitPhone(phone);
+              return { deviceId: answer.deviceId, answer: { ...answer, hosts: this.where().hosts, port: this.port } };
+            },
+            remove: (id) => void this.core.revoke(id),
+            changed: (view) => deps.typed?.(view),
+            log: deps.log,
+          })
+        : null;
     this.computers = new Computers({
       settings: deps.settings,
       log: deps.log,
@@ -392,6 +478,9 @@ export class LinkService {
   private get publishing(): boolean {
     return this.relayOn || this.enabledNow;
   }
+
+  /** This PC's address as a typed code would say it, when it last had one. */
+  private at = '';
 
   /** The link's on/off setting, kept so each event doesn't read the settings table. */
   private enabledNow = false;
@@ -490,15 +579,20 @@ export class LinkService {
 
   private settings(): LinkSettings {
     const s = this.deps.settings.getSetting<Partial<LinkSettings>>(LINK_KEY, {});
-    return { enabled: s.enabled === true, listen: typeof s.listen === 'string' ? s.listen : null };
+    const port = typeof s.port === 'number' && Number.isInteger(s.port) && s.port > 0 && s.port < 65_536 ? s.port : 0;
+    return {
+      enabled: s.enabled === true,
+      listen: typeof s.listen === 'string' ? s.listen : null,
+      ...(port ? { port } : {}),
+    };
   }
 
   private interfaces() {
     return (this.deps.interfaces ?? os.networkInterfaces)();
   }
 
-  /** The certificate: made once, kept; made again only if its key is gone or doesn't match. */
-  private cert(): LinkCert {
+  /** The certificate that is kept, or null: there is none before the phone link was first used. */
+  private keptCert(): LinkCert | null {
     const keyPem = this.deps.secrets.get('link');
     const certPem = this.deps.settings.getSetting<string | null>(CERT_KEY, null);
     if (keyPem && certPem) {
@@ -506,9 +600,16 @@ export class LinkService {
         const x = new X509Certificate(certPem);
         if (x.checkPrivateKey(createPrivateKey(keyPem))) return { keyPem, certPem, fingerprint: fingerprintOf(x.raw) };
       } catch {
-        // Made again below.
+        // Made again when it is needed.
       }
     }
+    return null;
+  }
+
+  /** The certificate: made once, kept; made again only if its key is gone or doesn't match. */
+  private cert(): LinkCert {
+    const kept = this.keptCert();
+    if (kept) return kept;
     const made = makeLinkCert(new Date(), `Nightport Desktop link ${os.hostname()}`.slice(0, 64));
     this.deps.secrets.set('link', made.keyPem);
     this.deps.settings.setSetting(CERT_KEY, made.certPem);
@@ -545,7 +646,7 @@ export class LinkService {
   }
 
   private pcName(): string {
-    return (this.deps.pcName ?? os.hostname()).slice(0, 60) || 'This PC';
+    return (this.deps.pcName ?? os.hostname()).slice(0, 60) || 'Your computer';
   }
 
   /** Where to listen, and what the phone is told to try. LAN first, then Tailscale. */
@@ -556,19 +657,19 @@ export class LinkService {
     if (listen === 'all')
       return all.length
         ? { host: '0.0.0.0', hosts: all.map((a) => a.address), problem: null }
-        : { host: null, hosts: [], problem: 'This PC has no network address right now.' };
+        : { host: null, hosts: [], problem: 'This computer has no network address right now.' };
     if (listen) {
       if (all.some((a) => a.address === listen)) return { host: listen, hosts: [listen], problem: null };
       return {
         host: null,
         hosts: [],
-        problem: `This PC no longer has the address ${listen}. Pick another. Nightport checks again every minute.`,
+        problem: `This computer no longer has the address ${listen}. Pick another. Nightport checks again every minute.`,
       };
     }
     const first = all[0];
     return first
       ? { host: first.address, hosts: [first.address], problem: null }
-      : { host: null, hosts: [], problem: 'This PC has no network address right now.' };
+      : { host: null, hosts: [], problem: 'This computer has no network address right now.' };
   }
 
   status(): LinkStatus {
@@ -582,10 +683,46 @@ export class LinkService {
       hosts: w.hosts,
       addresses: pcAddresses(this.interfaces()),
       listen: s.listen,
-      fingerprint: this.cert().fingerprint,
+      // Looking at Settings makes no key: that waits until a phone is to connect.
+      fingerprint: this.keptCert()?.fingerprint ?? null,
       devices: this.devices.list(),
       problem: this.problem ?? w.problem,
+      ...(this.taken ? { portTaken: { port: this.taken.port, by: this.taken.by, relay: this.relayOn } } : {}),
     };
+  }
+
+  /** Whether a phone or another computer of mine was told where this one listens. */
+  private placeIsKnown(): boolean {
+    return this.devices.list().length > 0 || this.computers.status().readers.length > 0;
+  }
+
+  /**
+   * Listens on the port of before. When another program has it and nobody was told of it yet, or I said so, on a free
+   * one, which is kept: the next code carries it.
+   */
+  private async listenOn(server: LinkServer, host: string): Promise<number> {
+    const usual = this.settings().port ?? this.deps.port ?? DEFAULT_LINK_PORT;
+    const mayMove = this.elsewhere || !this.placeIsKnown();
+    this.elsewhere = false;
+    this.port = usual;
+    try {
+      return await server.listen(host, usual);
+    } catch (e) {
+      if (!isTaken(e) || !mayMove) throw e;
+      this.deps.log.info('link_port_taken', { port: usual });
+    }
+    // The ones beside it first; 0 is any that is free.
+    for (const port of [...Array.from({ length: 9 }, (_, i) => usual + 1 + i), 0]) {
+      if (port > 65_535) continue;
+      try {
+        const got = await server.listen(host, port);
+        this.deps.settings.setSetting(LINK_KEY, { ...this.settings(), port: got });
+        return got;
+      } catch (e) {
+        if (!isTaken(e)) throw e;
+      }
+    }
+    throw new Error('No port is free.');
   }
 
   /** Starts, moves or stops the server to match the settings. Serialized. */
@@ -603,6 +740,11 @@ export class LinkService {
     const w = this.where();
     // My other PCs come to the same server, with phones or without them.
     const serve = s.enabled || this.computers.sharing;
+    // Another network than before (a laptop that woke up elsewhere): the letters say where this PC was. No network for
+    // a moment changes nothing.
+    const { address } = this.codeAddress(w.hosts);
+    if (address && this.at && address !== this.at) this.typed?.drop();
+    if (address) this.at = address;
     this.computers.start();
     this.enabledNow = s.enabled;
     if (s.enabled) this.core.start();
@@ -614,6 +756,7 @@ export class LinkService {
       await this.stopServer();
       this.host = null;
       this.problem = serve ? w.problem : null;
+      this.taken = null;
       this.stopTimers();
       if (serve) this.startRecheck();
       if (s.enabled) this.startHuddleWatch();
@@ -633,20 +776,27 @@ export class LinkService {
       core: this.core,
       computers: this.computers,
       phones: s.enabled,
+      ...(this.typed ? { typed: this.typed } : {}),
     });
     try {
-      this.port = await this.server.listen(w.host, this.deps.port ?? DEFAULT_LINK_PORT);
+      this.port = await this.listenOn(this.server, w.host);
       this.host = w.host;
       this.problem = null;
+      this.taken = null;
       this.deps.log.info('link_listening', { host: w.host, port: this.port });
     } catch (e) {
       this.server = null;
       this.host = null;
       const code = (e as NodeJS.ErrnoException).code;
-      this.problem =
-        code === 'EADDRINUSE'
-          ? `Port ${this.deps.port ?? DEFAULT_LINK_PORT} is already in use on this PC.`
-          : "Nightport couldn't listen on that address.";
+      if (isTaken(e)) {
+        // Asked once, and again when I press Try again: this runs every minute.
+        if (this.taken?.port !== this.port)
+          this.taken = { port: this.port, by: await (this.deps.portHolder ?? portHolder)(this.port) };
+        this.problem = takenWords(this.taken.by);
+      } else {
+        this.taken = null;
+        this.problem = "Nightport couldn't listen on that address.";
+      }
       this.deps.log.warn('link_listen_failed', { host: w.host, code: code ?? String(e) });
     }
     this.startRecheck();
@@ -679,16 +829,31 @@ export class LinkService {
   }
 
   async setEnabled(enabled: boolean): Promise<LinkStatus> {
+    this.taken = null;
     this.deps.settings.setSetting(LINK_KEY, { ...this.settings(), enabled });
-    if (!enabled) this.core.cancelToken();
+    if (!enabled) {
+      this.core.cancelToken();
+      this.typed?.drop();
+    }
+    await this.apply();
+    return this.status();
+  }
+
+  /** Another port, as the one of before is taken. Paired phones don't know it: they are to be paired again. */
+  async usePort(): Promise<LinkStatus> {
+    await this.busy;
+    if (!this.taken) return this.status();
+    this.elsewhere = true;
+    this.typed?.drop();
     await this.apply();
     return this.status();
   }
 
   async setListen(listen: string | null): Promise<LinkStatus> {
     if (listen !== null && listen !== 'all' && !pcAddresses(this.interfaces()).some((a) => a.address === listen))
-      throw new UserError("This PC doesn't have that address.");
+      throw new UserError("This computer doesn't have that address.");
     this.deps.settings.setSetting(LINK_KEY, { ...this.settings(), listen });
+    this.typed?.drop();
     await this.apply();
     return this.status();
   }
@@ -709,22 +874,47 @@ export class LinkService {
       fingerprint: offer.fingerprint,
       code: offer.token,
       expiresAt: offer.expiresAt,
+      ...(this.typed ? { typed: this.typed.show(this.codePlace(hosts, offer.fingerprint)) } : {}),
     };
+  }
+
+  /** What the typed code says about where this PC is: on the home network if it is on one. */
+  private codePlace(hosts: string[], fingerprint: string): CodePlace {
+    const { address, home } = this.codeAddress(hosts);
+    return {
+      fingerprint: Buffer.from(fingerprint, 'base64url'),
+      address,
+      home,
+      shown: this.port === DEFAULT_LINK_PORT ? address : `${address}:${this.port}`,
+    };
+  }
+
+  private codeAddress(hosts: string[]): { address: string; home: boolean } {
+    const away = new Set(
+      pcAddresses(this.interfaces())
+        .filter((a) => a.tailscale)
+        .map((a) => a.address),
+    );
+    const home = hosts.find((h) => !away.has(h));
+    return { address: home ?? hosts[0] ?? '', home: home !== undefined };
   }
 
   /** Removes a phone, through the core: every front (the HTTPS server, a relay) closes what it has open for it. */
   revoke(id: string): void {
+    this.typed?.forget(id);
     if (!this.core.revoke(id)) throw new UserError('That phone is no longer paired.');
   }
 
   /** "May approve from outside my network", for one phone. Stored and shown; a relay will enforce it. */
   setApproveRemote(id: string, on: boolean): LinkStatus {
     if (!this.devices.setApproveRemote(id, on)) throw new UserError('That phone is no longer paired.');
+    this.core.tellRights(id);
     return this.status();
   }
 
   async close(): Promise<void> {
     this.computers.stop();
+    this.typed?.drop();
     this.stopTimers();
     this.stopTelling();
     this.relayFront?.dispose();
@@ -749,6 +939,7 @@ export class LinkService {
   chatEvent(chatId: number, e: UiEvent): void {
     // Published through the core, so they are kept for a phone whichever way it comes back: with
     // the link on and no address to listen on, or over a relay with the home-network server off.
+    if (e.kind === 'busy' || e.kind === 'item' || e.kind === 'cut') this.endings.delete(chatId);
     if (!this.publishing || this.isHiddenTemp(chatId)) return;
     const s = this.core;
     const home = os.homedir();
@@ -948,23 +1139,31 @@ export class LinkService {
   /** A handler's result, or the contract's error for it. */
   private async run<T>(channel: string, input?: unknown): Promise<T> {
     const pending = this.deps.call(channel, input);
-    if (!pending) throw new LinkError(500, 'failed', 'Something went wrong on the PC.');
+    if (!pending) throw new LinkError(500, 'failed', 'Something went wrong on your computer.');
     const r = await pending;
     if (r.ok) return r.data as T;
     if (r.error === 'Invalid input.') throw invalid();
     if (r.error.startsWith('Something went wrong'))
-      throw new LinkError(500, 'failed', 'Something went wrong on the PC.');
+      throw new LinkError(500, 'failed', 'Something went wrong on your computer.');
     // Only plain sentences reach the phone (phoneSafe), whatever a handler says in future.
     if (/no longer exists|not found|isn't there|was removed/i.test(r.error))
-      throw new LinkError(404, 'not_found', phoneSafe(r.error, 'That is no longer on the PC.'));
+      throw new LinkError(404, 'not_found', phoneSafe(r.error, 'That is no longer on your computer.'));
     if (/working|busy|already has/i.test(r.error))
-      throw new LinkError(409, 'busy', phoneSafe(r.error, 'That is busy on the PC. Try again soon.'));
+      throw new LinkError(409, 'busy', phoneSafe(r.error, 'That is busy on your computer. Try again soon.'));
     throw new LinkError(400, 'invalid', phoneSafe(r.error));
   }
 
+  /** What I called each model on a key, and each version of an AI I am signed in to. */
   private async profileNames(): Promise<Map<string, string>> {
     const list = await this.run<ModelProfile[]>('profiles:list');
-    return new Map(list.map((p) => [p.id, p.name]));
+    const versions = await this.run<ModelProfile[]>('versions:list').catch(() => []);
+    return new Map([...list, ...versions].map((p) => [p.id, p.name]));
+  }
+
+  /** Who answers in a chat, in words: my own version by its name, else the AI. */
+  private whoAnswers(chat: Chat, names: ReadonlyMap<string, string>): string {
+    const own = chat.profileId ? names.get(chat.profileId) : undefined;
+    return own ?? (chat.provider === 'api' ? 'Model' : (PROVIDER_NAMES[chat.provider] ?? 'Model'));
   }
 
   private queueItems(chatId: number, items: readonly QueuedMessage[]) {
@@ -1014,6 +1213,46 @@ export class LinkService {
     }
   }
 
+  /** Archives or deletes a chat. What would go with its own copy is said first, unless the phone is sure. */
+  private async putAway(channel: 'chats:archive' | 'chats:deleteForever', id: number, sure: boolean) {
+    if (!sure) {
+      const c = await this.run<ArchiveCheck>('chats:archiveCheck', { id });
+      const loses = {
+        files: c.uncommitted.length,
+        commits: c.unmerged === null ? null : c.unmerged.length,
+        points: c.checkpoints.length,
+      };
+      if (c.isWorktree && (loses.files || loses.commits !== 0 || loses.points)) return { done: false, loses };
+    }
+    await this.run(channel, { id });
+    return { done: true };
+  }
+
+  /** How each chat's last turn ended badly, read once for as long as nothing happens in it. */
+  private readonly endings = new Map<number, { at: string; ended: 'plan' | 'stopped' | null }>();
+
+  /** Whether a chat stands still because its plan is used up, or it stopped early. */
+  private async endedOf(c: Chat): Promise<'plan' | 'stopped' | null> {
+    const at = `${c.activeAt ?? c.createdAt}`;
+    const had = this.endings.get(c.id);
+    if (had?.at === at) return had.ended;
+    let ended: 'plan' | 'stopped' | null = null;
+    try {
+      const page = await this.run<{ messages: HistoryItem[] }>('chats:messagePage', {
+        chatId: c.id,
+        before: null,
+        limit: 1,
+      });
+      const last = page.messages.at(-1);
+      if (last?.type === 'message' && last.author === 'app' && last.kind === 'error')
+        ended = isUsageLimit(last.text) ? 'plan' : 'stopped';
+    } catch {
+      return null;
+    }
+    this.endings.set(c.id, { at, ended });
+    return ended;
+  }
+
   private async summaries(chats: Chat[]) {
     const activity = await this.run<{ chatId: number; busy: boolean; waiting: number }[]>('chats:activity');
     const queueCounts = new Map<number, number>();
@@ -1027,12 +1266,28 @@ export class LinkService {
         }
       }),
     );
+    // Only the newest: what ended badly long ago isn't news, and a long list stays quick.
+    const newest = chats
+      .filter((c) => !activity.some((a) => a.chatId === c.id && a.busy))
+      .toSorted((x, y) => ms(y.activeAt ?? y.createdAt) - ms(x.activeAt ?? x.createdAt))
+      .slice(0, ENDINGS_READ);
+    const ended = new Map(await Promise.all(newest.map(async (c) => [c.id, await this.endedOf(c)] as const)));
+    const names = chats.some((c) => c.provider !== 'api' && c.profileId)
+      ? await this.profileNames().catch(() => new Map<string, string>())
+      : new Map<string, string>();
+    const versionName = (c: Chat) => {
+      const own = c.provider !== 'api' && c.profileId ? names.get(c.profileId) : undefined;
+      return own ? phoneLabel(own, 60, os.homedir(), 'Model') : null;
+    };
     return chats.map((c) => ({
       id: str(c.id),
+      ended: ended.get(c.id) ?? null,
       projectId: str(c.projectId),
       title: c.title,
       kind: kindOf(c),
-      profileId: c.profileId,
+      // Only a model on a key: a phone takes any id here for one. A version goes by its name.
+      profileId: keyProfile(c),
+      versionName: versionName(c),
       provider: c.provider,
       model: c.model ?? null,
       effort: c.effort ?? null,
@@ -1082,21 +1337,15 @@ export class LinkService {
     known?: Chat,
   ) {
     const chat = known ?? (await this.chatOf(chatId));
-    const profileNames = names ?? (chat.provider === 'api' ? await this.profileNames() : new Map<string, string>());
+    const profileNames = names ?? (chat.profileId ? await this.profileNames() : new Map<string, string>());
     const me = m.author === 'affluent';
     const app = m.author === 'app';
     return {
       id: str(m.id),
       chatId: str(chatId),
       author: me ? ('me' as const) : app ? ('app' as const) : ('model' as const),
-      name: me
-        ? 'You'
-        : app
-          ? 'Nightport'
-          : chat.provider === 'api'
-            ? (profileNames.get(chat.profileId ?? '') ?? 'Model')
-            : PROVIDER_NAMES[chat.provider],
-      profileId: me || app ? null : chat.profileId,
+      name: me ? 'You' : app ? 'Nightport' : this.whoAnswers(chat, profileNames),
+      profileId: me || app ? null : keyProfile(chat),
       // The phone shows a turn that broke off as one, with the way to go on.
       ...(app && m.kind === 'error' ? { kind: 'error' as const } : {}),
       text: m.text,
@@ -1109,6 +1358,12 @@ export class LinkService {
       }),
       at: ms(m.createdAt),
     };
+  }
+
+  /** Why a chat I archived, or whose project I removed, is closed to a phone. */
+  private closed(chatId: number): string | null {
+    const how = this.deps.putAway?.(chatId) ?? null;
+    return how && PUT_AWAY[how];
   }
 
   /** Temporary chats that do not belong to a huddle (Ask Nightport, skill drafts) never reach a phone. */
@@ -1152,14 +1407,12 @@ export class LinkService {
       if (!who) {
         try {
           const chat = await this.chatOf(cid);
-          if (chat.provider === 'api') names ??= await this.profileNames().catch(() => new Map<string, string>());
-          const name =
-            chat.provider === 'api' ? names?.get(chat.profileId ?? '') : (PROVIDER_NAMES[chat.provider] as string);
+          if (chat.profileId) names ??= await this.profileNames().catch(() => new Map<string, string>());
           who = {
             chatId: str(cid),
-            name: phoneLabel(name ?? 'Model', 60, os.homedir(), 'Model'),
+            name: phoneLabel(this.whoAnswers(chat, names ?? new Map()), 60, os.homedir(), 'Model'),
             provider: chat.provider,
-            profileId: chat.profileId ?? null,
+            profileId: keyProfile(chat),
           };
         } catch {
           continue;
@@ -1199,6 +1452,25 @@ export class LinkService {
     return leads;
   }
 
+  /** Ends a huddle I stopped, as soon as it has stopped. Nobody answered yet, or it goes on again: nothing to write up. */
+  private async sumUpOnceStopped(id: number, round: number): Promise<void> {
+    try {
+      for (let i = 0; i < STOPS_WITHIN_S * 4; i++) {
+        const st = await this.run<HuddleState | null>('huddle:get', { id });
+        if (!st || st.round < round) return;
+        if (st.status !== 'running') {
+          if (st.ready && st.stoppedByMe && !st.concluding) await this.run('huddle:finish', { id });
+          return;
+        }
+        await new Promise((done) => setTimeout(done, 250));
+      }
+    } catch (e) {
+      this.deps.log.warn('link_huddle_sum_up_failed', { id, error: String(e).slice(0, 200) });
+    } finally {
+      void this.watchHuddles(true);
+    }
+  }
+
   private async huddleSummaries() {
     const list = await this.run<{ id: number }[]>('huddle:list');
     const activity = await this.run<{ chatId: number; busy: boolean; waiting: number }[]>('chats:activity').catch(
@@ -1235,12 +1507,8 @@ export class LinkService {
         }
         let rawName = 'Model';
         if (chat) {
-          if (chat.provider === 'api') {
-            names ??= await this.profileNames().catch(() => new Map<string, string>());
-            rawName = names.get(chat.profileId ?? '') ?? 'Model';
-          } else {
-            rawName = PROVIDER_NAMES[chat.provider] ?? 'Model';
-          }
+          if (chat.profileId) names ??= await this.profileNames().catch(() => new Map<string, string>());
+          rawName = this.whoAnswers(chat, names ?? new Map());
         }
         const name = phoneLabel(rawName, 60, home, 'Model');
         for (const request of cards) {
@@ -1248,7 +1516,7 @@ export class LinkService {
             chatId: str(cid),
             name,
             provider: chat?.provider ?? 'api',
-            profileId: chat?.profileId ?? null,
+            profileId: chat ? keyProfile(chat) : null,
             request,
           });
         }
@@ -1322,6 +1590,10 @@ export class LinkService {
    */
   private async file(id: string, o: { preview: boolean; remote: boolean }): Promise<LinkFile> {
     const ref = this.fileRef(id);
+    // In the words for a chat that isn't there.
+    if (this.isHiddenTemp(ref.chatId)) throw new LinkError(404, 'not_found', 'That chat no longer exists.');
+    const closed = this.closed(ref.chatId);
+    if (closed) throw new LinkError(409, 'archived', closed);
     if (isPhoneSecretPath(ref.path))
       throw new LinkError(400, 'invalid', 'That file may hold a key or a sign-in, so Nightport keeps it closed.');
     const name = ref.path.split(/[\\/]/).pop() || 'file';
@@ -1410,11 +1682,36 @@ export class LinkService {
     };
     /** A chat a phone may know of: the PC's own scratch chats aren't there for it (LinkCore asks for every /chats/:id). */
     const known = (cid: number): number => {
-      if (this.isHiddenTemp(cid)) throw new LinkError(404, 'not_found', 'That chat is no longer on the PC.');
+      if (this.isHiddenTemp(cid)) throw new LinkError(404, 'not_found', 'That chat is no longer on your computer.');
       return cid;
     };
+    /** The same for a chat a call names in its body: LinkCore only asks for the one in the address. */
+    const open = (cid: number): number => {
+      const why = this.closed(known(cid));
+      if (why) throw new LinkError(409, 'archived', why);
+      return cid;
+    };
+    /** A huddle writes in its chats: closed as soon as one of them is. Null: it is gone. */
+    const openHuddle = async (hid: number): Promise<HuddleState | null> => {
+      const st = await this.run<HuddleState | null>('huddle:get', { id: hid });
+      if (st)
+        for (const c of [st.chatId, ...st.members, ...Object.values(st.runIn ?? {})])
+          if (typeof c === 'number') open(c);
+      return st;
+    };
     return {
+      ...phoneLibrary((channel, input) => this.run(channel, input)),
+      planEmpty: async () => ({
+        value: (await this.run<{ whenPlanEmpty: 'ask' | 'wait' }>('settings:get')).whenPlanEmpty,
+      }),
+      setPlanEmpty: async (raw) => {
+        const { value } = body(raw);
+        if (value !== 'ask' && value !== 'wait') throw invalid();
+        await this.run('settings:setWhenPlanEmpty', { value });
+        return { value };
+      },
       hidden: (chatId) => this.isHiddenTemp(num(chatId)),
+      closed: (chatId) => this.closed(num(chatId)),
       hello: async () => ({
         pcName: this.pcName(),
         pcId: this.pcId(),
@@ -1438,6 +1735,23 @@ export class LinkService {
         huddleProviders: true,
         huddleProject: true,
         taskPlan: true,
+        // Since 2.0: rename, archive and delete a chat, why one stopped and waiting for its plan; keeping its
+        // changes; and a stricter permission mode.
+        chatActions: true,
+        keepChanges: true,
+        // The points of a chat and going back to one (`chats/:id/undo`).
+        undo: true,
+        stricterMode: true,
+        switchAi: true,
+        // Since 2.0: a chat with no project, the guides, what the AIs remember, how far a team is, and what
+        // happens when a plan runs out.
+        noProject: true,
+        guides: true,
+        memory: true,
+        teams: true,
+        planEmpty: true,
+        // A huddle that is still going can be stopped and written up in one go (`huddles/:id/finish`).
+        huddleStop: true,
         // Whether the desktop's Recording mode is on, so the phone masks the same way. Never its salt.
         recording: await this.run<{ on?: boolean }>('recording:get')
           .then((r) => r?.on === true)
@@ -1455,6 +1769,7 @@ export class LinkService {
           name: p.name,
           pinned: typeof p.pinned === 'boolean' ? p.pinned : fallbackPinned.has(p.id),
           leadChatId: leads.get(p.id) ?? null,
+          ...(p.general ? { general: true } : {}),
         }));
       },
       pinProject: async (projectId, raw) => {
@@ -1530,7 +1845,7 @@ export class LinkService {
           outputTokens: usage.outputTokens,
           contextUsed: usage.contextUsed,
           contextMax: usage.contextMax,
-          cost: costWords(chat.provider, usage, session.credential, 'your PC'),
+          cost: costWords(chat.provider, usage, session.credential, 'your computer'),
           // What the chat runs on when it names no model itself.
           model: session.model,
           // Not in yet is not the same as none: the phone keeps what it had, and asks again.
@@ -1553,7 +1868,7 @@ export class LinkService {
       taskDetail: async (chatId, taskId) => {
         if (!TASK_ID.test(taskId)) throw invalid();
         const t = await this.run<TaskDetail | null>('tasks:detail', { chatId: num(chatId), taskId });
-        if (!t) throw new LinkError(404, 'not_found', 'The PC has nothing more on that task.');
+        if (!t) throw new LinkError(404, 'not_found', 'Your computer has nothing more on that task.');
         const line = (s: string | null) => (s ? phoneText(s, TASK_LINE, os.homedir()) : null);
         const long = (s: string | null) => (s ? phoneText(s, TASK_TEXT, os.homedir()) : null);
         const agents = agentsToSend(t.agents);
@@ -1586,10 +1901,24 @@ export class LinkService {
       },
       setOptions: async (chatId, raw) => {
         const b = body(raw);
-        // Security: phones may switch model, effort, Ultra or profile, never escalate permission modes.
-        if (b.permissionMode !== undefined || b.allowEdits !== undefined)
-          throw invalid('Permission mode can only be changed on the PC.');
+        // Security: phones may switch model, effort, Ultra or profile, and make a chat stricter. Never looser.
+        if (b.allowEdits !== undefined) throw invalid('Permission mode can only be changed on your computer.');
         const cid = num(chatId);
+        if (b.permissionMode !== undefined) {
+          const chat = await this.chatOf(cid);
+          const to = b.permissionMode;
+          // Claude asks on "default". ChatGPT doesn't, so for it that would be more than looking only.
+          const stricter =
+            to === 'plan'
+              ? chat.provider === 'claude' || chat.provider === 'codex'
+              : to === 'default' && (chat.permissionMode !== 'plan' || chat.provider === 'claude');
+          if (!stricter || Object.keys(b).length !== 1)
+            throw invalid(
+              'A phone can only make a chat ask more often. For anything else, change it on your computer.',
+            );
+          const set = await this.run<Chat>('chats:setOptions', { chatId: cid, permissionMode: to });
+          return (await this.summaries([set]))[0]!;
+        }
         let updated: Chat | null = null;
         if (typeof b.profileId === 'string') {
           if (!b.profileId.trim() || b.profileId.length > 80) throw invalid();
@@ -1640,6 +1969,81 @@ export class LinkService {
         if (!updated) throw invalid('Specify a folder or starred state.');
         return (await this.summaries([updated]))[0]!;
       },
+      trouble: async (chatId) =>
+        troubleShape(await this.run<ChatTrouble | null>('chats:trouble', { chatId: num(chatId) })),
+      waitForPlan: async (chatId) =>
+        troubleShape(await this.run<ChatTrouble | null>('chats:waitForPlan', { chatId: num(chatId) })),
+      rename: async (chatId, raw) => {
+        const title = text(body(raw).title, 120).trim();
+        return (await this.summaries([await this.run<Chat>('chats:rename', { id: num(chatId), title })]))[0]!;
+      },
+      switchAi: async (chatId, raw) => {
+        const b = body(raw);
+        const byProfile = typeof b.profileId === 'string' && b.provider === undefined;
+        const to = byProfile ? 'api' : SWITCH_TO.find((p) => p === b.provider);
+        if (!to || (!byProfile && b.profileId !== undefined)) throw invalid();
+        const cid = num(chatId);
+        const was = await this.chatOf(cid);
+        // A phone can only make a chat ask more, at home and away. chats:switchTo holds the chat to it in the same
+        // step, by what the chat is set to right then.
+        if (modeFromPhone(was, to) === null) throw invalid(NOT_FROM_PHONE);
+        const next = await this.run<Chat>('chats:switchTo', {
+          chatId: cid,
+          provider: to,
+          ...(byProfile ? { profileId: b.profileId } : {}),
+        });
+        return (await this.summaries([next]))[0]!;
+      },
+      archive: async (chatId, raw) => this.putAway('chats:archive', num(chatId), body(raw).sure === true),
+      deleteChat: async (chatId, raw) => this.putAway('chats:deleteForever', num(chatId), body(raw).sure === true),
+      keepChanges: async (chatId, raw) => {
+        const b = body(raw);
+        const message = text(b.message, 2000);
+        const seen = b.files;
+        if (!Array.isArray(seen) || !seen.length || seen.length > 200 || !seen.every((x) => typeof x === 'string'))
+          throw invalid('Say which files you saw.');
+        if (typeof b.seen !== 'string' || !b.seen) throw invalid('Say which state of them you saw.');
+        const cid = num(chatId);
+        const now = await this.run<PhoneChanges>('git:phoneChanges', { chatId: cid });
+        if (now.hiddenCount > 0)
+          throw new LinkError(
+            403,
+            'forbidden',
+            'A file that may hold a key or a sign-in changed too. Look at it and keep these changes on your computer.',
+          );
+        const there = new Set(now.files.map((f) => f.path.replace(/\\/g, '/')));
+        // All or nothing of what the phone showed: never a file nobody looked at.
+        if (
+          now.seen !== b.seen ||
+          now.total !== there.size ||
+          there.size !== seen.length ||
+          seen.some((f) => !there.has(f as string))
+        )
+          throw new LinkError(409, 'changed', 'These files changed meanwhile. Look at them again first.');
+        await this.run('git:commit', { chatId: cid, message, all: true });
+        return { kept: there.size };
+      },
+      undoList: async (chatId) => this.run<PhoneUndoList>('undo:phoneList', { chatId: num(chatId) }),
+      undoPlan: async (chatId, turn) =>
+        this.run<PhoneUndoPlan>('undo:phonePlan', { chatId: num(chatId), turn: num(turn) }),
+      undo: async (chatId, raw) => {
+        const b = body(raw);
+        const how = UNDO_HOW.find((h) => h === b.how);
+        // Without an id of its own, a request that is sent again after a lost answer would undo twice.
+        if (!how || typeof b.turn !== 'number' || b.clientId === undefined) throw invalid();
+        const cid = num(chatId);
+        return once(`undo:${cid}`, b, async () => {
+          const done = await this.run<PhoneUndoDone | null>('undo:phoneUndo', {
+            chatId: cid,
+            how,
+            turn: b.turn,
+            seen: b.seen,
+            also: b.also ?? [],
+          });
+          if (!done) throw new LinkError(409, 'changed', 'These files changed meanwhile. Look at them again first.');
+          return done;
+        });
+      },
       queue: async (chatId) => this.queueOf(num(chatId)),
       queueEdit: async (chatId, qid, raw) => {
         const cid = num(chatId);
@@ -1670,7 +2074,7 @@ export class LinkService {
         const r = await this.run<{ queued: boolean }>('chats:queueMove', {
           id: num(qid),
           chatId: cid,
-          toChatId: num(b.toChatId),
+          toChatId: open(num(b.toChatId)),
         });
         return { queued: r.queued === true, queue: await this.queueOf(cid) };
       },
@@ -1721,6 +2125,10 @@ export class LinkService {
             total,
             truncated: total > safeFiles.length,
             hiddenCount,
+            ...(res.filtersOff?.length
+              ? { filtersOff: res.filtersOff.slice(0, 5).map((name) => phoneText(name, 40, home)) }
+              : {}),
+            seen: res.seen,
           };
         } catch (e) {
           if (e instanceof LinkError && e.status === 404) throw e;
@@ -1753,13 +2161,13 @@ export class LinkService {
         )
           throw invalid('Say which changed file to view.');
         if (isPhoneSecretPath(clean))
-          throw new LinkError(403, 'forbidden', 'Files that may hold keys or sign-ins stay on the PC.');
+          throw new LinkError(403, 'forbidden', 'Files that may hold keys or sign-ins stay on your computer.');
         let diff: FileDiff;
         try {
           diff = await this.run<FileDiff>('git:phoneDiff', { chatId: num(chatId), path: clean });
         } catch (e) {
           if (e instanceof LinkError && /keys or sign-ins|keeps it closed/i.test(e.message))
-            throw new LinkError(403, 'forbidden', 'Files that may hold keys or sign-ins stay on the PC.');
+            throw new LinkError(403, 'forbidden', 'Files that may hold keys or sign-ins stay on your computer.');
           throw e;
         }
         const cleaned =
@@ -1922,7 +2330,7 @@ export class LinkService {
           messages: Extract<HistoryItem, { type: 'message' }>[];
           more: boolean;
         }>('chats:messagePage', { chatId: num(chatId), before: before === null ? null : num(before), limit });
-        const names = page.chat.provider === 'api' ? await this.profileNames() : new Map<string, string>();
+        const names = page.chat.profileId ? await this.profileNames() : new Map<string, string>();
         const messages = [];
         for (const m of page.messages) messages.push(await this.messageOf(num(chatId), m, names, page.chat));
         const queue = await this.queueOf(num(chatId));
@@ -1962,14 +2370,18 @@ export class LinkService {
       createChat: async (raw) => {
         const b = body(raw);
         return once('chats', b, async () => {
-          if (typeof b.projectId !== 'string' || !/^\d{1,15}$/.test(b.projectId)) throw invalid();
+          // Null: no project, by the window's own place for that.
+          if (b.projectId !== null && (typeof b.projectId !== 'string' || !/^\d{1,15}$/.test(b.projectId)))
+            throw invalid();
           // A model-profile chat, or one of the PC's own (a Claude, Codex or Gemini chat): one of the two.
           const byProfile = typeof b.profileId === 'string';
           const byProvider =
             typeof b.provider === 'string' && (PHONE_PROVIDERS as readonly unknown[]).includes(b.provider);
           if (byProfile === byProvider || (b.provider !== undefined && !byProvider)) throw invalid();
+          const projectId =
+            b.projectId === null ? (await this.run<{ id: number }>('projects:general')).id : num(b.projectId as string);
           let chat = await this.run<Chat>('chats:create', {
-            projectId: num(b.projectId),
+            projectId,
             ...(byProfile ? { profileId: b.profileId } : { provider: b.provider }),
             ...(b.title !== undefined ? { title: text(b.title, 200) } : {}),
           });
@@ -2070,27 +2482,35 @@ export class LinkService {
         const b = body(raw);
         return once(`say:${id}`, b, async () => {
           const input = { id: num(id), text: text(b.text, 20_000) };
-          const st = await this.run<HuddleState | null>('huddle:get', { id: input.id });
+          const st = await openHuddle(input.id);
           // Its rounds are over: what I write keeps it going, as in its room on the PC.
           await this.run(st && st.status !== 'running' ? 'huddle:continue' : 'huddle:say', input);
           return null;
         });
       },
       huddleFinish: async (id) => {
-        await this.run('huddle:finish', { id: num(id) });
+        const input = { id: num(id) };
+        const st = await openHuddle(input.id);
+        if (st?.status !== 'running') {
+          await this.run('huddle:finish', input);
+          return null;
+        }
+        // "Stop and sum up" in the middle of it: who still writes is stopped first, and that can take a while.
+        await this.run('huddle:stop', input);
+        void this.sumUpOnceStopped(input.id, st.round);
         return null;
       },
       startHuddle: async (chatId, raw) => {
         const b = body(raw);
         return once(`huddle:${chatId}`, b, async () => {
           if (b.providers !== undefined && !Array.isArray(b.providers))
-            throw invalid('Pick Claude, Codex or Gemini to join.');
+            throw invalid('Pick Claude, ChatGPT or Gemini to join.');
           if (b.profileIds !== undefined && !Array.isArray(b.profileIds))
             throw invalid('Pick 1 to 7 models or profiles to join.');
           const providers = (b.providers ?? []) as unknown[];
           const profileIds = (b.profileIds ?? []) as unknown[];
           if (!providers.every((p) => typeof p === 'string' && (PHONE_PROVIDERS as readonly unknown[]).includes(p)))
-            throw invalid('Pick Claude, Codex or Gemini to join.');
+            throw invalid('Pick Claude, ChatGPT or Gemini to join.');
           if (!profileIds.every((p) => typeof p === 'string' && p.trim().length > 0))
             throw invalid('Pick valid model profiles to join.');
           const total = providers.length + profileIds.length;

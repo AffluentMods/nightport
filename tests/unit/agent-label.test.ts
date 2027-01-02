@@ -11,17 +11,17 @@ const chat = (over: Partial<Parameters<typeof agentLabel>[0]>) => ({
 const names = ['Harbor Game', 'Shop UI'];
 
 describe('agent labels in project mode', () => {
-  it('a chat named after its project or folder is an Agent, with its model', () => {
-    expect(agentLabel(chat({}), names).text).toBe('Agent · Claude');
-    expect(agentLabel(chat({ title: 'Harbor Game 2', provider: 'codex' }), names).text).toBe('Agent · Codex');
-    expect(agentLabel(chat({ title: 'shop ui 3', provider: 'gemini' }), names).text).toBe('Agent · Gemini');
-    expect(agentLabel(chat({ title: 'New chat' }), names).text).toBe('Agent · Claude');
+  it('a chat named after its project or folder is a Chat, with its model', () => {
+    expect(agentLabel(chat({}), names).text).toBe('Chat · Claude');
+    expect(agentLabel(chat({ title: 'Harbor Game 2', provider: 'codex' }), names).text).toBe('Chat · ChatGPT');
+    expect(agentLabel(chat({ title: 'shop ui 3', provider: 'gemini' }), names).text).toBe('Chat · Gemini');
+    expect(agentLabel(chat({ title: 'New chat' }), names).text).toBe('Chat · Claude');
   });
 
   it('a crew role wins, then build or review, then a name I gave it', () => {
     expect(agentLabel(chat({ teamRoleName: 'Architect', role: 'build' }), names).text).toBe('Architect · Claude');
     expect(agentLabel(chat({ role: 'review', provider: 'gemini' }), names).text).toBe('Reviewer · Gemini');
-    expect(agentLabel(chat({ role: 'build', provider: 'codex' }), names).text).toBe('Builder · Codex');
+    expect(agentLabel(chat({ role: 'build', provider: 'codex' }), names).text).toBe('Builder · ChatGPT');
     expect(agentLabel(chat({ title: 'QA', provider: 'gemini' }), names).text).toBe('QA · Gemini');
   });
 

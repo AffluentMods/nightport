@@ -420,7 +420,7 @@ export class BudgetPacerService {
    */
   checkGameBudget(gameId: string, provider: ProviderId, effort?: EffortLevel | null): BudgetDecision {
     const budget = this.getGameBudget(gameId);
-    if (budget.paused) return { allowed: false, action: 'pause', reason: 'This game is paused.' };
+    if (budget.paused) return { allowed: false, action: 'pause', reason: 'This project is paused.' };
     // A model on this PC costs no plan: it is never over a limit, which is what makes it a fallback.
     if (TIER_PRESETS[this.row(provider).tier_id].unlimited)
       return { allowed: true, action: 'allow', reason: 'A local model is not limited.' };
@@ -441,21 +441,21 @@ export class BudgetPacerService {
           allowed: true,
           action: 'downgrade_effort',
           downgradedEffort: lower,
-          reason: `This game is at its limit (${over}), so effort drops to ${lower}.`,
+          reason: `This project is at its limit (${over}), so effort drops to ${lower}.`,
         };
       return {
         allowed: false,
         action: 'pause',
-        reason: `This game is at its limit (${over}) and effort is already at its lowest.`,
+        reason: `This project is at its limit (${over}) and effort is already at its lowest.`,
       };
     }
     if (budget.onLimitReached === 'reroute_fallback')
       return {
         allowed: false,
         action: 'reroute_fallback',
-        reason: `This game is at its limit (${over}), so the work goes to a fallback.`,
+        reason: `This project is at its limit (${over}), so the work goes to a fallback.`,
       };
-    return { allowed: false, action: 'pause', reason: `This game is at its limit (${over}).` };
+    return { allowed: false, action: 'pause', reason: `This project is at its limit (${over}).` };
   }
 
   /** Live cost & prompt-cache hit-rate telemetry from token_ledger (all, per project, or per chat). */

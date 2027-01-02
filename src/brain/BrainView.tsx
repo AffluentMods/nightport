@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useRecording } from '../recording';
 import { maskDetail, maskGraph } from './maskGraph';
 import { BrainHome, type HomePlace } from './BrainHome';
-import { findNodes } from './brainSearch';
+import { findNodes, projectThisWeek } from './brainSearch';
 import { useBrainGraph } from './useBrainGraph';
 import type {
   GraphEdgeKind,
@@ -25,6 +25,7 @@ import { LinkFromContext } from '../components/snippetContext';
 import { Icon, MODEL_NAMES, ModelIcon, isModelId } from '../components/Icon';
 import { Markdown } from '../components/Markdown';
 import { Menu } from '../components/Menu';
+import { Button } from '../ui/Button';
 import { MODEL_COLORS, colorOf, lobeColorOf } from '../graph/draw';
 import { computeTimelineRange, earliestProjectTimes, isNodeVisibleAtTime } from './brainLayout';
 import { labelWidth, placeLabels as placeLabels2D, type LabelItem } from './labelPlace';
@@ -47,12 +48,18 @@ interface Props {
   onOpenNotes(): void;
   /** The built-in development knowledge; left out where there is none (the phone's page). */
   onOpenKnowledge?(): void;
+  /** Opens a project's own page. */
+  onOpenProject?(projectId: number): void;
+  /** Back to the Library. */
+  onBack?(): void;
+  /** Opens on the map, whatever was open here last. */
+  onMap?: boolean | string;
   onError(message: string): void;
   /** The Brain's voice assistant docked below the core. */
   assistant?: ReactNode;
 }
 
-interface MapProps extends Pick<Props, 'onOpenChat' | 'onOpenNote' | 'onError'> {
+interface MapProps extends Pick<Props, 'onOpenChat' | 'onOpenNote' | 'onOpenProject' | 'onError'> {
   /** Already masked while Recording mode is on. */
   graph: KnowledgeGraph | null;
   activity: Record<number, number[]>;
@@ -193,6 +200,10 @@ interface SatDomCache {
   hidden: boolean;
 }
 
+const some = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const weekWords = (w: { chats: number; notes: number; files: number }) =>
+  `${some(w.chats, 'chat')}, ${some(w.notes, 'note')}, ${some(w.files, 'file')} changed this week`;
+
 /** Set while the Brain opens on the map, as I left it. Without it, on the search page. */
 const VIEW_KEY = 'nightport.brain.view';
 
@@ -208,7 +219,9 @@ export function BrainView(props: Props) {
 
   /** The map, on a node when one was asked for; null: the search page. */
   const [map, setMap] = useState<{ start: string | null } | null>(() =>
-    localStorage.getItem(VIEW_KEY) === 'map' ? { start: null } : null,
+    props.onMap || localStorage.getItem(VIEW_KEY) === 'map'
+      ? { start: typeof props.onMap === 'string' ? props.onMap : null }
+      : null,
   );
   const [place, setPlace] = useState<HomePlace>({ query: '', project: null });
   const [returnTo, setReturnTo] = useState<string | null>(null);
@@ -231,7 +244,20 @@ export function BrainView(props: Props) {
   }, [failed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <section className="core-pane" data-testid="core-pane" aria-label="Brain">
+    <section className="core-pane" data-testid="core-pane" aria-label="Map of your work">
+      <header className="map-head" data-testid="map-head">
+        {props.onBack && (
+          <Button kind="quiet" size="sm" icon="chevronLeft" onClick={props.onBack} testId="map-back">
+            Library
+          </Button>
+        )}
+        <h1>Map of your work</h1>
+        <p>
+          {map
+            ? 'Press a project to see its chats, notes and files.'
+            : 'Search, or press a project to see its chats, notes and files.'}
+        </p>
+      </header>
       {map ? (
         <BrainMap
           graph={graph}
@@ -243,6 +269,7 @@ export function BrainView(props: Props) {
           onSearch={toSearch}
           onOpenChat={onOpenChat}
           onOpenNote={onOpenNote}
+          onOpenProject={props.onOpenProject}
           onError={onError}
         />
       ) : (
@@ -277,6 +304,7 @@ function BrainMap({
   onSearch,
   onOpenChat,
   onOpenNote,
+  onOpenProject,
   onError,
 }: MapProps) {
   const host = useRef<HTMLDivElement>(null);
@@ -1282,11 +1310,11 @@ function BrainMap({
           type="button"
           className="core-btn"
           onClick={onSearch}
-          title="Back to the search page"
+          title="The same things as plain lists, with a search"
           data-testid="brain-close-map"
         >
           <Icon name="chevronLeft" size={13} />
-          <span className="core-btn-word">Back to search</span>
+          <span className="core-btn-word">Show as a list</span>
         </button>
         <div className="core-search">
           <Icon name="search" size={13} />
@@ -1667,6 +1695,17 @@ function BrainMap({
               </header>
 
               {selNode.sub && selNode.sub !== selNode.label && <p className="core-path">{selNode.sub}</p>}
+
+              {selProject && graph && (
+                <div className="map-project" data-testid="map-project">
+                  <p>{weekWords(projectThisWeek(graph, selNode))}</p>
+                  {onOpenProject && selNode.project !== undefined && (
+                    <Button size="sm" onClick={() => onOpenProject(selNode.project!)} testId="map-open-project">
+                      Open project
+                    </Button>
+                  )}
+                </div>
+              )}
 
               {selNode.type === 'file' && (
                 <FileCard

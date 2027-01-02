@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" type="image/png" href="../public/pwa-192.png" />
+    <title>Nightport demo</title>
+    <!--
+      Before any stylesheet or script has loaded: the page is the window's own dark, never white,
+      and a slow start shows a quiet splash (src/bootSplash.ts takes it away). Its fade-in waits
+      220ms, so a normal start never shows it. Keep the colors in step with src/styles.css.
+    -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #0e0f13;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        display: grid;
+        place-items: center;
+        background: #0e0f13;
+        color: #a3a3a3;
+        font:
+          500 15px/1 system-ui,
+          'Segoe UI',
+          sans-serif;
+        letter-spacing: 0.02em;
+        opacity: 0;
+        pointer-events: none;
+        animation: boot-in 160ms ease-out 220ms forwards;
+      }
+      #boot.boot-out {
+        animation: none;
+        opacity: 0;
+        transition: opacity 140ms ease-out;
+      }
+      @keyframes boot-in {
+        to {
+          opacity: 1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot {
+          animation-duration: 1ms;
+        }
+        #boot.boot-out {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <noscript>
+      <style>
+        #boot {
+          display: none;
+        }
+        .no-script {
+          max-width: 34rem;
+          margin: 20vh auto 0;
+          padding: 0 20px;
+          color: #e8e8ea;
+          font:
+            16px/1.6 system-ui,
+            'Segoe UI',
+            sans-serif;
+        }
+        .no-script a {
+          color: #b3b8ff;
+        }
+      </style>
+      <div class="no-script">
+        <h1>Nightport demo</h1>
+        <p>The demo is the app itself, running on this page, so it needs JavaScript.</p>
+        <p><a href="/">Back to the website</a> or <a href="/download">download the app</a>.</p>
+      </div>
+    </noscript>
+    <div id="boot" aria-hidden="true">Nightport</div>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

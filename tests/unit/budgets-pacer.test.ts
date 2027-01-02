@@ -247,7 +247,7 @@ describe("a game's share and its budget", () => {
     expect(pacer.checkGameBudget('stack', 'claude')).toEqual({
       allowed: false,
       action: 'pause',
-      reason: 'This game is at its limit (it has used 10% of your plans, and its limit is 10%).',
+      reason: 'This project is at its limit (it has used 10% of your plans, and its limit is 10%).',
     });
     // Another game is untouched by it.
     expect(pacer.checkGameBudget('ferry', 'claude').allowed).toBe(true);
@@ -264,7 +264,7 @@ describe("a game's share and its budget", () => {
     spend(25_000_000);
     expect(pacer.checkGameBudget('stack', 'claude')).toMatchObject({
       allowed: false,
-      reason: 'This game is at its limit (it has used 25% of the claude plan, and its limit there is 25%).',
+      reason: 'This project is at its limit (it has used 25% of the claude plan, and its limit there is 25%).',
     });
     expect(pacer.checkGameBudget('stack', 'codex').allowed).toBe(true);
   });
@@ -304,7 +304,7 @@ describe("a game's share and its budget", () => {
     expect(pacer.checkGameBudget('stack', 'ollama')).toEqual({
       allowed: false,
       action: 'pause',
-      reason: 'This game is paused.',
+      reason: 'This project is paused.',
     });
     expect(pacer.getGameBudget('stack').paused).toBe(true);
     pacer.setGamePaused('stack', false);

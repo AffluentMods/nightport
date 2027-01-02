@@ -100,7 +100,7 @@ export function FileCard({
   /** Why a model or sound isn't drawn or played on the card. */
   const whyNot = (what: 'model' | 'sound') =>
     remote
-      ? `Open it on your PC to ${what === 'model' ? 'see' : 'hear'} it.`
+      ? `Open it on your computer to ${what === 'model' ? 'see' : 'hear'} it.`
       : what === 'model'
         ? "Only .glb models in the project's assets folder are drawn here. Open it to see it."
         : "Only sounds in the project's assets folder play here. Open it to hear it.";

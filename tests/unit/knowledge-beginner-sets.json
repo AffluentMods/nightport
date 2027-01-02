@@ -1,0 +1,1851 @@
+[
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "unplugged my second monitor and now my app window is stuck off screen",
+    "expect": ["desktop/window-lifecycle/restore-bounds"]
+  },
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "how do I make sure a desktop update installer cannot roll back to an older unsigned file",
+    "expect": ["desktop/auto-update/signed-and-never-older"]
+  },
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "when a popup settings dialog closes the keyboard focus gets lost behind the window",
+    "expect": ["desktop/ui/dialog-focus"]
+  },
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "how can users drag an attachment out of my desktop app onto their desktop folder",
+    "expect": ["desktop/drag-out/files-for-other-programs"]
+  },
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "clicking a desktop alert opens the wrong chat window or starts a second copy of the app",
+    "expect": ["desktop/window-lifecycle/notification-clicks"]
+  },
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I read ink levels from a USB thermal receipt printer on Windows",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I add a custom right-click thumbnail previewer inside Windows File Explorer",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I control my laptop keyboard RGB backlight colors from a desktop app",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I pair Bluetooth headphones automatically from my desktop software",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I burn an ISO image onto a DVD drive in a desktop utility",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "I rotated my phone and switched to the camera and everything I typed in the form vanished",
+    "expect": ["mobile/lifecycle-state/what-to-save-where"]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "deleted notes keep coming back whenever an old phone reconnects to wifi",
+    "expect": ["mobile/offline-sync/deletes-that-stay-deleted"]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "how do I sign users into my phone app using the system browser without storing passwords",
+    "expect": ["mobile/secure-storage-auth/system-browser-sign-in"]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "my phone app buttons are too small to hit with one thumb on a big phone",
+    "expect": [
+      "mobile/touch-workflows/gesture-plus-button",
+      "mobile/navigation-layout/content-under-the-bars",
+      "mobile/accessibility/large-text-and-spoken-order"
+    ]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "how do I handle in-app purchases on the server so a crash never grants coins twice",
+    "expect": ["mobile/in-app-purchases/grant-once-from-the-server"]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I build an Apple Watch complication that shows live step counts",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I read NFC transit cards from an Android phone",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I stream audio from my phone app to a Chromecast speaker",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I make a custom Android home screen live wallpaper with shaders",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I measure heart rate with the phone flashlight and rear camera",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "zooming my website to 200 percent makes buttons overlap and adds a sideways scrollbar",
+    "expect": ["web/ui/responsive-reflow"]
+  },
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "users see an old broken page after I deploy until they force reload the browser",
+    "expect": ["web/http-caching/release-assets"]
+  },
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "clicking submit on my web form does nothing obvious when fields have errors off screen",
+    "expect": ["web/semantic-html-forms/validation-summary"]
+  },
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "how do I make tabs and popup dialogs work properly with keyboard keys and screen readers",
+    "expect": ["web/accessibility/tabs-and-dialog-keys"]
+  },
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "how do I stop injected scripts and cross-site posts on my web app",
+    "expect": ["web/security/strict-policy-and-post-check"]
+  },
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I connect a USB MIDI synthesizer keyboard in Chrome with WebMIDI",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I build a peer-to-peer WebRTC voice room with spatial panning",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I generate an RSS podcast feed with iTunes chapter tags",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I render PDF invoices with custom page margins in CSS print media",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I detect if a browser visitor is using an ad blocker extension",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "a cancelled customer got their paid plan back when an old invoice webhook arrived late",
+    "expect": ["saas/billing/subscription-events"]
+  },
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "how do I stop one company from seeing another customer's invoices in a shared database",
+    "expect": ["saas/tenancy/tenant-bound-resources", "saas/tenancy/row-policies-that-really-apply"]
+  },
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "how do I send reliable webhooks to our customers' own servers safely",
+    "expect": ["saas/webhooks/send-to-customers"]
+  },
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "how do I erase or export all personal records when a SaaS user deletes their account",
+    "expect": ["saas/privacy-data-lifecycle/erase-and-export"]
+  },
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "one heavy customer is flooding our API and slowing down every other account",
+    "expect": ["saas/quotas-abuse/fair-share-per-tenant"]
+  },
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I register a Delaware C-Corp and set up 83b tax elections for founders",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I calculate EU VAT reverse charge rules for B2B invoices in Germany",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I build a Zendesk helpdesk ticket macro for tier one support agents",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I issue offline signed desktop license keys that work with no internet",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I set up a Salesforce CRM pipeline with lead scoring stages",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "a customer clicked buy twice on slow wifi and got charged for two orders",
+    "expect": ["backend/idempotency-retries/one-key-one-effect"]
+  },
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "how do I copy an SQLite database file safely while my app is still writing to it",
+    "expect": ["backend/backups/copy-a-live-sqlite-file"]
+  },
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "renaming a Postgres column locked the whole table and froze production requests",
+    "expect": ["backend/migrations/rolling-schema"]
+  },
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "how do I store weekly repeating meetings across time zones when daylight saving changes",
+    "expect": ["backend/data-modelling/recurring-meetings"]
+  },
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "our nightly backup job stopped running last week and nobody got an alert",
+    "expect": ["backend/observability/alarm-on-silence"]
+  },
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "when should I replace a hard drive in my RAID array that shows SMART read errors",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "how do I configure BGP routing announcements with my datacenter ISP",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "how do I write an email spam filter using Bayesian token scoring in Postfix",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "how do I set up a WireGuard mesh VPN across three home routers",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "how do I compile a custom Linux kernel module for a PCIe capture card",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "my character jumps way lower on a 144Hz screen than on a 60Hz laptop",
+    "expect": ["game/gameplay/fixed-step-motion", "game/movement-feel/same-jump-at-every-frame-rate"]
+  },
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "sword swings sometimes hit the same enemy twice or miss completely on one swing",
+    "expect": ["game/combat/hits-that-always-land-once"]
+  },
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "my character feet slide like ice skating when walking and running",
+    "expect": ["game/animation/feet-that-stay-on-the-ground"]
+  },
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "the colors of my 3D model look completely different in the game engine than in Blender",
+    "expect": ["game/lighting/same-colours-as-in-blender"]
+  },
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "how do I make sure my game save file never gets corrupted if the PC crashes",
+    "expect": ["game/save-systems/survive-a-crash"]
+  },
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I write a chess opening book with minimax alpha-beta pruning",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I compose an orchestral boss battle theme in FL Studio",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I connect a steering wheel force-feedback racing pedals kit in C++",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I register a trademark for my indie studio name with the USPTO",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I simulate realistic fluid ocean foam with SPH particles on GPU",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "my phone gets super hot and the game turns into a slideshow after ten minutes",
+    "expect": ["mobile-game/thermal-battery/step-down-before-throttling"]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "an incoming phone call in the middle of a match messes up the game state when players come back",
+    "expect": ["mobile-game/interruptions/a-call-in-the-middle"]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "buttons get cut off by the phone camera notch and rounded screen corners",
+    "expect": ["mobile-game/screen-fit/every-shape-of-screen"]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "players lose progress when they play on both their phone and tablet with one save",
+    "expect": ["mobile-game/cloud-saves/two-phones-one-save"]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "sound effects lag behind taps when players wear Bluetooth earbuds in a rhythm game",
+    "expect": ["mobile-game/audio-latency/sound-on-the-tap"]
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I integrate Unity Ads mediation waterfall bidding with IronSource",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I design a match-3 candy board reshuffle algorithm in Swift",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I use the phone compass magnetometer to aim a telescope star map",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I print a custom deck of trading cards from my mobile game art",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I set up a Discord tournament bracket bot for mobile esports",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "players feel dizzy and nauseous when turning with the thumbstick in VR",
+    "expect": ["vr/comfort-locomotion/turning-teleport-and-vignette"]
+  },
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "grabbed objects keep slipping out of my hand by accident in VR",
+    "expect": ["vr/hands-interactions/grabs-that-hold"]
+  },
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "the laser pointer comes out of my wrist at the wrong angle on different VR controllers",
+    "expect": ["vr/input-mapping/hold-with-grip-point-with-aim"]
+  },
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "menus and text panels look fuzzy and unreadable inside the VR headset",
+    "expect": ["vr/spatial-ui/sharp-panels-as-layers", "vr/spatial-ui/readable-at-any-distance"]
+  },
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "players seem ten feet tall or stuck in the floor when they start the VR game",
+    "expect": ["vr/comfort-locomotion/where-the-floor-is"]
+  },
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I sew a washable cotton face cushion cover for a VR headset",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I stream my Quest gameplay wirelessly onto Twitch with OBS green screen",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I calibrate full-body Vive ankle trackers for VRChat dancing",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I order prescription lens inserts for my VR headset",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I photograph a 360 degree panoramic real estate tour with a Ricoh Theta camera",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "players lose their coins and pets when they hop between Roblox servers quickly",
+    "expect": ["roblox/player-data/hop-servers-without-loss"]
+  },
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "exploiters are spamming my remote events to give themselves infinite money",
+    "expect": ["roblox/remotes-security/one-gate-for-all-remotes"]
+  },
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "hundreds of zombies chasing players make my Roblox game lag badly",
+    "expect": ["roblox/npc-navigation/crowds-around-walls"]
+  },
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "when players teleport across the open world they fall right through the unloaded floor",
+    "expect": ["roblox/genre-open-world/fast-travel-with-streaming"]
+  },
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "after a minigame round ends leftover weapons and zombies pile up and slow the server",
+    "expect": ["roblox/testing/what-a-round-leaves-behind"]
+  },
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I cash out Robux to my bank account through DevEx tax forms",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I upload a UGC layered clothing jacket to the Roblox avatar marketplace",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I appeal a Roblox moderation account ban for a decal image",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I host a Roblox group giveaway without breaking community rules",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I set up a Roblox Studio team create voice chat in Discord",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "my AI agent gets stuck repeating the same step forever and burns through my API budget",
+    "expect": ["ai/agents/bounded-loop"]
+  },
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "an attacker hid secret instructions inside an email to hijack my AI assistant",
+    "expect": ["ai/safety-injection/untrusted-text"]
+  },
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "how do I check if a local Ollama model will fit in my 16GB graphics card before downloading",
+    "expect": ["ai/local-inference/pick-for-your-hardware"]
+  },
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "my chatbot keeps showing HR salary documents to interns who should not see them",
+    "expect": ["ai/retrieval/permission-aware-search"]
+  },
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "how do I keep customer phone numbers and private emails out of prompts and logs",
+    "expect": ["ai/privacy/redact-and-retain"]
+  },
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I fine-tune a LoRA checkpoint for anime portraits in Stable Diffusion",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I wire up two NVIDIA GPUs with NVLink bridges in a desktop PC case",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I clone my own speaking voice for an audiobook using ElevenLabs",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I prove agent identity between two separate companies with OAuth federation",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I train a reinforcement learning robot arm in Isaac Gym",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "how do I make my CLI tool output clean JSON for scripts without terminal color codes",
+    "expect": ["tools/cli-design/help-flags-and-exit-codes"]
+  },
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "how do I run another command from my tool safely without shell injection on Windows and Mac",
+    "expect": ["tools/cross-platform/run-programs-without-a-shell"]
+  },
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "my test suite turned green even though zero tests actually ran",
+    "expect": ["tools/testing/false-pass-controls"]
+  },
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "how do I publish an npm package without storing a long-lived secret token in CI",
+    "expect": ["tools/package-publishing/nobody-holds-the-publish-key"]
+  },
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "how do I check if my library update breaks existing callers before publishing",
+    "expect": ["tools/versioning-compatibility/compare-the-public-surface"]
+  },
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I configure Vim color schemes and Neovim statusline plugins",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I write a bash autocomplete script for zsh oh-my-zsh themes",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I set up a hardware YubiKey GPG key for signing git commits",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I recover a deleted git branch from an overwritten USB thumb drive",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I mirror an internal PyPI wheel repository behind an nginx proxy",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "joining orders and payments doubled our revenue total in the SQL report",
+    "expect": ["data/sql-performance/windows-and-fanout"]
+  },
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "marketing and finance argue because their dashboards compute different revenue numbers",
+    "expect": ["data/analytics-metrics/metric-definition"]
+  },
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "yesterday sales numbers changed when late offline store orders arrived this morning",
+    "expect": ["data/pipelines/late-events"]
+  },
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "my time series chart has a weird gap or zigzag when daylight saving clocks change",
+    "expect": ["data/time-axes/days-of-23-and-25-hours", "data/charts/honest-and-labelled"]
+  },
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "a supplier CSV file had bad rows and broke our whole morning dashboard",
+    "expect": ["data/quality/contracts-quarantine"]
+  },
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "none",
+    "query": "why does my smart watch show the wrong time after the clocks changed",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "none",
+    "query": "how do I write an Excel VBA macro that colors rows green when overdue",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "none",
+    "query": "how do I draw a choropleth world map of customer counts by country",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "none",
+    "query": "how do I build a Sankey flow diagram showing where budget money goes",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "data",
+    "kind": "none",
+    "query": "how do I play chart trends as musical audio pitches for blind listeners",
+    "expect": []
+  },
+
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "a firmware update bricked our sensor board when the power cut out halfway through",
+    "expect": ["custom/embedded-updates/two-slots-no-way-back"]
+  },
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "our client gave a vague wish list and keeps adding scope without agreeing on done",
+    "expect": ["custom/quality/acceptance-brief"]
+  },
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "how do I check if bright flashes in our game trailer could trigger seizures",
+    "expect": ["custom/media-production/flashing-counted-in-frames"]
+  },
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "how do I plan Steam Next Fest demo outreach and track creator clicks",
+    "expect": ["custom/marketing/steam-demo-outreach"]
+  },
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "how do I render a long video as image frames so a crash resumes where it stopped",
+    "expect": ["custom/media-production/image-sequences-that-resume"]
+  },
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I level the heated print bed on an Ender 3 filament 3D printer",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I solder SMD resistors onto a prototype PCB with a hot air station",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I file a DMCA copyright takedown notice on YouTube",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I book booth space and travel logistics for PAX East expo",
+    "expect": []
+  },
+  {
+    "set": "dev",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I mix concrete ratios for building an outdoor backyard patio",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "how do I upgrade a local SQLite app database so a crash never leaves it half migrated",
+    "expect": ["desktop/local-data/upgrade-all-or-nothing"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "pasting text copied from Google Docs turns every paragraph bold in my desktop editor",
+    "expect": ["desktop/clipboard/pasting-from-other-programs"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "how do I let users read a crash diagnostic bundle before they decide to send it",
+    "expect": ["desktop/crash-diagnostics/a-report-the-person-can-read-first", "desktop/crash-diagnostics/local-triage"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "my Electron app looks blurry or jumps size when dragged onto a second monitor with different scaling",
+    "expect": ["desktop/displays/moving-between-scales"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "answer",
+    "query": "how do I build a desktop tree view that stays fast with a hundred thousand folders",
+    "expect": ["desktop/large-trees/open-load-and-find", "desktop/trees/big-tree-few-rows"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I make a Windows screensaver .scr file that renders 3D fish",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I read barcode scans from a serial RS-232 COM port scanner",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I build a macOS QuickLook plugin for proprietary CAD drawings",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I detect if a Windows PC is plugged into Ethernet versus cellular hotspot",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "desktop",
+    "kind": "none",
+    "query": "how do I schedule a desktop alarm that wakes a hibernating laptop at 6 am",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "tapping a push notification opens the wrong user account or lands on the wrong screen",
+    "expect": ["mobile/push-notifications/right-account-right-screen"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "when should my phone app ask for camera permission and what if the user says no",
+    "expect": ["mobile/permissions-privacy/ask-in-context"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "how do I support account deletion the way Apple and Google stores require",
+    "expect": ["mobile/account-deletion/revoke-first-erase-last"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "when the on-screen keyboard pops up it hides the text box the user is typing in",
+    "expect": ["mobile/keyboard-insets/field-stays-visible"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "answer",
+    "query": "how do I roll out a mobile app update to a small percentage of users first",
+    "expect": ["mobile/store-release/staged-rollout"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I pair an OBD2 Bluetooth car diagnostic dongle with an iPhone",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I record phone calls automatically on Android 15",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I add a custom keyboard emoji sticker pack to iMessage",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I send an SMS text message directly without opening the messages app",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile",
+    "kind": "none",
+    "query": "how do I read steps from Apple HealthKit and Garmin Connect together",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "how do I describe a chart in plain text so screen reader users understand what it shows",
+    "expect": ["web/accessibility/a-chart-in-words"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "my browser tests keep flaking because they click before the page finishes loading",
+    "expect": ["web/testing/wait-for-what-is-seen"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "how do I set up light and dark color tokens with readable contrast in CSS",
+    "expect": ["web/design-systems/tokens-in-two-themes"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "an older search response arrived late and overwrote the newer results the user typed",
+    "expect": ["web/rendering-state/late-answers-and-rollback"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "answer",
+    "query": "how do I build a web app that still starts offline and offers a new version cleanly",
+    "expect": ["web/progressive-web-apps/offline-and-offered-update"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I embed a live TikTok video carousel in WordPress Elementor",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I configure Cloudflare email routing for a custom domain inbox",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I build a WebXR virtual fitting room that measures shirt sizes",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I convert an HTML canvas animation into an animated GIF in the browser",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "web",
+    "kind": "none",
+    "query": "how do I let visitors resize and freeze table columns and save their custom view",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "how do I build a tamper-evident audit log that nobody can quietly rewrite",
+    "expect": ["saas/audit-logs/log-nobody-can-rewrite"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "how do I handle customer refunds and credit card chargebacks on paid accounts",
+    "expect": ["saas/entitlements/refunds-and-disputes"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "how do I detect Stripe webhooks that never arrived and catch up safely",
+    "expect": ["saas/webhooks/find-what-never-arrived"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "how do I move active paying subscribers from one billing provider to another without double charging",
+    "expect": ["saas/subscription-billing/move-subscriptions-without-charging-twice"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "answer",
+    "query": "how do I keep our transactional emails out of spam and honor unsubscribe settings",
+    "expect": ["saas/email-notifications/unsubscribe-and-bounces"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I negotiate an enterprise MSA indemnification clause with a Fortune 500 lawyer",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I write a cold LinkedIn outbound sales sequence for SaaS founders",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I set up employee payroll withholding in Gusto for remote staff",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I design a partner affiliate commission referral portal in HubSpot",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "saas",
+    "kind": "none",
+    "query": "how do I apply for SOC 2 Type II insurance discounts with Vanta",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "how do I rewind a Postgres database back to the exact minute before a bad delete",
+    "expect": ["backend/backups/rewind-to-a-minute"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "one customer's giant import job is blocking every other tenant in our background queue",
+    "expect": ["backend/queue-pressure/fair-turns-for-customers"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "how do I rebuild a read projection table alongside the live one with zero downtime",
+    "expect": ["backend/data-modelling/rebuild-read-model"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "how do I stop two servers from both thinking they are the primary leader during a split",
+    "expect": ["backend/small-host/two-nodes-and-a-vote", "backend/region-outage/move-once-and-fence"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "answer",
+    "query": "how do I shut down services cleanly in the right order before a server UPS battery runs dry",
+    "expect": ["backend/small-host/power-cut-shutdown-order"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "how do I configure a Samba SMB file share for Windows printers on Ubuntu",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "how do I run a Minecraft Java paper server on a Raspberry Pi 5",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "how do I set up a Mastodon ActivityPub relay server for a small community",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "how do I tune ZFS ARC RAM limits for a home Plex media NAS",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "backend",
+    "kind": "none",
+    "query": "how do I install an SSL wildcard certificate on an internal MikroTik router",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "how do I make every game menu work smoothly with a gamepad controller without getting stuck",
+    "expect": ["game/ui-hud/every-menu-by-controller"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "how do I keep multiplayer combat fair when one player has high ping and lag",
+    "expect": ["game/multiplayer-netcode/fair-with-high-ping"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "my tree leaves and chain link fences disappear into nothing from a distance",
+    "expect": ["game/materials/leaves-that-keep-their-edges"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "how do I check if a randomly generated dungeon can actually be completed to the exit",
+    "expect": ["game/procedural-generation/dungeons-that-can-be-finished"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "answer",
+    "query": "how do I pin a character cape at the shoulders and bake cloth simulation in Blender",
+    "expect": ["game/animation/cloth-cape"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I hire voice actors on Casting Call Club for a visual novel",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I build a tabletop Dungeons and Dragons dice probability spreadsheet",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I write a procedural MIDI jazz saxophone improviser in Python",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I rig a physical motion capture suit with optical infrared cameras",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "game",
+    "kind": "none",
+    "query": "how do I apply for an ESRB retail box age rating for a physical Switch cartridge",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "how do I make a mobile game start playing right away while the rest of the levels download",
+    "expect": ["mobile-game/app-size-loading/play-while-it-loads"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "how do I pick graphics quality tiers on cheap Android phones without hardcoding model lists",
+    "expect": ["mobile-game/device-tiers/measure-dont-guess"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "how do I switch smoothly between touch buttons and a Bluetooth controller mid fight",
+    "expect": ["mobile-game/controllers/change-hands-in-a-fight"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "how do I place virtual joysticks so players thumbs can reach them comfortably",
+    "expect": ["mobile-game/touch-controls/thumbs-and-floating-sticks"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "answer",
+    "query": "how do I put a player back into the exact match if the OS killed the game in background",
+    "expect": ["mobile-game/cold-restore/back-into-the-match"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I run TikTok user acquisition spark ads for a hypercasual mobile game",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I design a Pokémon Go style GPS walking step pedometer map",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I manufacture custom silicone phone controller grip sleeves in China",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I use the phone barometer sensor to measure elevator altitude",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "mobile-game",
+    "kind": "none",
+    "query": "how do I submit a mobile game for Apple Arcade editorial pitch review",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "footsteps and voices in VR do not sound like they come from the right direction",
+    "expect": ["vr/spatial-audio/sounds-with-a-place"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "how do I design VR controls for people who play seated or with one hand",
+    "expect": ["vr/accessibility/seated-one-handed-and-heard"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "too much transparent glass and particle smoke causes heavy overdraw in the standalone headset",
+    "expect": ["vr/standalone-performance/see-through-surfaces-and-tiles"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "how do I design waist belt holsters in VR that follow your body when you bend over",
+    "expect": ["vr/hands-interactions/holsters-that-follow-the-body"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "answer",
+    "query": "how do I keep multiplayer avatars from standing uncomfortably close or harassing people in VR",
+    "expect": ["vr/social-presence/people-near-you"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I clean foggy lenses on a Quest 3 without scratching the coating",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I build an overhead ceiling cable pulley system for a wired PC VR headset",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I mount a VR treadmill harness in a small bedroom apartment",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I watch 3D Blu-ray movie discs inside Bigscreen VR",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "vr",
+    "kind": "none",
+    "query": "how do I wire an Arduino haptic vest with 16 vibrating motors over Bluetooth",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "how do I make sure a player trade in Roblox cannot duplicate items if the server crashes",
+    "expect": ["roblox/economy-monetization/trades-a-crash-cant-split"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "how do I make sure paid Roblox developer products are granted once even when receipts repeat",
+    "expect": ["roblox/economy-monetization/receipts-that-arrive-twice"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "how do I make Roblox cars steer nicely without flipping over or sliding like ice",
+    "expect": ["roblox/genre-racing/cars-that-steer-well"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "my voxel terrain chunks show thin cracks and holes along the borders where blocks meet",
+    "expect": ["roblox/procedural-worlds/voxel-chunk-edges"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "answer",
+    "query": "players quit my Roblox game in the first two minutes and never come back",
+    "expect": ["roblox/progression/first-session-diagnosis"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I buy Roblox gift cards in bulk for a birthday party",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I recover a hacked Roblox account when the email was changed",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I create a custom Roblox YouTube thumbnail pose in Photoshop",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I set parental spending limits on a child Roblox account",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "roblox",
+    "kind": "none",
+    "query": "how do I sponsor a Roblox influencer TikTok video campaign contract",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "how do I tell if my new prompt is really better than the old one and not just luck",
+    "expect": ["ai/evaluation/compare-two-versions"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "how do I keep a model from breaking JSON format before my code runs an action",
+    "expect": ["ai/structured-output-tools/validate-before-acting"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "pressing stop while the chatbot streams wipes out the half-finished answer",
+    "expect": ["ai/conversation-ux/stream-stop-retry"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "how do I pick a backup AI provider so our app survives when one model goes down",
+    "expect": ["ai/model-choice-fallback/pick-and-fall-back"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "answer",
+    "query": "our chatbot slowly got worse over the past month and we only noticed after angry support tickets",
+    "expect": ["ai/monitoring/traces-and-drift"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I rent bare-metal H100 GPU clusters on Lambda Labs with Slurm",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I convert PyTorch weights into Apple CoreML for an iPad neural engine",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I write a Whisper subtitle translator for live Japanese anime streams",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I detect AI-generated essays submitted by high school students",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "ai",
+    "kind": "none",
+    "query": "how do I buy GPU cooling water blocks for a four-card Linux workstation",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "how do I keep an editor extension from running code automatically in an untrusted folder",
+    "expect": ["tools/editor-extensions/cheap-start-and-untrusted-folders"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "how do I make sure my MCP server refuses bad arguments with a clear message the AI can fix",
+    "expect": ["tools/mcp-servers/refuse-with-a-useful-message"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "how do I stop a web page from sending commands to my browser extension",
+    "expect": ["tools/browser-extensions/a-page-cannot-give-orders"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "how do I make a build produce the exact same bytes from the same commit every time",
+    "expect": ["tools/build-automation/same-commit-same-bytes"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "answer",
+    "query": "how do I collect usage telemetry only after the user explicitly says yes",
+    "expect": ["tools/telemetry-consent/nothing-before-a-yes"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I flash QMK firmware onto a custom split mechanical keyboard",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I configure tmux pane borders and mouse scrolling on Ubuntu",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I write a GitHub profile README widget showing my Spotify song",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I convert an old SVN repository history to Mercurial",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "tools",
+    "kind": "none",
+    "query": "how do I configure PowerShell prompt themes with Oh My Posh icons",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "how do I plot a million data points on a line chart without losing the spikes",
+    "expect": ["data/charts/fewer-points-same-picture"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "how do I export a web table to CSV so the downloaded file matches what the user sees",
+    "expect": ["data/exports/a-file-that-matches-the-screen"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "how long do I need to run an A/B test on my site before trusting the winner",
+    "expect": ["data/analytics-metrics/experiment-size"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "how do I make a nightly backfill job safe to rerun without duplicating past days",
+    "expect": ["data/orchestration/idempotent-backfill"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "answer",
+    "query": "how do I show missing values honestly on a report without distorting the totals",
+    "expect": ["data/missing-values/say-why-it-is-empty"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "none",
+    "query": "how do I print a ten-page data table to PDF with column headings repeated on every page",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "none",
+    "query": "how do I let end users drag columns to build their own pivot tables",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "none",
+    "query": "how do I write a Google Sheets formula that sums only green highlighted cells",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "none",
+    "query": "how do I connect Tableau Desktop to an on-premise Oracle SAP warehouse",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "data",
+    "kind": "none",
+    "query": "how do I submit a quarterly amended sales tax return to the state portal",
+    "expect": []
+  },
+
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "how do I audit which shipped release contains a vulnerable open source package",
+    "expect": ["custom/supply-chain/which-shipped-version-has-it"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "how do I write a landing page where every product claim has real proof",
+    "expect": ["custom/marketing/landing-page-where-every-claim-has-proof"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "how do I set a stop rule on paid ads so I do not overspend past payback",
+    "expect": ["custom/marketing/ads-with-a-stop-rule"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "how do I keep captions and app buttons readable in a vertical walkthrough video",
+    "expect": ["custom/media-production/vertical-walkthrough"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "answer",
+    "query": "how do I review half-finished work I inherited from a contractor who left",
+    "expect": ["custom/quality/unfinished-review"]
+  },
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I register a podcast RSS feed with Apple Podcasts and Spotify",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I calibrate studio monitor speaker acoustic foam in a bedroom",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I apply for a business checking account for a new LLC",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I ship fragile ceramic mugs internationally through USPS customs",
+    "expect": []
+  },
+  {
+    "set": "held-out",
+    "workspace": "custom",
+    "kind": "none",
+    "query": "how do I stain cedar fence boards so they last through winter rain",
+    "expect": []
+  }
+]

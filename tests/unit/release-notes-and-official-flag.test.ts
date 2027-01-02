@@ -202,13 +202,15 @@ describe('official build flag and community-build network gating', () => {
       for (const file of walkFiles(dir)) {
         const rel = path.relative(ROOT, file);
         let text = readFileSync(file, 'utf8');
-        // A visitor can ask for help from any build. Exempt only this explicit link, never an automatic request.
-        if (rel === path.normalize('src/components/SettingsSections.tsx')) {
-          text = text.replace(
-            /<a\s+className="support-link"\s+href="https:\/\/nightport\.affluentlabs\.dev\/support"\s+target="_blank"\s+rel="noopener noreferrer"\s*>\s*Contact us\s*<\/a>/,
-            '',
-          );
-        }
+        // A visitor can ask for help, or get the phone app, from any build. Only these links to press are exempt, never
+        // an automatic request.
+        const links: Record<string, string> = {
+          [path.normalize('src/settings/pages/About.tsx')]:
+            "export const SUPPORT = 'https://nightport.affluentlabs.dev/support';",
+          [path.normalize('src/settings/pages/Phone.tsx')]:
+            "const GET_APP = 'https://nightport.affluentlabs.dev/download';",
+        };
+        if (links[rel]) text = text.replace(links[rel], '');
         if (/affluentlabs\.dev/i.test(text) && !allowed.has(path.normalize(rel))) {
           hits.push(rel);
         }

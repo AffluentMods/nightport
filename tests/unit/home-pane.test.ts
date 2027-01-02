@@ -41,12 +41,12 @@ describe('HomePane helpers', () => {
 
   it('builds one clear status sentence for waiting, working, idle, and empty states', () => {
     expect(homeSummaryParts({ asking: 3, working: 2, chatCount: 8, projectCount: 3 })).toEqual({
-      needLink: '3 things need you.',
-      tail: '2 chats are working, the rest are idle.',
+      needLink: '3 things need your answer.',
+      tail: '2 chats are working.',
     });
     expect(homeSummaryParts({ asking: 1, working: 0, chatCount: 4, projectCount: 2 })).toEqual({
-      needLink: '1 thing needs you.',
-      tail: 'All other chats are idle.',
+      needLink: '1 thing needs your answer.',
+      tail: '',
     });
     expect(homeSummaryParts({ asking: 0, working: 2, chatCount: 5, projectCount: 2 })).toEqual({
       needLink: null,
@@ -54,11 +54,11 @@ describe('HomePane helpers', () => {
     });
     expect(homeSummaryParts({ asking: 0, working: 0, chatCount: 6, projectCount: 2 })).toEqual({
       needLink: null,
-      tail: 'All caught up. 6 chats in 2 projects, all idle.',
+      tail: 'Nothing is running. Write what you want, and it begins.',
     });
     expect(homeSummaryParts({ asking: 0, working: 0, chatCount: 0, projectCount: 0 })).toEqual({
       needLink: null,
-      tail: 'Start a chat below, or add a project folder on this PC.',
+      tail: 'Nothing is running. Write what you want, and it begins.',
     });
   });
 
@@ -93,6 +93,8 @@ describe('HomePane helpers', () => {
         claudeAccount: null,
         profileId: null,
         cwd: '/tmp/harbor-game',
+        permissionMode: 'default',
+        askedAt: { r1: 1 },
         pending: [
           {
             requestId: 'r1',
@@ -183,14 +185,15 @@ describe('HomePane helpers', () => {
         [2, chat2],
       ]),
       projectName: (id) => (id === 10 ? 'harbor-game' : 'skylark-weather'),
+      aiName: () => 'ChatGPT',
       maxItems: 4,
     });
 
     expect(out.total).toBe(6);
     expect(out.items).toHaveLength(4);
     expect(out.items[0]).toMatchObject({
-      title: 'Runner wants to run a command',
-      detail: 'npm test, in harbor-game',
+      title: 'ChatGPT wants to run a command',
+      detail: 'npm test. Runner, in harbor-game',
       target: { kind: 'chat', chatId: 1 },
     });
     expect(out.items[1]).toMatchObject({
@@ -220,6 +223,7 @@ describe('HomePane helpers', () => {
         waitingChatIds: new Set(),
         chatsById: new Map(),
         projectName: () => '',
+        aiName: () => '',
         projectId,
       }).items.map((i) => i.key);
     expect(needs(null)).toEqual(['huddle-3']);

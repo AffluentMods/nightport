@@ -1,7 +1,7 @@
 // Guided 3-step dialog for workspace setup, project conversion, selective upgrades, and rollback.
 // Consumes the GameStudioClient interface so unit tests run with mocked data and runtime binds to IPC cleanly.
 import { WorkspaceChecks } from './WorkspaceChecks';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TrioAccount } from '../../electron/chat/trio';
 import { BulkChats } from '../components/BulkChats';
 import { isRemote } from '../remote/bridge';
@@ -81,11 +81,13 @@ export interface GameStudioDialogProps {
   /** Opens a chat with these words ready in its box. Nothing is sent. */
   onAskLead?(chatId: number, words: string): void;
   onClose(): void;
+  /** The steps of Help I came with: in here, as nothing outside an open dialog can be used. */
+  guide?: ReactNode;
 }
 
 /** What waits in the lead's box: the report itself goes along with it (electron/games/studio.ts, tellChanged). */
 export const ASK_LEAD_WORDS =
-  "This project's workspace setup just changed. Go through all of it: compare it with the plan, the saved decisions, " +
+  'The setup of this project just changed. Go through all of it: compare it with the plan, the saved decisions, ' +
   'the custom roles and the open tasks, then tell me what is missing and what you would do next. ' +
   "Don't change files or hand out tasks until I say so.";
 
@@ -121,6 +123,7 @@ export function GameStudioDialog({
   onChanged,
   onAskLead,
   onClose,
+  guide,
 }: GameStudioDialogProps) {
   const rec = useRedactor();
   const [editing, setEditing] = useState<Chat | null>(null);
@@ -186,7 +189,7 @@ export function GameStudioDialog({
     close: onClose,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = dialogRef.current;
     if (d && !d.open) d.showModal();
     return () => {
@@ -656,7 +659,7 @@ export function GameStudioDialog({
   const handleConfirmRollback = async () => {
     if (!rollbackPreview || busy) return;
     const ok = await confirmDialog({
-      title: 'Roll back this workspace setup?',
+      title: 'Take back this setup?',
       body: 'Restores only the studio settings and unchanged files from this run. Any chats, messages, custom edits, or files changed afterward stay untouched.',
       confirm: 'Roll back',
       cancel: 'Keep current setup',
@@ -719,10 +722,10 @@ export function GameStudioDialog({
   const isUpgrade = (preview?.kind ?? (initialStatus?.state === 'upgrade' ? 'upgrade' : 'setup')) === 'upgrade';
 
   const title = isUpgrade
-    ? `Upgrade workspace: ${rec.name(project.name)}`
+    ? `Update the setup: ${rec.name(project.name)}`
     : preview?.kind === 'current'
-      ? `Workspace setup: ${rec.name(project.name)}`
-      : `Set up workspace: ${rec.name(project.name)}`;
+      ? `The setup of this project: ${rec.name(project.name)}`
+      : `Set up this project: ${rec.name(project.name)}`;
 
   const stepIndex = SETUP_STEPS.findIndex((s) => s.id === step);
   const showingOutcome = Boolean(applied && appliedSummary);
@@ -745,6 +748,7 @@ export function GameStudioDialog({
       {...dialogProps}
       data-testid="game-studio-dialog"
     >
+      {guide}
       <div className="modal-card gs-card">
         <header className="modal-head gs-head">
           <div className="gs-head-main">
@@ -800,7 +804,7 @@ export function GameStudioDialog({
         </header>
 
         {!showingOutcome && (
-          <nav className="gs-stepper" aria-label="Workspace setup steps" data-testid="gs-stepper">
+          <nav className="gs-stepper" aria-label="Steps of the setup" data-testid="gs-stepper">
             {SETUP_STEPS.map((s, idx) => {
               const active = s.id === step;
               const completed = idx < stepIndex;
@@ -973,7 +977,7 @@ export function GameStudioDialog({
             </section>
           ) : step === 'workspace' ? (
             <div className="gs-step-pane" data-testid="gs-step-workspace">
-              <section className="gs-section" aria-label="Development workspaces" data-testid="gs-workspaces-section">
+              <section className="gs-section" aria-label="What are you building?" data-testid="gs-workspaces-section">
                 <div className="gs-section-head">
                   <div>
                     <h3>What are you building?</h3>
@@ -983,7 +987,7 @@ export function GameStudioDialog({
                   </div>
                 </div>
 
-                <div className="gs-ws-grid" role="group" aria-label="Stackable development workspaces">
+                <div className="gs-ws-grid" role="group" aria-label="Kinds of project, more than one if you like">
                   {WORKSPACES.map((ws) => {
                     const selected = effectiveWorkspaces.includes(ws.id);
                     const detectedReason = detectedById.get(ws.id);
@@ -1046,14 +1050,14 @@ export function GameStudioDialog({
                 )}
               </section>
 
-              <section className="gs-section" aria-label="Workflow mode">
+              <section className="gs-section" aria-label="How many work on it">
                 <div className="gs-section-head">
                   <div>
-                    <h3>Workflow depth</h3>
+                    <h3>How many work on it</h3>
                     <p className="gs-section-sub">Start with one chat or share the work across a team.</p>
                   </div>
                 </div>
-                <div className="gs-mode-list" role="radiogroup" aria-label="Workspace mode">
+                <div className="gs-mode-list" role="radiogroup" aria-label="How many work on it">
                   {STUDIO_MODES.map((m) => {
                     const info = STUDIO_MODE_INFO[m];
                     const selected = mode === m;
@@ -1450,7 +1454,7 @@ export function GameStudioDialog({
                           <li className="gs-summary-row" data-testid="gs-summary-unsupported">
                             <div className="gs-summary-main">
                               <div className="gs-summary-title">
-                                <strong>Not supported on this PC</strong>
+                                <strong>Not supported on this computer</strong>
                                 <span className="gs-status-tag is-unsupported">
                                   {unsupportedChanges.length} skipped
                                 </span>
@@ -1516,7 +1520,7 @@ export function GameStudioDialog({
 
                   {missingWorkspace && (
                     <div className="gs-warning-box" role="status" data-testid="gs-missing-workspace-note">
-                      <span>Select the workspace change below to apply this setup.</span>
+                      <span>Tick the kind of project below to apply this setup.</span>
                     </div>
                   )}
 

@@ -29,8 +29,11 @@ import { GAME_CHECK_IDS } from '../shared/game';
 import { STUDIO_MODES, STUDIO_ROLE_IDS } from '../shared/game-studio';
 import { MCP_NAME, MCP_TRANSPORTS } from '../shared/mcp';
 import { PROJECT_PROFILE_IDS } from '../shared/project-profiles';
+import { VERSION_PROVIDERS } from '../shared/profiles';
+import { SIGN_IN_AIS } from '../shared/sign-in';
 import { MAX_ASKS } from '../shared/proof';
 import { MAX_WAV_BYTES, VOICE_MIME } from '../shared/voice';
+import { FREE_AI_SIZES } from '../shared/free-ai';
 
 // Every IPC channel and the exact input it accepts. The main process validates every call against
 // this before doing anything; unknown keys, wrong types and out-of-range values are rejected.
@@ -45,10 +48,22 @@ const profileInput = z.strictObject({
   icon: z.string().max(40),
   color: z.string().max(20),
   effort: z.enum(['low', 'medium', 'high']).nullable(),
+  always: z.string().max(2000).optional(),
   order: z.number().int().optional(),
 });
 /** A Claude account's id: lowercase letters, digits and dashes. */
 const accountId = z.string().regex(/^[a-z0-9-]{1,30}$/);
+/** My own version of an AI I am signed in to. */
+const versionInput = z.strictObject({
+  name: z.string().max(200),
+  on: z.strictObject({ provider: z.enum(VERSION_PROVIDERS), account: accountId.nullable() }),
+  model: z.string().max(200),
+  icon: z.string().max(40),
+  color: z.string().max(20),
+  effort: z.enum(['low', 'medium', 'high']).nullable(),
+  always: z.string().max(2000).optional(),
+});
+const whichAi = z.strictObject({ ai: z.enum(SIGN_IN_AIS) });
 const title = z.string().trim().min(1).max(200);
 const folderName = z.string().trim().min(1).max(80);
 /** A new chat on a model, for a Hivemind or a team. */
@@ -111,6 +126,7 @@ const requestId = z.string().min(1).max(200);
 const huddleRules = {
   rounds: z.union([z.literal(1), z.literal(3)]).optional(),
   critic: z.boolean().optional(),
+  answer: z.boolean().optional(),
 };
 /** One attempt of a comparison: who makes it, and on which model. */
 const comparePick = z.strictObject({
@@ -202,6 +218,9 @@ const cardCreateProps = z.strictObject({
 const terminalCols = z.number().int().min(2).max(1000);
 const terminalRows = z.number().int().min(1).max(500);
 
+/** Files of a plan, by their full paths. They only ever pick from that plan: a path that isn't in it does nothing. */
+const undoFiles = z.array(z.string().min(1).max(40_000)).max(100_000).optional();
+
 export const contract = {
   'app:info': none,
   'app:keepAwake': none,
@@ -214,7 +233,7 @@ export const contract = {
   'app:edit': z.strictObject({ action: z.enum(['undo', 'cut', 'copy', 'paste', 'selectAll']) }),
   'app:openFolder': none,
   'app:markVersionSeen': none,
-  /** The window's own buttons in the theme's colors (Settings, Appearance). */
+  /** The window's own buttons in the theme's colors (Settings, Look and text). */
   'app:setTitleBarColors': z.strictObject({
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     symbolColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
@@ -223,6 +242,12 @@ export const contract = {
   'projects:list': none,
   'projects:pickFolder': none,
   'projects:add': z.strictObject({ path: z.string().min(1).max(1024) }),
+  'projects:place': none,
+  'projects:pickPlace': none,
+  'projects:create': z.strictObject({ name: z.string().max(200) }),
+  'projects:clone': z.strictObject({ address: z.string().max(500) }),
+  'projects:stopClone': none,
+  'projects:folders': none,
   'projects:remove': z.strictObject({ id }),
   'projects:move': z.strictObject({ id, folderId: id.nullable(), beforeId: id.nullable() }),
   'projects:setPinned': z.strictObject({ id, pinned: z.boolean() }),
@@ -324,7 +349,7 @@ export const contract = {
     claudeAccount: accountId.optional(),
     /** A Codex chat's account (absent: the one I chose for new Codex chats). */
     codexAccount: accountId.optional(),
-    /** A model-profile chat: the provider is then 'api'. */
+    /** A model-profile chat (the provider is then 'api'), or one on my own version of an AI I am signed in to. */
     profileId: uuidId.optional(),
     /** Optional team role (job description only; never grants permissions). */
     teamRole: z
@@ -347,7 +372,6 @@ export const contract = {
       .regex(/^[\p{L}\p{N} ._-]+$/u, 'letters, numbers, spaces'),
   }),
   'claudeAccounts:remove': z.strictObject({ id: accountId }),
-  'claudeAccounts:signIn': z.strictObject({ id: accountId }),
   'claudeAccounts:setHelper': z.strictObject({ id: accountId }),
   'accounts:list': z.strictObject({ status: z.boolean() }),
   'accounts:add': z.strictObject({
@@ -360,7 +384,6 @@ export const contract = {
     name: z.string().trim().min(1).max(40),
   }),
   'accounts:remove': z.strictObject({ provider: z.enum(['claude', 'codex']), id: accountId }),
-  'accounts:signIn': z.strictObject({ provider: z.enum(['claude', 'codex']), id: accountId }),
   'accounts:setForNewChats': z.strictObject({ provider: z.enum(['claude', 'codex']), id: accountId }),
   'accounts:openFolder': z.strictObject({ provider: z.enum(['claude', 'codex']), id: accountId }),
   'chats:archiveCheck': z.strictObject({ id }),
@@ -421,6 +444,8 @@ export const contract = {
   'chats:queueMove': z.strictObject({ id, chatId: id.optional(), toChatId: id }),
   'chats:queueReorder': z.strictObject({ chatId: id, ids: z.array(id).min(1).max(200) }),
   'chats:interrupt': z.strictObject({ chatId: id }),
+  /** A turn that fell silent: ends it, and with `again` its message goes once more. */
+  'chats:silent': z.strictObject({ chatId: id, again: z.boolean() }),
   'chats:answerPermission': z.strictObject({
     chatId: id,
     requestId,
@@ -581,12 +606,13 @@ export const contract = {
     attachments: z.record(z.string().regex(/^\d+$/), z.array(id).max(MAX_MESSAGE_FILES)).optional(),
   }),
   'huddle:finish': z.strictObject({ id }),
-  'huddle:stop': z.strictObject({ id }),
+  'huddle:stop': z.strictObject({ id, sumUp: z.boolean().optional() }),
   'huddle:delete': z.strictObject({ id }),
   'huddle:pause': z.strictObject({ id }),
   'huddle:resume': z.strictObject({ id }),
   'huddle:extend': z.strictObject({ id }),
   'huddle:stopMember': z.strictObject({ id, chatId: id }),
+  'huddle:leaveOut': z.strictObject({ id, chatId: id }),
   'huddle:get': z.strictObject({ folderId: id.optional(), chatId: id.optional(), id: id.optional() }),
   'huddle:list': none,
   'huddle:members': z.strictObject({ folderId: id.optional(), huddleId: id.optional() }),
@@ -613,6 +639,7 @@ export const contract = {
     claudeAccount: accountId.nullable().optional(),
     projectId: id,
     folderId: id.nullable(),
+    mode: z.enum(['default', 'auto', 'plan']).optional(),
     cadence: z.strictObject({
       every: z.enum(['day', 'workday', 'week', 'month']),
       hour: z.number().int().min(0).max(23),
@@ -761,6 +788,7 @@ export const contract = {
   'tasks:chat': z.strictObject({ chatId: id }),
   'tasks:detail': z.strictObject({ chatId: id, taskId: z.string().min(1).max(200) }),
   'git:status': z.strictObject({ chatId: id }),
+  'git:startHistory': z.strictObject({ chatId: id }),
   'git:diffStat': z.strictObject({ chatId: id }),
   'git:projectDiffStat': z.strictObject({ projectId: id }),
   'git:diff': z.strictObject({ chatId: id, path: relPath }),
@@ -768,7 +796,12 @@ export const contract = {
   'git:phoneDiff': z.strictObject({ chatId: id, path: relPath }),
   'git:stage': z.strictObject({ chatId: id, paths: z.array(relPath).min(1).max(1000), stage: z.boolean() }),
   'git:discard': z.strictObject({ chatId: id, path: relPath }),
-  'git:commit': z.strictObject({ chatId: id, message: z.string().trim().min(1).max(10_000), all: z.boolean() }),
+  'git:commit': z.strictObject({
+    chatId: id,
+    message: z.string().trim().min(1).max(10_000),
+    all: z.boolean(),
+    paths: z.array(relPath).min(1).max(5000).optional(),
+  }),
   'git:draftMessage': z.strictObject({ chatId: id }),
   'git:mergeBack': z.strictObject({ chatId: id }),
   'git:copyFiles': z.strictObject({ chatId: id }),
@@ -812,6 +845,8 @@ export const contract = {
     temp: z.boolean().optional(),
   }),
   'attachments:pick': z.strictObject({ chatId: id }),
+  'attachments:snipScreen': z.strictObject({ chatId: id, token: z.string().min(1).max(100) }),
+  'attachments:cancelSnip': z.strictObject({ token: z.string().min(1).max(100) }),
   'attachments:unsent': z.strictObject({ chatId: id, ids: z.array(id).max(MAX_MESSAGE_FILES) }),
   'attachments:remove': z.strictObject({ id }),
   'preview:page': z.strictObject({ html: z.string().max(1024 * 1024) }),
@@ -869,6 +904,44 @@ export const contract = {
   'voice:download': none,
   'voice:cancelDownload': none,
   'voice:removeModel': none,
+  'freeAi:look': none,
+  'freeAi:get': z.strictObject({ size: z.enum(FREE_AI_SIZES) }),
+  'freeAi:pause': none,
+  'freeAi:resume': none,
+  'freeAi:cancel': none,
+  'freeAi:remove': z.strictObject({ size: z.enum(FREE_AI_SIZES) }),
+  'freeAi:checkNewer': none,
+  'freeAi:update': none,
+  'freeAi:openPage': none,
+  'firstStart:get': none,
+  'firstStart:save': z.strictObject({
+    done: z.boolean().optional(),
+    step: z
+      .enum(['welcome', 'practice', 'ai', 'signing', 'download', 'failed', 'signin', 'safety', 'ready'])
+      .optional(),
+    ai: z.enum(['claude', 'codex', 'gemini', 'free', 'key']).optional(),
+    mode: z.enum(['default', 'acceptEdits', 'plan', 'auto', 'fullAuto']).optional(),
+    goal: z.string().max(4000).optional(),
+    profileId: z.string().max(200).optional(),
+    helloAnswer: z.string().max(2000).nullable().optional(),
+    helloUntested: z.boolean().optional(),
+    alreadySignedIn: z.boolean().optional(),
+    practiceStage: z.number().int().min(0).max(4).optional(),
+    failure: z
+      .strictObject({
+        title: z.string().max(200),
+        text: z.string().max(1000),
+        button: z.string().max(120),
+        step: z.string().max(40),
+        cause: z.string().max(40).optional(),
+      })
+      .nullable()
+      .optional(),
+  }),
+  'practice:prepare': none,
+  'practice:apply': none,
+  'practice:undo': none,
+  'practice:cleanup': none,
   'chatFiles:saveSnippet': z.strictObject({
     chatId: id,
     lang: z
@@ -933,7 +1006,13 @@ export const contract = {
   'notes:decide': z.strictObject({ id, approve: z.boolean(), everyProject: z.boolean().optional() }),
   'notes:add': z.strictObject({ projectId: id.optional(), text: z.string().trim().min(1).max(2000) }),
   'data:exportChat': z.strictObject({ chatId: id }),
-  'data:backup': none,
+  'backup:status': none,
+  'backup:make': none,
+  'backup:choose': none,
+  'backup:putBack': z.strictObject({ id: z.uuid(), stopWork: z.boolean().optional() }),
+  'backup:work': none,
+  'backup:forget': none,
+  'backup:seen': none,
   'data:storage': none,
   'data:cleanCopy': z.strictObject({ chatId: id }),
   'settings:get': none,
@@ -969,6 +1048,9 @@ export const contract = {
     projectId: id,
     profileId: z.enum(PROJECT_PROFILE_IDS).nullable(),
   }),
+  'settings:setSimpleView': z.strictObject({ enabled: z.boolean() }),
+  'settings:setNewChatMode': z.strictObject({ mode: z.enum(['default', 'acceptEdits', 'plan', 'auto']) }),
+  'settings:setNotices': z.strictObject({ needsMe: z.boolean(), finished: z.boolean() }),
   'settings:setWhenPlanEmpty': z.strictObject({ value: z.enum(['ask', 'wait']) }),
   'settings:setToolEventLog': z.strictObject({ enabled: z.boolean() }),
   'settings:setApiKey': z.strictObject({
@@ -981,7 +1063,8 @@ export const contract = {
       .regex(/^[!-~]+$/, 'printable, no spaces')
       .nullable(),
   }),
-  'settings:setVaultExcluded': z.strictObject({ folders: z.array(z.string().trim().min(1).max(120)).max(30) }),
+  'settings:setVaultExcluded': z.strictObject({ folders: z.array(z.string().trim().min(1).max(400)).max(60) }),
+  'settings:chooseVaultExcluded': none,
   'settings:setTier2Cap': z.strictObject({ usd: z.number().min(0).max(100_000).nullable() }),
   'mcp:list': none,
   'mcp:save': mcpSave,
@@ -1028,10 +1111,40 @@ export const contract = {
   'browser:showExtension': none,
   'browser:extensionFolder': none,
   'browser:pickElement': none,
+  'running:find': z.strictObject({ chatId: id, said: z.array(z.string().max(2000)).max(40) }),
+  'running:show': z.strictObject({
+    chatId: id,
+    what: z.union([z.strictObject({ url: z.string().trim().min(1).max(2000) }), z.strictObject({ file: relPath })]),
+    size: z.enum(['phone', 'computer']),
+  }),
+  'running:place': z.strictObject({
+    chatId: id,
+    size: z.enum(['phone', 'computer']),
+    bounds: z
+      .strictObject({
+        x: z.number().int().min(-20_000).max(20_000),
+        y: z.number().int().min(-20_000).max(20_000),
+        width: z.number().int().min(0).max(20_000),
+        height: z.number().int().min(0).max(20_000),
+        radius: z.number().int().min(0).max(100),
+      })
+      .nullable(),
+  }),
+  'running:cover': z.strictObject({ chatId: id, covered: z.boolean() }),
+  'running:again': z.strictObject({ chatId: id }),
+  'running:enter': z.strictObject({ chatId: id }),
+  'running:pick': z.strictObject({ chatId: id }),
+  'running:stopPick': z.strictObject({ chatId: id }),
+  'running:picture': z.strictObject({ chatId: id }),
+  'running:openOutside': z.strictObject({ chatId: id, url: z.string().min(1).max(2000) }),
+  'running:close': z.strictObject({ chatId: id }),
   'link:status': none,
   'link:setEnabled': z.strictObject({ enabled: z.boolean() }),
   'link:setListen': z.strictObject({ listen: z.union([z.ipv4(), z.literal('all')]).nullable() }),
+  'link:usePort': none,
   'link:pair': none,
+  'link:answerTyped': z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/), yes: z.boolean() }),
+  'link:hideTyped': none,
   'link:revoke': z.strictObject({ id: z.string().regex(/^[0-9a-f]{12}$/) }),
   'link:setApproveRemote': z.strictObject({ id: z.string().regex(/^[0-9a-f]{12}$/), on: z.boolean() }),
   'link:relay': none,
@@ -1058,6 +1171,33 @@ export const contract = {
   'update:install': z.strictObject({ stopWork: z.boolean().optional() }),
   'update:work': none,
   'update:setAtQuit': z.strictObject({ on: z.boolean() }),
+  // Signing in to an AI, the hello and adding a key (electron/sign-in): one way, for the first start and Settings.
+  'aiSignIn:ready': lookAgain,
+  'aiSignIn:start': z.strictObject({
+    ai: z.enum(SIGN_IN_AIS),
+    account: accountId.nullable().optional(),
+    again: z.boolean().optional(),
+  }),
+  'aiSignIn:status': whichAi,
+  'aiSignIn:openAgain': whichAi,
+  'aiSignIn:copyLink': whichAi,
+  'aiSignIn:giveCode': z.strictObject({ ai: z.enum(SIGN_IN_AIS), code: z.string().min(1).max(4000) }),
+  'aiSignIn:check': whichAi,
+  'aiSignIn:cancel': whichAi,
+  'aiSignIn:openPage': whichAi,
+  'aiSignIn:hello': z.union([
+    z.strictObject({ ai: z.enum(SIGN_IN_AIS), account: accountId.nullable().optional() }),
+    z.strictObject({ profile: uuidId }),
+    z.strictObject({ freeAi: z.literal(true) }),
+  ]),
+  'aiSignIn:addKey': z.strictObject({
+    key: z.string().max(4000),
+    kind: z.enum(['anthropic', 'openai', 'gemini', 'openai-compatible']).optional(),
+    baseUrl: z.string().max(500).nullable().optional(),
+    label: z.string().max(200).optional(),
+    untested: z.boolean().optional(),
+    replaces: uuidId.optional(),
+  }),
   'connections:list': none,
   'connections:add': z.strictObject({
     kind: z.string().max(40),
@@ -1072,14 +1212,21 @@ export const contract = {
     baseUrl: z.string().max(500).nullable().optional(),
     key: z.string().max(1000).nullable().optional(),
   }),
-  'connections:remove': z.strictObject({ id: uuidId }),
+  'connections:remove': z.strictObject({ id: uuidId, profiles: z.array(uuidId).max(500).optional() }),
   'connections:check': z.strictObject({ id: uuidId }),
   'connections:models': z.strictObject({ id: uuidId }),
   'profiles:list': none,
+  'profiles:forNewChats': none,
+  'profiles:setForNewChats': z.strictObject({ id: uuidId.nullable() }),
   'profiles:add': profileInput,
   'profiles:update': profileInput.extend({ id: uuidId }),
   'profiles:remove': z.strictObject({ id: uuidId }),
   'profiles:reorder': z.strictObject({ ids: z.array(uuidId).max(500) }),
+  'versions:list': none,
+  'versions:add': versionInput,
+  'versions:update': versionInput.extend({ id: uuidId }),
+  'versions:remove': z.strictObject({ id: uuidId }),
+  'versions:reorder': z.strictObject({ ids: z.array(uuidId).max(500) }),
   'crews:list': none,
   'crews:save': z.strictObject({
     id: uuidId.optional(),
@@ -1098,6 +1245,36 @@ export const contract = {
     createdAt: z.number().optional(),
   }),
   'crews:remove': z.strictObject({ id: uuidId }),
+  'undo:copying': none,
+  'undo:startWithout': z.strictObject({ id }),
+  'undo:messages': z.strictObject({ chatId: id }),
+  'undo:files': z.strictObject({ chatId: id, turn: id }),
+  'undo:answer': z.strictObject({ chatId: id, messageId: id }),
+  'undo:lines': z.strictObject({ chatId: id, messageId: id, file: z.string().min(1).max(40_000) }),
+  'undo:turns': z.strictObject({ chatId: id, limit: z.number().int().min(1).max(500).optional() }),
+  'undo:plan': z.strictObject({ chatId: id, turn: id }),
+  'undo:planTo': z.strictObject({ chatId: id, turn: id }),
+  'undo:beyond': z.strictObject({ chatId: id, turn: id }),
+  'undo:undo': z.strictObject({ chatId: id, turn: id, also: undoFiles, only: undoFiles }),
+  'undo:undoTo': z.strictObject({ chatId: id, turn: id, also: undoFiles }),
+  'undo:bringBack': z.strictObject({ chatId: id, undo: id, also: undoFiles }),
+  'undo:finish': z.strictObject({ chatId: id, undo: id, also: undoFiles }),
+  'undo:canUndo': z.strictObject({ chatId: id, requestId }),
+  'undo:notKept': z.strictObject({ chatId: id }),
+  'undo:phoneList': z.strictObject({ chatId: id }),
+  'undo:phonePlan': z.strictObject({ chatId: id, turn: id }),
+  'undo:phoneUndo': z.strictObject({
+    chatId: id,
+    how: z.enum(['undoTo', 'bringBack', 'finish']),
+    turn: id,
+    seen: z.string().regex(/^[0-9a-f]{64}$/),
+    also: z.array(z.string().regex(/^\d{1,7}$/)).max(200),
+  }),
+  'undo:promise': z.strictObject({ chatId: id }),
+  'undo:space': none,
+  'undo:setLimits': z.strictObject({ days: z.number().int().min(1).max(3650), gb: z.number().int().min(1).max(1000) }),
+  'undo:forget': z.strictObject({ projectId: id.nullable().or(z.literal('all')) }),
+  'undo:freeBig': none,
   'locks:list': none,
   'locks:get': z.strictObject({ resource: z.string().trim().min(1).max(40) }),
   'locks:forceRelease': z.strictObject({
@@ -1149,6 +1326,11 @@ export const contract = {
     jobId: z.string().trim().min(1).max(120),
   }),
   'createStudio:denyJob': z.strictObject({ jobId: z.string().trim().min(1).max(120) }),
+  'createStudio:makePicture': z.strictObject({
+    projectId: id,
+    prompt: z.string().trim().min(1).max(4000),
+    maker: z.enum(['gemini', 'local']),
+  }),
   'android:status': none,
   'android:refresh': none,
   'android:startEmulator': z.strictObject({

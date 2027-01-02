@@ -37,6 +37,15 @@ export class ProfileStore {
     this.store.setSetting(NAME_KEY, name.trim());
   }
 
+  /** The picture as it is kept, in base64, for a backup; null when there is none. */
+  pictureForBackup(): string | null {
+    try {
+      return readFileSync(this.file).toString('base64');
+    } catch {
+      return null;
+    }
+  }
+
   /** Saves the picture, already a 256-pixel PNG. */
   setPicture(png: Buffer): void {
     mkdirSync(this.dir, { recursive: true });

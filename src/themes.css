@@ -130,6 +130,56 @@ html[data-theme='ember'] {
   --color-scrollbar: oklch(0.4 0.008 340);
 }
 
+html[data-theme='light'] {
+  color-scheme: light;
+  --color-chrome: oklch(0.955 0.006 265);
+  --color-page: oklch(0.985 0.003 265);
+  --color-raised: oklch(0.994 0.001 265);
+  --color-overlay: oklch(0.997 0.001 265);
+  --color-control: oklch(0.975 0.004 265);
+  --color-hover: oklch(0 0 0 / 0.055);
+  --color-selected: oklch(0.905 0.02 272);
+  --color-border-subtle: oklch(0.87 0.008 268);
+  --color-border-button: oklch(0.75 0.012 268);
+  --color-border-control: oklch(0.5 0.014 268);
+  --color-text: oklch(0.18 0.012 268);
+  --color-text-2: oklch(0.38 0.012 268);
+  --color-text-3: oklch(0.47 0.01 268);
+  --color-brand: oklch(0.47 0.16 274);
+  --color-on-brand: oklch(0.99 0 0);
+  --color-brand-text: oklch(0.43 0.16 274);
+  --color-brand-soft: oklch(0.47 0.16 274 / 0.12);
+  --color-brand-hover: oklch(0.42 0.16 274);
+  --color-ok: oklch(0.45 0.1 155);
+  --color-done: oklch(0.46 0.12 252);
+  --color-warn: oklch(0.46 0.095 68);
+  --color-danger: oklch(0.47 0.15 25);
+  --color-ok-soft: oklch(0.45 0.1 155 / 0.12);
+  --color-warn-soft: oklch(0.52 0.1 72 / 0.14);
+  --color-danger-soft: oklch(0.47 0.15 25 / 0.12);
+  --color-danger-hover: oklch(0.42 0.15 25);
+  --color-on-danger: oklch(0.99 0 0);
+  --color-claude: oklch(0.51 0.11 50);
+  --color-claude-work: oklch(0.5 0.15 22);
+  --color-codex: oklch(0.46 0.095 165);
+  --color-gemini: oklch(0.48 0.11 248);
+  --color-ollama: oklch(0.47 0.04 295);
+  --color-tab-on: oklch(0.91 0.025 274);
+  --color-tab-on-text: oklch(0.41 0.16 274);
+  --color-tab-accent: oklch(0.47 0.16 274);
+  --color-tab-on-border: oklch(0.76 0.05 274);
+  --color-code-bg: oklch(0.945 0.006 265);
+  --hl-keyword: oklch(0.45 0.16 305);
+  --hl-string: oklch(0.43 0.12 150);
+  --hl-number: oklch(0.47 0.12 55);
+  --hl-title: oklch(0.44 0.14 252);
+  --hl-attr: oklch(0.46 0.11 80);
+  --color-scrim: oklch(0.15 0.01 268 / 0.42);
+  --color-scrollbar: oklch(0.75 0.012 268);
+  --shadow-overlay: 0 16px 40px oklch(0.15 0.01 268 / 0.18), 0 2px 8px oklch(0.15 0.01 268 / 0.1);
+  --shadow-raised: 0 1px 2px oklch(0.15 0.01 268 / 0.08);
+}
+
 /* Compact: a little less room around text and rows, so more fits. Text stays at least 12 px and
    every control at least 24 px. */
 html[data-density='compact'] {
@@ -145,4 +195,35 @@ html[data-density='compact'] .set-row {
 
 html[data-density='compact'] .nav-item {
   min-height: 28px;
+}
+
+/* Text size (Settings, Look and text): every size moves with it, and none goes under 12 px. The tokens are those of
+   styles.css and of Compact above. */
+html[data-text] {
+  --text-xs: max(12px, calc(12px * var(--text-scale)));
+  --text-sm: max(12px, calc(13px * var(--text-scale)));
+  --text-base: calc(14px * var(--text-scale));
+  --text-nav: calc(15px * var(--text-scale));
+  --text-md: calc(16px * var(--text-scale));
+  --text-lg: calc(17px * var(--text-scale));
+  --text-xl: calc(22px * var(--text-scale));
+}
+
+html[data-text][data-density='compact'] {
+  --text-sm: max(12px, calc(12.5px * var(--text-scale)));
+  --text-base: max(12px, calc(13px * var(--text-scale)));
+  --text-md: calc(15px * var(--text-scale));
+  --text-lg: calc(16px * var(--text-scale));
+}
+
+html[data-text='small'] {
+  --text-scale: 0.93;
+}
+
+html[data-text='large'] {
+  --text-scale: 1.15;
+}
+
+html[data-text='larger'] {
+  --text-scale: 1.3;
 }

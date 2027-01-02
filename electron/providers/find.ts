@@ -2,16 +2,34 @@ import { existsSync, type Stats, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 
+const WIN = process.platform === 'win32';
+
+/** The entries of a PATH as the system reads them. On Windows one in quotes may hold a ";". */
+function entriesOf(envPath: string, win: boolean): string[] {
+  if (!win) return envPath.split(':');
+  // A quote that is never closed: then each ";" counts, so that nothing hides behind it.
+  const closed = (envPath.match(/"/g) ?? []).length % 2 === 0;
+  const parts = closed ? (envPath.match(/(?:"[^"]*"|[^;"])+/g) ?? []) : envPath.split(';');
+  return parts.map((p) => p.replaceAll('"', '').trim());
+}
+
 /**
- * Where an executable may be on PATH, in PATH's order. Asks nothing of the disk. A folder that isn't named in
- * full counts from wherever a program happens to run, a project say, so it is passed over.
+ * The folders of a PATH that are named in full. Any other (".", nothing at all, "bin", "C:") counts from wherever a
+ * program happens to run, a project say, so it is passed over.
  */
+export const foldersOnPath = (envPath: string, win = WIN): string[] =>
+  entriesOf(envPath, win).filter((dir) => (win ? path.win32 : path.posix).isAbsolute(dir));
+
+/** A PATH with only those, to hand to a program. Never an empty one: that can mean the folder it runs in again. */
+export function fullPath(envPath: string, win = WIN): string {
+  const dirs = foldersOnPath(envPath, win);
+  if (!dirs.length) return win ? path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32') : '/usr/bin:/bin';
+  return win ? dirs.map((d) => (d.includes(';') ? `"${d}"` : d)).join(';') : dirs.join(':');
+}
+
+/** Where an executable may be on PATH, in PATH's order. Asks nothing of the disk. */
 export const placesOnPath = (exe: string, envPath = process.env.PATH ?? ''): string[] =>
-  envPath
-    .split(path.delimiter)
-    .map((dir) => dir.trim().replace(/^"(.*)"$/, '$1'))
-    .filter((dir) => path.isAbsolute(dir))
-    .map((dir) => path.join(dir, exe));
+  foldersOnPath(envPath).map((dir) => path.join(dir, exe));
 
 /** Finds an executable on PATH without a shell. */
 export const findOnPath = (exe: string, envPath?: string): string | null =>

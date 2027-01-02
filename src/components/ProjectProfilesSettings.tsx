@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
-import { findCatalogPlugin, authLabel } from '../../electron/shared/mcp-catalog';
+import { findCatalogPlugin } from '../../electron/shared/mcp-catalog';
 import { PROJECT_PROFILES, projectProfileById, type ProjectProfileId } from '../../electron/shared/project-profiles';
 import type { McpServerView } from '../../electron/shared/mcp';
 import type { Project } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import { offerToolServer } from '../toolServerHandoff';
-import { SettingNote, SettingsGroup } from './SettingsKit';
+import { FoldingRow } from '../settings/parts';
+import { SettingNote } from './SettingsKit';
 import './project-profiles.css';
 import { useLoadingPhase } from './loadingPhase';
 import { Select } from './Select';
 
 /**
- * Per-project workspace profiles (Mobile app, Game / Steam, Web and software).
- * Uses strictly verified MCP catalog entries; nothing installs or connects without user approval.
+ * What kind each project is (an app, a game, a website), so that the tools that fit come first.
+ * They are entries of the tool catalog; nothing is added without my yes.
  */
 export function ProjectProfilesSettings({ onError }: { onError(message: string): void }) {
   const r = useRedactor();
@@ -30,8 +31,10 @@ export function ProjectProfilesSettings({ onError }: { onError(message: string):
   useEffect(() => {
     let alive = true;
     Promise.all([unwrap(api.projects.list()), unwrap(api.settings.get()), unwrap(api.mcp.list())])
-      .then(([projList, settings, mcp]) => {
+      .then(([all, settings, mcp]) => {
         if (!alive) return;
+        // Chats without a project are in one too: it has no kind.
+        const projList = all.filter((p) => !p.general);
         setProjects(projList);
         setSelectedId((cur) => (cur && projList.some((p) => p.id === cur) ? cur : (projList[0]?.id ?? null)));
         setProfileMap(settings.projectProfiles ?? {});
@@ -59,18 +62,21 @@ export function ProjectProfilesSettings({ onError }: { onError(message: string):
   };
 
   return (
-    <div className="pp-block" data-testid="project-profiles">
-      <SettingsGroup
-        title="Project profiles"
-        id="project-profiles"
-        description="Pick a workspace preset per project to prioritize its verified tool servers in Catalog Mode and surface matching review checks. Nothing installs or runs until you approve it."
-      >
+    <FoldingRow
+      id="project-profiles"
+      testId="project-profiles"
+      icon="folder"
+      title="What kind of project it is"
+      subtitle="Puts the tools that fit an app, a game or a website first. Nothing is added until you say so"
+      button="Choose"
+    >
+      <>
         {!loaded || loadedPhase !== 'ready' ? (
           loadedPhase === 'loader' ? (
             <SettingNote>Loading projects…</SettingNote>
           ) : null
         ) : projects.length === 0 ? (
-          <SettingNote>Add a project folder first to assign a workspace profile.</SettingNote>
+          <SettingNote>Add a project first. Then say here what kind it is.</SettingNote>
         ) : (
           <div className="pp-body">
             <div className="pp-toolbar">
@@ -92,12 +98,12 @@ export function ProjectProfilesSettings({ onError }: { onError(message: string):
                   })}
                 </Select>
               </label>
-              <span className="pp-catalog-pill" data-testid="project-profile-catalog-note">
-                Catalog Mode: schemas loaded on demand
+              <span className="sp-note" data-testid="project-profile-note">
+                Your AIs look at the tools that fit first. They can still use all others
               </span>
             </div>
 
-            <div className="pp-grid" role="radiogroup" aria-label="Workspace profile">
+            <div className="pp-grid" role="radiogroup" aria-label="What kind of project it is">
               <button
                 type="button"
                 role="radio"
@@ -108,14 +114,10 @@ export function ProjectProfilesSettings({ onError }: { onError(message: string):
                 data-testid="project-profile-none"
               >
                 <span className="pp-card-head">
-                  <strong>General</strong>
-                  <span className={`pp-badge${activeProfileId === null ? ' on' : ''}`}>
-                    {activeProfileId === null ? 'Selected' : 'Default'}
-                  </span>
+                  <strong>Anything else</strong>
+                  {activeProfileId === null && <span className="pp-badge on">Chosen</span>}
                 </span>
-                <span className="pp-card-desc">
-                  No domain preset. All enabled servers use standard tool thresholds.
-                </span>
+                <span className="pp-card-desc">No tools go first</span>
               </button>
 
               {PROJECT_PROFILES.map((p) => {
@@ -133,7 +135,7 @@ export function ProjectProfilesSettings({ onError }: { onError(message: string):
                   >
                     <span className="pp-card-head">
                       <strong>{p.title}</strong>
-                      <span className={`pp-badge${selected ? ' on' : ''}`}>{selected ? 'Selected' : 'Preset'}</span>
+                      {selected && <span className="pp-badge on">Chosen</span>}
                     </span>
                     <span className="pp-card-desc">{p.tagline}</span>
                   </button>
@@ -157,12 +159,10 @@ export function ProjectProfilesSettings({ onError }: { onError(message: string):
                       >
                         <div className="pp-server-info">
                           <strong>{entry.title}</strong>
-                          <span className="pp-server-meta">
-                            {authLabel(entry.auth)} · {entry.needs}
-                          </span>
+                          <span className="pp-server-meta">Needs: {entry.needs}</span>
                         </div>
                         {configured ? (
-                          <span className="pp-badge on">Configured</span>
+                          <span className="pp-badge on">Added</span>
                         ) : (
                           <button
                             type="button"
@@ -176,20 +176,12 @@ export function ProjectProfilesSettings({ onError }: { onError(message: string):
                       </div>
                     );
                   })}
-                  <div className="pp-meta-row">
-                    <span className="pp-meta-label">Visual QA lane</span>
-                    <span>{activeProfile.qaLane}</span>
-                  </div>
-                  <div className="pp-meta-row">
-                    <span className="pp-meta-label">Vault playbook tags</span>
-                    <span className="mono">{activeProfile.vaultTags.join(', ')}</span>
-                  </div>
                 </div>
               </div>
             )}
           </div>
         )}
-      </SettingsGroup>
-    </div>
+      </>
+    </FoldingRow>
   );
 }

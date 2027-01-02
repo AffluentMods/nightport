@@ -186,7 +186,7 @@ describe('the capability router (pure)', () => {
     const over = (action: 'pause' | 'reroute_fallback'): BudgetDecision => ({
       allowed: false,
       action,
-      reason: 'This game is at its limit (x).',
+      reason: 'This project is at its limit (x).',
     });
     const paused = resolveSpecialistAssignment({
       role: r,
@@ -195,7 +195,7 @@ describe('the capability router (pure)', () => {
       crossModelReview: true,
       budget: () => over('pause'),
     });
-    expect(paused).toMatchObject({ status: 'paused', provider: null, reasons: ['This game is at its limit (x).'] });
+    expect(paused).toMatchObject({ status: 'paused', provider: null, reasons: ['This project is at its limit (x).'] });
     const rerouted = resolveSpecialistAssignment({
       role: r,
       ranking: [],
@@ -220,7 +220,7 @@ describe('the capability router (pure)', () => {
     const over: BudgetDecision = {
       allowed: false,
       action: 'reroute_fallback',
-      reason: 'This game is at its limit (x).',
+      reason: 'This project is at its limit (x).',
     };
     const a = resolveSpecialistAssignment({
       role: reviewer,
@@ -239,7 +239,7 @@ describe('the capability router (pure)', () => {
       connected: up('codex', 'ollama'),
       crossModelReview: true,
       builder: { provider: 'ollama' },
-      budget: () => ({ allowed: false, action: 'pause', reason: 'This game is at its limit (x).' }),
+      budget: () => ({ allowed: false, action: 'pause', reason: 'This project is at its limit (x).' }),
     });
     expect(paused.status).toBe('paused');
   });
@@ -554,7 +554,7 @@ describe('the chat manager and the budget', () => {
       ]);
       const before = manager.snapshot(chatId).items.length;
       pacer.setGamePaused('stack', true);
-      expect(() => manager.send(chatId, 'one more')).toThrow('This game is paused.');
+      expect(() => manager.send(chatId, 'one more')).toThrow('This project is paused.');
       expect(manager.snapshot(chatId).items.length).toBe(before);
       expect(manager.isBusy(chatId)).toBe(false);
       pacer.setGamePaused('stack', false);

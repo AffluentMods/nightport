@@ -102,18 +102,18 @@ button.asst-example-chip .icon {
 }
 
 .asst-outcome.ok {
-  border-color: color-mix(in oklch, var(--color-ok) 35%, var(--color-border-subtle));
-  background: color-mix(in oklch, var(--color-ok-soft) 55%, var(--color-chrome));
+  border-color: color-mix(in oklab, var(--color-ok) 35%, var(--color-border-subtle));
+  background: color-mix(in oklab, var(--color-ok-soft) 55%, var(--color-chrome));
 }
 
 .asst-outcome.warn {
-  border-color: color-mix(in oklch, var(--color-warn) 40%, var(--color-border-subtle));
-  background: color-mix(in oklch, var(--color-warn-soft) 55%, var(--color-chrome));
+  border-color: color-mix(in oklab, var(--color-warn) 40%, var(--color-border-subtle));
+  background: color-mix(in oklab, var(--color-warn-soft) 55%, var(--color-chrome));
 }
 
 .asst-outcome.err {
-  border-color: color-mix(in oklch, var(--color-danger) 40%, var(--color-border-subtle));
-  background: color-mix(in oklch, var(--color-danger-soft) 50%, var(--color-chrome));
+  border-color: color-mix(in oklab, var(--color-danger) 40%, var(--color-border-subtle));
+  background: color-mix(in oklab, var(--color-danger-soft) 50%, var(--color-chrome));
 }
 
 .asst-outcome-head {
@@ -256,7 +256,6 @@ button.asst-example-chip .icon {
   height: 7px;
   border-radius: 50%;
   background: var(--color-brand);
-  animation: asst-pulse 1.2s ease-in-out infinite;
 }
 
 @keyframes asst-pulse {
@@ -312,4 +311,52 @@ button.asst-example-chip .icon {
     width: min(1000px, calc(100vw - 32px));
     font-size: var(--text-md);
   }
+}
+
+/* "Take me there", under an answer about how something works. */
+.asst-there {
+  display: grid;
+  gap: 10px;
+}
+
+.asst-there p {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.asst-there strong {
+  color: var(--color-text);
+}
+
+.asst-there-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+div.asst-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 2px 18px 12px;
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+}
+
+/* The send button sits in the field, as in Quick question. */
+.asst-ask {
+  position: relative;
+}
+
+.asst-ask textarea {
+  padding-right: 58px;
+}
+
+.asst-ask > button {
+  position: absolute;
+  right: 21px;
+  bottom: 13px;
 }

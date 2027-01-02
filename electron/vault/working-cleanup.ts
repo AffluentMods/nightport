@@ -17,6 +17,7 @@ import {
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { eachSlowly } from '../list-dir';
+import { folderBytes } from '../storage';
 import { fromSqlUtc } from './markdown';
 
 /** How long a chat goes untouched before its working files move. */
@@ -173,6 +174,28 @@ export async function cleanupWorkingFilesSlowly(opts: {
   // The chats as they are now: one may have been used meanwhile, or have another name.
   const chats = full.size ? opts.chats().filter((c) => full.has(c.folder)) : [];
   return cleanupWorkingFiles({ ...opts, chats });
+}
+
+/** How much room the files take that a clean-up now would move. Asked off this thread: it is a page to read. */
+export async function oldWorkingBytes(
+  root: string,
+  chats: readonly WorkingChat[],
+  now = Date.now(),
+): Promise<{ bytes: number; whole: boolean }> {
+  const cutoff = now - WORKING_KEEP_DAYS * DAY_MS;
+  const sum = { bytes: 0, whole: true };
+  const until = Date.now() + 8_000;
+  for (const chat of chats) {
+    if (chat.lastUsed > cutoff || !safeRel(chat.folder)) continue;
+    for (const sub of WORKING_SUBS) {
+      const left = until - Date.now();
+      if (left <= 0) return { ...sum, whole: false };
+      const size = await folderBytes(path.join(chatsRoot(root), ...chat.folder.split('/'), sub), left);
+      sum.bytes += size.bytes;
+      sum.whole &&= size.whole;
+    }
+  }
+  return sum;
 }
 
 function readManifest(root: string, batch: string): Manifest | null {

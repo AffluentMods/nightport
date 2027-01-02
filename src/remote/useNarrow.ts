@@ -5,14 +5,18 @@ export const NARROW_QUERY = '(max-width: 860px)';
 
 export const isNarrow = (): boolean => typeof window !== 'undefined' && window.matchMedia(NARROW_QUERY).matches;
 
-/** True while the page is narrow enough for the overlay sidebar drawer; follows rotation and window resizes. */
-export function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(isNarrow);
+/** True while the page fits a media query; follows rotation and window resizes. */
+export function useMedia(query: string): boolean {
+  const [fits, setFits] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
   useEffect(() => {
-    const mq = window.matchMedia(NARROW_QUERY);
-    const on = () => setNarrow(mq.matches);
+    const mq = window.matchMedia(query);
+    const on = () => setFits(mq.matches);
+    on();
     mq.addEventListener('change', on);
     return () => mq.removeEventListener('change', on);
-  }, []);
-  return narrow;
+  }, [query]);
+  return fits;
 }
+
+/** True while the page is narrow enough for the overlay sidebar drawer. */
+export const useNarrow = (): boolean => useMedia(NARROW_QUERY);

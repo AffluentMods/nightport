@@ -3,21 +3,31 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const looked = vi.hoisted(() => ({ folders: [] as string[], wide: 0 }));
+const looked = vi.hoisted(() => ({ folders: [] as string[], wide: 0, files: {} as Record<string, number> }));
 vi.mock('node:fs/promises', async (real) => {
   const fs = await real<typeof import('node:fs/promises')>();
   const readdir = (dir: string, o: object) => {
     looked.folders.push(dir);
     // A folder with so many folders in it, all empty: making them for real takes seconds.
     const one = (name: number) => ({ name: String(name), isDirectory: () => true, isFile: () => false });
+    // Files nobody made: 5,000 real ones take half a minute on Windows.
+    const made = Object.entries(looked.files).find(([p]) => dir.replaceAll('\\', '/').endsWith(p))?.[1];
+    if (made)
+      return Promise.resolve(
+        Array.from({ length: made }, (_, i) => ({ name: `${i}.png`, isDirectory: () => false, isFile: () => true })),
+      );
     if (looked.wide)
       return Promise.resolve(dir.endsWith('assets') ? Array.from({ length: looked.wide }, (_, i) => one(i)) : []);
     return (fs.readdir as unknown as (d: string, o: object) => Promise<unknown>)(dir, o);
   };
-  return { ...fs, default: fs, readdir };
+  const stat = (p: string) =>
+    Object.keys(looked.files).some((x) => path.dirname(p).replaceAll('\\', '/').endsWith(x))
+      ? Promise.resolve({ size: 1, mtimeMs: 1 })
+      : fs.stat(p);
+  return { ...fs, default: fs, readdir, stat };
 });
 
-import { MAX_ASSET_FOLDERS, ProjectAssets, projectMedia } from '../../electron/assets/project-assets';
+import { MAX_ASSETS, MAX_ASSET_FOLDERS, ProjectAssets, projectMedia } from '../../electron/assets/project-assets';
 
 describe("the files in the projects' assets folders", () => {
   let dir: string;
@@ -94,16 +104,17 @@ describe("the files in the projects' assets folders", () => {
     expect(looked.folders).toHaveLength(3);
   });
 
-  it('stops at 400 files over all projects, and at so many folders', async () => {
-    for (let i = 0; i < 30; i++) put(1, `assets/a/${i}.png`);
-    for (let i = 0; i < 390; i++) put(2, `assets/${i}.png`);
+  it('stops at 5,000 files over all projects, and at so many folders', async () => {
+    looked.files = { 'game-1/assets': 30, 'game-2/assets': MAX_ASSETS };
     put(3, 'assets/x.png');
     const list = await assets.list([project(1), project(2), project(3)]);
-    expect(list).toHaveLength(400);
+    expect(MAX_ASSETS).toBe(5000);
+    expect(list).toHaveLength(MAX_ASSETS);
     expect(list.filter((a) => a.projectId === 1)).toHaveLength(30);
     // There are enough: the third one isn't even looked at.
     expect(looked.folders.some((f) => f.includes('game-3'))).toBe(false);
     looked.folders = [];
+    looked.files = {};
     looked.wide = MAX_ASSET_FOLDERS + 50;
     await assets.list([project(4)]);
     expect(looked.folders).toHaveLength(MAX_ASSET_FOLDERS);

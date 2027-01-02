@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Chat, PlanWindow, UsageSummary } from '../../electron/shared/types';
+import { QuietFor } from './Quiet';
 import type { ChatActivity } from './Sidebar';
 import { lapsed } from '../../electron/chat/crew-usage';
 import { useRedactor } from '../recording';
@@ -51,14 +52,16 @@ export function SidebarStatus({
   const r = useRedactor();
   const entries = Object.entries(activity).map(([id, a]) => ({ id: Number(id), ...a }));
   const waiting = entries.filter((e) => e.waiting > 0);
-  const working = entries.filter((e) => e.busy && e.waiting === 0);
+  const working = entries.filter((e) => e.busy && e.waiting === 0 && !e.quiet);
+  const quiet = entries.filter((e) => e.quiet && e.waiting === 0);
   const titleOf = (id: number) => {
     const title = chats.find((c) => c.id === id)?.title;
     return title ? r.name(title) : 'A chat';
   };
   const first = waiting[0];
   const going = working.length > 0 || tasksRunning > 0 || huddles > 0;
-  if (!first && !going && !checking)
+  const silent = quiet[0];
+  if (!first && !silent && !going && !checking)
     return (
       <span className="status-quiet" data-testid="status-quiet">
         <span className="dot idle" aria-hidden="true" />
@@ -81,6 +84,25 @@ export function SidebarStatus({
           </span>
         </button>
       )}
+      {silent && (
+        <button
+          type="button"
+          className="status-item warn"
+          onClick={() => onOpenChat(silent.id)}
+          title={`Open ${titleOf(silent.id)}`}
+          data-testid="status-quiet-chat"
+        >
+          <span className="label">
+            {quiet.length === 1 ? (
+              <>
+                {titleOf(silent.id)}: <QuietFor since={silent.quiet!} />
+              </>
+            ) : (
+              `Nothing new from ${quiet.length} chats for long`
+            )}
+          </span>
+        </button>
+      )}
       {going && (
         <button
           type="button"
@@ -98,7 +120,7 @@ export function SidebarStatus({
                   ? `${working.length} chats are working`
                   : '',
               tasksRunning === 1 ? '1 task running' : tasksRunning > 1 ? `${tasksRunning} tasks running` : '',
-              huddles === 1 ? '1 huddle going' : huddles > 1 ? `${huddles} huddles going` : '',
+              huddles === 1 ? '1 talk going' : huddles > 1 ? `${huddles} talks going` : '',
             ]
               .filter(Boolean)
               .join(', ')}

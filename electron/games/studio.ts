@@ -813,7 +813,7 @@ export class GameStudio {
       row?.workspaces ??
       (detected.length ? detected.map((d) => d.id) : [this.profile(projectId) ?? 'custom']);
     const workspaces = WORKSPACES.filter((w) => preferred.includes(w.id)).map((w) => w.id);
-    if (!workspaces.length) throw new UserError('Choose at least one workspace.');
+    if (!workspaces.length) throw new UserError('Choose at least one kind of project.');
     const allowed = workspaceRoles(workspaces);
     const gaming = usesGame(workspaces);
     const game = gaming ? detectedGame : null;
@@ -1091,7 +1091,7 @@ export class GameStudio {
       const role = want && this.roleOf(want);
       if (want === (m?.role_id ?? null) || (want && !role)) continue;
       if (want && !allowed.includes(want) && want !== m?.role_id)
-        throw new UserError('Choose a role in the selected workspaces.');
+        throw new UserError('Choose a role that fits this kind of project.');
       const selected = mine || suggestion?.sure !== 'low';
       if (selected && want) after.set(c.id, want);
       else if (selected) after.delete(c.id);
@@ -1179,7 +1179,7 @@ export class GameStudio {
         kind: 'testing',
         label: "Run the game's checks after each change",
         detail:
-          "When a chat changed the game, its checks run, and what failed goes back to that chat, three rounds at most. It uses your PC and some of that chat's plan.",
+          "When a chat changed the game, its checks run, and what failed goes back to that chat, three rounds at most. It uses your computer and some of that chat's plan.",
         from: 'Off',
         to: 'On',
         supported: can,
@@ -1243,7 +1243,7 @@ export class GameStudio {
       warnings.push('No Unreal, Unity, Godot or Roblox game was found in this folder. You can set it up all the same.');
     if (checks && installed === false)
       warnings.push(
-        `${[ENGINE_NAMES[checks.engine], checks.version].filter(Boolean).join(' ')} wasn't found on this PC, so its checks can't run yet.`,
+        `${[ENGINE_NAMES[checks.engine], checks.version].filter(Boolean).join(' ')} wasn't found on this computer, so its checks can't run yet.`,
       );
     if (active)
       warnings.push(`${count(active, 'chat')} ${active === 1 ? 'is' : 'are'} answering right now. That goes on.`);
@@ -1319,7 +1319,7 @@ export class GameStudio {
     const picked = new Map(input.changes.map((c) => [c.id, c.stamp]));
     const setup = plan.changes.find((p) => p.change.id === 'workspaces');
     if (setup && picked.size && picked.get('workspaces') !== setup.change.stamp)
-      throw new UserError('Review and select the workspace change before applying its setup.');
+      throw new UserError('Tick the kind of project before you apply its setup.');
     for (const id of picked.keys())
       if (!plan.changes.some((p) => p.change.id === id))
         outcomes.push({ id, label: id, result: 'skipped', note: 'It is done already, or not needed any more.' });

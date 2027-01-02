@@ -1,35 +1,23 @@
-// Usage limits page (Settings -> Usage limits).
-// Answers one calm question: "Do I want to cap how much of my plans a project may use?"
-// Everything here is optional. Main-process role/routing code is left untouched until decided.
+// Limits for each project, opened from Plans and usage: how much of my plans a project may use, if I want a limit at
+// all. The plans are the same names and numbers as on Plans and usage.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  PROVIDER_NAMES,
-  type BudgetTierId,
-  type BudgetWindow,
-  type LimitPolicy,
-  type OrchestratorState,
-  type ProviderId,
-  type ProviderStatus,
-  type ProviderTierView,
-  type SubOrchestrator,
+import type {
+  BudgetWindow,
+  LimitPolicy,
+  OrchestratorState,
+  ProviderId,
+  SubOrchestrator,
+  UsageReport,
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
+import { aiName, PlanRows, plansShown, usePlans } from '../settings/plans';
 import { Icon } from './Icon';
 import { SettingsGroup } from './SettingsKit';
 import './limits.css';
 import { useLoadingPhase } from './loadingPhase';
 import { createBusyDebouncer } from './needsYouLogic';
 import { Select } from './Select';
-
-const PLAN_SIZE_LABEL: Record<BudgetTierId, string> = {
-  tier_20: 'About $20 a month',
-  tier_100: 'About $100 a month',
-  tier_200: 'About $200 a month',
-  api_usd: 'API key, monthly cap',
-  ollama_local: 'Local, free',
-  custom: 'Custom',
-};
 
 const WINDOW_LABEL: Record<BudgetWindow, string> = {
   five_hour: 'Last 5 hours',
@@ -43,39 +31,24 @@ const WINDOW_SHORT: Record<BudgetWindow, string> = {
   monthly: 'this month',
 };
 
+const WINDOW_IN: Record<BudgetWindow, string> = {
+  five_hour: 'in the last 5 hours',
+  weekly: 'in the last 7 days',
+  monthly: 'this month',
+};
+
 const POLICY_OPTIONS: readonly { id: 'pause' | 'downgrade_effort'; label: string }[] = [
   { id: 'pause', label: 'Pause the project' },
   { id: 'downgrade_effort', label: 'Lower the effort' },
 ];
 
 const PLAN_NAMES: Partial<Record<ProviderId, string>> = {
-  api: 'API key models',
-  'claude-api': 'Claude (API key)',
+  api: 'AIs on a key',
+  'claude-api': 'Claude with a key',
 };
 
 export function planDisplayName(p: ProviderId): string {
-  return PLAN_NAMES[p] ?? PROVIDER_NAMES[p] ?? p;
-}
-
-export interface ConnectedPlanContext {
-  connected: readonly ProviderId[];
-  statuses?: readonly ProviderStatus[];
-  hasClaudeApiKey: boolean;
-  hasApiKeyConnection: boolean;
-}
-
-/** Keeps only plans the person actually has connected; API key rows appear only when a key is saved. */
-export function visiblePlans(plans: readonly ProviderTierView[], ctx: ConnectedPlanContext): ProviderTierView[] {
-  const connectedSet = new Set<ProviderId>(ctx.connected);
-  const statusById = new Map<ProviderId, ProviderStatus>((ctx.statuses ?? []).map((s) => [s.id, s]));
-  return plans.filter((p) => {
-    if (p.provider === 'claude-api') return ctx.hasClaudeApiKey;
-    if (p.provider === 'api') return ctx.hasApiKeyConnection;
-    if (!connectedSet.has(p.provider)) return false;
-    const st = statusById.get(p.provider);
-    if (st && (!st.ok || st.unused)) return false;
-    return true;
-  });
+  return PLAN_NAMES[p] ?? aiName(p) ?? p;
 }
 
 /** True when a project has any combined or per-model percentage limit set. */
@@ -153,97 +126,6 @@ export function validateLimitDraft(
       paused: draft.paused,
     },
   };
-}
-
-function UsageMeter({ percent, label }: { percent: number | null; label: string }) {
-  const clamped = percent === null ? 0 : Math.min(100, Math.max(0, Math.round(percent)));
-  const tone = percent !== null && percent >= 95 ? 'full' : percent !== null && percent >= 80 ? 'high' : '';
-  return (
-    <div className="ul-meter-wrap">
-      <div
-        className={`ul-meter ${tone}`}
-        role="meter"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={clamped}
-      >
-        <span style={{ width: `${clamped}%` }} />
-      </div>
-      <span className="ul-meter-value">{percent === null ? 'Unlimited' : `${clamped}%`}</span>
-    </div>
-  );
-}
-
-function PlanRow({
-  reportedName,
-  plan,
-  onChanged,
-  onError,
-}: {
-  reportedName?: string | null;
-  plan: ProviderTierView;
-  onChanged(): void;
-  onError(message: string): void;
-}) {
-  const idPrefix = useId();
-  const [cap, setCap] = useState(plan.monthlyUsdCap === null ? '' : String(plan.monthlyUsdCap));
-  useEffect(() => setCap(plan.monthlyUsdCap === null ? '' : String(plan.monthlyUsdCap)), [plan.monthlyUsdCap]);
-
-  const update = (tierId: BudgetTierId, monthlyUsdCap?: number | null) => {
-    void unwrap(
-      api.budgets.setTier({
-        provider: plan.provider,
-        tierId,
-        ...(monthlyUsdCap === undefined ? {} : { monthlyUsdCap }),
-      }),
-    )
-      .then(onChanged)
-      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
-  };
-
-  const isApiUsd = plan.tierId === 'api_usd';
-  const name = planDisplayName(plan.provider);
-
-  return (
-    <div className="set-row ul-plan-row" data-testid={`limit-plan-${plan.provider}`}>
-      <label className="set-row-label ul-plan-name" htmlFor={`${idPrefix}-size`}>
-        {name}
-      </label>
-      <div className="ul-plan-controls">
-        {isApiUsd && (
-          <input
-            className="text-input ul-cap-input"
-            type="number"
-            min={0}
-            step={1}
-            placeholder="$ cap"
-            aria-label={`${name} monthly dollar cap`}
-            value={cap}
-            onChange={(e) => setCap(e.target.value)}
-            onBlur={() => update('api_usd', cap.trim() === '' ? null : Math.max(0, Number(cap) || 0))}
-            data-testid={`limit-plan-cap-${plan.provider}`}
-          />
-        )}
-        <Select
-          id={`${idPrefix}-size`}
-          className="text-input ul-plan-select"
-          value={plan.tierId}
-          onChange={(e) => update(e.target.value as BudgetTierId)}
-          data-testid={`limit-plan-select-${plan.provider}`}
-        >
-          {(Object.keys(PLAN_SIZE_LABEL) as BudgetTierId[]).map((id) => (
-            <option key={id} value={id}>
-              {id === plan.tierId && reportedName
-                ? `${reportedName[0]!.toUpperCase()}${reportedName.slice(1)} plan, counted as ${PLAN_SIZE_LABEL[id].toLowerCase()}`
-                : PLAN_SIZE_LABEL[id]}
-            </option>
-          ))}
-        </Select>
-        <UsageMeter percent={plan.projectedPercent} label={`${name} plan usage`} />
-      </div>
-    </div>
-  );
 }
 
 function LimitDialog({
@@ -517,28 +399,6 @@ function LimitDialog({
   );
 }
 
-/**
- * What the page shows. Who is signed in is read only when asked for (null: not asked, or no answer):
- * that starts each AI's own program, and the rest starts none. Those can take seconds, so the numbers are
- * read after them: read before, they would put back what a turn that ended meanwhile had already changed.
- */
-export async function readLimits(signIns: boolean) {
-  const statuses = signIns ? await api.providers.status().catch(() => null) : null;
-  const [plans, state, settings, connections] = await Promise.all([
-    unwrap(api.budgets.tiers()),
-    unwrap(api.orchestrator.state()),
-    api.settings.get().catch(() => null),
-    api.connections.list().catch(() => null),
-  ]);
-  return {
-    plans,
-    state,
-    hasClaudeApiKey: settings?.ok ? Boolean(settings.data.apiKeys.tier2) : null,
-    hasApiKeyConnection: connections?.ok ? connections.data.some((c) => c.hasKey && c.kind !== 'ollama') : null,
-    statuses: statuses?.ok ? statuses.data : null,
-  };
-}
-
 /** Calls `reload` after a chat's turn ends, once for turns that end together, until stopped. */
 export function onTurnsEnded(reload: () => void): () => void {
   const soon = createBusyDebouncer(reload);
@@ -553,51 +413,37 @@ export function onTurnsEnded(reload: () => void): () => void {
 
 export function UsageLimitsPane({
   settingsOpen = false,
+  onBack,
   onError,
 }: {
   /** Settings is open over this page: sign-ins changed there show once it closes. */
   settingsOpen?: boolean;
+  /** To Plans and usage, where this page is opened from. */
+  onBack(): void;
   onError(message: string): void;
 }) {
   const rec = useRedactor();
-  const [claudePlan, setClaudePlan] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    void api.usage
-      .plan({ refresh: false })
-      .then((r) => {
-        if (live && r.ok) setClaudePlan(r.data.plan);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
-  const [plans, setPlans] = useState<ProviderTierView[]>([]);
+  const { accounts, plans, checking, check } = usePlans();
   const [state, setState] = useState<OrchestratorState | null>(null);
-  const [statuses, setStatuses] = useState<ProviderStatus[]>([]);
-  const [hasClaudeApiKey, setHasClaudeApiKey] = useState(false);
-  const [hasApiKeyConnection, setHasApiKeyConnection] = useState(false);
-
+  const [report, setReport] = useState<UsageReport | null>(null);
   const [loading, setLoading] = useState(true);
-
   const loadingPhase = useLoadingPhase(loading);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
   const [resumingId, setResumingId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const load = useCallback(
-    async (showSpinner = false, signIns = showSpinner) => {
+    async (showSpinner = false) => {
       if (showSpinner) setLoading(true);
       setLoadError(null);
       try {
-        const now = await readLimits(signIns);
-        setPlans(now.plans);
-        setState(now.state);
-        if (now.hasClaudeApiKey !== null) setHasClaudeApiKey(now.hasClaudeApiKey);
-        if (now.hasApiKeyConnection !== null) setHasApiKeyConnection(now.hasApiKeyConnection);
-        if (now.statuses) setStatuses(now.statuses);
+        // What answered this month says which AIs are mine; without it, the ones that say how much is left do.
+        const [now, month] = await Promise.all([
+          unwrap(api.orchestrator.state()),
+          unwrap(api.usage.report()).catch(() => null),
+        ]);
+        setState(now);
+        if (month) setReport(month);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         setLoadError(msg);
@@ -617,54 +463,51 @@ export function UsageLimitsPane({
 
   const wasOpen = useRef(settingsOpen);
   useEffect(() => {
-    if (wasOpen.current && !settingsOpen) void load(false, true);
+    if (wasOpen.current && !settingsOpen) {
+      void load();
+      check(false);
+    }
     wasOpen.current = settingsOpen;
-  }, [load, settingsOpen]);
+  }, [load, check, settingsOpen]);
 
   const shownPlans = useMemo(
     () =>
-      visiblePlans(plans, {
-        connected: state?.connected ?? [],
-        statuses,
-        hasClaudeApiKey,
-        hasApiKeyConnection,
-      }),
-    [plans, state?.connected, statuses, hasClaudeApiKey, hasApiKeyConnection],
-  );
-
-  const meteredProviders = useMemo(
-    () => shownPlans.filter((p) => p.tierId !== 'ollama_local').map((p) => p.provider),
-    [shownPlans],
-  );
-
-  const anyUncalibrated = useMemo(
-    () => shownPlans.some((p) => p.tierId !== 'ollama_local' && p.tierId !== 'api_usd' && !p.calibrated),
-    [shownPlans],
+      plansShown(
+        accounts,
+        plans,
+        new Set<string>(report?.periods.find((x) => x.key === 'month')?.rows.map((x) => x.provider) ?? []),
+      ),
+    [accounts, plans, report],
   );
 
   const editingProject = useMemo(
     () => (editingId ? (state?.games.find((g) => g.gameId === editingId) ?? null) : null),
     [editingId, state?.games],
   );
+  // The plans on this page, and whatever this project has a limit for already, so it can be changed.
+  const meteredProviders = useMemo(
+    () => [
+      ...new Set([
+        ...shownPlans.map((a) => a.provider),
+        ...(Object.keys(editingProject?.budget.perProvider ?? {}) as ProviderId[]),
+      ]),
+    ],
+    [shownPlans, editingProject],
+  );
 
-  const handleRecheck = async () => {
-    setChecking(true);
-    try {
-      const refreshed = await unwrap(api.budgets.recheck({}));
-      setPlans(refreshed);
-      await load(false, true);
-    } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setChecking(false);
-    }
+  const handleRecheck = () => {
+    check(true);
+    // The share of each project is worked out from the same readings.
+    unwrap(api.budgets.recheck({}))
+      .then(() => load())
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
   };
 
   const handleResume = async (projectId: string) => {
     setResumingId(projectId);
     try {
       await unwrap(api.orchestrator.setPaused({ gameId: projectId, paused: false }));
-      await load(false);
+      await load();
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -675,15 +518,19 @@ export function UsageLimitsPane({
   return (
     <section className="settings ul-page" data-testid="usage-limits-pane">
       <div className="page">
-        <h1>Usage limits</h1>
+        <button type="button" className="ghost small ul-back" onClick={onBack} data-testid="limits-back">
+          <Icon name="chevronLeft" size={14} />
+          Back to plans and usage
+        </button>
+        <h1>Limits for each project</h1>
         <p className="page-intro">
-          Nothing here is required. Set a limit only if you want a project to stop or slow down before it uses too much
-          of your plans.
+          You need no limits here. Set one only if a project should stop or slow down before it uses too much of your
+          plans.
         </p>
 
         {loadingPhase === 'loader' && (
           <div className="set-card ul-state-card" data-testid="usage-limits-loading">
-            <p className="muted">Loading your plans and project limits...</p>
+            <p className="muted">Loading your projects and their limits.</p>
           </div>
         )}
 
@@ -700,47 +547,7 @@ export function UsageLimitsPane({
 
         {loadingPhase === 'ready' && !loadError && (
           <>
-            <SettingsGroup
-              title="Your plans"
-              actions={
-                <button
-                  type="button"
-                  className="secondary small"
-                  disabled={checking}
-                  onClick={() => void handleRecheck()}
-                  data-testid="limits-recheck"
-                >
-                  <Icon name="refresh" size={13} />
-                  {checking ? 'Checking...' : 'Re-check usage'}
-                </button>
-              }
-              testId="limits-plans-group"
-            >
-              {shownPlans.length === 0 ? (
-                <div className="ul-empty-row muted" data-testid="limits-no-plans">
-                  No plans connected yet. Connect an AI in Settings to track plan usage here.
-                </div>
-              ) : (
-                shownPlans.map((p) => (
-                  <PlanRow
-                    key={p.provider}
-                    plan={p}
-                    reportedName={p.provider === 'claude' ? claudePlan : null}
-                    onChanged={() => void load(false)}
-                    onError={onError}
-                  />
-                ))
-              )}
-            </SettingsGroup>
-            {shownPlans.length > 0 && (
-              <p className="ul-card-footnote muted" data-testid="limits-plans-footnote">
-                {anyUncalibrated
-                  ? 'Nightport estimates usage from these chats until your provider reports it.'
-                  : 'Between provider checks, Nightport estimates usage from these chats.'}
-              </p>
-            )}
-
-            <SettingsGroup title="Project limits" testId="limits-projects-group">
+            <SettingsGroup title="Your projects" testId="limits-projects-group">
               {!state || state.games.length === 0 ? (
                 <div className="ul-empty-row muted" data-testid="limits-empty-projects">
                   No projects yet. Add one on Home, then you can set a limit for it here.
@@ -767,7 +574,8 @@ export function UsageLimitsPane({
                           )}
                         </div>
                         <div className="set-row-hint">
-                          {describeProjectLimit(proj)} · {used}% used
+                          {describeProjectLimit(proj)}. Used about {used}% of your plans{' '}
+                          {WINDOW_IN[proj.budget.windowKind]}
                         </div>
                       </div>
                       <div className="ul-project-actions">
@@ -796,6 +604,28 @@ export function UsageLimitsPane({
                 })
               )}
             </SettingsGroup>
+
+            <SettingsGroup
+              title="Your plans"
+              actions={
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled={checking}
+                  onClick={handleRecheck}
+                  data-testid="limits-recheck"
+                >
+                  <Icon name="refresh" size={13} />
+                  {checking ? 'Checking' : 'Check again'}
+                </button>
+              }
+              testId="limits-plans-group"
+            >
+              <PlanRows accounts={shownPlans} plans={plans} />
+            </SettingsGroup>
+            <p className="ul-card-footnote muted" data-testid="limits-plans-footnote">
+              How much a project used is worked out from its chats here, so it is not exact.
+            </p>
           </>
         )}
 

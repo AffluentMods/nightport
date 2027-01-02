@@ -1,61 +1,188 @@
 <script>
+	// Eight apps, from the checked facts. The words are in $lib/compare.js.
+	import { AHEAD, APPS, groupsFor, PAGES, PICK, readOn, WEAK } from '$lib/compare.js';
+	import Claims from '$lib/components/Claims.svelte';
+	import FactTable from '$lib/components/FactTable.svelte';
+	import HowChecked from '$lib/components/HowChecked.svelte';
 	import { SITE_URL } from '$lib/site.js';
 
-	const choices = [
-		['Nightport', 'Keep decisions with the work', 'Ask several models to discuss a plan in a huddle, keep the decision in Markdown and review changes beside the chat. Runs on Windows, macOS and Linux. Android is on Google Play. iOS is coming soon.', '/features', 'Nightport features'],
-		['Orca', 'Delegate from an issue or conversation', 'Ask a bot in Slack, Linear or GitHub to work on a pull request, or run several agents side by side, each in its own Git worktree. It has Mac and phone apps today.', 'https://orca.dev/', 'Orca website'],
-		['T3 Code', 'Manage agents across computers', 'Connect subscriptions you already use and follow agents on different computers from one inbox, including from your phone. Try this if you regularly move between machines.', 'https://t3.codes/', 'T3 Code website'],
-		['VS Code with Copilot', 'Stay close to your editor', 'Use the editor for hands-on changes and the agents interface for parallel sessions, worktrees and pull request review. Try this first if your team already works in VS Code.', 'https://code.visualstudio.com/docs/copilot/overview', 'VS Code documentation'],
-		['Cursor', 'Delegate from inside an editor', 'Make targeted edits yourself and hand larger tasks to agents, including cloud agents that run in parallel on their own computers. It also reviews pull requests on GitHub.', 'https://cursor.com/', 'Cursor website'],
-		['ChatGPT desktop app', 'Keep Codex projects together', 'Choose Codex in the sidebar for coding, run projects in parallel and follow long tasks. Try this if you mostly use Codex and want to stay in OpenAI’s own app.', 'https://learn.chatgpt.com/docs/app', 'ChatGPT documentation']
-	];
+	const ids = APPS.map((a) => a.id);
+	const others = APPS.filter((a) => a.id !== 'nightport');
+	const groups = groupsFor(ids);
+	const count = groups.reduce((n, g) => n + g.rows.length, 0);
+	const pages = /** @type {Record<string, { slug: string }>} */ (PAGES);
+	const pick = (/** @type {string} */ id) => `Pick it if ${PICK[id][0].toLowerCase()}${PICK[id].slice(1)}`;
+	const title = 'Nightport vs T3 Code, Orca and five more AI coding apps';
+	const description = `Who should pick which AI coding app, and where each is ahead of Nightport: ${count} points on ${ids.length} apps, each with its source.`;
 </script>
 
 <svelte:head>
-	<title>Nightport vs Orca, T3 Code and other AI coding apps</title>
-	<meta name="description" content="Compare Nightport with Orca, T3 Code, VS Code, Cursor and the ChatGPT desktop app for everyday coding workflows." />
+	<title>{title}</title>
+	<meta name="description" content={description} />
+	<meta property="og:title" content={title} />
+	<meta property="og:description" content={description} />
+	<meta property="og:url" content={`${SITE_URL}/compare`} />
+	<meta property="og:image" content={`${SITE_URL}/og-image.jpg`} />
 	<link rel="canonical" href={SITE_URL + '/compare'} />
+	<!-- On a narrow page: one app beside Nightport and the groups closed. Without it everything is open. -->
+	<script src="/folds.js" defer></script>
 </svelte:head>
 
 <div class="container">
-	<header class="page-head">
-		<p class="eyebrow">Compare apps</p>
-		<h1>Where does your work start?</h1>
-		<p class="lead">A conversation, a ticket or a line of code? Pick the workflow you repeat every day and see which app makes it easiest.</p>
+	<header>
+		<h1>Which app fits you?</h1>
+		<p class="lead">Eight apps that put AI to work on your code: who each one suits, and where it is ahead of ours.</p>
+		<p class="quiet">Checked {readOn(ids)}. We make Nightport, so every answer links to where we read it.</p>
 	</header>
-	{#each choices as [name, task, detail, href, source], index}
-		<article class:ours={index === 0}>
-			<h2>{name}</h2>
-			<div>
-				<h3>{task}</h3>
-				<p>{detail}</p>
-				{#if name === 'Orca' || name === 'T3 Code'}
-					<p><a href={name === 'Orca' ? '/compare/orca' : '/compare/t3-code'}>Nightport and {name} side by side <span aria-hidden="true">→</span></a></p>
-				{/if}
-				<a {href}>{source} <span aria-hidden="true">{index === 0 ? '→' : '↗'}</span></a>
-			</div>
-		</article>
-	{/each}
-	<p class="note">Checked December 31, 2026 against each product’s own pages. Features overlap, and availability can vary by platform and plan.</p>
-	<section>
-		<h2>Try the same task in two apps.</h2>
-		<p>Ask each to explain a small project, propose one change and wait for approval. Come back tomorrow. Can you find the reasoning, see what changed and ask a second model to review it?</p>
-		<div class="next">
-			<a class="btn btn-primary" href="/start">Set up Nightport with your AI</a>
-			<a href="/docs/security">Review privacy and permissions</a>
+
+	<section class="pair">
+		<div>
+			<h2>Nightport</h2>
+			<p class="pick">{pick('nightport')}</p>
+			<p class="act"><a class="btn btn-primary" href="/download">Download Nightport</a></p>
+		</div>
+		<div>
+			<h3>Know this before you pick it</h3>
+			<Claims claims={WEAK} links={false} />
 		</div>
 	</section>
+
+	<div class="pair">
+		{#each others as a (a.id)}
+			<section>
+				<h2>{a.name}</h2>
+				<p class="pick">{pick(a.id)}</p>
+				<h3>Ahead of Nightport</h3>
+				{#if pages[a.id]}
+					<Claims claims={AHEAD[a.id].slice(0, 3)} links={false} />
+					<p class="act"><a href={`/compare/${pages[a.id].slug}`}>All {AHEAD[a.id].length} points, and Nightport vs {a.name} side by side</a></p>
+				{:else}
+					<Claims claims={AHEAD[a.id]} links={false} />
+				{/if}
+			</section>
+		{/each}
+	</div>
 </div>
 
+<div class="wide">
+	<h2 id="side">All eight on {count} points</h2>
+	<fieldset>
+		<legend>Show Nightport beside</legend>
+		<label><input type="radio" name="app" value="all" checked /> All seven</label>
+		{#each others as a (a.id)}
+			<label><input type="radio" name="app" value={a.id} /> {a.name}</label>
+		{/each}
+	</fieldset>
+	<nav aria-label="Groups of points">
+		{#each groups as g (g.id)}<a href={`#${g.id}`}>{g.name}</a>{/each}
+	</nav>
+	<FactTable apps={ids} folds />
+</div>
+<div class="container"><HowChecked apps={ids} /></div>
+
 <style>
-	.container { max-width:1024px }
-	article { display:grid; grid-template-columns: minmax(160px,1fr) 2.3fr; gap:24px; padding:32px clamp(16px,3vw,36px); border-bottom:1px solid var(--color-border) }
-	.ours { background:linear-gradient(110deg,var(--color-raised),var(--color-chrome)); border:1px solid var(--color-brand-line); border-radius:18px }
-	h2 { font-size:1.55rem; line-height:1.22; letter-spacing:-.035em }
-	h3 { font-size:1.12rem }
-	p { color:var(--color-text-2); line-height:1.65; margin:8px 0 14px }
-	.note { font-size:.9rem; color:var(--color-text-3); margin-top:20px }
-	section { margin-top:56px; max-width:70ch }
-	.next { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; margin-top:20px }
-	@media(max-width:640px) { article { grid-template-columns:1fr; gap:12px } }
+	header {
+		max-width: 800px;
+		padding: clamp(40px, 6vw, 80px) 0 48px;
+	}
+	h1 {
+		margin-bottom: 18px;
+	}
+	.quiet {
+		margin-top: 14px;
+		color: var(--color-text-3);
+		font-size: 15px;
+	}
+	section {
+		padding: 32px 0 40px;
+		border-top: 1px solid var(--color-border);
+	}
+	h2 {
+		font-size: clamp(1.4rem, 1.2rem + 0.8vw, 1.8rem);
+	}
+	h3 {
+		margin: 20px 0 12px;
+		font-size: 1rem;
+	}
+	.pick {
+		margin-top: 10px;
+		font-size: 1.0625rem;
+		line-height: 1.55;
+	}
+	.act {
+		margin-top: 18px;
+	}
+	.pair {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		column-gap: clamp(32px, 6vw, 88px);
+	}
+	section.pair h3 {
+		margin-top: 6px;
+	}
+	#side {
+		margin-top: 56px;
+	}
+	.wide {
+		max-width: 1560px;
+		margin: 0 auto;
+		padding: 0 24px;
+	}
+	.wide:has(input:not([value='all']):checked) {
+		max-width: var(--content);
+	}
+	fieldset {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px 22px;
+		max-width: 1200px;
+		margin: 16px 0 12px;
+		padding: 0;
+		border: 0;
+	}
+	legend {
+		margin-bottom: 4px;
+		padding: 0;
+		color: var(--color-text-3);
+	}
+	label {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 36px;
+		cursor: pointer;
+	}
+	input {
+		width: 18px;
+		height: 18px;
+		margin: 0;
+		accent-color: var(--color-brand);
+	}
+	nav {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 22px;
+	}
+	nav a {
+		display: inline-block;
+		padding: 6px 0;
+	}
+	/* One app beside Nightport, without a script. */
+	.wide:has([value='t3code']:checked) :global([data-app]:not([data-app='nightport'], [data-app='t3code'])),
+	.wide:has([value='orca']:checked) :global([data-app]:not([data-app='nightport'], [data-app='orca'])),
+	.wide:has([value='conductor']:checked) :global([data-app]:not([data-app='nightport'], [data-app='conductor'])),
+	.wide:has([value='claude-desktop']:checked) :global([data-app]:not([data-app='nightport'], [data-app='claude-desktop'])),
+	.wide:has([value='chatgpt-codex']:checked) :global([data-app]:not([data-app='nightport'], [data-app='chatgpt-codex'])),
+	.wide:has([value='cursor']:checked) :global([data-app]:not([data-app='nightport'], [data-app='cursor'])),
+	.wide:has([value='vscode']:checked) :global([data-app]:not([data-app='nightport'], [data-app='vscode'])) {
+		display: none !important;
+	}
+	@media (max-width: 800px) {
+		.pair {
+			grid-template-columns: 1fr;
+		}
+		section.pair h3 {
+			margin-top: 28px;
+		}
+	}
 </style>

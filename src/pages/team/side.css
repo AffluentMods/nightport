@@ -1,0 +1,119 @@
+/* Try it side by side: who makes a version, the versions next to each other, and what each changed. */
+.side-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+}
+
+.side-pick select {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.side-job {
+  margin: 0;
+  max-width: 68ch;
+  font-size: var(--text-nav);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.side-scroll {
+  overflow-x: auto;
+}
+
+.side-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 14px;
+}
+
+/* What they changed stays in columns, which move sideways when there is no room. */
+.side-grid.is-files {
+  grid-template-columns: repeat(var(--n, 2), minmax(300px, 1fr));
+}
+
+.side-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.side-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.side-head h2 {
+  flex: 1 1 90px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.side-says {
+  margin: 0;
+  font-size: var(--text-nav);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.side-says.is-bad {
+  color: var(--color-danger);
+}
+
+.side-size {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.side-card .tu-buttons {
+  margin-top: auto;
+}
+
+.side-changes {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.side-changes:focus {
+  outline: none;
+}
+
+.side-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: var(--text-sm);
+}
+
+.side-change {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.side-change .diff-view {
+  max-height: 60vh;
+}
+
+.side-none {
+  margin: 0;
+  padding: 18px;
+  border: 1px dashed var(--color-border-subtle);
+  border-radius: 12px;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}

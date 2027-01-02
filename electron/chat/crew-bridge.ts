@@ -4,6 +4,7 @@
 // names the key and acts as that chat only. Only list_chats, message_chat, usage and start_huddle go through here, and
 // a message still waits for my OK on a card in the Codex chat. No Electron imports.
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +27,8 @@ export class CrewBridge {
   private server: net.Server | null = null;
   private readonly calls = new Map<string, CrewCall>();
   readonly address: string;
+  /** macOS and Linux: the folder the socket is in, which only I may open. */
+  private folder: string | null = null;
 
   constructor(address?: string) {
     const id = randomBytes(8).toString('hex');
@@ -33,7 +36,8 @@ export class CrewBridge {
       address ??
       (process.platform === 'win32'
         ? `\\\\.\\pipe\\nightport-crew-${id}`
-        : path.join(os.tmpdir(), `nightport-crew-${id}.sock`));
+        : path.join(os.tmpdir(), `nightport-crew-${id}`, 'pipe'));
+    if (!address && process.platform !== 'win32') this.folder = path.dirname(this.address);
   }
 
   start(): Promise<void> {
@@ -41,6 +45,8 @@ export class CrewBridge {
     const server = net.createServer((socket) => this.serve(socket));
     this.server = server;
     return new Promise((resolve, reject) => {
+      // Closed to everybody else before the socket is there. It fails when somebody made that folder first.
+      if (this.folder) mkdirSync(this.folder, { mode: 0o700 });
       server.once('error', reject);
       server.listen(this.address, () => {
         server.off('error', reject);
@@ -63,6 +69,7 @@ export class CrewBridge {
   close(): void {
     this.calls.clear();
     this.server?.close();
+    if (this.server && this.folder) rmSync(this.folder, { recursive: true, force: true });
     this.server = null;
   }
 

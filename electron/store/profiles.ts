@@ -7,10 +7,14 @@ import {
   CONNECTION_KIND_NAMES,
   CREW_ROLE_INSTRUCTION_MAX,
   CREW_ROLE_NAME_MAX,
+  PROFILE_ALWAYS_MAX,
   PRIVATE_CONNECTION_KINDS,
   PROFILE_ICONS,
   PUBLIC_CONNECTION_KINDS,
+  VERSION_PROVIDERS,
   isProfileColor,
+  type AiVersion,
+  type AiVersionInput,
   type Connection,
   type ConnectionKind,
   type Crew,
@@ -21,6 +25,7 @@ import {
   type ModelProfileInput,
 } from '../shared/profiles';
 import { UserError } from './repo';
+import { inTransaction } from './transaction';
 
 interface ConnectionRow {
   id: string;
@@ -32,6 +37,16 @@ interface ConnectionRow {
   check_at: number | null;
   created_at: number;
 }
+
+/** What each profile should always do, by its id: one setting, so an older Nightport can still read the table. */
+const ALWAYS_KEY = 'profiles.always';
+
+/**
+ * My versions of the AIs I am signed in to, in my order. A setting, not rows of model_profiles: those need a
+ * connection, and an older Nightport would offer them as models on a key. A chat on one keeps its AI's provider and
+ * has the version's id in profile_id, which an older Nightport reads for chats on a key only.
+ */
+const VERSIONS_KEY = 'versions.own';
 
 export type BareConnection = Omit<Connection, 'hasKey'>;
 
@@ -213,17 +228,29 @@ export class Profiles {
     return this.getConnection(id);
   }
 
-  /** Refused while a profile uses it, so no chat is left on a connection that's gone. */
-  removeConnection(id: string): void {
+  /** Refused while a version uses it that isn't to go with it, so no chat is left on a connection that's gone. */
+  mayRemoveConnection(id: string, withProfiles: readonly string[] = []): void {
     this.bareConnection(id);
-    const used = this.db.prepare('SELECT name FROM model_profiles WHERE connection_id = ?').all(id) as {
+    const used = this.db.prepare('SELECT id, name FROM model_profiles WHERE connection_id = ?').all(id) as {
+      id: string;
       name: string;
     }[];
-    if (used.length)
+    const others = used.filter((u) => !withProfiles.includes(u.id));
+    if (others.length)
       throw new UserError(
-        `Profiles use this connection: ${used.map((u) => u.name).join(', ')}. Remove or move them first.`,
+        `These still run on it: ${others.map((u) => u.name).join(', ')}. Change them to another AI or delete them first.`,
       );
-    this.db.prepare('DELETE FROM connections WHERE id = ?').run(id);
+    if (withProfiles.some((p) => !used.some((u) => u.id === p)))
+      throw new UserError('What runs on this key has changed meanwhile. Look at the list again.');
+  }
+
+  /** With the versions on it that were named, all of it or nothing. */
+  removeConnection(id: string, withProfiles: readonly string[] = []): void {
+    this.mayRemoveConnection(id, withProfiles);
+    inTransaction(this.db, () => {
+      for (const p of withProfiles) this.removeProfile(p);
+      this.db.prepare('DELETE FROM connections WHERE id = ?').run(id);
+    });
   }
 
   /** Forgets the last check (the address or key changed, so it no longer says anything). */
@@ -242,7 +269,34 @@ export class Profiles {
 
   // ---- Model profiles ----
 
-  private toProfile(r: ProfileRow): ModelProfile {
+  private alwaysMap(): Record<string, string> {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(ALWAYS_KEY) as
+      | { value: string }
+      | undefined;
+    try {
+      const map = JSON.parse(row?.value ?? '{}') as unknown;
+      return map && typeof map === 'object' && !Array.isArray(map) ? (map as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private putSetting(key: string, value: unknown): void {
+    this.db
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(key, JSON.stringify(value));
+  }
+
+  private setAlways(id: string, words: string | undefined): void {
+    const map = this.alwaysMap();
+    if ((map[id] ?? '') === (words ?? '')) return;
+    if (words) map[id] = words;
+    else delete map[id];
+    this.putSetting(ALWAYS_KEY, map);
+  }
+
+  private toProfile(r: ProfileRow, always: Record<string, string>): ModelProfile {
+    const words = always[r.id];
     return {
       id: r.id,
       name: r.name,
@@ -251,6 +305,7 @@ export class Profiles {
       icon: r.icon as ModelProfile['icon'],
       color: r.color,
       effort: (r.effort as ModelProfile['effort']) ?? null,
+      ...(typeof words === 'string' && words ? { always: words } : {}),
       order: r.ord,
       createdAt: r.created_at,
     };
@@ -259,9 +314,10 @@ export class Profiles {
   /** Profiles on a connection this edition can use, in my order. */
   listProfiles(): ModelProfile[] {
     const usable = new Set(this.bareConnections().map((c) => c.id));
+    const always = this.alwaysMap();
     return (this.db.prepare('SELECT * FROM model_profiles ORDER BY ord, created_at').all() as unknown as ProfileRow[])
       .filter((r) => usable.has(r.connection_id))
-      .map((r) => this.toProfile(r));
+      .map((r) => this.toProfile(r, always));
   }
 
   getProfile(id: string): ModelProfile {
@@ -270,22 +326,29 @@ export class Profiles {
     return p;
   }
 
-  private checkProfile(input: ModelProfileInput): Omit<ModelProfileInput, 'order'> {
+  /** What every version has, on a key or not. */
+  private checkLook(input: Pick<ModelProfileInput, 'name' | 'icon' | 'color' | 'effort' | 'always'>) {
     const name = textOf(input.name, 'name', 40);
-    this.bareConnection(input.connectionId);
-    const model = textOf(input.model, 'model', 120);
     if (!(PROFILE_ICONS as readonly string[]).includes(input.icon)) throw new UserError('Pick one of the icons.');
     if (!isProfileColor(input.color)) throw new UserError('Pick a color.');
     if (input.effort !== null && !['low', 'medium', 'high'].includes(input.effort))
       throw new UserError('Effort is low, medium, high or the model default.');
+    const always = (input.always ?? '').trim();
+    if (always.length > PROFILE_ALWAYS_MAX)
+      throw new UserError(`What it should always do is too long (at most ${PROFILE_ALWAYS_MAX} characters).`);
     return {
       name,
-      connectionId: input.connectionId,
-      model,
       icon: input.icon,
       color: input.color.toLowerCase(),
       effort: input.effort,
+      ...(always ? { always } : {}),
     };
+  }
+
+  private checkProfile(input: ModelProfileInput): Omit<ModelProfileInput, 'order'> {
+    const look = this.checkLook(input);
+    this.bareConnection(input.connectionId);
+    return { ...look, connectionId: input.connectionId, model: textOf(input.model, 'model', 120) };
   }
 
   addProfile(input: ModelProfileInput): ModelProfile {
@@ -297,6 +360,7 @@ export class Profiles {
         'INSERT INTO model_profiles (id, name, connection_id, model, icon, color, effort, ord, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(id, p.name, p.connectionId, p.model, p.icon, p.color, p.effort, (last.m ?? -1) + 1, this.now());
+    this.setAlways(id, p.always);
     return this.getProfile(id);
   }
 
@@ -308,6 +372,8 @@ export class Profiles {
         'UPDATE model_profiles SET name = ?, connection_id = ?, model = ?, icon = ?, color = ?, effort = ? WHERE id = ?',
       )
       .run(p.name, p.connectionId, p.model, p.icon, p.color, p.effort, id);
+    // Left out: a page or a phone that doesn't know of it keeps what was there.
+    if (input.always !== undefined) this.setAlways(id, p.always);
     return this.getProfile(id);
   }
 
@@ -315,6 +381,7 @@ export class Profiles {
   removeProfile(id: string): void {
     this.getProfile(id);
     this.db.prepare('DELETE FROM model_profiles WHERE id = ?').run(id);
+    this.setAlways(id, undefined);
     this.db.prepare('UPDATE chats SET profile_id = NULL WHERE profile_id = ?').run(id);
     // A crew always has someone in it: one left empty goes with its last profile.
     for (const c of this.listCrews())
@@ -341,6 +408,113 @@ export class Profiles {
     const set = this.db.prepare('UPDATE model_profiles SET ord = ? WHERE id = ?');
     [...first, ...rest].forEach((id, i) => set.run(i, id));
     return this.listProfiles();
+  }
+
+  // ---- Versions of the AIs I am signed in to ----
+
+  /** As they are saved, also one this Nightport can't read (from a newer one): it stays when the others change. */
+  private rawVersions(): unknown[] {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(VERSIONS_KEY) as
+      | { value: string }
+      | undefined;
+    try {
+      const all = JSON.parse(row?.value ?? '[]') as unknown;
+      return Array.isArray(all) ? all : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private toVersion(raw: unknown, order: number): AiVersion | null {
+    const v = raw as Partial<AiVersion> | null;
+    if (!v || typeof v !== 'object' || typeof v.id !== 'string' || typeof v.createdAt !== 'number') return null;
+    if (!v.on || !(VERSION_PROVIDERS as readonly string[]).includes(v.on.provider)) return null;
+    try {
+      const { always, ...look } = this.checkLook(v as AiVersionInput);
+      return {
+        id: v.id,
+        ...look,
+        ...(always ? { always } : {}),
+        connectionId: '',
+        model: typeof v.model === 'string' ? v.model : '',
+        on: { provider: v.on.provider, account: typeof v.on.account === 'string' ? v.on.account : null },
+        order,
+        createdAt: v.createdAt,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  listVersions(): AiVersion[] {
+    return this.rawVersions()
+      .map((v, i) => this.toVersion(v, i))
+      .filter((v): v is AiVersion => v !== null);
+  }
+
+  /** The version with this id; null for none, and for a profile on a key. */
+  findVersion(id: string | null | undefined): AiVersion | null {
+    return id ? (this.listVersions().find((v) => v.id === id) ?? null) : null;
+  }
+
+  getVersion(id: string): AiVersion {
+    const v = this.findVersion(id);
+    if (!v) throw new UserError('That version no longer exists.');
+    return v;
+  }
+
+  private checkVersion(input: AiVersionInput): AiVersionInput {
+    const look = this.checkLook(input);
+    const { provider, account } = input.on;
+    if (!(VERSION_PROVIDERS as readonly string[]).includes(provider)) throw new UserError('Pick what it is based on.');
+    const model = (input.model ?? '').trim();
+    if (model.length > 120) throw new UserError('The model is too long (at most 120 characters).');
+    return {
+      ...look,
+      // The free AI has no levels, and only Claude and ChatGPT have accounts here.
+      effort: provider === 'ollama' ? null : look.effort,
+      model,
+      on: { provider, account: provider === 'claude' || provider === 'codex' ? account || null : null },
+    };
+  }
+
+  addVersion(input: AiVersionInput): AiVersion {
+    const v = { id: randomUUID(), ...this.checkVersion(input), createdAt: this.now() };
+    const all = this.rawVersions();
+    if (all.length >= 200) throw new UserError('That is as many versions as Nightport keeps. Delete one first.');
+    this.putSetting(VERSIONS_KEY, [...all, v]);
+    return this.getVersion(v.id);
+  }
+
+  updateVersion(id: string, input: AiVersionInput): AiVersion {
+    const was = this.getVersion(id);
+    const v = { id, ...this.checkVersion(input), createdAt: was.createdAt };
+    this.putSetting(
+      VERSIONS_KEY,
+      this.rawVersions().map((x) => ((x as { id?: unknown } | null)?.id === id ? v : x)),
+    );
+    return this.getVersion(id);
+  }
+
+  /** Chats on it stay on its AI, with its model and effort. */
+  removeVersion(id: string): void {
+    this.getVersion(id);
+    this.putSetting(
+      VERSIONS_KEY,
+      this.rawVersions().filter((x) => (x as { id?: unknown } | null)?.id !== id),
+    );
+    this.db.prepare('UPDATE chats SET profile_id = NULL WHERE profile_id = ?').run(id);
+  }
+
+  /** My order, as for profiles. */
+  reorderVersions(ids: string[]): AiVersion[] {
+    const at = new Map([...new Set(ids)].map((id, i) => [id, i]));
+    const place = (x: unknown) => at.get(String((x as { id?: unknown } | null)?.id)) ?? ids.length;
+    this.putSetting(
+      VERSIONS_KEY,
+      this.rawVersions().toSorted((a, b) => place(a) - place(b)),
+    );
+    return this.listVersions();
   }
 
   // ---- Crews ----

@@ -176,7 +176,7 @@ interface Live {
   keptAt: number;
 }
 
-const denied = () => new LinkError(401, 'unpaired', 'This PC may not read that one.');
+const denied = () => new LinkError(401, 'unpaired', 'This computer may not read that one.');
 const off = () => new LinkError(404, 'not_found', 'Not found.');
 const tooMany = () => new LinkError(429, 'rate_limited', 'Too many tries. Wait a minute.');
 
@@ -274,13 +274,13 @@ export class Computers implements ComputersFront {
 
   /** A line to paste on one other PC. Good for 10 minutes and one PC; that PC still needs my yes here. */
   invite(): { link: string; expiresAt: number } {
-    if (!this.sharing) throw new UserError('Turn on sharing with my other PCs first.');
+    if (!this.sharing) throw new UserError('Turn on sharing with my other computers first.');
     const place = this.d.place();
     const hosts = place?.hosts.filter(isNear) ?? [];
     if (!place || !hosts.length)
-      throw new UserError('This PC has no address on your own network that it can listen on.');
+      throw new UserError('This computer has no address on your own network that it can listen on.');
     if (this.saved().readers.length >= MAX_COMPUTERS)
-      throw new UserError(`At most ${MAX_COMPUTERS} PCs can read this one. Remove one first.`);
+      throw new UserError(`At most ${MAX_COMPUTERS} computers can read this one. Remove one first.`);
     const identityKey = keyText(this.d.identity().publicKey);
     const token = randomBytes(32).toString('base64url');
     this.invited = { token, expiresAt: this.now() + INVITE_MS };
@@ -296,13 +296,13 @@ export class Computers implements ComputersFront {
   approve(id: string): ComputersStatus {
     this.sweep();
     const a = this.asking.get(id);
-    if (!a) throw new UserError('That PC is no longer asking. Make a new invitation.');
+    if (!a) throw new UserError('That computer is no longer asking. Make a new invitation.');
     const { readers } = this.saved();
     // The same PC let in before: this takes that one's place.
     const before = readers.filter((r) => r.identityKey === a.identityKey);
     const kept = readers.filter((r) => r.identityKey !== a.identityKey);
     if (kept.length >= MAX_COMPUTERS)
-      throw new UserError(`At most ${MAX_COMPUTERS} PCs can read this one. Remove one first.`);
+      throw new UserError(`At most ${MAX_COMPUTERS} computers can read this one. Remove one first.`);
     const { code: _code, askedAt: _askedAt, ...who } = a;
     this.save({ readers: [...kept, { ...who, addedAt: this.now(), lastSeen: null }] });
     this.asking.delete(id);
@@ -321,7 +321,7 @@ export class Computers implements ComputersFront {
   /** Takes a PC's reading back: its next question is refused, and one being answered now gets nothing. */
   removeReader(id: string): ComputersStatus {
     const { readers } = this.saved();
-    if (!readers.some((r) => r.id === id)) throw new UserError('That PC can no longer read this one.');
+    if (!readers.some((r) => r.id === id)) throw new UserError('That computer can no longer read this one.');
     this.save({ readers: readers.filter((r) => r.id !== id) });
     this.tellRevoked(id);
     this.d.log.info('computer_removed', { id });
@@ -378,7 +378,7 @@ export class Computers implements ComputersFront {
     if (e instanceof LinkError) return errorResult(e);
     // The kind of error only: its words could hold something of a chat.
     this.d.log.warn('computers_failed', { error: e instanceof Error ? e.name : 'unknown' });
-    return errorResult(new LinkError(500, 'failed', 'Something went wrong on the PC.'));
+    return errorResult(new LinkError(500, 'failed', 'Something went wrong on that computer.'));
   }
 
   /** A hello that can't be opened, or from nobody I let in: refused, all in the same words. */
@@ -427,13 +427,13 @@ export class Computers implements ComputersFront {
     }
     this.used = { token: said.data.token, identityKey, id, expiresAt: this.invited!.expiresAt };
     this.invited = null;
-    const name = cleanName(said.data.name) || 'A PC';
+    const name = cleanName(said.data.name) || 'A computer';
     const code = pairingCode(result);
     this.asking.set(id, { id, pcId: said.data.pcId, name, identityKey, code, askedAt: now });
     this.d.log.info('computer_asks', { id });
     this.d.notify(
-      'Another PC asks to see this workspace',
-      `${name} wants to read your projects and chats as a tree. Say yes on the Workspace page, under Other PCs, only if its screen shows ${code} too.`,
+      'Another computer asks to see this workspace',
+      `${name} wants to read your projects and chats as a tree. Say yes on the Workspace page, under Other computers, only if its screen shows ${code} too.`,
     );
     this.d.changed?.();
     return frames;
@@ -500,10 +500,10 @@ export class Computers implements ComputersFront {
     const invite = readInvite(link);
     const key = this.d.identity();
     if (invite.pcId === this.d.pcId() || invite.identityKey === keyText(key.publicKey))
-      throw new UserError('That invitation is from this PC. Paste it on the other one.');
+      throw new UserError('That invitation is from this computer. Paste it on the other one.');
     const others = () => this.saved().sources.filter((s) => s.pcId !== invite.pcId);
     if (others().length >= MAX_COMPUTERS)
-      throw new UserError(`This PC can read at most ${MAX_COMPUTERS} others. Remove one first.`);
+      throw new UserError(`This computer can read at most ${MAX_COMPUTERS} others. Remove one first.`);
     let got: { id: string; code: string };
     try {
       got = await askToPair(invite, { key, pcId: this.d.pcId(), name: this.d.pcName() }, AbortSignal.timeout(30_000));
@@ -511,13 +511,13 @@ export class Computers implements ComputersFront {
       const why = e instanceof AskError ? e.why : 'refused';
       this.d.log.info('computer_follow_failed', { why });
       if (why === 'removed')
-        throw new UserError('That invitation is used up or too old. Make a new one on the other PC.');
+        throw new UserError('That invitation is used up or too old. Make a new one on the other computer.');
       throw new UserError(
         why === 'offline'
-          ? "The other PC can't be reached. Both have to be on the same network, and its firewall has to let Nightport through."
+          ? "The other computer can't be reached. Both have to be on the same network, and its firewall has to let Nightport through."
           : e instanceof AskError
             ? e.message
-            : "The other PC didn't answer as expected.",
+            : "The other computer didn't answer as expected.",
       );
     }
     for (const s of this.saved().sources) if (s.pcId === invite.pcId) this.forget(s.id);
@@ -729,4 +729,4 @@ export class Computers implements ComputersFront {
   }
 }
 
-const NOT_LET_IN = "That PC didn't let this one in. Make a new invitation there to try again.";
+const NOT_LET_IN = "That computer didn't let this one in. Make a new invitation there to try again.";

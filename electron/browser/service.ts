@@ -13,6 +13,8 @@ import { BrowserBridge } from './bridge';
 import { EXTENSION_FILES } from './extension-files';
 import {
   ACT_TOOLS,
+  UPLOAD_MIB,
+  UPLOAD_FILES,
   BROWSER_SERVER,
   LOOK_TOOLS,
   EXTENSION_ID,
@@ -53,8 +55,7 @@ interface TabSeen {
 }
 
 /** The files of one upload, together: what a form takes, and what fits through the link. */
-export const UPLOAD_MAX = 25 * 1024 * 1024;
-const UPLOAD_FILES = 10;
+export const UPLOAD_MAX = UPLOAD_MIB * 1024 * 1024;
 /** A big file takes longer than a click. */
 const UPLOAD_MS = 120_000;
 const MIME: Record<string, string> = {
@@ -78,7 +79,7 @@ const MIME: Record<string, string> = {
 };
 const mimeOf = (file: string) => MIME[path.extname(file).slice(1).toLowerCase()] ?? 'application/octet-stream';
 const kb = (n: number) =>
-  n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
+  n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KiB` : `${(n / 1048576).toFixed(1)} MiB`;
 
 /** A path on the card: a long one loses its middle, never its name, so no file goes unseen. */
 const shownPath = (p: string) => (p.length > 300 ? `${p.slice(0, 40)} ... ${p.slice(-255)}` : p);
@@ -479,7 +480,7 @@ export class BrowserService implements BrowserApi {
   async pickElement(): Promise<{ url: string; title: string; text: string }> {
     const bridge = this.bridge;
     if (!bridge || !this.enabled()) {
-      throw new Error('Turn on the browser extension in Settings, Browser first.');
+      throw new Error('Turn on the browser extension in Settings, Extra tools first.');
     }
     const st = bridge.status();
     if (!st.connected) {

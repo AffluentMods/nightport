@@ -954,7 +954,7 @@ export class DriveArchiveAdapter {
         ? 'Local staged copy verified against manifest checksums; an external remote checksum receipt is also recorded.'
         : copyState === 'cloud_attested'
           ? 'Local staged copy verified against manifest checksums; cloud upload was user-attested only (no remote checksum receipt).'
-          : 'Local staged copy verified on this PC only; cloud upload to Google Drive has NOT been verified.';
+          : 'Local staged copy verified on this computer only; cloud upload to Google Drive has NOT been verified.';
 
     return {
       archiveId: manifest.archiveId,

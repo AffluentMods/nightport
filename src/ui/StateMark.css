@@ -1,0 +1,60 @@
+/* Still state marks and metadata tags. No movement in lists or sidebar: glyph plus word carries meaning. */
+.ui-state,
+.ui-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.ui-state.is-compact {
+  padding: 0;
+  background: transparent;
+}
+
+.ui-state-waiting,
+.ui-state-silent,
+.ui-tag.tone-warn {
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+}
+
+.ui-state-failed,
+.ui-tag.tone-danger {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.ui-state-working,
+.ui-tag.tone-brand {
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+}
+
+.ui-state-finished,
+.ui-tag.tone-ok {
+  background: var(--color-ok-soft);
+  color: var(--color-ok);
+}
+
+.ui-tag.tone-neutral {
+  background: var(--color-selected);
+  color: var(--color-text-2);
+}
+
+/* Still hollow ring for working: distinct in shape from clock (waiting), x (failed) and check (finished) in grey. */
+.ui-state-ring {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid currentcolor;
+  background: transparent;
+  flex: none;
+}

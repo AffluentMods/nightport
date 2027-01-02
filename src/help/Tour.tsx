@@ -31,7 +31,7 @@ const STOPS: Stop[] = [
   {
     at: 'home-start',
     title: 'Everything starts here',
-    text: 'Write what you want, pick a project folder and an AI, and press **Start chat**. It works in that folder and shows you each step.',
+    text: 'Write what you want, pick the folder it is about and who answers, and press **Start**. The AI works in that folder and shows you each step.',
   },
   {
     at: 'nav-new-chat',
@@ -39,29 +39,29 @@ const STOPS: Stop[] = [
     text: 'The same thing without going back to Home. **Ctrl+N** does it too.',
   },
   {
-    at: 'nav-new-menu',
-    title: 'Several AIs at once',
-    text: 'This arrow starts more than a chat: a **Team** that builds together, a **Huddle** that agrees on an answer, **Compare** to try a task several ways, or one message to many chats.',
-  },
-  {
     at: 'needs-you-button',
     title: 'What waits for you',
-    text: 'When an AI has a question or something to approve, **Needs you** shows a number. It waits until you answer.',
+    text: 'When an AI has a question or wants your yes, **Needs you** shows a number. It waits until you answer.',
+  },
+  {
+    at: 'sidebar-more-toggle',
+    title: 'There is more, when you want it',
+    text: 'This shows or hides the rest: **Team up** for several AIs on one job, **Schedules** for work that repeats, and **Files and media** for pictures, sounds and 3D models.',
   },
   {
     at: 'assistant-button',
     title: "Don't know how? Ask",
-    text: '**Ask Nightport** sets things up for you and explains how anything here works. Try "How do I pair my phone?" **Ctrl+J** opens it, and **Ctrl+K** finds any chat or page.',
+    text: '**Ask** opens Ask Nightport. It sets things up for you and explains how anything here works. Try "How do I pair my phone?" The box beside it finds any chat, page or setting.',
   },
   {
     at: 'settings-button',
-    title: 'Your accounts and settings',
-    text: 'Sign in to Claude, ChatGPT or Gemini here, add keys and connect other apps.',
+    title: 'Your AIs and your settings',
+    text: 'Connect Claude, ChatGPT or Gemini here, or set up the free AI that runs on this computer. Your phone and backups are here too.',
   },
   {
     at: 'help-button',
     title: 'The guide is always here',
-    text: 'Every feature, step by step, with a button that takes you to it.',
+    text: 'How to do things, step by step, with a button that takes you to the right page.',
   },
 ];
 

@@ -122,10 +122,10 @@ export function OfficialCloudPane({
               <p className="muted">
                 This is where Affluent Labs&apos; own catalog of models and sounds will be, to search and add straight
                 into {projectId != null ? projectName : 'a project'}. There is nothing in it to browse yet. Your own
-                asset packs are under On this PC.
+                asset packs are under On this computer.
               </p>
               <button type="button" className="secondary small" onClick={onOpenLocal}>
-                Open packs on this PC
+                Open packs on this computer
               </button>
             </div>
           </div>
@@ -163,7 +163,7 @@ export function OfficialCloudPane({
           <div className="set-card vault-cloud-closed">
             <div>
               <strong>Sign in to use the Official Cloud</strong>
-              <p className="muted">It goes through your Nightport account. Sign in from Settings, Devices and phone.</p>
+              <p className="muted">It goes through your Nightport account. Sign in from Settings, Your phone.</p>
             </div>
           </div>
         ) : (

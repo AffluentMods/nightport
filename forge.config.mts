@@ -29,10 +29,13 @@ const runtime = resolveRuntimePackages(
   (name) => isBuildOnly(name) || (EDITION === 'public' && isCliProgram(name)),
 );
 // Anything another program runs or reads must be outside the asar archive: native binaries and the
-// memory server (system Node).
+// memory server and Codex's step hook (system Node).
 const unpack = [
   '**/.vite/build/stdio-server.cjs',
+  '**/.vite/build/step-hook.cjs',
   '**/.vite/build/performance-worker.cjs',
+  '**/.vite/build/backup-worker.cjs',
+  '**/.vite/build/undo-worker.cjs',
   '**/*.exe',
   '**/*.node',
   '**/conpty.dll',
@@ -88,7 +91,12 @@ const config: ForgeConfig = {
     executableName: 'Nightport',
     sanitizePackageJson: [defaultSanitizePackageJson, dropPrivateOnly],
     icon: path.join(ROOT, 'assets', 'icon'),
-    extraResource: [path.join(ROOT, 'LICENSE'), path.join(ROOT, 'THIRD_PARTY_NOTICES.md')],
+    extraResource: [
+      path.join(ROOT, 'LICENSE'),
+      path.join(ROOT, 'THIRD_PARTY_NOTICES.md'),
+      // A window on Linux has to bring its icon (electron/linux.ts).
+      ...(process.platform === 'linux' ? [path.join(ROOT, 'assets', 'icon.png')] : []),
+    ],
     appCopyright: '© 2026 Affluent Labs LLC. All rights reserved.',
     // macOS 15 asks before an app talks to the local network (Desktop link, Ollama on another PC).
     extendInfo: {
@@ -173,9 +181,12 @@ const config: ForgeConfig = {
     new VitePlugin({
       build: [
         { entry: 'electron/model-comparison/performance-worker.ts', config: 'vite.main.config.mts', target: 'main' },
+        { entry: 'electron/backup/backup-worker.ts', config: 'vite.main.config.mts', target: 'main' },
+        { entry: 'electron/undo/undo-worker.ts', config: 'vite.main.config.mts', target: 'main' },
         { entry: 'electron/main.ts', config: 'vite.main.config.mts', target: 'main' },
         { entry: 'electron/preload.ts', config: 'vite.preload.config.mts', target: 'preload' },
         { entry: 'electron/memory/stdio-server.ts', config: 'vite.main.config.mts', target: 'main' },
+        { entry: 'electron/undo/step-hook.ts', config: 'vite.main.config.mts', target: 'main' },
       ],
       renderer: [{ name: 'main_window', config: 'vite.renderer.config.mts' }],
     }),

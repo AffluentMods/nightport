@@ -7,6 +7,9 @@ export type CreateProvider = (typeof CREATE_PROVIDERS)[number];
 export const CREATE_ASSET_KINDS = ['3d_model', 'sfx'] as const;
 export type CreateAssetKind = (typeof CREATE_ASSET_KINDS)[number];
 
+/** Who makes a picture (shared/types.ts, ImageMaker). */
+export type PictureMaker = 'gemini' | 'local';
+
 export const POLY_TIERS = ['low_poly', 'mid_poly', 'high_poly'] as const;
 export type PolyTier = (typeof POLY_TIERS)[number];
 
@@ -40,9 +43,9 @@ export interface CreateSpendCap {
 export interface CreateJobRecord {
   id: string;
   gameId: string | null;
-  /** Rows from before 1.2.88 can also say 'comfyui', and '3d_kit' or 'texture' below. */
-  provider: CreateProvider;
-  assetKind: CreateAssetKind;
+  /** Pictures are made by Gemini or this PC. Rows from before 1.2.88 can also say 'comfyui', and '3d_kit' or 'texture' below. */
+  provider: CreateProvider | PictureMaker;
+  assetKind: CreateAssetKind | 'picture';
   prompt: string;
   polyTier: PolyTier;
   estimatedUsd: number;

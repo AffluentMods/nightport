@@ -20,7 +20,7 @@ export default function StudioLibrary() {
       <button className="btn primary" type="button" onClick={download}>
         Save free pack
       </button>
-      <p>Unzip to use the OGG files directly, or import the ZIP under On this PC.</p>
+      <p>Unzip to use the OGG files directly, or import the ZIP under On this computer.</p>
       <h2>Harbor workshop</h2>
       <p>24 industrial props / Premium previews only. Models are in review.</p>
       <ul>

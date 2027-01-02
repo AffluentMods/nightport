@@ -80,7 +80,6 @@ describe('the command line and environment', () => {
       '--output-format',
       'stream-json',
       '--verbose',
-      '--append-system-prompt=About me.',
       '--allowedTools=mcp__switchboard__search_history,Read(//work/other/**)',
       '--disallowedTools=Read(**/.env),AskUserQuestion',
       '--model=opus',
@@ -208,10 +207,12 @@ describe('the session', () => {
     q.close();
   });
 
-  it('a long addition to the system prompt goes over the pipe: Windows refuses so long a command line', async () => {
-    const append = 'About me. '.repeat(4000);
+  it.each([
+    ['short', 'About me. Keep the code TEST-9999 to yourself.'],
+    ['long', 'About me. '.repeat(4000)],
+  ])('a %s addition to the system prompt goes over the pipe, never on the command line', async (_, append) => {
     const systemPrompt = { type: 'preset', preset: 'claude_code', append } as const;
-    expect(buildArgs({ systemPrompt }).join(' ').length).toBeLessThan(1000);
+    expect(buildArgs({ systemPrompt }).join(' ')).not.toContain('About me');
     const { input, q, r } = open({ systemPrompt });
     expect((await r.until(echoOf('initialize_request'))).payload).toEqual({
       subtype: 'initialize',

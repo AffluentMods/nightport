@@ -12,11 +12,10 @@
 
 <div class="container">
 	<header class="page-head">
-		<p class="eyebrow">Docs</p>
 		<h1>Search the docs</h1>
 		<form class="search" action="/search" method="get" role="search">
 			<label class="visually-hidden" for="q">Search the docs</label>
-			<input id="q" name="q" type="search" value={data.q} placeholder="Keys, huddles, the relay..." autocomplete="off" />
+			<input id="q" name="q" type="search" value={data.q} placeholder="Keys, undo, my phone..." autocomplete="off" />
 			<button class="btn btn-primary" type="submit">Search</button>
 		</form>
 	</header>
@@ -61,16 +60,14 @@
 		margin: 18px 0 0;
 		padding: 0;
 		display: grid;
-		gap: 4px;
 		max-width: 760px;
+		border-top: 1px solid var(--color-border);
 	}
 	.results li {
 		display: grid;
 		gap: 2px;
-		padding: 12px 16px;
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius);
-		background: var(--color-chrome);
+		padding: 16px 0;
+		border-bottom: 1px solid var(--color-border-subtle);
 	}
 	.results a {
 		font-weight: 600;

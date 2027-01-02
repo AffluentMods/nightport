@@ -1,0 +1,840 @@
+/* Settings: a column with its nine pages beside the app's own, and the page. Popups use these parts too, so nothing
+   here counts on being inside .sp. */
+
+/* It stands over the page I was on. */
+.sp {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  background: var(--color-page);
+  color: var(--color-text);
+  container: sp settings / inline-size;
+}
+
+.sp:focus {
+  outline: none;
+}
+
+/* What the window says stands above it, in a place of its own. */
+.main:has(> .sp) > .main-messages {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 21;
+  padding-bottom: 12px;
+  background: var(--color-page);
+}
+
+.main:has(> .main-messages) > .sp {
+  top: anchor(--main-messages bottom, 0);
+}
+
+/* Setting up again is a page in here: the window's bar stays above it, and its own Close is the one there is. */
+.sp > .fs-root {
+  position: absolute;
+  z-index: 1;
+}
+
+.sp > .fs-root .fs-topbar {
+  padding-right: 14px;
+  -webkit-app-region: no-drag;
+}
+
+.sp-close {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-page);
+  color: var(--color-text-2);
+  cursor: pointer;
+}
+
+.sp-close:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.sp-layout {
+  display: grid;
+  grid-template-columns: clamp(200px, 15rem, 30%) minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.sp-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 20px 12px;
+  overflow-y: auto;
+  border-right: 1px solid var(--color-border-subtle);
+}
+
+.sp-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sp-nav-item {
+  justify-content: flex-start;
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-2);
+  font: inherit;
+  font-size: var(--text-nav);
+  font-weight: 600;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.sp-nav-item:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.sp-nav-item[aria-current='page'] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+.sp-scroll {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+.sp-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 780px;
+  padding: 30px 40px 60px;
+}
+
+.sp-page,
+.sp-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.sp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+/* The X stands at the same height. */
+.sp-page .sp-head {
+  padding-right: 20px;
+}
+
+.sp-head h1 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: calc(30px * var(--text-scale, 1));
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.sp-head p {
+  margin: 6px 0 0;
+  color: var(--color-text-2);
+  font-size: var(--text-nav);
+}
+
+/* Settings in a card. Each is in a box of its own, so a link can lead to it: the lines between them are here. */
+.sp-setting + .sp-setting,
+.sp-setting > .sp-setting,
+.ui-card > * + * > .sp-setting:first-child,
+.ui-card > * + .sp-setting {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.sp-setting > .sp-setting:first-child {
+  border-top: 0;
+}
+
+.sp-folded,
+.sp-setting > form,
+.sp-setting > .sp-note,
+.sp-setting > .sp-problem,
+.sp-setting > .sp-buttons,
+.sp-pad {
+  margin: 0;
+  padding: 2px 18px 18px;
+}
+
+.sp-pad {
+  padding-top: 16px;
+}
+
+.sp-folded {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sp-folded[hidden] {
+  display: none;
+}
+
+/* What was a page of its own inside a row: no second box around it. */
+.sp-folded .ui-card,
+.sp-folded .set-card {
+  background: transparent;
+}
+
+.sp-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.sp-stack p {
+  margin: 0;
+}
+
+#settings-memory > .ui-notice {
+  margin-top: 12px;
+}
+
+/* Two short choices beside each other, under each other when they don't fit. */
+.sp-beside {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.sp-beside > * {
+  flex: 1 1 200px;
+}
+
+/* In a popup a choice is as high as the text fields beside it (src/ui/Field.css). */
+.sp-stack .ui-field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border-control);
+  border-radius: 10px;
+  background-color: var(--color-control);
+}
+
+/* Something is under way, as in the first start. */
+.sp-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--color-border-control);
+  border-top-color: var(--color-brand);
+  border-radius: 50%;
+  flex: none;
+  animation: sp-turn 0.9s linear infinite;
+}
+
+@keyframes sp-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-spinner {
+    animation: none;
+  }
+}
+
+.sp-plain {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sp-note {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.sp-problem {
+  margin: 0;
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+}
+
+.sp-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sp-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sp-inline > input:not([type='color']) {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.sp-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-brand-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sp-link:hover {
+  text-decoration: underline;
+}
+
+.sp-break,
+.sp .mono {
+  overflow-wrap: anywhere;
+}
+
+.sp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 0 20px;
+  color: var(--color-text-2);
+}
+
+div.sp-list {
+  gap: 0;
+  padding: 0;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+div.sp-list > div + div {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+/* A short list under its setting: the allowed tools, the closed folders. */
+.sp-items {
+  margin: 0;
+  padding: 0 18px 12px;
+  list-style: none;
+}
+
+.sp-items li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 36px;
+  color: var(--color-text-2);
+}
+
+.sp-items li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sp-items .sp-item-words {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  padding-block: 4px;
+}
+
+.sp-item-words strong {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.sp-item-words small {
+  font-size: var(--text-sm);
+}
+
+.sp-facts {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.sp-facts > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 9rem) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 36px;
+}
+
+.sp-facts dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-facts dt {
+  color: var(--color-text-2);
+}
+
+.sp-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sp-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px;
+}
+
+.sp-switch-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  color: var(--color-text-2);
+}
+
+/* Words to read before they go: the report, a tool's command, an error of a program. */
+.sp-read,
+.sp-exact {
+  box-sizing: border-box;
+  display: block;
+  margin: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-code-bg);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sp-read {
+  max-height: 46vh;
+  padding: 14px;
+  overflow: auto;
+}
+
+.sp-exact {
+  margin: 8px 0;
+  padding: 10px 12px;
+}
+
+.sp-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.sp-tools code {
+  color: var(--color-text);
+}
+
+.sp-words {
+  margin: 0;
+}
+
+.sp-words > div {
+  display: grid;
+  grid-template-columns: minmax(80px, 7rem) minmax(0, 1fr);
+  gap: 4px 16px;
+  padding: 11px 0;
+}
+
+.sp-words > div + div {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.sp-words dt {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.sp-words dd {
+  margin: 0;
+  color: var(--color-text-2);
+}
+
+/* Look and text: each theme in its own colors. */
+.sp-themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr));
+  gap: 12px;
+}
+
+.sp-theme {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 14px;
+  min-height: 84px;
+  padding: 14px;
+  border: 1px solid var(--color-border-control);
+  border-radius: 14px;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sp-theme[aria-checked='true'] {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 1px var(--color-brand);
+}
+
+.sp-theme:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 3px;
+}
+
+.sp-theme-sample {
+  display: flex;
+  gap: 5px;
+}
+
+.sp-theme-sample i {
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgb(128 128 128 / 0.45);
+  border-radius: 50%;
+}
+
+.sp-theme-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: stretch;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+
+/* An own version's look. */
+.sp-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sp-swatch {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--color-border-button);
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+}
+
+.sp-swatch[aria-pressed='true'] {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 1px var(--color-brand);
+}
+
+.sp-swatch-color {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+
+.sp-color {
+  width: 44px;
+  height: 36px;
+  padding: 3px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+
+/* Plans and usage. */
+.sp-windows {
+  display: grid;
+  gap: 12px;
+  padding: 0 18px 16px;
+}
+
+.sp-wide {
+  overflow-x: auto;
+}
+
+/* Your phone: the code and the three steps beside it. */
+.sp-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 32px;
+}
+
+.sp-pair-code {
+  flex: 0 1 212px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 212px;
+}
+
+.sp-pair-code > .sp-note {
+  text-align: center;
+}
+
+.sp-pair-code img {
+  box-sizing: content-box;
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: #fff;
+}
+
+/* The eight letters to type, under the square code. A group never breaks inside. */
+.sp-typed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.sp-typed-letters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 12px;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+/* The number that has to be the same on both screens. */
+.sp-match {
+  margin: 4px 0 14px;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: calc(var(--text-xl) * 1.7);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: center;
+}
+
+.sp-pair-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 192px;
+  padding: 16px;
+  border: 1px dashed var(--color-border-control);
+  border-radius: var(--radius-lg);
+  text-align: center;
+}
+
+.sp-steps {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 20px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sp-steps li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.sp-steps strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.sp-steps span {
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.sp-steps a {
+  margin-top: 4px;
+  text-decoration: none;
+}
+
+.sp-pair-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 44px;
+  padding-block: 8px;
+}
+
+.sp-pair-foot .sp-link {
+  margin-left: auto;
+}
+
+/* The search's answers. */
+.sp-found {
+  margin: 0;
+  color: var(--color-text-2);
+}
+
+.sp-hits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sp-hits li + li {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.sp-hit > svg {
+  flex: none;
+  color: var(--color-text-2);
+}
+
+.sp .ui-card {
+  flex: none;
+}
+
+/* The free AI's row, as it is in the first start, among the other AIs here. */
+.sp .connect-row {
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-bottom: 0;
+}
+
+/* The place a link or the search led to. */
+.sp .flash {
+  border-radius: var(--radius-md);
+  animation: sp-flash 2s ease-out;
+}
+
+@keyframes sp-flash {
+  0%,
+  40% {
+    background: var(--color-brand-soft);
+    box-shadow: 0 0 0 2px var(--color-brand);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp .flash {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--color-brand);
+  }
+}
+
+html[data-density='compact'] .sp-page {
+  gap: 16px;
+  padding-top: 20px;
+}
+
+html[data-density='compact'] .sp-nav-item {
+  min-height: 32px;
+  padding-block: 4px;
+}
+
+/* A short line keeps its button beside it in a small window. */
+.sp .ui-row-text {
+  flex-basis: 140px;
+}
+
+/* Parts other screens use too: here the page does the spacing. */
+.sp .set-group {
+  margin-top: 0;
+}
+
+.sp .set-group h3 {
+  font-size: 19px;
+}
+
+/* A small window, or very large text: the pages on top, and everything scrolls together. */
+@container sp (max-width: 43rem) {
+  .sp-layout {
+    display: block;
+    overflow: hidden auto;
+  }
+
+  .sp-nav {
+    padding: 14px 64px 12px 16px;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+
+  .sp-nav-list {
+    flex-flow: row wrap;
+  }
+
+  .sp-scroll {
+    overflow: visible;
+  }
+
+  .sp-page {
+    max-width: none;
+    padding: 20px 16px 48px;
+  }
+
+  .sp-head h1 {
+    font-size: calc(24px * var(--text-scale, 1));
+  }
+}
+
+.sp-result {
+  margin: 0;
+  font-size: 17px;
+}

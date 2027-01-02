@@ -39,6 +39,9 @@ interface KnowledgeYes {
 /** Whether the Brain has a project's Roblox notes. none: Roblox was never on for it, and nothing is different. */
 export type KnowledgeGate = 'none' | 'open' | 'shut';
 
+/** The longest the page waits for what changed in the notes. */
+const CURRENT_MS = 1500;
+
 /** Tools and scripts of the project's own that are named one by one. */
 const TOOLS_SHOWN = 12;
 
@@ -55,6 +58,8 @@ export interface RobloxDesktopDeps extends RobloxSettings {
   cards(projectId: number): RobloxKnowledge['cards'];
   /** Brings the project's notes into the Brain, and answers when they are there. */
   indexed(projectId: number): Promise<void>;
+  /** Brings what changed in them since into the Brain. */
+  current?(projectId: number): Promise<void>;
 }
 
 export class RobloxDesktop {
@@ -140,6 +145,19 @@ export class RobloxDesktop {
         .update(JSON.stringify([projectId, stamp, missing, kept, blocked, added]))
         .digest('hex'),
     };
+  }
+
+  /** The same, with what changed in the notes until now: a note's id can be another one since it was edited. */
+  async knowledgeNow(projectId: number): Promise<RobloxKnowledge> {
+    // Right after a start that is a reading of the whole project. The page doesn't wait for all of a big one.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enough = new Promise<void>((done) => (timer = setTimeout(done, CURRENT_MS)));
+    const current = Promise.resolve(this.d.current?.(projectId)).catch((e: unknown) =>
+      this.d.log('roblox_knowledge_not_current', { projectId, error: e instanceof Error ? e.message : String(e) }),
+    );
+    await Promise.race([current, enough]);
+    clearTimeout(timer);
+    return this.knowledge(projectId);
   }
 
   /** My yes to that look at it. Asks everything again first, and before each few files it writes. */

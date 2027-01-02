@@ -3,7 +3,7 @@
 // it. A read takes up to four ids and gives their text within one budget, with a ref for what didn't
 // fit. Word search on this PC: no model, no network, nothing kept. Pure.
 import { WORKSPACE_IDS, type WorkspaceId } from '../shared/workspace';
-import { stem, wordsOf } from '../skills/match';
+import { stem } from '../skills/match';
 import {
   bundledKnowledge,
   canSee,
@@ -56,6 +56,38 @@ function readable(text: string): string {
   return `${t} ${parts.map((p) => p.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ')).join(' ')}`;
 }
 
+/**
+ * British and American spelling as one. Which of the two comes out doesn't matter, as long as guides and questions go
+ * through the same rules: "noize" finds "noise".
+ */
+const SPELLING: [RegExp, string][] = [
+  [/([iy])s(e|ed|es|er|ers|ing|ation|ations)$/, '$1z$2'],
+  [/^((?:dis|un|multi)?(?:arm|behavi|col|endeav|fav|flav|harb|hon|hum|lab|neighb|rig|rum|sav|vap|vig))our/, '$1or'],
+  [/^((?:kilo|centi|milli|epi)?(?:cent|met|lit)|calib|fib|theat|spect|sab|lust)re(s|d)?$/, '$1er$2'],
+  [/^(cancel|channel|dial|fuel|initial|label|level|marvel|model|panel|signal|total|travel|tunnel)l(?=ed|er|ing)/, '$1'],
+  [/^(anal|catal|dial|monol|prol)ogue/, '$1og'],
+  [/^(def|off|lic|pret)ence/, '$1ense'],
+  [/^practis/, 'practic'],
+  [/^grey/, 'gray'],
+  [/^programme(s)?$/, 'program$1'],
+  [/^artefact/, 'artifact'],
+  [/^(judg|acknowledg)ement/, '$1ment'],
+];
+function oneSpelling(word: string): string {
+  if (word.length < 4) return word;
+  for (const [from, to] of SPELLING) if (from.test(word)) return word.replace(from, to);
+  return word;
+}
+const plain = (word: string): string => stem(oneSpelling(word));
+/** The words of a text, in order, in their plain form. */
+const wordsOf = (text: string): string[] =>
+  (
+    text
+      .toLowerCase()
+      .replace(/['\u2019]/g, '')
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  ).map(plain);
+
 /** A text's words in their plain form; a name like DataStoreService counts whole and as its parts. */
 const tokens = (text: string): string[] => wordsOf(readable(text));
 
@@ -63,7 +95,7 @@ const COMMON = new Set(
   wordsOf(
     'a an and any are as at be been but by can could did do does doing for from get give had has have how i if in into is it its ' +
       'just let me my need no not of on one or our please should so some than that the their them then there these they this ' +
-      'to up us use used using want was way we were what when where which who why will with without would you your best good ' +
+      'to up us use used using want was way we were what when where which while who why will with without would you your best good ' +
       'thing right about all also',
   ),
 );
@@ -279,6 +311,14 @@ const GUESS = 0.5;
  */
 const [MOST, LEAD, SURE] = [0.6, 0.5, 0.8];
 /**
+ * A question of at most FEW words that say something needs more to be sure: all of them found, and the next guide not
+ * as CLOSE as this. And where it doesn't say for what kind of device or program, no guide for ANOTHER_KIND may come up
+ * to this share of the first.
+ */
+const [FEW, CLOSE, ANOTHER_KIND] = [4, 0.1, 0.5];
+/** Guides here are for one kind of device or program. The others hold for any. */
+const ONE_KIND = new Set<WorkspaceId>(['desktop', 'mobile', 'web', 'game', 'vr', 'mobile-game', 'roblox']);
+/**
  * One index for callers that may see everything and one without the closed entries: those would
  * otherwise show in how rare a word is, how long a body usually is, and which words exist.
  */
@@ -308,7 +348,7 @@ function indexOf(catalog: KnowledgeCatalog, access: KnowledgeAccess): Index {
     for (let i = 0; i < found.length; i++) {
       const w = found[i]!;
       let n = known.get(w);
-      if (n === undefined) known.set(w, (n = numberOf(stem(w))));
+      if (n === undefined) known.set(w, (n = numberOf(plain(w))));
       out[i] = n;
     }
     return out;
@@ -526,6 +566,8 @@ export function searchKnowledge(
   const all = tokens(raw);
   // Count typed words before splitting technical identifiers into smaller tokens.
   const sentence = raw.split(/\s+/).length > 5 && all.some((w) => COMMON.has(w) || ASKING.has(w));
+  // Said as people talk, and not a few technical terms.
+  const spoken = raw.trim().split(/\s+/).length > 2 && all.some((w) => COMMON.has(w) || ASKING.has(w));
   const means = meanings(all);
   const said = [...new Set(all)].filter((w) => !COMMON.has(w) || means.has(w));
   const about = said.filter((w) => !ASKING.has(w) || means.has(w));
@@ -537,31 +579,40 @@ export function searchKnowledge(
   const covered = new Float64Array(size);
   const sure = new Float64Array(size);
   const strong = new Uint8Array(size);
+  const directEssential = new Uint8Array(size);
+  const rareHit = new Uint8Array(size);
+  const tellingHits = new Uint8Array(size);
   // What one word gives each guide, and which guides those are. Used again for the next word.
   const gains = new Float64Array(size);
   const covers = new Float64Array(size);
   const sures = new Float64Array(size);
+  const direct = new Uint8Array(size);
   const { from, doc: docOf, part, weight, sentenceWeight } = index.postings;
   const weights = sentence ? sentenceWeight : weight;
   const half = sentence ? HALF.sentence : HALF.keywords;
   const matched = new Set<string>();
-  const missing: string[] = [];
+  // As typed, so both halves of TM-T88 are one.
+  const missing = new Set<string>();
   let whole = 0;
   let wholeSure = 0;
+  let essentialCount = 0;
+  let rareCount = 0;
+  const rareCeiling = Math.max(2, Math.floor(count * 0.025));
   for (const word of asked) {
     const forms = new Map<string, number>([[word, 1]]);
     for (const same of ALIASES.get(word) ?? []) forms.set(same, 0.7);
-    const plain = means.get(word);
-    for (const other of plain ?? []) if (!forms.has(other)) forms.set(other, MEANT);
+    const meant = means.get(word);
+    for (const other of meant ?? []) if (!forms.has(other)) forms.set(other, MEANT);
     if (word.length >= 4) for (const w of startingWith(index.sorted, word)) if (!forms.has(w)) forms.set(w, 0.6);
     // Only a word that finds nothing at all is taken for a typing mistake.
     if (word.length >= 5 && ![...forms.keys()].some((f) => index.words.has(f)))
       for (const w of index.sorted) if (nearly(word, w)) forms.set(w, 0.6);
     const hit: number[] = [];
+    let directSeen = 0;
     for (const [form, worth] of forms) {
       const n = index.words.get(form);
       if (n === undefined) continue;
-      const guess = form !== word && plain?.has(form);
+      const guess = form !== word && meant?.has(form);
       let any = false;
       for (let at = from[n]!; at < from[n + 1]!; at++) {
         const doc = docOf[at]!;
@@ -569,6 +620,10 @@ export function searchKnowledge(
         any = true;
         const cover = worth * COVERS[part[at]!]!;
         if (!covers[doc]) hit.push(doc);
+        if (!guess && !direct[doc]) {
+          direct[doc] = 1;
+          directSeen++;
+        }
         gains[doc] = Math.max(gains[doc]!, (worth * weights[at]!) / (weights[at]! + half));
         covers[doc] = Math.max(covers[doc]!, cover);
         sures[doc] = Math.max(sures[doc]!, guess || part[at] === EVERYDAY_WORD ? Math.min(GUESS, cover) : cover);
@@ -579,21 +634,33 @@ export function searchKnowledge(
     // A rare word says more about which entry is meant; every word says something about how much of
     // the question is answered. One that no entry has weighs as much as one that a single entry has.
     // The rarest word is as often an odd choice of words as the subject, so it leads by less than its rarity.
-    const rarity = Math.log(1 + (count - seen + 0.5) / (seen + 0.5));
+    // By the guides that say it, where there are any: what it may mean as well is often in half of them.
+    const saying = directSeen || seen;
+    const rarity = Math.log(1 + (count - saying + 0.5) / (saying + 0.5));
     const rare = (rarity + 0.6) ** 0.6;
     const little = LITTLE.has(word) && !means.has(word) ? 0.35 : 1;
+    const essential = !LITTLE.has(word);
+    if (essential) essentialCount++;
+    // A specific non-filler word that appears directly in very few guides (or none) defines the question's subject.
+    const isRareSubject = essential && directSeen <= rareCeiling;
+    if (isRareSubject) rareCount++;
     const full = 1 + Math.log(1 + (count + 0.5) / (Math.max(1, seen) + 0.5)) / 2;
     const share = little * full;
     whole += share;
     // How sure an answer is goes by every word: one that says little may still be what makes it another question.
     wholeSure += full;
-    if (!seen) missing.push(clip((typed.get(word) ?? word).replace(/^[^\p{L}\p{N}.]+|[^\p{L}\p{N}+#]+$/gu, ''), 40));
+    if (!seen) missing.add(clip((typed.get(word) ?? word).replace(/^[^\p{L}\p{N}.]+|[^\p{L}\p{N}+#]+$/gu, ''), 40));
     for (const doc of hit) {
       score[doc]! += little * rare * gains[doc]!;
       covered[doc]! += share * covers[doc]!;
       sure[doc]! += full * sures[doc]!;
       if (sures[doc]! > 0.5) strong[doc]!++;
-      gains[doc] = covers[doc] = sures[doc] = 0;
+      if (essential && sures[doc]! > 0.5) tellingHits[doc]!++;
+      if (essential && direct[doc]) {
+        directEssential[doc]!++;
+        if (isRareSubject) rareHit[doc]!++;
+      }
+      gains[doc] = covers[doc] = sures[doc] = direct[doc] = 0;
     }
   }
 
@@ -605,7 +672,7 @@ export function searchKnowledge(
     const d = index.docs[doc]!;
     const cover = covered[doc]! / whole;
     // One passing word out of many is not an answer.
-    if (cover < 0.15 || (asked.length === 2 && missing.length && cover <= 0.5)) return;
+    if (cover < 0.15 || (asked.length === 2 && missing.size && cover <= 0.5)) return;
     let f = 0.5 + 0.5 * cover;
     if (asked.length <= 5) {
       const terms = d.keywords;
@@ -627,7 +694,9 @@ export function searchKnowledge(
   ranked.sort((a, b) => b.score - a.score || (index.docs[a.doc]!.entry.id < index.docs[b.doc]!.entry.id ? -1 : 1));
   const kept = ranked.filter((r) => r.score >= (ranked[0]?.score ?? 0) * 0.2);
   if (!kept.length)
-    return none('No entry covers this. Work from the primary documentation, and say that is what you did.', missing);
+    return none('No entry covers this. Work from the primary documentation, and say that is what you did.', [
+      ...missing,
+    ]);
 
   const shown = kept.slice(0, limit);
   const hits = shown.map(({ doc, score: s }): KnowledgeHit => {
@@ -647,12 +716,47 @@ export function searchKnowledge(
       moreSources: Math.max(0, entry.sources.length - HIT_SOURCES),
     };
   });
+  /**
+   * What a beginner types says little: "my app is slow". Found words are then no proof yet, and three guides to choose
+   * from are better than a sure one about something else.
+   */
+  const leavesOpen = (): boolean => {
+    const top = ranked[0]!;
+    const telling = tellingHits[top.doc]!;
+    // One word that says something, and many guides have it.
+    if (telling < 2 && !rareHit[top.doc]) return true;
+    if (essentialCount > FEW) return false;
+    // Two guides on one topic that fit alike are no doubt about what is meant.
+    const about = topicOf(index.docs[top.doc]!.entry);
+    const next = ranked.find((r) => topicOf(index.docs[r.doc]!.entry) !== about)?.score ?? 0;
+    // Every word that says something has to be found, unless one that hardly any other guide has leads here, far ahead.
+    const alone = rareHit[top.doc]! > 0 && next <= top.score / 2;
+    if (spoken && ((telling < essentialCount && !alone) || next > top.score * (1 - CLOSE))) return true;
+    // It names no kind of device or program, and a guide for another kind has as much of it.
+    const kind = index.docs[top.doc]!.workspace;
+    return (
+      !own.size &&
+      !workspace &&
+      ONE_KIND.has(kind) &&
+      !NAMED.some((n) => n.kinds.includes(kind) && all.some((w) => n.said.has(w))) &&
+      ranked.some(
+        (r) =>
+          index.docs[r.doc]!.workspace !== kind && tellingHits[r.doc]! >= telling && r.score > top.score * ANOTHER_KIND,
+      )
+    );
+  };
   let gap: KnowledgeGap | null = null;
   // Judge the first result at full precision, against every entry found and not only those shown:
   // asking for more or fewer alternatives cannot change how sure it is.
-  const share = sure[kept[0]!.doc]! / wholeSure;
+  const topDoc = kept[0]!.doc;
+  const share = sure[topDoc]! / wholeSure;
   const lead = 1 - (ranked[1]?.score ?? 0) / ranked[0]!.score;
-  if (share <= MOST || share + LEAD * lead <= SURE) {
+  const missedRare = share < 0.75 && rareHit[topDoc]! < rareCount;
+  const weakDirect =
+    sentence &&
+    essentialCount >= 3 &&
+    (strong[topDoc]! < 2 || (share < 0.75 && directEssential[topDoc]! / essentialCount < 0.65));
+  if (leavesOpen() || share <= MOST || share + LEAD * lead <= SURE || missedRare || weakDirect) {
     const found = kept.map((k) => k.doc);
     gap = {
       level: 'weak',
@@ -664,7 +768,7 @@ export function searchKnowledge(
               'again with more exact terms. If none is about it, check the primary documentation.'
             : 'These were found by everyday words and may be about it. Read the first to see, or search again with its ' +
               'terms. If it is about something else, check the primary documentation.',
-      missing,
+      missing: [...missing],
       nearest: nearest(index, own, related, workspace, found),
     };
   }
@@ -753,6 +857,8 @@ function excerptOf(
 export interface KnowledgeText {
   id: string;
   title: string;
+  /** The guide in a sentence or two: its short answer. */
+  summary: string;
   when: string;
   workspace: WorkspaceId;
   topic: string;
@@ -834,6 +940,7 @@ export function readKnowledge(
     out.entries.push({
       id: entry.id,
       title: clip(entry.title, 120),
+      summary: clip(entry.summary, 400),
       when: clip(entry.when, 400),
       workspace: workspaceOf(entry),
       topic: topicOf(entry),
@@ -993,6 +1100,11 @@ function searchText(found: KnowledgeSearch): string {
 
 function readText(read: KnowledgeRead): string {
   const parts = [NOTE];
+  if (read.entries.length > 1 && read.entries.some((e) => e.next !== null)) {
+    parts.push(
+      `Note: ${read.entries.length} entries share one ${READ_MAX_CHARS.toLocaleString('en-US')}-character read, so long guides are cut short. Read one id at a time to get a long guide whole.`,
+    );
+  }
   for (const e of read.entries) {
     parts.push(`# ${e.title}${e.section ? `: ${e.section}` : ''}\nid: ${e.id} | ${trust(e)}\nWhen: ${e.when}`, e.body);
     if (e.next) parts.push(`(It goes on: read ${e.next})`);

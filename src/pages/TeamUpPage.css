@@ -1,0 +1,29 @@
+.team-up-list {
+  display: grid;
+  gap: 12px;
+}
+
+.team-up-footnote {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-3);
+}
+
+.team-up-was {
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  white-space: nowrap;
+}
+
+.team-up-h {
+  margin: 0 0 10px;
+  font-size: var(--text-md);
+  font-weight: 650;
+  color: var(--color-text);
+}
+
+@media (max-width: 680px) {
+  .team-up-was {
+    white-space: normal;
+  }
+}

@@ -16,6 +16,8 @@ import type { MemoryService } from './memory/service';
 import type { LabToolInfo } from './providers/tier2';
 import type { Provider } from './providers/types';
 import type { Edition } from './shared/profiles';
+import type { Program } from './providers/find';
+import type { SignInAi } from './shared/sign-in';
 import type { ClaudeAccount, ProviderId, ProviderStatus } from './shared/types';
 import type { Store } from './store/repo';
 
@@ -96,6 +98,10 @@ export interface AccountsApi {
   helper(): string | null;
   setHelper(id: string | null): void;
   rename(id: string, name: string): ClaudeAccount;
+  /** Added while Nightport runs, and not signed in to yet: `takeBack` undoes that, `settled` keeps it. */
+  isNew(id: string): boolean;
+  settled(id: string): void;
+  takeBack(id: string): boolean;
 }
 
 // ---- My browser, for my chats: the Nightport extension (both editions) ----
@@ -194,6 +200,19 @@ export interface SubscriptionDeps {
   pipe: PipeAccess;
   /** Antigravity's own home folder, for Gemini. */
   agyHome: string;
+  /** A copy before each step, for undo. */
+  steps?: StepCopies;
+  /** The program Codex runs before a step (undo/step-hook.ts), outside the archive. */
+  stepHook?: string;
+}
+
+/** What an AI's steps tell the saved copies behind undo (undo/messages.ts). */
+export interface StepCopies {
+  /** The step waits for this. It never fails: a step without a copy goes on. */
+  beforeStep(chatId: number, tool: string, input: unknown, cwd: string): Promise<void>;
+  afterStep(chatId: number, tool: string, input: unknown, cwd: string): void;
+  /** A step was done and nobody asked before it: only the copy from before the message counts. `who`: the AI's name. */
+  missed(chatId: number, who: string): void;
 }
 
 export interface EditionLayer {
@@ -204,16 +223,14 @@ export interface EditionLayer {
   providers(d: SubscriptionDeps): Partial<Record<ProviderId, Provider>>;
   /** Whether each of those is installed and signed in. */
   statuses(): Promise<ProviderStatus[]>;
+  /** Where the programs are that people sign in with (electron/sign-in). */
+  readonly signInPrograms: Record<SignInAi, Program>;
   /** Whether a Claude account's folder is signed in. */
   accountStatus(folder: string | null): Promise<{ signedIn: boolean; detail: string }>;
-  /** Opens Claude Code's own sign-in for an account's folder (null: the default one). */
-  claudeSignIn(folder: string | null): Promise<void>;
   /** Whether a Codex account's CODEX_HOME is signed in (null: the codex command's own). */
   codexAccountStatus(folder: string | null): Promise<{ signedIn: boolean; detail: string }>;
   /** What these three said is kept for some seconds: not any more, a sign-in may have changed. */
   forgetStatuses(): void;
-  /** Opens Codex's own sign-in (codex login) for an account's CODEX_HOME (null: the default one). */
-  codexSignIn(folder: string | null): Promise<void>;
   /** The homelab's lab (null in the public edition). */
   lab(d: LabLayerDeps): LabApi | null;
   /** Told to Claude chats when the lab exists. */

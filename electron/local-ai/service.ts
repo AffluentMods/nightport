@@ -15,7 +15,7 @@ import { sqlTime } from '../usage';
 import { askLocal, localAnswerText } from './ask';
 import { BUILTIN_WORKFLOW_NAME } from './builtin-workflow';
 import type { Comfy } from './comfy';
-import { ASPECTS, type Aspect, DEFAULT_GEMINI_IMAGE_MODEL, type GeminiImages } from './gemini-images';
+import { ASPECTS, type Aspect, DEFAULT_GEMINI_IMAGE_MODEL, type GeminiImages, imagePrice } from './gemini-images';
 
 export const IMAGES_KEY = 'images';
 
@@ -144,15 +144,29 @@ export class LocalAi {
     return d;
   }
 
-  /** Gemini images made since local midnight, by anyone. */
+  /** What one picture of the chosen Gemini model costs, in USD: Google's published price. */
+  geminiPrice(): number {
+    return imagePrice(this.geminiModel());
+  }
+
+  /** Gemini images made since local midnight, by anyone: in chats, and for projects from Files and media. */
   geminiToday(): number {
-    return (
+    const today = this.today();
+    const forProjects = (
+      this.deps.db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM create_jobs WHERE provider = 'gemini' AND status IN ('running', 'completed') AND created_at >= ?",
+        )
+        .get(today.getTime()) as { n: number }
+    ).n;
+    const inChats = (
       this.deps.db
         .prepare(
           "SELECT COUNT(*) AS n FROM usage_events WHERE provider = 'images' AND model LIKE 'gemini%' AND created_at >= ?",
         )
-        .get(sqlTime(this.today())) as { n: number }
+        .get(sqlTime(today)) as { n: number }
     ).n;
+    return inChats + forProjects;
   }
 
   async settings(): Promise<ImageSettings> {
@@ -162,6 +176,7 @@ export class LocalAi {
       geminiModel: this.geminiModel(),
       geminiDailyLimit: this.geminiDailyLimit(),
       geminiToday: this.geminiToday(),
+      geminiPriceUsd: this.geminiPrice(),
       comfyFolder: this.comfyFolder(),
       comfyRunning: comfy.running,
       comfyOurs: comfy.ours,
@@ -180,7 +195,7 @@ export class LocalAi {
   /** ask_local: the local model does a quick job. Recorded on the chat as Ollama's usage. */
   async ask(prompt: string, chatId?: number, signal?: AbortSignal): Promise<string> {
     const model = await this.deps.localModel();
-    if (!model) throw new UserError('No local model is installed. Pull one with `ollama pull <model>`.');
+    if (!model) throw new UserError('No local AI model is installed yet. Download the free AI in Settings, Your AIs.');
     const a = await askLocal({ model, prompt, signal }, this.deps.fetch);
     if (chatId !== undefined)
       this.deps.history.addUsage({
@@ -206,6 +221,42 @@ export class LocalAi {
     return cleanTitle(a.text);
   }
 
+  /** Whether this picture can be made now, and by whom. Throws in words when it can't. */
+  checkPicture(raw: string, asked?: ImageMaker | null): ImageMaker {
+    const prompt = raw.trim();
+    if (!prompt) throw new UserError('Say what the image should show.');
+    if (prompt.length > IMAGE_PROMPT_MAX)
+      throw new UserError(`Keep an image description under ${IMAGE_PROMPT_MAX.toLocaleString('en-US')} characters.`);
+    const maker = asked ?? this.defaultMaker();
+    if (!maker)
+      throw new UserError(
+        'No image maker is set up. Add a Gemini API key, or point Nightport at ComfyUI, in Settings, Extra tools.',
+      );
+    if (maker === 'gemini') {
+      const limit = this.geminiDailyLimit();
+      if (this.geminiToday() >= limit)
+        throw new UserError(
+          `${limit === 0 ? 'Gemini images are off today' : limit === 1 ? "That's the one Gemini image allowed today" : `That's the ${limit} Gemini images allowed today`}. the user can change the limit in Settings, or use the local maker.`,
+        );
+    }
+    return maker;
+  }
+
+  /** The picture itself, saved nowhere yet. */
+  async picture(o: { prompt: string; aspect?: Aspect; maker: ImageMaker; signal?: AbortSignal }): Promise<{
+    bytes: Buffer;
+    mime: string;
+    model: string;
+    costUsd: number;
+  }> {
+    const prompt = o.prompt.trim();
+    const aspect = o.aspect ?? '1:1';
+    if (o.maker === 'gemini') return this.deps.gemini.generate({ prompt, aspect, signal: o.signal });
+    const [width, height] = LOCAL_SIZES[aspect];
+    const r = await this.deps.comfy.generate({ prompt, width, height, signal: o.signal });
+    return { ...r, model: 'comfyui', costUsd: 0 };
+  }
+
   /** make_image and /image: one image, saved in the chat's artifacts folder. */
   async makeImage(o: {
     chatId: number;
@@ -216,28 +267,9 @@ export class LocalAi {
     signal?: AbortSignal;
   }): Promise<MadeImage> {
     const prompt = o.prompt.trim();
-    if (!prompt) throw new UserError('Say what the image should show.');
-    if (prompt.length > IMAGE_PROMPT_MAX)
-      throw new UserError(`Keep an image description under ${IMAGE_PROMPT_MAX.toLocaleString('en-US')} characters.`);
+    const maker = this.checkPicture(prompt, o.maker);
     const aspect: Aspect = (ASPECTS as readonly string[]).includes(o.aspect ?? '') ? (o.aspect as Aspect) : '1:1';
-    const maker = o.maker ?? this.defaultMaker();
-    if (!maker)
-      throw new UserError(
-        'No image maker is set up. Add a Gemini API key, or point Nightport at ComfyUI, in Settings, Images and local AI.',
-      );
-    let made: { bytes: Buffer; mime: string; model: string; costUsd: number };
-    if (maker === 'gemini') {
-      const limit = this.geminiDailyLimit();
-      if (this.geminiToday() >= limit)
-        throw new UserError(
-          `${limit === 0 ? 'Gemini images are off today' : limit === 1 ? "That's the one Gemini image allowed today" : `That's the ${limit} Gemini images allowed today`}. the user can change the limit in Settings, or use the local maker.`,
-        );
-      made = await this.deps.gemini.generate({ prompt, aspect, signal: o.signal });
-    } else {
-      const [width, height] = LOCAL_SIZES[aspect];
-      const r = await this.deps.comfy.generate({ prompt, width, height, signal: o.signal });
-      made = { ...r, model: 'comfyui', costUsd: 0 };
-    }
+    const made = await this.picture({ prompt, aspect, maker, signal: o.signal });
     const now = this.deps.now?.() ?? new Date();
     const dir = artifactsOf(this.deps.chatFolder(o.chatId));
     mkdirSync(dir, { recursive: true });

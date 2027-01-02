@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import type { ZestSshStatus } from '../../electron/zestssh/types';
 import { api, unwrap } from '../api';
+import { FoldingRow } from '../settings/parts';
 
 export function SshSettings() {
   const [status, setStatus] = useState<ZestSshStatus>();
@@ -54,9 +55,21 @@ export function SshSettings() {
     }
   }
   return (
-    <details className="set-card" data-testid="zestssh-settings">
-      <summary>ZestSSH on this computer{status && (status.enabled ? ' - Enabled' : ' - Off')}</summary>
-      <p>Check host names from the installed ZestSSH app. This does not open a terminal or give chats access.</p>
+    <FoldingRow
+      id="set-zestssh"
+      testId="zestssh-settings"
+      icon="terminal"
+      title="ZestSSH"
+      subtitle={
+        status?.enabled
+          ? 'On. It can say which servers the ZestSSH app on this computer knows'
+          : 'See the names of the servers in the ZestSSH app on this computer'
+      }
+      button={status?.enabled ? 'More' : 'Set up'}
+    >
+      <p className="sp-note">
+        Nightport reads only the names of your servers. It opens none of them, and your chats get nothing.
+      </p>
       {status && (
         <form
           onSubmit={(e) => {
@@ -66,7 +79,7 @@ export function SshSettings() {
         >
           <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0, display: 'grid', gap: 10 }}>
             <label>
-              Local MCP port{' '}
+              The port ZestSSH shows under MCP server{' '}
               <input
                 name="port"
                 key={status.port}
@@ -78,20 +91,20 @@ export function SshSettings() {
               />
             </label>
             <label>
-              Read-only MCP token{' '}
+              The token from there: Add an AI app, then Copy token{' '}
               <input
                 aria-label="ZestSSH token"
                 type="password"
                 autoComplete="off"
                 ref={token}
                 maxLength={300}
-                placeholder={status.configured ? 'Saved securely' : 'Paste from ZestSSH'}
+                placeholder={status.configured ? 'Saved, locked away' : 'Paste it here'}
                 required={!status.configured}
               />
             </label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button className="btn primary" disabled={!status.storageAvailable}>
-                {busy ? 'Working...' : status.enabled ? 'Save and check' : 'Enable and check'}
+                {busy ? 'Looking' : status.enabled ? 'Save and check' : 'Turn on and check'}
               </button>
               {status.enabled && (
                 <button type="button" className="btn" onClick={() => void update('off')}>
@@ -100,18 +113,18 @@ export function SshSettings() {
               )}
               {status.configured && (
                 <button className="btn" type="button" onClick={() => void update('forget')}>
-                  Disconnect and forget token
+                  Turn off and forget the token
                 </button>
               )}
             </div>
           </fieldset>
           <p role="status">
             {!status.storageAvailable
-              ? 'Protected storage is unavailable.'
+              ? 'This computer has no safe place for the token, so it can not be kept.'
               : status.enabled
                 ? status.state === 'ready'
-                  ? 'Connected - ' + status.hostCount + ' hosts'
-                  : status.problem || 'Ready to check'
+                  ? `It works. ZestSSH knows ${status.hostCount} ${status.hostCount === 1 ? 'server' : 'servers'}`
+                  : status.problem || 'Not checked yet'
                 : 'Off'}
           </p>
           {aliases.length > 0 && (
@@ -124,6 +137,6 @@ export function SshSettings() {
         </form>
       )}
       {problem && <p role="alert">{problem}</p>}
-    </details>
+    </FoldingRow>
   );
 }

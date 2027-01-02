@@ -27,6 +27,13 @@
   color: var(--color-text-2);
 }
 
+/* The AI's own words, when they are all there is to go by. */
+.trouble-words .trouble-said {
+  color: var(--color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .trouble-ways {
   display: flex;
   flex-wrap: wrap;

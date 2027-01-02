@@ -115,7 +115,7 @@ export function draw<P extends object>(of: (props: P) => unknown, first: P) {
     },
     /** The props of the element with this test id, or of the first one a test picks; null when it isn't drawn. */
     find: (which: string | ((props: Record<string, unknown>) => boolean)) =>
-      find(tree, typeof which === 'string' ? (e) => e['data-testid'] === which : which),
+      find(tree, typeof which === 'string' ? (e) => e['data-testid'] === which || e.testId === which : which),
   };
 }
 
@@ -132,14 +132,26 @@ function find(
   }
   const props = (node as { props?: Record<string, unknown> } | null)?.props;
   if (!props) return null;
-  return which(props) ? props : find(props.children, which);
+  if (which(props)) return props;
+  for (const key of PARTS) {
+    const f = find(props[key], which);
+    if (f) return f;
+  }
+  return null;
 }
+
+/** What the kit's components (src/ui) draw: their children, and what they are given beside them. */
+const PARTS = ['title', 'label', 'subtitle', 'message', 'body', 'children', 'trailing', 'actions', 'action', 'footer'];
 
 /** All the text inside an element, joined. */
 export function words(node: unknown): string {
   if (Array.isArray(node)) return node.map(words).join('');
   if (typeof node === 'string' || typeof node === 'number') return String(node);
-  return words((node as { props?: { children?: unknown } } | null)?.props?.children ?? '');
+  const of = node as { type?: unknown; props?: Record<string, unknown> } | null;
+  // A title or a label on a plain element is no text on the page.
+  if (typeof of?.type === 'string') return words(of.props?.children);
+  const props = of?.props;
+  return props ? PARTS.map((key) => words(props[key])).join('') : '';
 }
 
 /** Calls to a slow part of the app, answered when the test says, in any order. */

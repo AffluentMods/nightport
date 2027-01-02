@@ -155,7 +155,7 @@ export function listArgs(a: Record<string, unknown>): { others: boolean; find: s
 
 export const USAGE_DESCRIPTION =
   "Usage, numbers only: this chat's tokens, cost and how full its context is; how much of each model's plan " +
-  '(Claude per account, Codex, Gemini) is used and when it resets; and what every model used today, in the last ' +
+  '(Claude per account, ChatGPT, Gemini) is used and when it resets; and what every model used today, in the last ' +
   '7 days and this month. Use it to pace long work, or to pick a model that has room before handing work over.';
 
 export const MESSAGE_CHAT_DESCRIPTION =
@@ -259,7 +259,7 @@ export function askAssistantArgs(a: Record<string, unknown>): AskAssistantInput 
 
 export const START_HUDDLE_DESCRIPTION =
   'Ask the others: start a huddle that this chat leads, when the user asks you to consult the other models. ' +
-  'Fresh chats on the other models (Codex, Gemini, Claude; or the ones in `with`) join you for the huddle only, ' +
+  'Fresh chats on the other models (ChatGPT, Gemini, Claude; or the ones in `with`) join you for the huddle only, ' +
   'with the same project files; you take part as yourself, with this conversation. topic is the brief they all ' +
   'get: the question, the constraints, the files worth checking, what a good answer covers. It answers at once ' +
   'and starts when your turn ends, so end your turn after calling it. The rounds come to you here; once ' +

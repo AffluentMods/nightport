@@ -1,7 +1,9 @@
 // The themes Settings offers (src/themes.css holds their colors). No window or Electron imports, so
 // a unit test can check these hex values against the CSS.
-export type ThemeId = 'default' | 'midnight' | 'graphite' | 'black' | 'frost' | 'violet' | 'ember';
+export type ThemeId = 'default' | 'light' | 'midnight' | 'graphite' | 'black' | 'frost' | 'violet' | 'ember';
 export type Density = 'comfortable' | 'compact';
+export const TEXT_SIZES = ['small', 'normal', 'large', 'larger'] as const;
+export type TextSize = (typeof TEXT_SIZES)[number];
 
 export interface ThemeInfo {
   id: ThemeId;
@@ -79,5 +81,14 @@ export const THEMES: readonly ThemeInfo[] = [
     raised: '#282426',
     brand: '#f4d660',
     symbol: '#c0bdb7',
+  },
+  {
+    id: 'light',
+    name: 'Daylight',
+    page: '#f9fafc',
+    chrome: '#eef0f4',
+    raised: '#fdfdfe',
+    brand: '#424db2',
+    symbol: '#404249',
   },
 ];

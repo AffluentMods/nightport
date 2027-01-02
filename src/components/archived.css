@@ -1,0 +1,52 @@
+/* Archived chats (ArchivedPane.tsx). */
+.arch-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.arch-find .ui-search {
+  flex: 1 1 260px;
+  width: auto;
+}
+
+.arch-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arch-list li + li > .ui-row {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.arch-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+.arch-auto .ui-fold {
+  padding: 0 18px 12px;
+}
+
+.arch-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.arch-note {
+  max-width: 68ch;
+  margin: 8px 0 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.arch-note:empty {
+  display: none;
+}

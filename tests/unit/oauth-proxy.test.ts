@@ -71,6 +71,8 @@ describe('the OAuth relay for Claude chats', () => {
     const refreshes = { n: 0 };
     const proxy = await relay(up, tokens, refreshes);
     const cfg = proxy.configFor('tripo');
+    // The page beside a chat is kept off this port (electron/preview/service.ts).
+    expect(proxy.ports).toEqual([Number(new URL(cfg.url).port)]);
     // Two calls at once both meet the 401: one refresh between them.
     const call = () =>
       fetch(cfg.url, {

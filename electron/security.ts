@@ -2,6 +2,8 @@ import { app, protocol, shell, type Session } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Logger } from './log';
+import { PROJECT_SCHEME } from './preview/policy';
+import { isPreviewPage } from './preview/service';
 import {
   APP_SCHEME,
   PREVIEW_CSP,
@@ -27,6 +29,8 @@ export function registerAppScheme(): void {
     { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
     // Preview pages: standard so the policy header applies, nothing else (no fetch, no CORS).
     { scheme: PREVIEW_SCHEME, privileges: { standard: true, secure: true } },
+    // A project's own page beside a chat. Served only in that page's session (preview/service.ts), never in the window's.
+    { scheme: PROJECT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
   ]);
 }
 
@@ -157,6 +161,8 @@ async function openExternalWeb(url: string, log: Logger): Promise<void> {
 export function installContentsGuards(log: Logger, devServerUrl?: string): void {
   app.on('web-contents-created', (_event, contents) => {
     const guard = (event: { preventDefault(): void }, url: string) => {
+      // The page beside a chat has stricter guards of its own (preview/service.ts).
+      if (isPreviewPage(contents)) return;
       if (!isAppUrl(url, devServerUrl)) {
         event.preventDefault();
         log.warn('navigation_blocked', { url });

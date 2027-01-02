@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ArchivedText } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { formatWhen } from '../format';
@@ -27,7 +27,7 @@ export function ReadArchivedDialog({
   const body = useRef<HTMLDivElement>(null);
   const [text, setText] = useState<ArchivedText | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
     return () => {

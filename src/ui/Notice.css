@@ -1,0 +1,70 @@
+.ui-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--color-border-control);
+  background: var(--color-overlay);
+  color: var(--color-text);
+  font-size: var(--text-base);
+  box-shadow: var(--shadow-raised);
+  max-width: 100%;
+}
+
+/* Positioned top-right below the title bar so in-app notices never cover the message box or question buttons. */
+.ui-notice.is-floating {
+  position: fixed;
+  top: calc(var(--titlebar-h) + 12px);
+  right: 16px;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  z-index: 80;
+  max-width: min(460px, calc(100vw - 32px));
+  box-shadow: var(--shadow-overlay);
+}
+
+.ui-notice.tone-ok {
+  border-color: color-mix(in oklch, var(--color-ok) 45%, var(--color-border-button));
+}
+
+.ui-notice.tone-warn {
+  border-color: color-mix(in oklch, var(--color-warn) 45%, var(--color-border-button));
+}
+
+.ui-notice.tone-danger {
+  border-color: color-mix(in oklch, var(--color-danger) 45%, var(--color-border-button));
+}
+
+.ui-notice-icon {
+  flex: none;
+  color: var(--color-text-2);
+}
+
+.ui-notice.tone-ok .ui-notice-icon {
+  color: var(--color-ok);
+}
+
+.ui-notice.tone-warn .ui-notice-icon {
+  color: var(--color-warn);
+}
+
+.ui-notice.tone-danger .ui-notice-icon {
+  color: var(--color-danger);
+}
+
+.ui-notice-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ui-notice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}

@@ -181,7 +181,10 @@ export class CatalogClient {
         signal: AbortSignal.timeout(20_000),
       });
     } catch {
-      throw new CatalogError("Couldn't reach the Official Cloud. Check this PC's internet connection.", 'unreachable');
+      throw new CatalogError(
+        "Couldn't reach the Official Cloud. Check this computer's internet connection.",
+        'unreachable',
+      );
     }
     let j: unknown = null;
     try {
@@ -287,7 +290,7 @@ export class CatalogClient {
     try {
       res = await this.fetch(url.toString(), { signal: AbortSignal.timeout(10 * 60_000) });
     } catch {
-      throw new CatalogError("Couldn't download the file. Check this PC's internet connection.", 'unreachable');
+      throw new CatalogError("Couldn't download the file. Check this computer's internet connection.", 'unreachable');
     }
     if (!res.ok) throw new CatalogError('The download failed. Try again in a moment.', 'unreachable');
     const said = Number(res.headers.get('content-length') ?? NaN);

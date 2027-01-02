@@ -402,7 +402,7 @@ describe('two PCs of mine', () => {
     });
     await new Promise<void>((r) => other.listen(host.port, '127.0.0.1', r));
     try {
-      const s = await until(() => source(viewer).problem?.includes('different PC') && source(viewer));
+      const s = await until(() => source(viewer).problem?.includes('different computer') && source(viewer));
       expect(s.state).toBe('offline');
       expect((other.address() as AddressInfo).port).toBe(host.port);
       expect(got).toBe(0);
@@ -425,7 +425,7 @@ describe('two PCs of mine', () => {
     const host = pc();
     await host.link.computers.setSharing(true);
     const { link } = host.link.computers.invite();
-    await expect(host.link.computers.follow(link)).rejects.toThrow('from this PC');
+    await expect(host.link.computers.follow(link)).rejects.toThrow('from this computer');
     const away = link.replace('127.0.0.1', '203.0.113.9');
     await expect(pc().link.computers.follow(away)).rejects.toThrow('outside your own network');
     await expect(pc().link.computers.follow('nightport://pair?v=1')).rejects.toThrow("isn't an invitation");

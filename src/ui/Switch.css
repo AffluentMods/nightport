@@ -1,0 +1,60 @@
+.ui-switch {
+  position: relative;
+  display: inline-block;
+  width: 42px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-control);
+  background: var(--color-selected);
+  flex: none;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+/* Generous 44px vertical hit target without altering the compact pill shape. */
+.ui-switch::before {
+  content: '';
+  position: absolute;
+  inset: -10px -4px;
+}
+
+.ui-switch::after {
+  content: '';
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-text);
+  left: 3px;
+  top: 3px;
+  transition:
+    left var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) ease;
+}
+
+.ui-switch:hover:not(:disabled) {
+  background: var(--color-overlay);
+}
+
+.ui-switch[aria-checked='true'] {
+  background: var(--color-brand);
+  border-color: var(--color-brand);
+}
+
+.ui-switch[aria-checked='true']:hover:not(:disabled) {
+  background: var(--color-brand-hover);
+  border-color: var(--color-brand-hover);
+}
+
+.ui-switch[aria-checked='true']::after {
+  left: 21px;
+  background: var(--color-on-brand);
+}
+
+.ui-switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

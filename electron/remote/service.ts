@@ -107,7 +107,7 @@ export class RemoteService {
 
   async setListen(listen: string | null): Promise<RemoteStatus> {
     if (listen !== null && !pcAddresses(this.interfaces()).some((a) => a.address === listen))
-      throw new UserError("This PC doesn't have that address.");
+      throw new UserError("This computer doesn't have that address.");
     this.deps.settings.setSetting(REMOTE_KEY, { ...this.saved, listen });
     this.deps.log.info('remote_listen_set', { listen });
     await this.schedule(() => this.sync());

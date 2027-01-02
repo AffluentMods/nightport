@@ -27,7 +27,7 @@ function turn() {
 /** An error as plain facts: sent as it is, it would lose its code. */
 const facts = (e) => (e instanceof Error ? { ...e, name: e.name, message: e.message } : { message: String(e) });
 
-parentPort.on('message', ({ n, file, args, options, nice }) => {
+parentPort.on('message', ({ n, file, args, options, input, nice }) => {
   const mine = turn();
   // From here on it may have done something.
   Atomics.store(shared, BEGUN, n);
@@ -39,6 +39,11 @@ parentPort.on('message', ({ n, file, args, options, nice }) => {
       const bytes = new Uint8Array(stdout);
       parentPort.postMessage({ ...answer, stdout: bytes, stderr: stderr.toString('utf8') }, [bytes.buffer]);
     });
+    if (input !== undefined) {
+      // One that ends before it read all of it says why itself.
+      child.stdin?.on('error', () => undefined);
+      child.stdin?.end(input);
+    }
     if (nice && child.pid)
       try {
         os.setPriority(child.pid, nice);

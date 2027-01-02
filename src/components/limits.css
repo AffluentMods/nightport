@@ -24,67 +24,9 @@
   font-size: var(--text-xs);
 }
 
-.ul-plan-row {
-  align-items: center;
-}
-
-.ul-plan-name {
-  flex: 1;
-  min-width: 120px;
-}
-
-.ul-plan-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.ul-cap-input {
-  width: 96px;
-}
-
-.ul-plan-select {
-  min-width: 156px;
-}
-
-.ul-meter-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ul-meter {
-  flex: none;
-  width: 96px;
-  height: 6px;
-  border-radius: var(--radius-sm);
-  background: var(--color-control);
-  overflow: hidden;
-}
-
-.ul-meter > span {
-  display: block;
-  height: 100%;
-  background: var(--color-brand);
-  border-radius: var(--radius-sm);
-}
-
-.ul-meter.high > span {
-  background: var(--color-warn);
-}
-
-.ul-meter.full > span {
-  background: var(--color-danger);
-}
-
-.ul-meter-value {
-  font-size: var(--text-xs);
-  color: var(--color-text-2);
-  font-variant-numeric: tabular-nums;
-  min-width: 64px;
-  text-align: right;
+.ul-back {
+  align-self: flex-start;
+  margin: 0 0 10px -8px;
 }
 
 .ul-project-row {

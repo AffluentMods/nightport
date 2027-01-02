@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_QUICK_ASK_SHORTCUT,
   clampCropRect,
-  formatShortcutLabel,
   getQuickAskSettings,
   setQuickAskSettings,
   validateQuickAskShortcut,
 } from '../../electron/quick-ask/settings';
+import { shortcutKeys, shortcutShown } from '../../electron/shared/shortcut-keys';
 
 function memStore() {
   const data = new Map<string, unknown>();
@@ -45,10 +45,14 @@ describe('Quick-Ask shortcut validation', () => {
     expect(validateQuickAskShortcut('Ctrl+NotAKey').ok).toBe(false);
   });
 
-  it('formats labels cleanly per platform', () => {
-    expect(formatShortcutLabel('CommandOrControl+Alt+Space', false)).toBe('Ctrl+Alt+Space');
-    expect(formatShortcutLabel('CommandOrControl+Alt+Space', true)).toBe('Cmd+Option+Space');
-    expect(formatShortcutLabel('', false)).toBe('Off');
+  it('shows the keys as they stand on the keyboard, never as they are kept', () => {
+    expect(shortcutShown(DEFAULT_QUICK_ASK_SHORTCUT, false)).toBe('Ctrl+Alt+Space');
+    expect(shortcutShown(DEFAULT_QUICK_ASK_SHORTCUT, true)).toBe('⌥⌘Space');
+    expect(shortcutShown('CommandOrControl+Shift+Return', false)).toBe('Ctrl+Shift+Enter');
+    expect(shortcutShown('CommandOrControl+Shift+K', true)).toBe('⇧⌘K');
+    expect(shortcutShown('Alt+Super+F5', false)).toBe('Alt+Win+F5');
+    expect(shortcutKeys('CommandOrControl+Plus', false)).toEqual(['Ctrl', '+']);
+    expect(shortcutShown('', false)).toBe('');
   });
 });
 

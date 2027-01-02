@@ -154,6 +154,7 @@ describe('sanitized debug bundle', () => {
         version: '1.2.54',
         packaged: false,
         officialBuild: false,
+        newChatMode: 'default',
         lastSeenVersion: '1.2.54',
         userData: devBase,
         database: `${devBase}\\switchboard.db`,

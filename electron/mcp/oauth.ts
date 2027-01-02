@@ -334,7 +334,7 @@ export function storedOAuthProvider(
     },
     redirectToAuthorization() {
       throw new UserError(
-        `Sign-in is required for ${serverName}. Open Settings, Tools and MCP, and click Sign in in browser.`,
+        `Sign-in is required for ${serverName}. Open Settings, Extra tools, and click Sign in in browser.`,
       );
     },
     saveCodeVerifier() {

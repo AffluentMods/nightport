@@ -70,8 +70,8 @@ export const WORKSPACES: readonly Workspace[] = [
   ),
   profile(
     'saas',
-    'SaaS',
-    'Accounts, subscriptions and product workflows.',
+    'Online service',
+    'A website people sign in to and pay for.',
     ['frontend', 'backend', 'platform', 'qa'],
     ['Tenant separation', 'Subscription lifecycle'],
     ['Test database', 'Billing sandbox'],

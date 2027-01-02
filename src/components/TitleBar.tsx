@@ -16,16 +16,18 @@ interface NavProps {
   canForward: boolean;
   onBack(): void;
   onForward(): void;
+  /** Clicking the Nightport logo goes to Home. */
+  onGoHome?(): void;
+  /** Simple view keeps the left bar calm: back/forward appear once there is history. */
+  simpleView?: boolean;
 }
 
 /**
- * The window's title bar, one bar across the whole window: the sidebar switch, the app and the
- * project switcher on the left, the box that searches and asks in the middle, and the window-wide
+ * The window's title bar, one bar across the whole window: the sidebar switch and the app on the left, the box that searches and asks in the middle, and the window-wide
  * buttons (recording, Tasks) on the right. Windows draws the caption buttons over its
  * right end, in the colors set in electron/main.ts. It is a drag region except for its controls.
  */
 export function WindowBar({
-  lead,
   center,
   end,
   onOpenPalette,
@@ -34,8 +36,6 @@ export function WindowBar({
 }: NavProps & {
   /** Runs before any of the bar's controls acts: Settings, a dialog over the window, closes first. */
   onBeforeControl?(): void;
-  /** After the app's name: the project switcher. */
-  lead?: ReactNode;
   /** In the middle: the box that searches, and asks Nightport. */
   center?: ReactNode;
   /** On the right, before the caption buttons. */
@@ -69,49 +69,63 @@ export function WindowBar({
         >
           <Icon name="sidebar" size={17} />
         </button>
-        <div className="window-brand">
-          <BrandMark />
-          <span>Nightport</span>
-        </div>
-        {lead}
-        <span className="window-bar-nav">
+        {nav.onGoHome ? (
           <button
             type="button"
-            className="ghost icon-only"
-            onClick={nav.onBack}
-            disabled={!nav.canBack}
-            aria-label="Back"
-            title="Back (Alt+Left)"
-            data-testid="nav-back"
+            className="window-brand-btn"
+            onClick={nav.onGoHome}
+            title="Home"
+            data-testid="brand-home"
           >
-            <Icon name="chevronLeft" size={16} />
+            <BrandMark />
+            <span>Nightport</span>
           </button>
-          <button
-            type="button"
-            className="ghost icon-only"
-            onClick={nav.onForward}
-            disabled={!nav.canForward}
-            aria-label="Forward"
-            title="Forward (Alt+Right)"
-            data-testid="nav-forward"
-          >
-            <Icon name="chevronRight" size={16} />
-          </button>
-          {/* On the phone's page the box in the middle isn't there, so search keeps a button. */}
-          {isRemote && (
+        ) : (
+          <div className="window-brand">
+            <BrandMark />
+            <span>Nightport</span>
+          </div>
+        )}
+        {(!nav.simpleView || nav.canBack || nav.canForward || isRemote) && (
+          <span className="window-bar-nav">
             <button
               type="button"
               className="ghost icon-only"
-              onClick={onOpenPalette}
-              aria-label="Search chats and commands"
-              aria-keyshortcuts={ariaKeys(keys.palette)}
-              title={`Search chats and commands (${keys.palette})`}
-              data-testid="open-palette"
+              onClick={nav.onBack}
+              disabled={!nav.canBack}
+              aria-label="Back"
+              title="Back (Alt+Left)"
+              data-testid="nav-back"
             >
-              <Icon name="search" size={16} />
+              <Icon name="chevronLeft" size={16} />
             </button>
-          )}
-        </span>
+            <button
+              type="button"
+              className="ghost icon-only"
+              onClick={nav.onForward}
+              disabled={!nav.canForward}
+              aria-label="Forward"
+              title="Forward (Alt+Right)"
+              data-testid="nav-forward"
+            >
+              <Icon name="chevronRight" size={16} />
+            </button>
+            {/* On the phone's page the box in the middle isn't there, so search keeps a button. */}
+            {isRemote && (
+              <button
+                type="button"
+                className="ghost icon-only"
+                onClick={onOpenPalette}
+                aria-label="Search chats and commands"
+                aria-keyshortcuts={ariaKeys(keys.palette)}
+                title={`Search chats and commands (${keys.palette})`}
+                data-testid="open-palette"
+              >
+                <Icon name="search" size={16} />
+              </button>
+            )}
+          </span>
+        )}
       </div>
       <div className="window-bar-center">{center}</div>
       <div className="window-bar-end">{end}</div>
@@ -124,9 +138,21 @@ export function WindowBar({
  * (into #topbar-slot and #topbar-actions); other pages show their name.
  */
 export function TopBar({ location, end }: { location: Location | null; end?: ReactNode }) {
-  // Home and Brain own their full canvas and are already active in the sidebar; skip the empty
-  // 44px title strip on desktop (keep mounted on remote/phone where tests anchor to it).
-  if (!isRemote && !end && location && (location.label === 'Home' || location.label === 'Brain')) {
+  // Full-canvas pages own their own 2.0 heading and are already active in the sidebar; skip the
+  // empty title strip on desktop (keep mounted on remote/phone where tests anchor to it).
+  if (
+    !isRemote &&
+    !end &&
+    location &&
+    (location.label === 'Home' ||
+      location.label === 'Brain' ||
+      location.label === 'Projects' ||
+      location.label === 'Library' ||
+      location.label === 'Guides' ||
+      location.label === 'Team up' ||
+      location.label === 'Help' ||
+      location.label === 'Practice')
+  ) {
     return null;
   }
   return (

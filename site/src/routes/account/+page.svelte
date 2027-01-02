@@ -22,22 +22,21 @@
 			lets your phone reach your computer away from home. It is free, and everything else works without signing in.
 		</p>
 		<div class="note">
-			<strong>Not open yet.</strong> In today's version, Settings, Devices and phone shows
-			<strong>Sign in (coming soon)</strong>. The steps on this page are for when it opens.
+			<strong>Not open yet.</strong> Today's version has nothing to sign in to. The steps on this page are for when it opens.
 		</div>
 
 		<h2 id="what">What the account is</h2>
 		<ul>
 			<li>You sign in with <strong>Google</strong> or <strong>Apple</strong>. There is no password of ours to make or remember.</li>
 			<li>Our server knows your account by the sign-in's own ID, not by your email address.</li>
-			<li>Your chats, keys, profiles, notes and settings are never part of the account. They stay on your computer.</li>
+			<li>Your chats, keys, notes and settings are never part of the account. They stay on your computer.</li>
 			<li>One account works on every device you sign in on.</li>
 		</ul>
 		<p>What is stored, and where, is on the <a href="/privacy#account">privacy page</a>.</p>
 
 		<h2 id="sign-in">Sign in from the desktop app</h2>
 		<ol>
-			<li>In Nightport, open <strong>Settings, Devices and phone</strong>. Under <strong>Nightport account</strong>, choose <strong>Sign in</strong>.</li>
+			<li>In Nightport, open <strong>Settings, Your phone</strong>. Under <strong>Nightport account</strong>, choose <strong>Sign in</strong>.</li>
 			<li>Your browser opens this site's sign-in page. Continue with Google or Apple.</li>
 			<li>The browser hands the sign-in back to Nightport on your own computer and says you can close the tab.</li>
 		</ol>
@@ -59,7 +58,7 @@
 
 		<h2 id="sign-out">Sign out</h2>
 		<p>
-			In <strong>Settings, Devices and phone</strong>, choose <strong>Sign out</strong>. The relay stops
+			In <strong>Settings, Your phone</strong>, choose <strong>Sign out</strong>. The relay stops
 			on that computer at once, and its sign-in is removed from it. Signing out doesn't
 			delete the account.
 		</p>

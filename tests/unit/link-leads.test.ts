@@ -240,7 +240,7 @@ describe('who is in a huddle', () => {
     const { first } = await read();
     expect(first.members).toEqual([
       { chatId: '17', name: 'Claude', provider: 'claude', profileId: null },
-      { chatId: '42', name: 'Codex', provider: 'codex', profileId: null },
+      { chatId: '42', name: 'ChatGPT', provider: 'codex', profileId: null },
     ]);
   });
 
@@ -264,12 +264,39 @@ describe('who is in a huddle', () => {
     expect(first.members).toEqual([{ chatId: '17', name: 'Careful reader', provider: 'api', profileId: 'p1' }]);
   });
 
+  it('says my own version of an AI by its name, and never as a model on a key', async () => {
+    handlers['versions:list'] = () => [{ id: 'v1', name: 'Fast Claude bob@example.com' }];
+    chats = [chat(17, 1, { profileId: 'v1' }), chat(18, 1, { profileId: 'gone' })];
+    huddle.members = [17, 18];
+    const { first } = await read();
+    expect(first.members).toEqual([
+      { chatId: '17', name: 'Fast Claude', provider: 'claude', profileId: null },
+      { chatId: '18', name: 'Claude', provider: 'claude', profileId: null },
+    ]);
+  });
+
+  it('a list of chats says it too, and stays when the PC cannot tell', async () => {
+    handlers['versions:list'] = () => [{ id: 'v1', name: 'Fast Claude' }];
+    chats = [chat(17, 1, { profileId: 'v1' }), chat(18, 1)];
+    const { port, key } = await startAndPair();
+    const list = async () =>
+      (
+        (await request('GET', port, key, '/api/v1/chats')).data as { versionName: string | null; profileId: null }[]
+      ).map((c) => [c.versionName, c.profileId]);
+    expect(await list()).toEqual([
+      ['Fast Claude', null],
+      [null, null],
+    ]);
+    delete handlers['versions:list'];
+    expect((await list())[0]).toEqual([null, null]);
+  });
+
   it('stays what it was once the huddle is over', async () => {
     const { get } = await read();
     huddle.status = 'agreed';
     expect((await get()).members).toHaveLength(2);
     // Its guest is thrown away on the PC, and I put the chat on another AI.
     chats = [chat(17, 1, { provider: 'gemini' })];
-    expect((await get()).members.map((m) => m.name)).toEqual(['Claude', 'Codex']);
+    expect((await get()).members.map((m) => m.name)).toEqual(['Claude', 'ChatGPT']);
   });
 });

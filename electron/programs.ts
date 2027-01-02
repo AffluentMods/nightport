@@ -5,6 +5,7 @@
 import { ChildProcess, execFile, type ExecFileOptions } from 'node:child_process';
 import { SHARE_ENV, Worker } from 'node:worker_threads';
 import { isModelProgram, NICE } from './chat-priority';
+import { ownEnv } from './lying-programs';
 import worker from './programs-worker.cjs?raw';
 
 export interface ProgramOptions {
@@ -14,6 +15,8 @@ export interface ProgramOptions {
   /** After so many ms it is ended. */
   timeout?: number;
   maxBuffer?: number;
+  /** What it reads as its input, which ends there: for more than a command line holds. */
+  input?: string;
 }
 
 /** What execFile gives: `code` is the exit code, or a word such as ENOENT when it never started. */
@@ -30,6 +33,7 @@ interface Job {
   file: string;
   args: string[];
   options: ExecFileOptions & { encoding: 'utf8' | 'buffer' };
+  input?: string;
   answer(ran: Ran<string | Uint8Array>): void;
   /** It couldn't even be tried (a command line that is too long, say): execFile throws then. */
   refuse(e: Error): void;
@@ -91,9 +95,13 @@ function takeTurns(shared: Int32Array<SharedArrayBuffer>): () => void {
 /** Started from this thread, as the worker does it. */
 function startHere(job: Job): void {
   try {
-    execFile(job.file, job.args, job.options, (error, stdout, stderr) =>
+    const child = execFile(job.file, job.args, job.options, (error, stdout, stderr) =>
       job.answer({ error: error as ProgramError | null, stdout, stderr: String(stderr) }),
     );
+    if (job.input === undefined) return;
+    // One that ends before it read all of it says why itself.
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end(job.input);
   } catch (e) {
     job.refuse(e as Error);
   }
@@ -131,15 +139,16 @@ export class Programs {
   private hand(
     file: string,
     args: string[],
-    { env, ...options }: ProgramOptions & { encoding: 'utf8' | 'buffer' },
+    { env, input, ...options }: ProgramOptions & { encoding: 'utf8' | 'buffer' },
   ): Promise<Ran<string | Uint8Array>> {
     return new Promise((answer, refuse) => {
       const job: Job = {
         n: ++this.last,
         file,
         args,
-        // process.env itself can't be sent to a thread, a copy can.
-        options: { ...options, windowsHide: true, ...(env ? { env: { ...env } } : {}) },
+        // A copy: process.env itself can't be sent to a thread. Nor does the guard on this thread's starts count there.
+        options: { ...options, windowsHide: true, env: ownEnv(env) },
+        input,
         answer,
         refuse,
       };
@@ -148,7 +157,7 @@ export class Programs {
       this.waiting.set(job.n, job);
       // The hook on process starts (lowerChatPrograms) is this thread's alone.
       const nice = process.platform !== 'win32' && isModelProgram(file, [file, ...args]) ? NICE : 0;
-      thread.postMessage({ n: job.n, file, args, options: job.options, nice });
+      thread.postMessage({ n: job.n, file, args, options: job.options, input, nice });
     });
   }
 

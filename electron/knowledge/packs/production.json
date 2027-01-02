@@ -1,38 +1,5 @@
 [
   {
-    "id": "game/asset-pipeline/generated-mesh-handoff",
-    "title": "Choose Blender or Tripo and Meshy for game assets",
-    "summary": "Model mechanical props in Blender. Clean organic sculpts, budget material slots and verify collision and resale rights.",
-    "when": "Choose how to build a game prop or creature, or repair generated meshes before import.",
-    "keywords": [
-      "Tripo3D",
-      "Meshy",
-      "Blender",
-      "GLB",
-      "generated model",
-      "PBR",
-      "retopology",
-      "hard surface",
-      "furniture",
-      "organic",
-      "Quest",
-      "material slots",
-      "draw calls",
-      "kit_palette",
-      "collision hull"
-    ],
-    "body": "## Decision\nUse the studio's two routes. Build furniture, architecture and hard surface parts directly in Blender by hand or with procedural geometry. Never send these through Tripo or Meshy for this workflow. A straight handle on an organic shape still belongs in Blender. Start from measured dimensions and a blockout, apply scale, keep planes flat, bevel edges to catch a highlight and make lettering a crisp stencil. Model the interior if a player can open it. Separate hinges, switches and drawers at their real axes.\n\nFor creatures, statues, foliage, skulls, plush toys and folded cloth, compare a hand sculpt with an approved paid Tripo or Meshy draft. Choose by usable silhouette and repair time. Check plan and API access separately, set a total cost cap including retries and never upload unapproved references. Save the terms. A paid plan alone does not clear raw redistribution. Record commercial game use separately from standalone resale. Reserve premium_original for reviewed, entirely human-authored Blender originals with clear rights to every component. Cleaning a generated mesh does not qualify it.\n\n## Worked example\nBlock out a two metre cabinet with a hinged door and an ornamental skull. Make a hollow shell, separate door and knob in Blender. Use a centred box on a solid prop with a centred origin. On the cabinet fit separate collision boxes to the sides and back. Offset the door box from its hinge so it follows the swing. A single hull across the opening stops the player reaching inside.\n\nUse a shared PBR palette such as kit_palette. Map body, bolts and trim to different swatches with UVs. Share one opaque material and reserve a second for glass if necessary. Remove unused slots and inspect imported sections on every moving piece. Aim for 1 to 3 material slots per PC prop and 1 to 2 on Quest or mobile. These are studio budgets. Multiple meshes, depth and shadow passes can still multiply draws. Compare the same populated camera view on the target device before and after consolidation.\n\n## Blender cleanup pass\nAllow five minutes for initial triage on the skull. Never ship a raw generation. Set scale against the cabinet and place the pivot at bottom centre for a resting prop or at the intended socket for an attachment. Repair holes, normals and intersections. Replace melted bolts or straps with clean geometry. Decimate a copy for a static sculpt while protecting silhouette and UV seams. Retopologise deforming regions around joints. Build PC and standalone headset LODs and a tight simple collision hull. Remove baked shadows and highlights from base colour, unwrap and rebake detail, then tune roughness and metallic under moving lights. If it needs more time, rebuild or continue repair.\n\n## Failure checks\nExport FBX or GLB and reimport into an empty target scene. Measure height, open the door through its full arc and reach for the shelf with the collider visible. Drop the freestanding object on a level plane and check for floating. Inspect LOD transitions at gameplay distance, missing textures and reversed normals. Count triangles, split vertices, material slots and memory after import. Reject a lower LOD that introduces extra sections or visible holes. Save a preview PNG, editable source, export settings and licence record for review.",
-    "sources": [
-      "https://developers.tripo3d.ai/en/pricing",
-      "https://docs.meshy.ai/en/api/pricing",
-      "https://docs.blender.org/manual/en/4.5/addons/import_export/scene_gltf2.html",
-      "https://docs.blender.org/manual/en/latest/modeling/modifiers/generate/decimate.html",
-      "https://dev.epicgames.com/documentation/en-us/unreal-engine/fbx-static-mesh-pipeline-in-unreal-engine"
-    ],
-    "reviewed": "2026-12-31",
-    "evidence": "source"
-  },
-  {
     "id": "tools/testing/false-pass-controls",
     "title": "Catch a test run that reports success without doing the work",
     "summary": "Compare expected and observed tests, use good and broken controls and keep human review separate.",
@@ -40,21 +7,6 @@
     "keywords": ["Playwright", "test inventory", "false pass", "flaky tests", "negative control", "CI"],
     "body": "## Decision\nFreeze acceptance criteria, runner configuration and the expected test list before editing. Compare test IDs per project and shard, including skips and retries. A count alone misses substitutions. A changed inventory needs a reviewed explanation. Keep known-good and intentionally defective fixtures outside the submitted change.\n\n## Worked example\nFor a checkout dialog, run the same keyboard test on a working page and one where focus escapes. Require the second to fail at the focus assertion. A browser launch failure proves nothing. On a compatible Playwright version use npx playwright test --forbid-only --fail-on-flaky-tests with the installed runner. Leave --pass-with-no-tests off. Compare the report to the expected suite and store build ID, versions, traces and outcomes.\n\n## Failure checks\nIf both fixtures pass, fail the verifier and withhold approval. Mark a missing browser as blocked. Keep an observed regression failed if retries run out. Send subjective polish and assistive usability for human review. Pass only after all required evidence is present. Retain the last verified build until its replacement passes.",
     "sources": ["https://playwright.dev/docs/test-cli", "https://playwright.dev/docs/accessibility-testing"],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
-  },
-  {
-    "id": "game/release/engine-readiness",
-    "title": "Check platform access before promising a console build",
-    "summary": "Separate engine support, approval, tool availability, packaged builds and hardware evidence.",
-    "when": "Planning a console port or asking AI to automate an editor on a new workstation.",
-    "keywords": ["Godot", "Xbox", "PlayStation", "engine access", "console SDK", "Unreal MCP"],
-    "body": "## Decision\nChoose the engine against a playable slice on the weakest supported device. Keep a separate row for each target with engine version, developer program status, export tooling, hardware and test evidence. A desktop build cannot close the console row.\n\n## Worked example\nFor a Godot prototype targeting PS5 and Xbox Series, the Foundation announced donated tooling on 4 December 2026 with rollout planned for 2027 for authorized developers. Verify current availability and approval before scheduling delivery. For an Unreal project, 5.9 documents MCP Server settings. Discover enabled tools and confirm the open project read-only before requesting edits. With no bridge, use documented editor steps and have a person verify the result.\n\n## Failure checks\nRequire a clean packaged launch, controller navigation, suspend and resume, save recovery and a frame trace on each device. Mark unavailable targets blocked. Keep restricted SDK material in approved tools. Use the relevant program checklist for certification and record the actual outcome.",
-    "sources": [
-      "https://godotengine.org/article/godot-foundation-receives-donation-of-console-porting-technology-from-w4-games/",
-      "https://www.xbox.com/en-US/Developers/id",
-      "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
-    ],
     "reviewed": "2026-12-29",
     "evidence": "source"
   }

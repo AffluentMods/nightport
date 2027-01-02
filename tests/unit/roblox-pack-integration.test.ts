@@ -21,7 +21,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CardIndex, type CardRoot } from '../../electron/cards/index';
 import { HUMAN_RULES_DIR } from '../../electron/cards/model';
-import { brainGetIndexTool, brainSearchTool, cardById, cardsAt, listCards } from '../../electron/cards/queries';
+import {
+  brainGetIndexTool,
+  brainSearchTool,
+  cardById,
+  cardByPathId,
+  cardsAt,
+  listCards,
+} from '../../electron/cards/queries';
 import { type Channel, parseInput } from '../../electron/ipc/contract';
 import { mayChangeStatus } from '../../electron/ipc/reads';
 import type { Logger } from '../../electron/log';
@@ -64,6 +71,8 @@ let roblox: RobloxDesktop;
 let meanwhile: (() => void) | null;
 /** Runs before the index writes a few notes of a slow reading. */
 let writing: (() => void) | null;
+/** Instead of the index bringing a project's notes up to date. */
+let current: ((projectId: number) => Promise<void>) | null;
 
 const put = (dir: string, file: string, text: string) => {
   mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
@@ -162,6 +171,7 @@ beforeEach(() => {
   store = new Store(db);
   meanwhile = null;
   writing = null;
+  current = null;
   index = openIndex();
   // As electron/ipc/handlers.ts makes it.
   roblox = new RobloxDesktop({
@@ -176,6 +186,7 @@ beforeEach(() => {
     log: () => undefined,
     cards: (id) => ({ ...cardsAt(db, scopeOf(id), isPackPath, KNOWLEDGE_EXAMPLES), scope: scopeOf(id) }),
     indexed: (id) => index.scanSlowly([scopeOf(id)]).then(() => undefined),
+    current: (id) => (current ?? ((of: number) => index.current(scopeOf(of))))(id),
   });
 });
 afterEach(async () => {
@@ -625,6 +636,49 @@ describe('the Brain', () => {
     index.scan();
     expect(packCards(two.id)).toHaveLength(CARDS);
     expect(roblox.knowledge(two.id).cards.examples).toHaveLength(KNOWLEDGE_EXAMPLES.length);
+  });
+
+  it('shows notes a click can open right after one was edited, when the copy before it went off', async () => {
+    // This one's scope sorts first, and takes the numbers.
+    const one = makeGame('Toy Harbor Copy', 'toy-harbor-copy');
+    const two = makeGame('Toy Harbor');
+    for (const { id } of [one, two]) {
+      await turnOn(id);
+      await add(id);
+    }
+    index.watch();
+    await index.current();
+    const g = () => roblox.knowledge(two.id).cards.examples.find((e) => e.title.startsWith('G-001'))!.id;
+    const old = g();
+    expect(old).toMatch(/^toy-harbor\//);
+    roblox.disable(one.id);
+    index.leaveOut(scopeOf(one.id));
+    const file = cardById(db, old)!.card.path;
+    appendFileSync(path.join(two.dir, file), '\nThe lantern is brass.\n');
+    // Windows said so, and the index takes its half second before it reads it.
+    await vi.waitFor(() => expect(index['dirty'].size || cardById(db, 'G-001')).toBeTruthy(), { interval: 5 });
+
+    const now = await roblox.knowledgeNow(two.id);
+    await index.current(scopeOf(two.id));
+    for (const e of now.cards.examples) expect(cardById(db, e.id)?.card.projectId, e.id).toBe(two.id);
+    // And a page that was open all along still gets there by what it had.
+    expect(cardById(db, old)).toBeNull();
+    expect(cardByPathId(db, old)!.card).toMatchObject({ id: 'G-001', projectId: two.id, path: file });
+    expect(cardByPathId(db, old)!.text).toContain('The lantern is brass.');
+    expect(cardByPathId(db, 'toy-harbor/knowledge/agent/none')).toBeNull();
+    expect(cardByPathId(db, 'G-001')).toBeNull();
+  });
+
+  it('opens also while a long reading goes on, with what the Brain has until then', async () => {
+    const { id } = makeGame('Toy Harbor');
+    await turnOn(id);
+    await add(id);
+    current = () => new Promise(() => undefined);
+    const began = performance.now();
+    expect((await roblox.knowledgeNow(id)).cards.count).toBe(CARDS);
+    expect(performance.now() - began).toBeLessThan(3000);
+    current = () => Promise.reject(new Error('database is locked'));
+    expect((await roblox.knowledgeNow(id)).cards.count).toBe(CARDS);
   });
 
   it('changes nothing for a project that has such notes and no yes', async () => {

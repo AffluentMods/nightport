@@ -4,6 +4,7 @@
 // The person edits those files in Nightport (the card drawer) or in their own editor. No Electron.
 import path from 'node:path';
 import { HUMAN_RULES_DIR, inHumanRules } from '../cards/model';
+import { asOpened, namesStream } from '../providers/read-guard';
 
 export { HUMAN_RULES_DIR, inHumanRules };
 
@@ -102,5 +103,30 @@ export function changesHumanRules(tool: string, input: unknown, cwd: string): bo
     str(i.command) ?? str(i.CommandLine) ?? (Array.isArray(i.command) ? i.command.map(String).join(' ') : null);
   if (command) return command.toLowerCase().includes(HUMAN_RULES_DIR.toLowerCase()) && !readsOnly(command);
   if (isRead(tool)) return false;
-  return namedPaths(input).some((p) => inHumanRules(path.resolve(cwd, p)));
+  return namedPaths(input).some((p) => inHumanRules(asOpened(path.resolve(cwd, p))));
+}
+
+/** What a model is told when a file tool of it names a stream. */
+export const STREAM_REFUSAL = 'A colon after the drive names a hidden part of a file on Windows. Name the file itself.';
+
+const FILE_TOOLS = new Set([
+  'Read',
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'NotebookEdit',
+  'NotebookRead',
+  'Grep',
+  'Glob',
+  'LS',
+]);
+
+/**
+ * Whether one of Claude Code's file tools names a stream (`.env::$DATA` opens `.env` on Windows). Its read and edit
+ * rules go by the name as written, so such a step is refused whatever the file.
+ */
+export function opensStream(tool: string, input: unknown, cwd: string): boolean {
+  if (!FILE_TOOLS.has(tool)) return false;
+  const i = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+  return [i.file_path, i.notebook_path, i.path].some((p) => str(p) !== null && namesStream(path.resolve(cwd, str(p)!)));
 }

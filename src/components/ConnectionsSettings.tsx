@@ -1,49 +1,18 @@
-import { useEffect, useId, useState } from 'react';
+import { useState } from 'react';
 import { isRemote } from '../remote/bridge';
-import { CONNECTION_KIND_NAMES, type Connection, type PublicConnectionKind } from '../../electron/shared/profiles';
-import { isPublicConnectionKind, PROVIDER_UI_BY_KIND, PROVIDER_UI_LIST, shortKindLabel } from '../public-ui/catalog';
+import type { Connection } from '../../electron/shared/profiles';
+import { shortKindLabel } from '../public-ui/catalog';
 import {
+  crewsUsingProfile,
+  madeWithKey,
   profilesUsingConnection,
-  validateConnectionDraft,
-  type ConnectionDraft,
   type ProfilesStoreValue,
 } from '../public-ui/profilesStore';
-import { useFormEscape } from './useFormEscape';
+import { useRedactor } from '../recording';
+import { Over } from '../settings/parts';
+import { ChangeKeyDialog } from '../settings/popups/ChangeKeyDialog';
+import { confirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
-
-function emptyDraft(kind: PublicConnectionKind = 'gemini'): ConnectionDraft {
-  const meta = PROVIDER_UI_BY_KIND[kind];
-  return {
-    label: meta.name,
-    kind,
-    key: '',
-    baseUrl: meta.defaultBaseUrl ?? '',
-    hasExistingKey: false,
-    clearKey: false,
-  };
-}
-
-function draftFromConnection(conn: Connection): ConnectionDraft {
-  if (!isPublicConnectionKind(conn.kind)) {
-    return {
-      label: conn.label,
-      kind: conn.kind,
-      key: '',
-      baseUrl: '',
-      hasExistingKey: false,
-      clearKey: false,
-    };
-  }
-  const meta = PROVIDER_UI_BY_KIND[conn.kind];
-  return {
-    label: conn.label,
-    kind: conn.kind,
-    key: '',
-    baseUrl: conn.baseUrl ?? (meta.baseUrlMode === 'required' ? (meta.defaultBaseUrl ?? '') : ''),
-    hasExistingKey: conn.hasKey,
-    clearKey: false,
-  };
-}
 
 function formatCheckTime(ts: number): string {
   const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60_000));
@@ -54,117 +23,28 @@ function formatCheckTime(ts: number): string {
   return `Checked ${hrs} hr ago`;
 }
 
-export function ConnectionsSettings({
-  store,
-  onOpenOnboarding,
-}: {
-  store: ProfilesStoreValue;
-  onOpenOnboarding(): void;
-}) {
-  const { connections, profiles, pauseFocusRefresh } = store;
-  const [editingId, setEditingId] = useState<string | 'new' | null>(null);
-  const [draft, setDraft] = useState<ConnectionDraft>(() => emptyDraft('gemini'));
-  const [showKey, setShowKey] = useState(false);
-  const [saving, setSaving] = useState(false);
+/** The keys and servers there are: test, change and remove each. Adding and changing one are popups (settings/popups). */
+export function ConnectionsSettings({ store }: { store: ProfilesStoreValue }) {
+  const { connections, profiles } = store;
+  const r = useRedactor();
+  /** What a check said, without the server's name and address while recording mode is on. */
+  const said = (conn: Connection, text: string) => {
+    if (!r.on) return text;
+    let host = '';
+    try {
+      host = new URL(conn.baseUrl ?? '').host;
+    } catch {
+      // No address of its own.
+    }
+    const bare = [conn.baseUrl, host].reduce<string>((t, x) => (x ? t.replaceAll(x, 'your server') : t), text);
+    return r.text(bare.replaceAll(conn.label, r.name(conn.label)));
+  };
+  const [changing, setChanging] = useState<Connection | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  /** The one that can't go yet, with what still runs on it. */
+  const [inUse, setInUse] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const baseId = useId();
-
-  useEffect(() => {
-    if (!editingId) return;
-    return pauseFocusRefresh();
-  }, [editingId, pauseFocusRefresh]);
-
-  const closeEditor = () => {
-    setEditingId(null);
-    setDraft(emptyDraft('gemini'));
-    setError(null);
-    setShowKey(false);
-  };
-
-  useFormEscape(editingId, draft, 'this connection', closeEditor);
-
-  const openNew = () => {
-    setEditingId('new');
-    setDraft(emptyDraft('gemini'));
-    setShowKey(false);
-    setError(null);
-    setConfirmRemoveId(null);
-  };
-
-  const openEdit = (conn: Connection) => {
-    setEditingId(conn.id);
-    setDraft(draftFromConnection(conn));
-    setShowKey(false);
-    setError(null);
-    setConfirmRemoveId(null);
-  };
-
-  const selectKind = (kind: PublicConnectionKind) => {
-    const prevName = isPublicConnectionKind(draft.kind) ? PROVIDER_UI_BY_KIND[draft.kind].name : '';
-    const nextMeta = PROVIDER_UI_BY_KIND[kind];
-    const shouldRename = editingId === 'new' && (!draft.label.trim() || draft.label === prevName);
-    setDraft((d) => ({
-      ...d,
-      kind,
-      label: shouldRename ? nextMeta.name : d.label,
-      baseUrl: nextMeta.baseUrlMode === 'required' ? (nextMeta.defaultBaseUrl ?? '') : '',
-    }));
-    setError(null);
-  };
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const err = validateConnectionDraft(draft);
-    if (err) {
-      setError(err);
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      if (!isPublicConnectionKind(draft.kind)) {
-        // Private subscription connection: only label is editable; never send baseUrl or key.
-        if (editingId && editingId !== 'new') {
-          await store.updateConnection(editingId, { label: draft.label.trim() });
-          setNotice(`Updated "${draft.label.trim()}".`);
-        }
-        closeEditor();
-        return;
-      }
-
-      const meta = PROVIDER_UI_BY_KIND[draft.kind];
-      const baseUrl =
-        meta.baseUrlMode === 'none'
-          ? null
-          : draft.baseUrl.trim() || (meta.baseUrlMode === 'required' ? (meta.defaultBaseUrl ?? null) : null);
-
-      if (editingId === 'new') {
-        const created = await store.addConnection({
-          kind: draft.kind,
-          label: draft.label.trim(),
-          ...(baseUrl !== null ? { baseUrl } : {}),
-          key: draft.key.trim() || null,
-        });
-        setNotice(`Saved "${created.label}" to encrypted storage.`);
-      } else if (editingId) {
-        const keyPatch = draft.clearKey ? null : draft.key.trim() ? draft.key.trim() : undefined;
-        await store.updateConnection(editingId, {
-          label: draft.label.trim(),
-          ...(meta.baseUrlMode !== 'none' ? { baseUrl } : {}),
-          ...(keyPatch !== undefined ? { key: keyPatch } : {}),
-        });
-        setNotice(`Updated "${draft.label.trim()}".`);
-      }
-      closeEditor();
-    } catch (ex) {
-      setError(ex instanceof Error ? ex.message : String(ex));
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const runCheck = async (conn: Connection) => {
     setCheckingId(conn.id);
@@ -172,7 +52,7 @@ export function ConnectionsSettings({
     try {
       const updated = await store.checkConnection(conn.id);
       if (updated.check?.ok) {
-        setNotice(`"${updated.label}": ${updated.check.detail}`);
+        setNotice(`"${r.name(updated.label)}": ${said(updated, updated.check.detail)}`);
       }
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : String(ex));
@@ -181,48 +61,52 @@ export function ConnectionsSettings({
     }
   };
 
-  const confirmRemove = async (conn: Connection) => {
+  const remove = async (conn: Connection) => {
     setError(null);
+    const usedBy = profilesUsingConnection(profiles, conn.id);
+    // What I made or changed myself never goes along unasked: the row says which those are.
+    if (!usedBy.every((p) => madeWithKey(p, conn))) {
+      setInUse(inUse === conn.id ? null : conn.id);
+      return;
+    }
+    setInUse(null);
+    const groups = [...new Set(usedBy.flatMap((p) => crewsUsingProfile(store.crews, p.id).map((c) => r.name(c.name))))];
+    const ais = usedBy.length > 1 ? 'AIs' : 'AI';
+    const ok = await confirmDialog({
+      title: usedBy.length ? `Remove the key and the ${ais} made with it?` : `Remove "${r.name(conn.label)}"?`,
+      body: [
+        usedBy.length
+          ? `This removes "${r.name(conn.label)}" and ${usedBy.map((p) => `"${r.name(p.name)}"`).join(', ')}.`
+          : '',
+        conn.hasKey
+          ? 'The key is deleted from this computer. At the company it still works until you end it there.'
+          : '',
+        usedBy.length ? 'Chats that ran on it stay and can be read. To go on in one, choose another AI there.' : '',
+        groups.length ? `It also leaves ${groups.join(', ')}.` : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+      confirm: usedBy.length ? `Remove the key and the ${ais}` : 'Remove',
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await store.removeConnection(conn.id);
-      setConfirmRemoveId(null);
-      setNotice(`Removed "${conn.label}".`);
+      await store.removeConnection(
+        conn.id,
+        usedBy.map((p) => p.id),
+      );
+      setNotice(`Removed "${r.name(conn.label)}".`);
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : String(ex));
     }
   };
 
-  const providerMeta = isPublicConnectionKind(draft.kind) ? PROVIDER_UI_BY_KIND[draft.kind] : null;
-  const isPublicDraft = providerMeta !== null;
-
   return (
-    <div className="pub-stack" data-testid="connections-section">
-      <div className="set-group-head conn-head">
-        <div className="set-group-words">
-          <h3>API keys and model servers</h3>
-          <p className="set-group-desc">
-            A key from Anthropic, OpenAI, Google or an OpenAI-compatible host, or a model server on this computer. Model
-            profiles use them. Keys are kept encrypted here and sent only to that provider.
-          </p>
-        </div>
-        {!isRemote && (
-          <div className="set-group-actions">
-            <button
-              type="button"
-              className="ghost small"
-              onClick={onOpenOnboarding}
-              data-testid="open-onboarding-preview"
-            >
-              First-run setup
-            </button>
-            <button type="button" className="small" onClick={openNew} data-testid="add-connection-btn">
-              <Icon name="plus" size={14} />
-              Add connection
-            </button>
-          </div>
-        )}
-      </div>
-
+    <div
+      className="pub-stack"
+      data-testid="connections-section"
+      hidden={!connections.length && !notice && !error && !isRemote}
+    >
       {notice && (
         <div className="pub-inline-notice" role="status">
           <Icon name="check" size={14} />
@@ -233,198 +117,19 @@ export function ConnectionsSettings({
         </div>
       )}
 
-      {error && !editingId && (
+      {error && (
         <p className="pub-error" role="alert">
           {error}
         </p>
       )}
 
-      {editingId && (
-        <form className="pub-editor panel" onSubmit={(e) => void save(e)} data-testid="connection-editor">
-          <div className="pub-editor-head">
-            <h3>{editingId === 'new' ? 'New connection' : 'Edit connection'}</h3>
-            <button type="button" className="icon-btn" aria-label="Close editor" onClick={closeEditor}>
-              <Icon name="x" size={15} />
-            </button>
-          </div>
-
-          {isPublicDraft && providerMeta ? (
-            <>
-              <div className="pub-field">
-                <span className="pub-label">Provider</span>
-                <div className="pub-provider-grid" role="group" aria-label="Choose provider">
-                  {PROVIDER_UI_LIST.map((p) => {
-                    const selected = draft.kind === p.kind;
-                    return (
-                      <button
-                        key={p.kind}
-                        type="button"
-                        className={`pub-provider-tile${selected ? ' selected' : ''}`}
-                        aria-pressed={selected}
-                        disabled={editingId !== 'new'}
-                        onClick={() => selectKind(p.kind)}
-                        data-testid={`conn-provider-${p.kind}`}
-                      >
-                        <span className="pub-provider-tile-name">{p.shortName}</span>
-                        <span className="pub-provider-tile-meta">{p.requiresKey ? 'API key' : 'Local URL'}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="pub-hint">{providerMeta.summary}</p>
-              </div>
-
-              <div className="pub-form-grid">
-                <div className="pub-field">
-                  <label className="pub-label" htmlFor={`${baseId}-name`}>
-                    Connection name
-                  </label>
-                  <input
-                    id={`${baseId}-name`}
-                    type="text"
-                    maxLength={60}
-                    className="text-input"
-                    value={draft.label}
-                    placeholder="For example Gemini Personal"
-                    onChange={(e) => {
-                      setDraft((d) => ({ ...d, label: e.target.value }));
-                      setError(null);
-                    }}
-                    data-testid="conn-name-input"
-                  />
-                </div>
-
-                {providerMeta.baseUrlMode !== 'none' && (
-                  <div className="pub-field">
-                    <label className="pub-label" htmlFor={`${baseId}-url`}>
-                      Base URL{providerMeta.baseUrlMode === 'optional' ? ' (optional proxy)' : ''}
-                    </label>
-                    <input
-                      id={`${baseId}-url`}
-                      type="url"
-                      className="text-input mono"
-                      value={draft.baseUrl}
-                      placeholder={providerMeta.defaultBaseUrl ?? 'https://api.openai.com/v1'}
-                      onChange={(e) => {
-                        setDraft((d) => ({ ...d, baseUrl: e.target.value }));
-                        setError(null);
-                      }}
-                      data-testid="conn-url-input"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {providerMeta.requiresKey && (
-                <div className="pub-field">
-                  <div className="pub-label-row">
-                    <label className="pub-label" htmlFor={`${baseId}-key`}>
-                      API key{draft.hasExistingKey ? ' (leave blank to keep saved key)' : ''}
-                    </label>
-                    {editingId !== 'new' && draft.hasExistingKey && (
-                      <button
-                        type="button"
-                        className="pub-link-btn"
-                        onClick={() => setDraft((d) => ({ ...d, clearKey: !d.clearKey, key: '' }))}
-                      >
-                        {draft.clearKey ? 'Keep saved key' : 'Clear stored key'}
-                      </button>
-                    )}
-                  </div>
-                  <div className="pub-secret-row">
-                    <input
-                      id={`${baseId}-key`}
-                      type={showKey ? 'text' : 'password'}
-                      className="text-input mono"
-                      value={draft.key}
-                      disabled={Boolean(draft.clearKey)}
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder={
-                        draft.clearKey
-                          ? 'Stored key will be removed on save'
-                          : draft.hasExistingKey
-                            ? 'Stored in encrypted keychain'
-                            : providerMeta.keyPlaceholder
-                      }
-                      onChange={(e) => {
-                        setDraft((d) => ({ ...d, key: e.target.value, clearKey: false }));
-                        setError(null);
-                      }}
-                      data-testid="conn-key-input"
-                    />
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => setShowKey((v) => !v)}
-                      aria-pressed={showKey}
-                    >
-                      <Icon name="eye" size={14} />
-                      {showKey ? 'Hide' : 'Show'}
-                    </button>
-                  </div>
-                  {providerMeta.keyHint && <p className="pub-hint">{providerMeta.keyHint}</p>}
-                </div>
-              )}
-
-              {!providerMeta.requiresKey && providerMeta.keyHint && <p className="pub-hint">{providerMeta.keyHint}</p>}
-            </>
-          ) : (
-            <div className="pub-field">
-              <p className="pub-hint">
-                Subscription connection ({CONNECTION_KIND_NAMES[draft.kind]}). Credentials are managed by the CLI
-                sign-in.
-              </p>
-              <label className="pub-label" htmlFor={`${baseId}-name`}>
-                Connection name
-              </label>
-              <input
-                id={`${baseId}-name`}
-                type="text"
-                maxLength={60}
-                className="text-input"
-                value={draft.label}
-                onChange={(e) => {
-                  setDraft((d) => ({ ...d, label: e.target.value }));
-                  setError(null);
-                }}
-                data-testid="conn-name-input"
-              />
-            </div>
-          )}
-
-          {error && (
-            <p className="pub-error" role="alert">
-              {error}
-            </p>
-          )}
-
-          <div className="pub-editor-foot">
-            <button type="button" className="secondary" onClick={closeEditor}>
-              Cancel
-            </button>
-            <button type="submit" className="primary" disabled={saving} data-testid="conn-save-btn">
-              {saving ? 'Saving...' : editingId === 'new' ? 'Save connection' : 'Save changes'}
-            </button>
-          </div>
-        </form>
-      )}
-
       {connections.length === 0 ? (
-        <div className="panel pub-empty compact" data-testid="connections-empty">
-          {/* Models already set up above (Ollama, Claude through its key) need nothing here: this list is
-              only for keys a model profile uses, so it doesn't say "No connections" as if none worked. */}
-          <p className="muted">
-            No API keys added for model profiles. Add one for Anthropic, OpenAI, Gemini or an OpenAI-compatible host
-            when you want a profile on it.
-          </p>
-          {isRemote && <p className="muted">Connections are added on the PC.</p>}
-        </div>
+        isRemote && <p className="muted">Keys are added in Nightport on your computer.</p>
       ) : (
         <div className="panel pub-list" data-testid="connections-list">
           {connections.map((conn) => {
             const usedBy = profilesUsingConnection(profiles, conn.id);
-            const confirming = confirmRemoveId === conn.id;
+            const own = usedBy.filter((p) => !madeWithKey(p, conn));
             const checking = checkingId === conn.id;
             const statusKind = checking
               ? 'untested'
@@ -441,10 +146,10 @@ export function ConnectionsSettings({
                   ? 'Ready'
                   : 'Needs attention';
             return (
-              <div key={conn.id} className="pub-row" data-testid={`connection-row-${conn.id}`}>
+              <div key={conn.id} className="pub-row pub-key-row" data-testid={`connection-row-${conn.id}`}>
                 <div className="pub-row-main">
                   <div className="pub-row-title-line">
-                    <span className="pub-row-title">{conn.label}</span>
+                    <span className="pub-row-title">{r.name(conn.label)}</span>
                     <span className="pub-badge">{shortKindLabel(conn.kind)}</span>
                     <span className={`pub-status pub-status-${statusKind}`}>
                       <span className="pub-status-dot" aria-hidden="true" />
@@ -452,35 +157,33 @@ export function ConnectionsSettings({
                     </span>
                   </div>
                   <div className="pub-row-meta">
-                    {conn.hasKey && <span>Key stored in keychain</span>}
-                    {conn.baseUrl && <span className="mono">{conn.baseUrl}</span>}
+                    {conn.hasKey && <span>Its key is locked away on this computer</span>}
+                    {conn.baseUrl &&
+                      (r.on ? <span>Its address is hidden</span> : <span className="mono">{conn.baseUrl}</span>)}
                     <span>
                       {usedBy.length === 0
-                        ? 'Not used by a profile yet'
+                        ? 'None of your own versions uses it'
                         : usedBy.length === 1
-                          ? 'Used by 1 profile'
-                          : `Used by ${usedBy.length} profiles`}
+                          ? '1 of your own versions uses it'
+                          : `${usedBy.length} of your own versions use it`}
                     </span>
                     {conn.check && <span>{formatCheckTime(conn.check.at)}</span>}
                   </div>
-                  {conn.check && !conn.check.ok && <p className="pub-error">{conn.check.detail}</p>}
-                  {conn.check && conn.check.ok && conn.check.detail && <p className="pub-hint">{conn.check.detail}</p>}
-                  {confirming && (
-                    <div className="pub-confirm-bar">
+                  {conn.check && !conn.check.ok && <p className="pub-error">{said(conn, conn.check.detail)}</p>}
+                  {conn.check && conn.check.ok && conn.check.detail && (
+                    <p className="pub-hint">{said(conn, conn.check.detail)}</p>
+                  )}
+                  {inUse === conn.id && own.length > 0 && (
+                    <div className="pub-confirm-bar" role="alert" data-testid={`connection-in-use-${conn.id}`}>
                       <span>
-                        {usedBy.length > 0
-                          ? `Cannot remove "${conn.label}" while used by: ${usedBy.map((p) => p.name).join(', ')}. Switch or remove those profiles first.`
-                          : `Remove "${conn.label}" and delete its saved key from this device?`}
+                        {own.map((p) => r.name(p.name)).join(', ')} {own.length === 1 ? 'uses' : 'use'} this key. Under
+                        Your own versions, change {own.length === 1 ? 'it' : 'them'} to another AI or delete{' '}
+                        {own.length === 1 ? 'it' : 'them'}. Then the key can go.
                       </span>
                       <div className="pub-confirm-actions">
-                        <button type="button" className="secondary" onClick={() => setConfirmRemoveId(null)}>
-                          {usedBy.length > 0 ? 'Close' : 'Cancel'}
+                        <button type="button" className="secondary" onClick={() => setInUse(null)}>
+                          Close
                         </button>
-                        {usedBy.length === 0 && (
-                          <button type="button" className="danger" onClick={() => void confirmRemove(conn)}>
-                            Remove
-                          </button>
-                        )}
                       </div>
                     </div>
                   )}
@@ -492,14 +195,25 @@ export function ConnectionsSettings({
                   </button>
                   {!isRemote && (
                     <>
-                      <button type="button" className="secondary" onClick={() => openEdit(conn)}>
-                        Edit
+                      <button
+                        type="button"
+                        className="secondary"
+                        aria-label={`Change ${r.name(conn.label)}`}
+                        onClick={() => {
+                          setInUse(null);
+                          setError(null);
+                          setChanging(conn);
+                        }}
+                        data-testid={`connection-change-${conn.id}`}
+                      >
+                        Change
                       </button>
                       <button
                         type="button"
                         className="icon-btn"
-                        aria-label={`Remove ${conn.label}`}
-                        onClick={() => setConfirmRemoveId(confirming ? null : conn.id)}
+                        aria-label={`Remove ${r.name(conn.label)}`}
+                        onClick={() => void remove(conn)}
+                        data-testid={`connection-remove-${conn.id}`}
                       >
                         <Icon name="trash" size={14} />
                       </button>
@@ -510,6 +224,19 @@ export function ConnectionsSettings({
             );
           })}
         </div>
+      )}
+      {changing && (
+        <Over>
+          <ChangeKeyDialog
+            store={store}
+            connection={changing}
+            onSaved={(words) => {
+              setChanging(null);
+              setNotice(words);
+            }}
+            onClose={() => setChanging(null)}
+          />
+        </Over>
       )}
     </div>
   );

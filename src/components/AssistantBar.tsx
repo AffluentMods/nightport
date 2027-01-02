@@ -11,9 +11,11 @@ import type {
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
+import { isReady, useReadiness, withReadiness } from '../aiReady';
 import { useChat } from '../chat/useChat';
 import { ariaKeys, useKeybindings } from '../keybindings';
 import { Icon, type IconName } from './Icon';
+import { helpFor } from './find/help-topic';
 import { GrowingMarkdown, Markdown } from './Markdown';
 import { LinkChatContext } from './snippetContext';
 import { offerToolServer } from '../toolServerHandoff';
@@ -29,6 +31,7 @@ import {
 } from './assistantOutcomeView';
 import './assistant-bar.css';
 import { Select } from './Select';
+import { Button } from '../ui';
 
 // The assistant at the top of the window: a labeled box in the top bar that opens a wide panel
 // under it. You ask for something to be set up (a folder, chats, a huddle, a reminder, a word to a
@@ -38,9 +41,9 @@ import { Select } from './Select';
 
 const BUILT_IN: { provider: ProviderId; label: string }[] = [
   { provider: 'claude', label: 'Claude' },
-  { provider: 'codex', label: 'Codex' },
+  { provider: 'codex', label: 'ChatGPT' },
   { provider: 'gemini', label: 'Gemini' },
-  { provider: 'ollama', label: 'Ollama (local)' },
+  { provider: 'ollama', label: 'Private AI' },
 ];
 
 /** The panel's width for a window this wide: the same steps as assistant-bar.css. */
@@ -51,8 +54,9 @@ const panelWidth = (w: number): number => Math.min(w >= 2200 ? 1000 : w >= 1600 
 export const ASK_EVENT = 'nightport:ask';
 
 const EXAMPLES = [
+  'How do I undo a change?',
   'Get the shop tested and its menu designed, by whoever fits',
-  'Make a folder called Harbor with a Claude and a Codex chat in it',
+  'Make a folder called Harbor with a Claude and a ChatGPT chat in it',
   'Which chats are waiting for me?',
   'How do I use my chats from my phone?',
 ];
@@ -166,7 +170,7 @@ function ProposalCard({
           <span className="asst-card-text">
             <strong>Where</strong>
             <span>
-              On this PC, in an empty temporary folder, for 3 minutes at most. It can use the internet, so it may
+              On this computer, in an empty temporary folder, for 3 minutes at most. It can use the internet, so it may
               download what it names. Nothing runs until you press Run it.
             </span>
           </span>
@@ -471,6 +475,37 @@ function PluginCard({
   );
 }
 
+/** Under an answer about how something works: what Help says of it in a line, and the way there. */
+function TakeMeThere({ question, onOpenPage }: { question: string; onOpenPage(page: string): void }) {
+  const topic = helpFor(question);
+  if (!topic) return null;
+  // One without a page of its own has its steps in Help.
+  const go = topic.go && !('do' in topic.go && topic.go.do === 'assistant');
+  return (
+    <div className="asst-there" data-testid="assistant-there" data-topic={topic.id}>
+      <p>
+        <strong>{topic.title}.</strong> {topic.what}
+      </p>
+      <div className="asst-there-acts">
+        {go && (
+          <Button
+            kind="main"
+            size="sm"
+            onClick={() => onOpenPage(`guide:${topic.id}`)}
+            testId="assistant-take-me"
+            aria-label={`Take me there: ${topic.title}`}
+          >
+            {topic.goLabel ?? 'Take me there'}
+          </Button>
+        )}
+        <Button size="sm" onClick={() => onOpenPage(`help:${topic.id}`)} testId="assistant-show-steps">
+          Show the steps
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** One visible ending for a turn: confirmation + next action, or plain-English failure + Retry / Copy error. */
 function OutcomeCard({
   outcome,
@@ -698,6 +733,7 @@ function AssistantThread({
   // Your questions in order are turns 1, 2, 3: each one's rows, cards, outcome and guardrail go after its answer.
   let turn = 0;
   let turnReply = '';
+  let question = '';
   const after = (t: number, replyText: string) => {
     const rows = shown.filter((d) => d.turn === t);
     const cards = state.proposals.filter((p) => p.turn === t);
@@ -745,6 +781,7 @@ function AssistantThread({
         );
       }
     }
+    parts.push(<TakeMeThere key={`there-${t}`} question={question} onOpenPage={onOpenPage} />);
     const guardrail = detectGuardrailNotice(outcome, rows, replyText);
     if (guardrail) {
       parts.push(
@@ -760,6 +797,7 @@ function AssistantThread({
       if (turn > 0) after(turn, turnReply);
       turn++;
       turnReply = '';
+      question = m.text;
     } else {
       turnReply = turnReply ? `${turnReply}\n${m.text}` : m.text;
       if (m.kind === 'error' && outcomes.some((o) => o.turn === turn)) continue;
@@ -970,10 +1008,11 @@ export function AssistantBar({
     }
   };
 
+  const readiness = useReadiness();
   const options = [
     ...BUILT_IN.map((b) => ({
       value: b.provider as string,
-      label: b.label,
+      label: withReadiness(b.label, isReady(readiness, b)),
     })),
     ...profiles.map((p) => ({ value: `profile:${p.id}`, label: p.name })),
   ];
@@ -1046,14 +1085,14 @@ export function AssistantBar({
         type="button"
         className="asst-search"
         onClick={onSearch}
-        aria-label="Find a chat, or ask Nightport to do something"
+        aria-label="Search, or ask how to do something"
         aria-keyshortcuts={ariaKeys(keys.palette)}
-        title={`Find a chat, a page or a command, or say what you want done (${keys.palette})`}
+        title={`Search, or ask how to do something (${keys.palette})`}
         data-testid="open-palette"
       >
         <Icon name="search" size={15} />
-        <span className="asst-search-long">Find a chat, or ask for anything</span>
-        <span className="asst-search-short">Find or ask</span>
+        <span className="asst-search-long">Search, or ask how to do something</span>
+        <span className="asst-search-short">Search or ask</span>
         <span className="asst-field-key">{keys.palette}</span>
       </button>
       <button
@@ -1100,47 +1139,6 @@ export function AssistantBar({
               <Icon name="sparkle" size={15} />
               Ask Nightport
             </strong>
-            <label className="asst-model">
-              <span className="visually-hidden">Model it uses</span>
-              <Select
-                className="text-input"
-                value={current}
-                onChange={(e) => pickModel(e.target.value)}
-                disabled={busy}
-                data-testid="assistant-model"
-              >
-                {options.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            {onOllama && (
-              <label className="asst-model">
-                <span className="visually-hidden">Ollama model</span>
-                <Select
-                  className="text-input"
-                  value={state?.model.model ?? ''}
-                  onChange={(e) => pickOllamaModel(e.target.value)}
-                  disabled={busy || ollamaModels === null}
-                  data-testid="assistant-ollama-model"
-                >
-                  <option value="">
-                    {ollamaModels === null
-                      ? 'Reading models...'
-                      : ollamaModels.length === 0
-                        ? 'No models found'
-                        : 'Ollama default model'}
-                  </option>
-                  {(ollamaModels ?? []).map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            )}
             <button
               type="button"
               className="ghost small"
@@ -1243,7 +1241,7 @@ export function AssistantBar({
 
           <div className="asst-ask">
             <label className="visually-hidden" htmlFor="assistant-input">
-              What should get done?
+              Ask Nightport
             </label>
             <textarea
               id="assistant-input"
@@ -1251,7 +1249,9 @@ export function AssistantBar({
               className="text-input"
               rows={2}
               value={text}
-              placeholder="What should get done?"
+              placeholder={
+                chatId === null ? 'Ask how something works, or say what you want done' : 'Ask something else'
+              }
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -1276,16 +1276,59 @@ export function AssistantBar({
                 className="primary"
                 disabled={!text.trim() || sending}
                 onClick={() => void ask(text)}
+                aria-label="Ask"
+                title="Ask (Enter)"
                 data-testid="assistant-send"
               >
-                Ask
+                <Icon name="send" size={16} />
               </button>
             )}
           </div>
-          <p className="asst-foot muted">
-            Answers on {state?.modelName ?? 'your model'} and uses that plan. Keeps only this short conversation; Start
-            over clears it.
-          </p>
+          <div className="asst-foot">
+            <span>Answered by</span>
+            <label className="asst-model">
+              <span className="visually-hidden">Which AI answers here</span>
+              <Select
+                className="text-input"
+                value={current}
+                onChange={(e) => pickModel(e.target.value)}
+                disabled={busy}
+                data-testid="assistant-model"
+              >
+                {options.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            {onOllama && (
+              <label className="asst-model">
+                <span className="visually-hidden">Which model on this computer</span>
+                <Select
+                  className="text-input"
+                  value={state?.model.model ?? ''}
+                  onChange={(e) => pickOllamaModel(e.target.value)}
+                  disabled={busy || ollamaModels === null}
+                  data-testid="assistant-ollama-model"
+                >
+                  <option value="">
+                    {ollamaModels === null
+                      ? 'Reading models...'
+                      : ollamaModels.length === 0
+                        ? 'No models found'
+                        : 'The usual model'}
+                  </option>
+                  {(ollamaModels ?? []).map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            )}
+            <span>It uses that plan. Only this short conversation is kept, until you start over.</span>
+          </div>
         </div>
       )}
     </div>

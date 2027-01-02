@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { CrewMemberRole } from '../shared/profiles';
 import { normalizeTeamRole } from '../chat/roles';
+import { stricterMode } from '../link/phone-switch';
 import { forgetChatServers } from '../chat/mcp-grants';
 import { forgetWorkspaceGrant } from '../chat/workspace-grant';
 import type {
@@ -9,20 +10,29 @@ import type {
   ChatPermissionMode,
   ChatRole,
   EffortLevel,
+  FirstStartState,
   Project,
   ProjectFolder,
   ProviderId,
+  Notices,
 } from '../shared/types';
 import { FOLDER_COLORS, folderColorOf } from '../shared/types';
 import { forgetChatStats } from './chat-stats';
+import { SIMPLE_VIEW_SETTING_KEY } from '../shared/simple-view';
 import { inTransaction } from './transaction';
 
 /** The highest id a deleted chat ever had (see nextChatId). */
 const LAST_CHAT_ID_KEY = 'lastChatId';
 
-/** The mode a new chat starts in: Auto for Claude, Gemini and Codex; Ask first otherwise. */
-const startMode = (provider: ProviderId): ChatPermissionMode =>
-  provider === 'claude' || provider === 'gemini' || provider === 'codex' ? 'auto' : 'default';
+/** What new Claude, Codex and Gemini chats start on here. Decided once, at the first start (settleNewChatMode). */
+const NEW_CHAT_MODE_KEY = 'chats.newChatMode';
+const NOTICES_KEY = 'notices.computer';
+
+/** 2.0 first-start progress. Decided once alongside newChatMode/simpleView so upgrades never see first start. */
+const FIRST_START_KEY = 'onboarding.firstStart';
+
+const DEFAULT_DONE_FIRST_START: FirstStartState = { done: true, step: 'welcome' };
+const DEFAULT_NEW_FIRST_START: FirstStartState = { done: false, step: 'welcome' };
 
 /**
  * An error whose message is safe and useful to show in the UI. A guard that refuses something sets
@@ -190,6 +200,35 @@ export class Store {
       .prepare("UPDATE projects SET archived_at = datetime('now') WHERE id = ? AND archived_at IS NULL")
       .run(id);
     if (r.changes === 0) throw new UserError('That project no longer exists.');
+  }
+
+  /**
+   * Folders nobody works in any more: those of removed projects, and own copies of chats that are archived or in such
+   * a project. All of them, or those of one project.
+   */
+  goneFolders(projectId: number | null = null): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT path FROM projects WHERE archived_at IS NOT NULL AND id = ifnull(?1, id)
+         UNION SELECT c.worktree_path FROM chats c JOIN projects p ON p.id = c.project_id
+           WHERE c.worktree_path IS NOT NULL AND (c.archived_at IS NOT NULL OR p.archived_at IS NOT NULL)
+             AND p.id = ifnull(?1, p.id)
+         EXCEPT SELECT c.worktree_path FROM chats c JOIN projects p ON p.id = c.project_id
+           WHERE c.worktree_path IS NOT NULL AND c.archived_at IS NULL AND p.archived_at IS NULL`,
+      )
+      .all(projectId) as { path: string }[];
+    return rows.map((r) => r.path);
+  }
+
+  /** The folders chats work in, with their projects: each project's own, and its chats' own copies of it. */
+  workFolders(): { projectId: number; folder: string }[] {
+    return this.db
+      .prepare(
+        `SELECT id AS projectId, path AS folder FROM projects WHERE archived_at IS NULL
+         UNION SELECT p.id, c.worktree_path FROM chats c JOIN projects p ON p.id = c.project_id
+           WHERE c.worktree_path IS NOT NULL AND c.archived_at IS NULL AND p.archived_at IS NULL`,
+      )
+      .all() as { projectId: number; folder: string }[];
   }
 
   // Project folders (Phase 11.1). A folder holds projects only; deleting it moves them out.
@@ -394,6 +433,119 @@ export class Store {
     return toChat(row);
   }
 
+  /** Whether a chat was put away: itself, or with its project. Null: it wasn't, or there is no such chat. */
+  putAway(id: number): 'chat' | 'project' | null {
+    const row = this.db
+      .prepare(
+        'SELECT c.archived_at AS chat, p.archived_at AS project FROM chats c JOIN projects p ON p.id = c.project_id WHERE c.id = ?',
+      )
+      .get(id) as { chat: string | null; project: string | null } | undefined;
+    return row?.project ? 'project' : row?.chat ? 'chat' : null;
+  }
+
+  /**
+   * At every start, before anything else is written. Nightport installed for the first time starts new chats on
+   * Ask first (since 2.0) and opens in Simple view; one that was here before keeps Auto and shows everything.
+   * New means nothing is kept yet: no setting, no project, no chat (including archived), and no folder.
+   * Written down for both, so it is never decided again. noFirstStart: a test run that is not about the first start.
+   */
+  settleNewChatMode({ noFirstStart = false } = {}): void {
+    const needMode = this.getSetting<string | null>(NEW_CHAT_MODE_KEY, null) === null;
+    const needSimple = this.getSetting<boolean | null>(SIMPLE_VIEW_SETTING_KEY, null) === null;
+    const needFirstStart = this.getSetting<FirstStartState | null>(FIRST_START_KEY, null) === null;
+    if (!needMode && !needSimple && !needFirstStart) return;
+    const kept = this.db
+      .prepare(
+        'SELECT EXISTS (SELECT 1 FROM settings) OR EXISTS (SELECT 1 FROM projects) OR EXISTS (SELECT 1 FROM chats) OR EXISTS (SELECT 1 FROM project_folders) OR EXISTS (SELECT 1 FROM connections) OR EXISTS (SELECT 1 FROM model_profiles) AS n',
+      )
+      .get() as { n: number };
+    const existing = Boolean(kept.n);
+    if (needMode) this.setSetting(NEW_CHAT_MODE_KEY, existing ? 'auto' : 'default');
+    if (needSimple) this.setSetting(SIMPLE_VIEW_SETTING_KEY, !existing);
+    if (needFirstStart) {
+      this.setSetting(FIRST_START_KEY, existing || noFirstStart ? DEFAULT_DONE_FIRST_START : DEFAULT_NEW_FIRST_START);
+    }
+  }
+
+  /** Current 2.0 first-start progress. Defaults to done when unset so older profiles never see first start. */
+  firstStartState(): FirstStartState {
+    const raw = this.getSetting<FirstStartState | null>(FIRST_START_KEY, null);
+    if (!raw || typeof raw !== 'object' || typeof raw.done !== 'boolean') return { ...DEFAULT_DONE_FIRST_START };
+    return { ...raw };
+  }
+
+  /** Updates persisted 2.0 first-start state so closing the app at any step resumes at that exact step. */
+  saveFirstStartState(patch: Partial<FirstStartState>): FirstStartState {
+    const cur = this.firstStartState();
+    const next: FirstStartState = { ...cur, ...patch };
+    if (patch.failure === null) delete next.failure;
+    if (patch.helloAnswer === null || (patch.helloAnswer === undefined && 'helloAnswer' in patch))
+      delete next.helloAnswer;
+    if (patch.helloUntested === undefined && 'helloUntested' in patch) delete next.helloUntested;
+    this.setSetting(FIRST_START_KEY, next);
+    if (patch.done === true && patch.mode && Store.ALLOWED_NEW_CHAT_MODES.has(patch.mode)) {
+      this.setNewChatMode(patch.mode as 'default' | 'acceptEdits' | 'plan' | 'auto');
+    }
+    return next;
+  }
+
+  /** Whether the sidebar starts in Simple view. False where nothing says so: an existing install keeps everything shown. */
+  simpleView(): boolean {
+    return this.getSetting<boolean>(SIMPLE_VIEW_SETTING_KEY, false) === true;
+  }
+
+  private static readonly ALLOWED_NEW_CHAT_MODES = new Set<ChatPermissionMode>([
+    'default',
+    'acceptEdits',
+    'plan',
+    'auto',
+  ]);
+
+  /** What new Claude, Codex and Gemini chats start on here. Auto where nothing says so: that is how it was. */
+  newChatMode(): 'default' | 'acceptEdits' | 'plan' | 'auto' {
+    const saved = this.getSetting<string>(NEW_CHAT_MODE_KEY, 'auto');
+    if (saved === 'default' || saved === 'acceptEdits' || saved === 'plan' || saved === 'auto') return saved;
+    return 'auto';
+  }
+
+  /** My choice at the first start or in Settings. It changes no chat that is there. */
+  setNewChatMode(mode: 'default' | 'acceptEdits' | 'plan' | 'auto'): void {
+    this.setSetting(NEW_CHAT_MODE_KEY, mode);
+  }
+
+  /** Which notices this computer shows. Both where nothing says so: that is how it was before there was a choice. */
+  notices(): Notices {
+    const kept = this.getSetting<Partial<Notices> | null>(NOTICES_KEY, null);
+    return { needsMe: kept?.needsMe !== false, finished: kept?.finished !== false };
+  }
+
+  /** What the one switch turns on again: what was on before all of it was turned off. */
+  noticesBefore(): Notices {
+    const now = this.notices();
+    if (now.needsMe || now.finished) return now;
+    const kept = this.getSetting<{ before?: Partial<Notices> } | null>(NOTICES_KEY, null)?.before;
+    const before = { needsMe: kept?.needsMe !== false, finished: kept?.finished !== false };
+    return before.needsMe || before.finished ? before : { needsMe: true, finished: true };
+  }
+
+  setNotices(on: Notices): Notices {
+    const none = !on.needsMe && !on.finished;
+    this.setSetting(NOTICES_KEY, {
+      needsMe: on.needsMe,
+      finished: on.finished,
+      ...(none ? { before: this.noticesBefore() } : {}),
+    });
+    return this.notices();
+  }
+
+  /** The mode a new chat starts in. A model that only answers is always on Ask first; acceptEdits is Claude-only. */
+  private startMode(provider: ProviderId): ChatPermissionMode {
+    const mode = this.newChatMode();
+    if (provider === 'claude') return mode;
+    if (provider === 'gemini' || provider === 'codex') return mode === 'acceptEdits' ? 'default' : mode;
+    return 'default';
+  }
+
   createChat(
     projectId: number,
     title: string,
@@ -419,8 +571,7 @@ export class Store {
         provider === 'claude' ? (extra.claudeAccount ?? null) : null,
         provider === 'codex' ? (extra.codexAccount ?? null) : null,
         extra.helperOf ?? null,
-        // New Claude, Gemini and Codex chats start in Auto.
-        startMode(provider),
+        this.startMode(provider),
         norm?.name ?? null,
         norm?.instruction ?? null,
       ) as unknown as ChatRow;
@@ -437,7 +588,10 @@ export class Store {
     return this.getChat(id);
   }
 
-  /** Puts a chat on a model profile (docs/contracts.md): it then runs through the API engine. */
+  /**
+   * Puts a chat on a model profile (docs/contracts.md): an 'api' chat then runs through the API engine. On any other
+   * chat it is my own version of the AI that answers it (Profiles.listVersions).
+   */
   setChatProfile(id: number, profileId: string | null): Chat {
     this.getChat(id);
     this.db.prepare('UPDATE chats SET profile_id = ? WHERE id = ?').run(profileId, id);
@@ -456,7 +610,7 @@ export class Store {
     folder: string,
     /**
      * A fresh chat on another model beside chat `of` (a huddle on one chat): same project and
-     * worktree, but this model and account, with its defaults (model, effort, Auto for Claude).
+     * worktree, but this model and account, with its defaults (model, effort, the mode new chats start on).
      */
     as?: {
       provider: ProviderId;
@@ -483,7 +637,7 @@ export class Store {
             as.provider,
             as.provider === 'claude' ? as.claudeAccount : null,
             as.provider === 'codex' ? (as.codexAccount ?? null) : null,
-            startMode(as.provider),
+            this.startMode(as.provider),
             folder,
             as.provider === 'api' ? (as.profileId ?? null) : null,
             norm?.name ?? null,
@@ -614,16 +768,40 @@ export class Store {
       provider: ProviderId;
       claudeAccount: string | null;
       codexAccount?: string | null;
+      /** A model profile, or my own version of an AI I am signed in to. Left out: the one it has, if its AI stays. */
       profileId?: string | null;
+      /** That version's model and effort. */
+      version?: { model: string | null; effort: EffortLevel | null };
+      /** The loosest mode it may have then, whatever new chats start in. */
+      atMost?: ChatPermissionMode;
     },
   ): Chat {
     const chat = this.getChat(chatId);
     this.getProject(to.projectId);
-    const keepModel =
-      to.projectId === chat.projectId &&
+    const sameAi =
       to.provider === chat.provider &&
-      (to.provider === 'claude' || to.provider === 'codex');
-    const mode = to.provider === chat.provider ? chat.permissionMode : startMode(to.provider);
+      (to.provider !== 'claude' || (to.claudeAccount ?? null) === chat.claudeAccount) &&
+      (to.provider !== 'codex' || (to.codexAccount ?? null) === chat.codexAccount);
+    const profileId =
+      to.provider === 'api'
+        ? (to.profileId ?? chat.profileId)
+        : to.profileId === undefined
+          ? sameAi
+            ? chat.profileId
+            : null
+          : to.profileId;
+    // A version's model and effort go with it.
+    const leavesVersion = chat.provider !== 'api' && chat.profileId !== null && profileId !== chat.profileId;
+    const stays = profileId !== null && profileId === chat.profileId && to.provider !== 'api';
+    const keepModel =
+      !to.version &&
+      !leavesVersion &&
+      (stays ||
+        (to.projectId === chat.projectId &&
+          to.provider === chat.provider &&
+          (to.provider === 'claude' || to.provider === 'codex')));
+    const starts = to.provider === chat.provider ? chat.permissionMode : this.startMode(to.provider);
+    const mode = to.atMost ? stricterMode(starts, to.atMost) : starts;
     this.db
       .prepare(
         'UPDATE chats SET project_id = ?, provider = ?, claude_account = ?, codex_account = ?, profile_id = ?, model = ?, effort = ?, ultra = ?, permission_mode = ?, ' +
@@ -634,9 +812,9 @@ export class Store {
         to.provider,
         to.provider === 'claude' ? to.claudeAccount : null,
         to.provider === 'codex' ? (to.codexAccount ?? null) : null,
-        to.provider === 'api' ? (to.profileId ?? chat.profileId) : null,
-        keepModel ? chat.model : null,
-        keepModel ? chat.effort : null,
+        profileId,
+        to.version ? to.version.model : keepModel ? chat.model : null,
+        to.version ? to.version.effort : keepModel ? chat.effort : null,
         keepModel && chat.ultra ? 1 : 0,
         mode,
         to.provider,
@@ -669,6 +847,15 @@ export class Store {
       this.db
         .prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE helper_of = ? AND archived_at IS NULL ORDER BY id`)
         .all(chatId) as unknown as ChatRow[]
+    ).map(toChat);
+  }
+
+  /** Every chat on this model profile or version, put away ones too. */
+  chatsOnProfile(profileId: string): Chat[] {
+    return (
+      this.db
+        .prepare(`SELECT ${CHAT_COLUMNS} FROM chats WHERE profile_id = ? ORDER BY id`)
+        .all(profileId) as unknown as ChatRow[]
     ).map(toChat);
   }
 
@@ -715,7 +902,7 @@ export class Store {
   ): Chat {
     const current = this.getChat(id);
     if (opts.ultra && current.provider !== 'claude' && current.provider !== 'codex')
-      throw new UserError('Only Claude and Codex chats can split a job across several agents by themselves.');
+      throw new UserError('Only Claude and ChatGPT chats can split a job across several agents by themselves.');
     const row = this.db
       .prepare(
         `UPDATE chats SET model = ?, effort = ?, ultra = ?, permission_mode = ? WHERE id = ? RETURNING ${CHAT_COLUMNS}`,
@@ -735,7 +922,7 @@ export class Store {
     const chat = this.getChat(id);
     if (allow && chat.provider !== 'gemini') {
       throw new UserError(
-        'Only Gemini chats have an editing switch. Claude and Codex go by the mode in the message box.',
+        'Only Gemini chats have an editing switch. Claude and ChatGPT go by the mode in the message box.',
         'sb_never_edits',
       );
     }

@@ -1,0 +1,96 @@
+.pd-stack {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pd-form {
+  padding: 2px 0 6px;
+}
+
+.pd-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pd-line > .ui-field-input {
+  flex: 1 1 200px;
+  width: auto;
+}
+
+.pd-apart {
+  justify-content: space-between;
+}
+
+.pd-place {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.pd-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.pd-start {
+  justify-self: start;
+  align-self: flex-start;
+}
+
+.pd-kind {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+.pd-check + .pd-check {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.pd-check-more {
+  padding: 0 18px 10px;
+}
+
+.pd-check-more pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 240px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--color-code-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pd-problems {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* Make something */
+.pd-makers {
+  display: grid;
+  gap: 14px;
+}
+
+.pd-key {
+  display: grid;
+  gap: 8px;
+}

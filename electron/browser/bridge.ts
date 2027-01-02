@@ -136,7 +136,7 @@ export class BrowserBridge {
         id,
         ok: false,
         error:
-          "the user's browser isn't connected: the Nightport extension isn't running or isn't paired (Settings, Browser).",
+          "the user's browser isn't connected: the Nightport extension isn't running or isn't paired (Settings, Extra tools).",
       });
     return new Promise((resolve) => {
       const timer = setTimeout(() => {

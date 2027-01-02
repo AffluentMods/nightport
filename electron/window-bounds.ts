@@ -108,3 +108,131 @@ export function placeWindow(
     how: 'fitted',
   };
 }
+
+// ---- While somebody drags an edge (Windows, electron/steady-edges.ts) ----
+//
+// Edges here are real pixels of the whole desktop, as Windows counts them: between screens of different scaling
+// only those stay put.
+
+export interface Edges {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** A screen in both kinds of numbers: `dip` as Electron gives it, `px` its top left corner in real pixels. */
+export interface ScaledScreen {
+  scale: number;
+  dip: Rect;
+  px: { x: number; y: number };
+}
+
+type Size = { width: number; height: number };
+
+/** The invisible frame Windows keeps left, right and below a window, in pixels, by scaling. */
+const FRAMES: readonly (readonly [scale: number, px: number])[] = [
+  [1, 8],
+  [1.25, 9],
+  [1.5, 11],
+  [1.75, 12],
+  [2, 13],
+  [2.25, 14],
+  [2.5, 16],
+  [3, 18],
+];
+/** The same in the whole scaled units that Electron counts it in: 11 pixels at 150% are 7. */
+export const frameAt = (scale: number): number => {
+  const [at, px] = FRAMES.reduce((a, b) => (Math.abs(b[0] - scale) < Math.abs(a[0] - scale) ? b : a));
+  return Math.floor(px / at);
+};
+
+export const edgesIn = (s: ScaledScreen, r: Rect): Edges => ({
+  left: s.px.x + (r.x - s.dip.x) * s.scale,
+  top: s.px.y + (r.y - s.dip.y) * s.scale,
+  right: s.px.x + (r.x + r.width - s.dip.x) * s.scale,
+  bottom: s.px.y + (r.y + r.height - s.dip.y) * s.scale,
+});
+
+/**
+ * Where the window goes: the edges being dragged (`edge`, as in Electron's will-resize: left, top-right and so on)
+ * where they were asked to be, the others where they were `held`. At the smallest size the dragged ones stop.
+ */
+export function heldEdges(edge: string, held: Edges, asked: Edges, min: Size): Edges {
+  const to = { ...held };
+  if (edge.includes('left')) to.left = Math.min(asked.left, held.right - min.width);
+  if (edge.includes('right')) to.right = Math.max(asked.right, held.left + min.width);
+  if (edge.includes('top')) to.top = Math.min(asked.top, held.bottom - min.height);
+  if (edge.includes('bottom')) to.bottom = Math.max(asked.bottom, held.top + min.height);
+  return to;
+}
+
+/** Whether more than a sliver of it is on a screen that is scaled another way. */
+export const onOtherScale = (e: Edges, scale: number, screens: readonly ScaledScreen[], sliver = 4): boolean =>
+  screens.some(
+    (s) =>
+      s.scale !== scale &&
+      Math.min(e.right, s.px.x + s.dip.width * s.scale) - Math.max(e.left, s.px.x) > sliver &&
+      Math.min(e.bottom, s.px.y + s.dip.height * s.scale) - Math.max(e.top, s.px.y) > sliver,
+  );
+
+/** One direction of dipRect: a start and a length. `first` and `last` say which end matters more. */
+function dipSpan(from: number, to: number, scale: number, min: number, first: number, last: number) {
+  const x0 = Math.round(from / scale);
+  const n0 = Math.round((to - from) / scale);
+  let best = { x: x0, n: Math.max(min, n0) };
+  let least = Infinity;
+  for (let x = x0 - 2; x <= x0 + 2; x++)
+    for (let n = Math.max(min, n0 - 3); n <= Math.max(min, n0) + 3; n++) {
+      // As Electron makes pixels of it: the start to the nearest one (a half goes away from 0), the length as all
+      // pixels it touches.
+      const a = x * scale;
+      const start = Math.sign(a) * Math.round(Math.abs(a));
+      const end = start + Math.ceil(a + n * scale - 1e-6) - Math.floor(a + 1e-6);
+      const off = first * Math.abs(start - from) + last * Math.abs(end - to);
+      if (off < least - 1e-9) [best, least] = [{ x, n }, off];
+    }
+  return best;
+}
+
+/**
+ * The whole numbers for setBounds that come closest to these edges on this screen. At 150% not every pixel can be
+ * named, so the edges that are held come first and a dragged one may be a pixel or two off. `to` is with the
+ * invisible frame, which setBounds leaves out: `frame` is how wide it is, as from frameAt, or 0.
+ */
+export function dipRect(to: Edges, s: ScaledScreen, edge: string, min: Size, frame: number): Rect {
+  const weight = (side: string) => (edge.includes(side) ? 1 : 100);
+  const across = dipSpan(
+    to.left - s.px.x,
+    to.right - s.px.x,
+    s.scale,
+    min.width + 2 * frame,
+    weight('left'),
+    weight('right'),
+  );
+  const down = dipSpan(
+    to.top - s.px.y,
+    to.bottom - s.px.y,
+    s.scale,
+    min.height + frame,
+    weight('top'),
+    weight('bottom'),
+  );
+  return {
+    x: s.dip.x + across.x + frame,
+    y: s.dip.y + down.x,
+    width: across.n - 2 * frame,
+    height: down.n - frame,
+  };
+}
+
+/** A snapped window fills part of one screen. Null when it does; else the part of it that is on the screen. */
+export function snappedFit(now: Rect, area: Rect, min: Size): Rect | null {
+  const x = Math.max(now.x, area.x);
+  const y = Math.max(now.y, area.y);
+  const width = Math.min(now.x + now.width, area.x + area.width) - x;
+  const height = Math.min(now.y + now.height, area.y + area.height) - y;
+  const over = Math.max(now.width - width, now.height - height);
+  // Too little left to be that half or quarter: something else is going on, and it is left alone.
+  return over <= EDGE_SLACK || width < min.width || height < min.height ? null : { x, y, width, height };
+}

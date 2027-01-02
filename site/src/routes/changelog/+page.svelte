@@ -5,7 +5,10 @@
 	let { data } = $props();
 
 	const categories = ['New', 'Improved', 'Fixed'];
+	// A rebuilt app reads best in the order its notes were written, not sorted by the wording of each line.
+	const asWritten = new Set(['2.0.0']);
 	function groups(r) {
+		if (asWritten.has(r.version)) return [['What changed', r.items]];
 		const buckets = new Map(categories.map(k => [k, []]));
 		for (const line of r.items) {
 			const category = /^(Open the usage panel|Review long builder commands)/.test(line) ? 'Fixed'
@@ -32,11 +35,10 @@
 </svelte:head>
 
 <div class="container">
-	<header class="mast">
-		<div><p class="eyebrow">Changelog</p><h1>What’s new in<br/>Nightport</h1></div>
-		<div class="aside"><p>Explore every release, from new tools to small fixes. Choose a version to read the details.</p>
-			<a href="/download">Download the latest version →</a>
-		</div>
+	<header class="page-head">
+		<h1>What’s new in Nightport</h1>
+		<p class="lead">Every release, from new tools to small fixes. Choose a version to read the details.</p>
+		<p class="on"><a href="/download">Download the latest version</a></p>
 	</header>
 	<div class="journal">
 		<nav aria-label="Versions">
@@ -51,57 +53,161 @@
 					<summary>
 						<span class="stamp"><strong>{r.version}</strong>{#if !i}<b>Latest</b>{/if}<time datetime={r.date}>{when(r.date)}</time></span>
 						{#if HEADLINES[r.version]}<span class="headline">{HEADLINES[r.version]}</span>{/if}
-						<span class="counts">{#each sections as [name,lines]}<span class={name}>{lines.length} {name}</span>{/each}</span>
+						{#if !asWritten.has(r.version)}<span class="counts">{#each sections as [name,lines]}<span>{lines.length} {name.toLowerCase()}</span>{/each}</span>{/if}
 					</summary>
 					{#each sections as [name,lines]}
-						<section class={name}><h2>{name}</h2>
+						<section><h2>{name}</h2>
 							<ul>{#each lines as line}<li>{line}</li>{/each}</ul>
 						</section>
 					{/each}
-					<a class="permalink" href={'#v'+r.version}>Link to {r.version} ↗</a>
+					<a class="permalink" href={'#v'+r.version}>Link to {r.version}</a>
 				</details>
 			{/each}
 		</div>
 	</div>
 </div>
 <style>
-	.mast { display:grid;grid-template-columns:1.3fr 1fr;gap:32px;align-items:end;padding:clamp(48px,7vw,110px) 0 54px;border-bottom:1px solid var(--color-border) }
-	h1 { font-size:clamp(44px,6vw,86px);line-height:1;letter-spacing:-.058em;margin:0;font-weight:620 }
-	.aside {max-width:400px;color:var(--color-text-2);font-size:18px;line-height:1.55}
-	.aside p {margin:0 0 16px}
-	.aside a,.permalink {font-size:15px;font-weight:550}
-	.journal {display:grid;grid-template-columns:196px minmax(0,1fr);gap:36px;padding:44px 0 100px}
-	nav {position:sticky;top:98px;max-height:calc(100vh - 122px);overflow:auto;scrollbar-width:thin;align-self:start}
-	nav a {display:block;border-left:2px solid var(--color-border);padding:5px 16px;margin-bottom:5px;text-decoration:none;color:var(--color-text-2);font-weight:600;font-variant-numeric:tabular-nums}
-	nav a:is(:hover,[aria-current]) {color:var(--color-brand);border-color:currentColor;background:linear-gradient(90deg,#91afff12,transparent)}
-	small {display:block;font-size:12px;color:var(--color-text-3);font-weight:400}
-	details {scroll-margin-top:100px;border:1px solid var(--color-border);background:var(--color-chrome);border-radius:18px;margin-bottom:14px;padding:0 clamp(16px,2vw,32px)}
-	details[open] {background:linear-gradient(120deg,#171d2b,#101219 70%);border-color:#343e55;padding-bottom:22px}
-	summary {list-style:none;cursor:pointer;position:relative;padding:24px 25px 24px 0}
-	summary::-webkit-details-marker {display:none}
-	summary::after {content:'';position:absolute;right:4px;top:32px;width:9px;height:9px;border:solid var(--color-brand);border-width:0 2px 2px 0;transform:rotate(45deg)}
-	details[open] summary::after {transform:rotate(225deg)}
-	.stamp,.counts {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-	strong {font-size:25px;letter-spacing:-.035em}
-	time {font-size:14px;color:var(--color-text-3)}
-	b,.counts span {padding:3px 10px;border-radius:99px;font-size:12px;font-weight:620}
-	b {background:var(--color-brand);color:#101629}
-	.headline {display:block;font-size:18px;margin-top:8px;font-weight:520}
-	.counts {margin-top:14px;gap:6px}
-	.New {--ink:#75e3be}.Improved {--ink:#a9c6ff}.Fixed {--ink:#ffc184}
-	.counts span {color:var(--ink);background:color-mix(in srgb,var(--ink) 9%,transparent);border:1px solid color-mix(in srgb,var(--ink) 20%,transparent)}
-	section {padding:15px 18px;border-left:2px solid var(--ink);margin-bottom:14px;background:linear-gradient(90deg,color-mix(in srgb,var(--ink) 5%,transparent),transparent)}
-	h2 {font-size:15px;letter-spacing:0;color:var(--ink);margin:0 0 8px}
-	ul {padding-left:18px;margin:0;list-style:disc}
-	li {font-size:15px;line-height:1.6;color:var(--color-text-2);padding-left:3px;overflow-wrap:anywhere}
-	li+li {margin-top:8px}li::marker {color:var(--ink)}
-	@media(max-width:760px){
-		.mast,.journal {grid-template-columns:minmax(0,1fr);gap:20px;padding:34px 0}
-		.aside {font-size:16px}
-		nav {position:static;display:flex;overflow:auto}
-		nav a {border-left:none;border-bottom:2px solid var(--color-border);padding:10px 14px}
-		small {display:none}
-		section {padding:12px}
-		time {font-size:13px}
+	.journal {
+		display: grid;
+		grid-template-columns: 176px minmax(0, 1fr);
+		gap: clamp(28px, 5vw, 72px);
+		padding-bottom: 48px;
+	}
+	nav {
+		position: sticky;
+		top: 88px;
+		align-self: start;
+		max-height: calc(100vh - 112px);
+		overflow: auto;
+		scrollbar-width: thin;
+	}
+	nav a {
+		display: block;
+		padding: 6px 12px;
+		border-radius: 8px;
+		color: var(--color-text-2);
+		font-weight: 550;
+		font-variant-numeric: tabular-nums;
+		text-decoration: none;
+	}
+	nav a:hover {
+		background: var(--color-hover);
+		color: var(--color-text);
+	}
+	nav a[aria-current] {
+		background: var(--color-raised);
+		color: var(--color-text);
+	}
+	small {
+		display: block;
+		font-size: 0.8125rem;
+		font-weight: 400;
+		color: var(--color-text-3);
+	}
+	.entries {
+		border-top: 1px solid var(--color-border);
+	}
+	details {
+		border-bottom: 1px solid var(--color-border);
+		scroll-margin-top: 72px;
+	}
+	summary {
+		position: relative;
+		padding: 22px 40px 22px 0;
+		cursor: pointer;
+		list-style: none;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	summary::after {
+		content: '';
+		position: absolute;
+		top: 34px;
+		right: 8px;
+		width: 9px;
+		height: 9px;
+		border: solid var(--color-text-3);
+		border-width: 0 2px 2px 0;
+		transform: rotate(45deg);
+	}
+	details[open] summary::after {
+		transform: translateY(5px) rotate(225deg);
+	}
+	.stamp,
+	.counts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 14px;
+	}
+	strong {
+		font-size: 1.5rem;
+		font-weight: 600;
+		letter-spacing: -0.03em;
+	}
+	b {
+		font-weight: 550;
+		color: var(--color-brand-text);
+	}
+	time,
+	.counts {
+		font-size: 0.9375rem;
+		color: var(--color-text-3);
+	}
+	.headline {
+		display: block;
+		margin: 4px 0;
+		font-size: 1.0625rem;
+	}
+	section {
+		margin-bottom: 26px;
+	}
+	h2 {
+		margin-bottom: 8px;
+		font-size: 1rem;
+		letter-spacing: -0.01em;
+	}
+	ul {
+		margin: 0;
+		padding-left: 1.15em;
+	}
+	li {
+		max-width: 46em;
+		color: var(--color-text-2);
+		overflow-wrap: anywhere;
+	}
+	li + li {
+		margin-top: 8px;
+	}
+	li::marker {
+		color: var(--color-text-3);
+	}
+	.permalink {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		margin-bottom: 14px;
+		font-size: 0.9375rem;
+	}
+	@media (max-width: 760px) {
+		.journal {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 16px;
+		}
+		nav {
+			position: static;
+			display: flex;
+			gap: 4px;
+			max-height: none;
+		}
+		nav a {
+			display: flex;
+			align-items: center;
+			min-height: 44px;
+		}
+		nav small {
+			display: none;
+		}
 	}
 </style>

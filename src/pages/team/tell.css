@@ -1,0 +1,81 @@
+/* Tell several chats the same thing. */
+.tell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+}
+
+.tell-head .tu-h {
+  margin: 0;
+}
+
+.tell-head > :last-child {
+  flex: 0 1 300px;
+}
+
+.tell-group {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.tell-group > .ui-btn {
+  justify-self: start;
+}
+
+.tell-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+}
+
+/* A long list of chats: the button that sends stays in sight. */
+.tell-go {
+  position: sticky;
+  bottom: 0;
+  padding: 14px 0;
+  background: var(--color-page);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+/* In a low window, or with large text, it would cover what I write: it stays at the end there. */
+@media (max-height: 560px) {
+  .tell-go {
+    position: static;
+  }
+}
+
+.tell-words {
+  margin: 0;
+  max-width: 68ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-nav);
+  line-height: 1.5;
+}
+
+/* The one line on the other pages while a message is on its way. */
+.tell-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-raised);
+  font-size: var(--text-sm);
+}
+
+.tell-strip > span {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

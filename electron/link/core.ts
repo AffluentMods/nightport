@@ -7,6 +7,7 @@
 // front is listening. No Electron imports.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Devices, DeviceInfo } from '../remote/devices';
+import { SamePhoneProof } from './same-phone';
 
 export const LINK_VERSION = 1;
 /** The phone API's version, as `hello` reports it (3: workspace files, slash commands, folders,
@@ -22,6 +23,11 @@ const CALLS_PER_MINUTE = 120;
 /** Calls one phone may have in progress at once. */
 const CALLS_AT_ONCE = 16;
 const PAIR_FAILURES_PER_MINUTE = 5;
+/**
+ * Calls for pairing by a typed code from one address, counted before they are read. A phone asks every two seconds
+ * while it waits for the yes: two at once, with every answer lost and asked for again, make 120.
+ */
+export const TYPED_CALLS_PER_MINUTE = 240;
 /** Wrong device keys from one source before it's refused for a minute (paired phones still get in). */
 const AUTH_FAILURES_PER_MINUTE = 10;
 /** Wrong device keys given for one paired phone's id before that id is refused for a minute. */
@@ -166,6 +172,8 @@ export class LinkError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Said beside it: how many tries are left. */
+    readonly more: { left?: number } = {},
   ) {
     super(message);
   }
@@ -174,7 +182,7 @@ export class LinkError extends Error {
 export const invalid = (m = 'That request is not valid.') => new LinkError(400, 'invalid', m);
 export const notFound = (m = 'Not found.') => new LinkError(404, 'not_found', m);
 const unpaired = () =>
-  new LinkError(401, 'unpaired', 'This phone is not paired with the PC, or its pairing was removed.');
+  new LinkError(401, 'unpaired', 'This phone is not paired with your computer, or its pairing was removed.');
 const tooMany = (m = 'Too many tries. Wait a minute.') => new LinkError(429, 'rate_limited', m);
 
 /** What the link asks of the desktop. Each throws LinkError (or anything else, which is a 500). */
@@ -182,6 +190,8 @@ export interface LinkApi {
   hello(): unknown;
   /** A chat that is only the PC's own (Ask Nightport's, a skill draft's): for a phone it isn't there. */
   hidden?(chatId: string): boolean;
+  /** Why a chat that was put away is closed to a phone, as a sentence, or null. */
+  closed?(chatId: string): string | null;
   projects(): Promise<unknown>;
   chats(projectId: string | null): Promise<unknown>;
   messages(chatId: string, before: string | null, limit: number): Promise<unknown>;
@@ -248,6 +258,34 @@ export interface LinkApi {
   skills?(): Promise<unknown>;
   /** Plan usage across connected accounts on this PC (phone-safe labels only). */
   accountUsage?(refresh: boolean): Promise<unknown>;
+  /** What is wrong when a chat's last turn ended badly: its plan is used up, or something else. */
+  trouble?(chatId: string): Promise<unknown>;
+  /** Its plan is used up: it goes on by itself once that is back. */
+  waitForPlan?(chatId: string): Promise<unknown>;
+  rename?(chatId: string, body: unknown): Promise<unknown>;
+  /** Another AI answers from now on. It reads the chat with my next message. */
+  switchAi?(chatId: string, body: unknown): Promise<unknown>;
+  /** Out of the list. Says first what of its own copy would go with it, and then needs `sure`. */
+  archive?(chatId: string, body: unknown): Promise<unknown>;
+  /** For good, its folder to the Recycle Bin. The same question first. */
+  deleteChat?(chatId: string, body: unknown): Promise<unknown>;
+  /** Keeps the changes the phone has on its screen: a Git commit on this PC, by the window's own call. */
+  keepChanges?(chatId: string, body: unknown): Promise<unknown>;
+  /** Undo (phone-undo.ts): the points to go back to, what going back to one would do, and doing it. */
+  undoList?(chatId: string): Promise<unknown>;
+  undoPlan?(chatId: string, turn: string): Promise<unknown>;
+  undo?(chatId: string, body: unknown): Promise<unknown>;
+  /** The built-in guides, what the AIs remember and how far each team is (phone-library.ts). */
+  guides?(): Promise<unknown>;
+  guideTopics?(workspace: string, topic: string | null, offset: number): Promise<unknown>;
+  guideSearch?(query: string): Promise<unknown>;
+  guide?(ref: string): Promise<unknown>;
+  memory?(): Promise<unknown>;
+  memoryDecide?(id: string, body: unknown): Promise<unknown>;
+  teams?(): Promise<unknown>;
+  /** What happens when a plan runs out: 'ask' me, or 'wait' and go on by itself. */
+  planEmpty?(): Promise<unknown>;
+  setPlanEmpty?(body: unknown): Promise<unknown>;
 }
 
 /** A file on its way to a phone. */
@@ -276,7 +314,7 @@ export interface LinkCall {
   remote?: boolean;
 }
 
-export type LinkBody = { ok: true; data: unknown } | { ok: false; error: string; code: string };
+export type LinkBody = { ok: true; data: unknown } | { ok: false; error: string; code: string; left?: number };
 
 export interface LinkResult {
   status: number;
@@ -304,8 +342,14 @@ export interface LinkCoreDeps {
   pcId(): string;
   /** This PC's public identity key (X25519, base64url), told to a phone as it pairs; null if there is none. */
   pcIdentityKey?(): string | null;
-  /** A phone just paired: the desktop says so. */
+  /** A phone was given a key. Whether it arrived isn't known yet. */
   onPaired?(device: DeviceInfo): void;
+  /** A phone used its key for the first time: it is connected, and the desktop says so. */
+  onFirstUse?(device: DeviceInfo): void;
+  /** The SHA-256 of the certificate phones are paired with, raw; null while there is none. */
+  fingerprint?(): Uint8Array | null;
+  /** A phone that was paired again took its old place in the list. */
+  onSamePhone?(device: DeviceInfo, went: string[]): void;
   /** The last run's highest seq, if it was saved. */
   lastSeq?(): number;
   now?(): number;
@@ -337,9 +381,9 @@ class Download {
 export const okBody = (data: unknown): LinkBody => ({ ok: true, data: data ?? null });
 export const errorResult = (e: LinkError): LinkResult => ({
   status: e.status,
-  body: { ok: false, error: e.message, code: e.code },
+  body: { ok: false, error: e.message, code: e.code, ...e.more },
 });
-const FAILED = new LinkError(500, 'failed', 'Something went wrong on the PC.');
+const FAILED = new LinkError(500, 'failed', 'Something went wrong on your computer.');
 
 export class LinkCore {
   private token: { value: string; expires: number } | null = null;
@@ -347,6 +391,7 @@ export class LinkCore {
   private readonly authFailures = new Map<string, Budget>();
   private readonly keyFailures = new Map<string, Budget>();
   private readonly calls = new Map<string, { count: number; since: number }>();
+  private readonly typedCalls = new Map<string, { count: number; since: number }>();
   private readonly inFlight = new Map<string, number>();
   private readonly uploadBytes = new Map<string, { bytes: number; since: number }>();
   private readonly uploading = new Map<string, number>();
@@ -361,8 +406,15 @@ export class LinkCore {
   private seq: number;
   private firstSeq: number;
   private ping: NodeJS.Timeout | null = null;
+  private readonly same: SamePhoneProof;
 
   constructor(private readonly deps: LinkCoreDeps) {
+    this.same = new SamePhoneProof({
+      devices: deps.devices,
+      pcId: () => deps.pcId(),
+      fingerprint: () => deps.fingerprint?.() ?? null,
+      now: () => this.now(),
+    });
     this.seq = Math.max(this.now() * 1000, (deps.lastSeq?.() ?? 0) + 1_000_000);
     this.firstSeq = this.seq + 1;
   }
@@ -406,7 +458,8 @@ export class LinkCore {
     const now = this.now();
     for (const map of [this.pairFailures, this.authFailures, this.keyFailures])
       for (const [k, b] of map) if (b.until <= now && now - b.since > 120_000) map.delete(k);
-    for (const [k, c] of this.calls) if (now - c.since > 120_000) this.calls.delete(k);
+    for (const map of [this.calls, this.typedCalls])
+      for (const [k, c] of map) if (now - c.since > 120_000) map.delete(k);
     for (const [k, u] of this.uploadBytes) if (now - u.since > 3_600_000) this.uploadBytes.delete(k);
   }
 
@@ -465,6 +518,11 @@ export class LinkCore {
     return t;
   }
 
+  /** Counts a call for pairing by a typed code. A front calls this before reading the body. */
+  typedCall(source: string): void {
+    if (this.limited(this.typedCalls, source, TYPED_CALLS_PER_MINUTE)) throw tooMany();
+  }
+
   /** A pairing try that could not even be read counts as a failure. */
   pairFailed(source: string): void {
     this.failed(this.pairFailures, source, PAIR_FAILURES_PER_MINUTE);
@@ -486,7 +544,11 @@ export class LinkCore {
     if (!ok) {
       this.pairFailed(source);
       this.deps.log.warn('link_pair_refused', { source });
-      throw new LinkError(401, 'unpaired', 'That pairing code is wrong or has expired. Show a new one on the PC.');
+      throw new LinkError(
+        401,
+        'unpaired',
+        'That pairing code is wrong or has expired. Show a new one on your computer.',
+      );
     }
     const name = typeof body.deviceName === 'string' ? body.deviceName.trim() : '';
     // oxlint-disable-next-line no-control-regex -- control characters are what this refuses
@@ -496,9 +558,27 @@ export class LinkCore {
     const identity = (body as { identityKey?: unknown }).identityKey;
     if (identity !== undefined && (typeof identity !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(identity)))
       throw invalid('The identity key must be 32 bytes, base64url.');
-    const { device, key } = this.deps.devices.pair(name, typeof identity === 'string' ? identity : undefined);
-    this.deps.devices.check(key);
-    this.deps.log.info('link_paired', { device: name, platform: body.platform, source });
+    return this.admitPhone({
+      name,
+      platform: body.platform,
+      source,
+      ...(typeof identity === 'string' ? { identityKey: identity } : {}),
+    });
+  }
+
+  /**
+   * A phone that may come in gets its key. Whoever calls has checked that it may. The key counts as unused until the
+   * phone calls with it, so one that never arrived is gone after PAIR_WINDOW_MS.
+   */
+  admitPhone(phone: {
+    name: string;
+    platform: string;
+    source: string;
+    identityKey?: string;
+  }): { deviceId: string } & Record<string, unknown> {
+    const { name, platform, source } = phone;
+    const { device, key } = this.deps.devices.pair(name, phone.identityKey);
+    this.deps.log.info('link_paired', { device: name, platform, source });
     this.deps.onPaired?.(device);
     // The PC's public identity key goes back with the pairing, over the pinned connection: it is
     // what the phone checks the PC against when it later comes through the relay.
@@ -523,13 +603,19 @@ export class LinkCore {
 
   // ---- Which phone is calling ----
 
+  private keyOf(key: string | undefined): DeviceInfo | null {
+    const found = key ? this.deps.devices.check(key) : null;
+    if (found?.first) this.deps.onFirstUse?.(found.device);
+    return found?.device ?? null;
+  }
+
   /**
    * The phone a device key belongs to. A paired phone always gets in; wrong keys are counted
    * against where they came from, and that source is refused for a minute after too many.
    */
   authenticate(key: string | undefined, source: string): DeviceInfo {
-    const found = key ? this.deps.devices.check(key) : null;
-    if (found) return found.device;
+    const found = this.keyOf(key);
+    if (found) return found;
     if (this.locked(this.authFailures, source)) throw tooMany();
     this.failed(this.authFailures, source, AUTH_FAILURES_PER_MINUTE);
     throw unpaired();
@@ -541,8 +627,8 @@ export class LinkCore {
    */
   authenticateDevice(deviceId: string, key: string | undefined): DeviceInfo {
     if (this.locked(this.keyFailures, deviceId)) throw tooMany();
-    const found = key ? this.deps.devices.check(key) : null;
-    if (found && found.device.id === deviceId) return found.device;
+    const found = this.keyOf(key);
+    if (found?.id === deviceId) return found;
     this.failed(this.keyFailures, deviceId, DEVICE_KEY_FAILURES_PER_MINUTE);
     throw unpaired();
   }
@@ -565,6 +651,19 @@ export class LinkCore {
     const was = this.deps.devices.revoke(deviceId);
     this.dropDevice(deviceId);
     return was;
+  }
+
+  /** A phone proved that it is the one from before: its old entry's key stops working, and what ran on that ends. */
+  private takePlace(deviceId: string, raw: unknown): unknown {
+    this.same.prove(deviceId, raw);
+    const went = this.deps.devices.takePlace(deviceId);
+    for (const id of went) this.dropDevice(id);
+    const device = this.deps.devices.get(deviceId);
+    if (went.length && device) {
+      this.deps.log.info('link_same_phone', { device: device.name, replaced: went.length });
+      this.deps.onSamePhone?.(device, went);
+    }
+    return { replaced: went.length > 0, mayApproveAway: device?.approveRemote === true };
   }
 
   /** Ends a phone's open streams and tells every front to stop what it has in progress for it. */
@@ -613,15 +712,26 @@ export class LinkCore {
         this.firstSeq++;
       }
     } else line = `${JSON.stringify(body)}\n`;
-    for (const s of this.streams) {
-      // A phone that isn't reading is dropped rather than queued for: it reconnects with `since`.
-      if (s.sink.backlog() > STREAM_BACKLOG_BYTES) {
-        this.streams.delete(s);
-        s.sink.destroy();
-        continue;
-      }
-      s.sink.write(line);
-    }
+    for (const s of this.streams) this.send(s, line);
+  }
+
+  private send(s: Stream, line: string): void {
+    // A phone that isn't reading is dropped rather than queued for: it reconnects with `since`.
+    if (s.sink.backlog() > STREAM_BACKLOG_BYTES) {
+      this.streams.delete(s);
+      s.sink.destroy();
+    } else s.sink.write(line);
+  }
+
+  /** "Answer from anywhere" was switched for a phone: told to it alone, so that its buttons are right at once. */
+  tellRights(deviceId: string): void {
+    for (const s of this.streams) if (s.deviceId === deviceId) this.send(s, this.rights(deviceId));
+  }
+
+  /** No `seq`: it says how things stand. An older phone app skips the kind. */
+  private rights(deviceId: string): string {
+    const mayApproveAway = this.deps.devices.get(deviceId)?.approveRemote === true;
+    return `${JSON.stringify({ chatId: null, event: { kind: 'rights', mayApproveAway } })}\n`;
   }
 
   /** Whether another phone's stream can be opened (one per phone; a reconnect replaces its own). */
@@ -644,7 +754,11 @@ export class LinkCore {
       }
     if (since === null || since < this.firstSeq - 1 || since > this.seq)
       sink.write(`${JSON.stringify({ seq: this.seq, kind: 'reset' })}\n`);
-    else for (const line of this.ring.slice(this.ring.length - (this.seq - since))) sink.write(line);
+    else {
+      for (const line of this.ring.slice(this.ring.length - (this.seq - since))) sink.write(line);
+      // It may have been switched while this phone was away. After a reset the phone asks by itself (`hello`).
+      sink.write(this.rights(deviceId));
+    }
     const stream: Stream = { sink, deviceId };
     this.streams.add(stream);
     return () => void this.streams.delete(stream);
@@ -711,9 +825,25 @@ export class LinkCore {
       return s;
     };
     const q = (k: string) => call.query?.[k] ?? null;
+    /** From outside the home network a phone may do this only if its switch on the PC allows it. */
+    const mayFromAway = (what: string) => {
+      if (call.remote && this.deps.devices.get(deviceId)?.approveRemote !== true)
+        throw new LinkError(
+          403,
+          'forbidden',
+          `This phone may not ${what} from outside your network. ${what.charAt(0).toUpperCase()}${what.slice(1)} on your computer, or turn that on for this phone in your computer's Settings, Your phone.`,
+        );
+    };
     const [a, b, c, d, e] = parts;
     if (parts.length === 1) {
-      if (get && a === 'hello') return api.hello();
+      if (get && a === 'hello')
+        // Whether its switch on the PC is on, so a phone away from home doesn't offer what would be refused.
+        return {
+          ...((await api.hello()) as object),
+          mayApproveAway: this.deps.devices.get(deviceId)?.approveRemote === true,
+          // A phone that was just paired again may show that it is the one from before (`same-phone`).
+          samePhone: true,
+        };
       if (get && a === 'projects') return api.projects();
       if (get && a === 'folders') {
         if (!api.folders) throw notFound();
@@ -735,13 +865,43 @@ export class LinkCore {
       if (get && a === 'huddles') return api.huddles();
       if (get && a === 'profiles') return api.profiles();
       if (get && a === 'brain') return api.brain();
+      if (get && a === 'guides' && api.guides) return api.guides();
+      if (get && a === 'memory' && api.memory) return api.memory();
+      if (get && a === 'teams' && api.teams) return api.teams();
+      if (get && a === 'plan-empty' && api.planEmpty) return api.planEmpty();
+      if (post && a === 'plan-empty' && api.setPlanEmpty) {
+        const b = await readJson();
+        mayFromAway('change what happens when a plan runs out');
+        return api.setPlanEmpty(b);
+      }
       if (post && a === 'attachments') return this.upload(deviceId, call, stillPaired);
       if (post && a === 'broadcast') return api.broadcast(await readJson());
+    }
+    if (parts.length === 2 && a === 'same-phone' && post) {
+      const asked = await readJson();
+      if (b === 'ask') return this.same.ask(deviceId);
+      if (b === 'prove') return this.takePlace(deviceId, asked);
     }
     if (parts.length === 2 && a === 'usage' && get && b === 'accounts') {
       if (!api.accountUsage) throw notFound();
       const r = q('refresh');
       return api.accountUsage(r === '1' || r === 'true');
+    }
+    if (parts.length === 2 && a === 'guides' && get) {
+      if (b === 'topics' && api.guideTopics) {
+        const offset = Number(q('offset') ?? 0);
+        if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) throw invalid();
+        return api.guideTopics(q('workspace') ?? '', q('topic'), offset);
+      }
+      if (b === 'search' && api.guideSearch) return api.guideSearch(q('q') ?? '');
+      if (b === 'read' && api.guide) return api.guide(q('id') ?? '');
+    }
+    if (parts.length === 2 && a === 'memory' && post && api.memoryDecide) {
+      const noteId = id(b);
+      const decided = await readJson();
+      // Every AI on the PC reads it from then on, or no longer.
+      mayFromAway('change what your AIs remember');
+      return api.memoryDecide(noteId, decided);
     }
     if (parts.length === 3 && a === 'projects' && post && c === 'pin') {
       if (!api.pinProject) throw notFound();
@@ -752,7 +912,10 @@ export class LinkCore {
       if (!b || !FILE_ID.test(b)) throw notFound();
       return new Download(await api.file(b, { preview: parts.length === 3, remote: call.remote === true }));
     }
-    if (parts.length >= 3 && a === 'chats' && api.hidden?.(id(b))) throw notFound();
+    if (parts.length >= 3 && a === 'chats') {
+      // Its AI can always be stopped, and it can still be deleted.
+      this.openChat(id(b), c === 'stop' || c === 'delete');
+    }
     if (parts.length === 3 && a === 'chats') {
       const chatId = id(b);
       if (get && c === 'messages') {
@@ -787,7 +950,42 @@ export class LinkCore {
       if (post && c === 'stop') return api.stop(chatId);
       if (post && c === 'options') {
         if (!api.setOptions) throw notFound();
-        return api.setOptions(chatId, await readJson());
+        const options = await readJson();
+        // From "looks only" back to "asks first" lets it ask again: as much as a yes would.
+        if ((options as { permissionMode?: unknown } | null)?.permissionMode === 'default')
+          mayFromAway('change what an AI may do');
+        return api.setOptions(chatId, options);
+      }
+      if (get && c === 'trouble') {
+        if (!api.trouble) throw notFound();
+        return api.trouble(chatId);
+      }
+      if (post && c === 'wait-for-plan') {
+        if (!api.waitForPlan) throw notFound();
+        return api.waitForPlan(chatId);
+      }
+      if (post && c === 'rename') {
+        if (!api.rename) throw notFound();
+        return api.rename(chatId, await readJson());
+      }
+      if (post && c === 'switch') {
+        if (!api.switchAi) throw notFound();
+        const b = await readJson();
+        // The other AI may ask less than this one: as much as a yes would.
+        mayFromAway('change which AI answers');
+        return api.switchAi(chatId, b);
+      }
+      if (post && c === 'archive') {
+        if (!api.archive) throw notFound();
+        const b = await readJson();
+        mayFromAway('archive a chat');
+        return api.archive(chatId, b);
+      }
+      if (post && c === 'delete') {
+        if (!api.deleteChat) throw notFound();
+        const b = await readJson();
+        mayFromAway('delete a chat');
+        return api.deleteChat(chatId, b);
       }
       if (post && c === 'organize') {
         if (!api.organize) throw notFound();
@@ -795,21 +993,16 @@ export class LinkCore {
       }
       if (post && c === 'permission') {
         const answer = await readJson();
-        // From outside the home network, a phone may say yes only if its switch on the PC allows it.
         // No is always taken.
-        if (
-          call.remote &&
-          (answer as { allow?: unknown } | null)?.allow === true &&
-          this.deps.devices.get(deviceId)?.approveRemote !== true
-        )
-          throw new LinkError(
-            403,
-            'forbidden',
-            "This phone may not approve from outside your network. Approve on the PC, or turn that on for this phone in the PC's Settings, Devices and phone.",
-          );
+        if ((answer as { allow?: unknown } | null)?.allow === true) mayFromAway('approve');
         return api.permission(chatId, answer);
       }
-      if (post && c === 'huddle') return api.startHuddle(chatId, await readJson());
+      if (post && c === 'huddle') {
+        const b = await readJson();
+        // It sets other AIs to work on the project.
+        mayFromAway('start a talk');
+        return api.startHuddle(chatId, b);
+      }
     }
     if (parts.length === 4 && a === 'chats' && c === 'tasks') {
       const chatId = id(b);
@@ -819,6 +1012,33 @@ export class LinkCore {
     if (parts.length === 4 && a === 'chats' && c === 'changes' && get && d === 'diff') {
       if (!api.changeDiff) throw notFound();
       return api.changeDiff(id(b), q('path') ?? '');
+    }
+    if (parts.length === 4 && a === 'chats' && c === 'changes' && post && d === 'keep') {
+      if (!api.keepChanges) throw notFound();
+      const b2 = await readJson();
+      // It writes into the project, so the switch counts at home too.
+      if (this.deps.devices.get(deviceId)?.approveRemote !== true)
+        throw new LinkError(
+          403,
+          'forbidden',
+          "This phone may not keep changes. Keep them on your computer, or let this phone approve in your computer's Settings, Your phone.",
+        );
+      return api.keepChanges(id(b), b2);
+    }
+    if (a === 'chats' && c === 'undo' && api.undoList && api.undoPlan && api.undo) {
+      if (get && parts.length === 3) return api.undoList(id(b));
+      if (get && parts.length === 4 && d === 'plan') return api.undoPlan(id(b), id(q('turn') ?? ''));
+      if (post && parts.length === 3) {
+        const undo = await readJson();
+        // It writes into the project, so the switch counts at home too, as with keeping changes.
+        if (this.deps.devices.get(deviceId)?.approveRemote !== true)
+          throw new LinkError(
+            403,
+            'forbidden',
+            "This phone may not undo changes. Undo them on your computer, or turn on Answer from anywhere for this phone in your computer's Settings, Your phone.",
+          );
+        return api.undo(id(b), undo);
+      }
     }
     if (parts.length === 4 && a === 'chats' && c === 'queue' && post) {
       if (d === 'send-next') {
@@ -840,7 +1060,11 @@ export class LinkCore {
       if (e === 'move' && api.queueMove) return api.queueMove(chatId, qid, await readJson());
     }
     if (parts.length === 3 && a === 'huddles' && post && c === 'say') return api.huddleSay(id(b), await readJson());
-    if (parts.length === 3 && a === 'huddles' && post && c === 'finish') return api.huddleFinish(id(b));
+    if (parts.length === 3 && a === 'huddles' && post && c === 'finish') {
+      // A plan they agreed on goes out to work then.
+      mayFromAway('finish a talk');
+      return api.huddleFinish(id(b));
+    }
     if (parts.length === 2 && a === 'brain') {
       if (get && b === 'node') {
         // Graph ids carry paths (d:3:README.md): any printable text up to 1200 characters.
@@ -854,9 +1078,18 @@ export class LinkCore {
     throw notFound();
   }
 
+  /** Throws for a chat no phone may know of, and for one that was put away (`evenClosed`: that one is fine). */
+  private openChat(chatId: string, evenClosed = false): void {
+    if (this.deps.api.hidden?.(chatId)) throw notFound();
+    const why = evenClosed ? null : this.deps.api.closed?.(chatId);
+    if (why) throw new LinkError(409, 'archived', why);
+  }
+
   private async upload(deviceId: string, call: LinkCall, stillPaired: () => void): Promise<unknown> {
     const chatId = call.query?.chatId ?? '';
     if (!ID.test(chatId)) throw invalid('Say which chat the file is for.');
+    // Before any of the file is read.
+    this.openChat(chatId);
     const mime = (call.upload?.mime ?? '').split(';')[0]!.trim().toLowerCase();
     if (!call.upload || !(UPLOAD_TYPES as readonly string[]).includes(mime))
       throw new LinkError(
@@ -896,6 +1129,8 @@ export class LinkCore {
         throw new LinkError(429, 'rate_limited', 'That is a lot of files for one hour. Try again later.');
       if (!bytesMatch(mime, data)) throw invalid("That file isn't the kind it says it is.");
       stillPaired();
+      // It may have been put away while the file was on its way.
+      this.openChat(chatId);
       return await this.deps.api.upload(chatId, name, mime, data);
     } finally {
       const left = (this.uploading.get(deviceId) ?? 1) - 1;

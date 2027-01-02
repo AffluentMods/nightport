@@ -211,12 +211,12 @@ describe('huddles', () => {
     const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 'Sync?', memberIds: [1, 2, 3] }).run();
     expect(end.status).toBe('agreed');
     expect(end.out).toEqual({ 3: "You've hit your usage limit. Try again at 3:40 PM." });
-    expect(end.entries.some((e) => e.from === 'nightport' && /Codex \("DemoApp"\) is out of usage/.test(e.text))).toBe(
-      true,
-    );
+    expect(
+      end.entries.some((e) => e.from === 'nightport' && /ChatGPT \("DemoApp"\) is out of usage/.test(e.text)),
+    ).toBe(true);
     // It was only sent round 1; the others never hear about it as a voice.
     expect(w.sent.filter((s) => s.to === 3)).toHaveLength(1);
-    expect(w.sent.filter((s, i) => i >= 3).every((s) => !s.text.includes('Codex ("DemoApp") said'))).toBe(true);
+    expect(w.sent.filter((s, i) => i >= 3).every((s) => !s.text.includes('ChatGPT ("DemoApp") said'))).toBe(true);
   });
 
   it('a member whose turn fails is asked again; failing both rounds, the room says why and goes on', async () => {
@@ -234,10 +234,10 @@ describe('huddles', () => {
     expect(toCodex[2]!.text).toContain('Use a queue.');
     const room = end.entries.filter((e) => e.from === 'nightport').map((e) => e.text);
     expect(room).toContain(
-      'Codex ("DemoApp") couldn\'t answer: API Error: 529 overloaded. It gets another try next round.',
+      'ChatGPT ("DemoApp") couldn\'t answer: API Error: 529 overloaded. It gets another try next round.',
     );
     expect(room).toContain(
-      'Codex ("DemoApp") couldn\'t answer: API Error: 529 overloaded. The huddle goes on without it.',
+      'ChatGPT ("DemoApp") couldn\'t answer: API Error: 529 overloaded. The talk goes on without it.',
     );
     expect(end.status).toBe('agreed');
     expect(end.out).toEqual({ 3: 'API Error: 529 overloaded.' });
@@ -284,7 +284,7 @@ describe('huddles', () => {
     expect(firstMessage(claude, [codex], 'An app', 30)).not.toContain('one Lead');
     const set = { ...codex, teamRoleName: 'Reviewer' };
     expect(firstMessage(claude, [set], 'An app', 30, undefined, 'plan')).toContain(
-      'set Codex ("DemoApp") as Reviewer already: keep that.',
+      'set ChatGPT ("DemoApp") as Reviewer already: keep that.',
     );
   });
 
@@ -303,6 +303,8 @@ describe('huddles', () => {
       'Claude first.',
     ].join('\n');
     const game = rolesInPlan(plan, [claude, codex, gemini], true, name);
+    // ChatGPT may head its part with either of its names.
+    expect(rolesInPlan(plan.replace('### Codex', '### ChatGPT'), [claude, codex, gemini], true, name)).toEqual(game);
     expect(game.get(1)?.name).toBe('Lead');
     expect(game.get(3)?.name).toBe('Reviewer');
     expect(game.get(3)?.instruction).toContain('playtester');
@@ -317,7 +319,7 @@ describe('huddles', () => {
     w.deps.usageError = (id) => (id === 2 ? "Gemini: your plan's limit is reached for now (quota)." : null);
     const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2] }).run();
     expect(end.status).toBe('stopped');
-    expect(end.entries.at(-1)!.text).toBe('Only Claude ("DemoApp 1") has usage left, so the huddle ended.');
+    expect(end.entries.at(-1)!.text).toBe('Only Claude ("DemoApp 1") has usage left, so the talk ended.');
   });
 
   it("knows a usage limit from the tools' own words, and not from other errors", () => {
@@ -488,10 +490,40 @@ describe('huddles', () => {
     const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 3] });
     expect((await h.run()).status).toBe('stopped');
     expect(h.state.entries.some((e) => /couldn't take its message: This chat is paused\./.test(e.text))).toBe(true);
-    expect(h.state.entries.at(-1)?.text).toBe('Nobody is left who can answer, so the huddle ended.');
+    expect(h.state.entries.at(-1)?.text).toBe('Nobody is left who can answer, so the talk ended.');
     broken = false;
     expect(h.carryOn('try again')).toBe(true);
     expect((await h.run()).status).toBe('agreed');
+  });
+
+  it('leaves one out when I say so: the others go on, and it stays out', async () => {
+    // The third answers once and is then stuck.
+    const w = world({ 1: ['a', 'AGREE', 'AGREE'], 2: ['b', 'AGREE', 'AGREE'], 3: ['c'] });
+    const sleep = w.deps.sleep!;
+    w.deps.sleep = async (ms) => {
+      if (h.state.round === 2 && !h.state.left) expect(h.leaveOut(3)).toBe(true);
+      await sleep(ms);
+    };
+    const h = new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2, 3] });
+    const end = await h.run();
+    expect(end.status).toBe('agreed');
+    expect(end.out).toEqual({ 3: 'You left it out.' });
+    expect(w.interrupted).toContain(3);
+    expect(end.entries.some((e) => e.text === 'You left ChatGPT ("DemoApp") out. The others go on without it.')).toBe(
+      true,
+    );
+    expect(h.leaveOut(3)).toBe(false);
+    // Talking on doesn't bring it back.
+    const before = w.sent.filter((x) => x.to === 3).length;
+    expect(h.carryOn('One more thing')).toBe(true);
+    await h.run();
+    expect(w.sent.filter((x) => x.to === 3)).toHaveLength(before);
+  });
+
+  it('never leaves out the chat that leads', () => {
+    const h = new Huddle(world({}).deps, { id: 1, folderId: 0, topic: 't', memberIds: [1, 2, 3], chatId: 1 });
+    expect(h.leaveOut(1)).toBe(false);
+    expect(h.leaveOut(9)).toBe(false);
   });
 
   it("one member that can't take its message leaves by name, and the others go on", async () => {
@@ -503,7 +535,7 @@ describe('huddles', () => {
     };
     const end = await new Huddle(w.deps, { id: 1, folderId: 7, topic: 't', memberIds: [1, 2, 3] }).run();
     expect(end.status).toBe('agreed');
-    expect(end.entries.some((e) => /^Codex .*couldn't take its message: Its folder isn't there/.test(e.text))).toBe(
+    expect(end.entries.some((e) => /^ChatGPT .*couldn't take its message: Its folder isn't there/.test(e.text))).toBe(
       true,
     );
   });
@@ -733,7 +765,7 @@ describe('only what is new', () => {
       60_000,
     );
     expect(msg).toContain('Gemini ("DemoApp") agrees and has nothing new to add.');
-    expect(msg).toContain('Codex ("DemoApp") said:');
+    expect(msg).toContain('ChatGPT ("DemoApp") said:');
     expect(msg).toContain('If you agree and have nothing new, your whole reply is the one line AGREE');
   });
 
@@ -815,7 +847,7 @@ describe('plan, then work', () => {
 
   it("each member's own chat gets the plan, its part and who else is working", () => {
     const text = planHandout(codex, [claude], 'Add retries', '## Codex\nTests.', claude);
-    expect(text).toContain('Your part, in this chat, is the section under your name, Codex ("DemoApp")');
+    expect(text).toContain('Your part, in this chat, is the section under your name, ChatGPT ("DemoApp")');
     expect(text).toContain('Claude ("DemoApp 1") has the rest');
     // In order: whoever builds on another's part waits for it instead of guessing.
     expect(text).toContain("If your part comes first or needs nobody else's, start now.");

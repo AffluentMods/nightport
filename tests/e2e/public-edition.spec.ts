@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { NightportApi } from '../../electron/shared/types';
-import { launch, tempDir, PUBLIC } from './helpers';
+import { launch, tempDir, PUBLIC, unfoldSettings } from './helpers';
 
 declare global {
   interface Window {
@@ -95,21 +95,16 @@ test.describe('nothing installed', () => {
     await app?.close();
   });
 
-  test('first-run setup shows on a fresh install and stays up until its profile is made', async () => {
+  test('first-run setup shows on a fresh install, lets you pick Free AI or skip, and stays closed after skipping', async () => {
     const setup = page.getByTestId('first-run-onboarding');
     await expect(setup).toBeVisible();
-    await expect(setup.getByTestId('onboard-cli-note')).toContainText('Claude Code, Codex');
-    await setup.getByTestId('onboard-provider-ollama').click();
-    await expect(setup.getByTestId('onboard-profile-name')).toBeHidden();
-    await expect(setup.getByTestId('onboard-submit-btn')).toBeVisible();
-    await setup.getByTestId('onboard-customize').press('Enter');
-    await setup.getByTestId('onboard-profile-name').fill('Local helper');
-    await setup.getByTestId('onboard-submit-btn').click();
-    // No Ollama runs here, so its check fails quietly; the profile is still made, then setup closes.
+    await setup.getByTestId('welcome-setup').click();
+    await expect(setup.getByTestId('pick-ai-claude')).toBeVisible();
+    await expect(setup.getByTestId('pick-ai-codex')).toBeVisible();
+    await expect(setup.getByTestId('pick-ai-free')).toBeVisible();
+    await setup.getByTestId('onboard-skip-btn').click();
     await expect(setup).toHaveCount(0, { timeout: 15_000 });
-    const profiles = await page.evaluate(() => window.switchboard.profiles.list());
-    expect(profiles.ok && profiles.data.map((p) => p.name)).toEqual(['Local helper']);
-    // With a connection saved, it doesn't come back.
+    // After skipping, it does not come back on reload.
     await page.reload();
     await page.waitForSelector('[data-testid="sidebar"]');
     await expect(setup).toHaveCount(0);
@@ -144,11 +139,15 @@ test.describe('Claude Code installed and signed in', () => {
     await app?.close();
   });
 
-  test('no key is asked for, and Claude Code is ready with its own sign-in', async () => {
+  test('no key is asked for, and Claude Code is shown as Ready on this PC with its own sign-in', async () => {
     const statuses = await page.evaluate(() => window.switchboard.providers.status());
     const claude = (statuses.ok ? statuses.data : []).find((s) => s.id === 'claude');
     expect(claude).toMatchObject({ ok: true, detail: 'Signed in (claude.ai)' });
     expect(claude?.path?.split(path.sep).slice(-2)).toEqual(['claude-code', 'cli.js']);
+    await expect(page.getByTestId('first-run-onboarding')).toBeVisible();
+    await page.getByTestId('welcome-setup').click();
+    await expect(page.getByTestId('ai-tag-claude')).toContainText('Ready on this computer', { timeout: 10_000 });
+    await page.getByTestId('onboard-skip-btn').click();
     await expect(page.getByTestId('first-run-onboarding')).toHaveCount(0);
     const accounts = await page.evaluate(() => window.switchboard.claudeAccounts.list({ status: false }));
     expect(accounts.ok && accounts.data.map((a) => a.isDefault)).toEqual([true]);
@@ -180,12 +179,28 @@ test.describe('Claude Code installed and signed in', () => {
     expect(JSON.stringify(snap.data)).toContain('Stand-in Claude heard: Hello from the public build');
   });
 
-  test('a new chat can pick Claude, Codex or Gemini, and Settings lists the plans you sign in to', async () => {
+  test('a new chat can pick Claude, Codex or Gemini, and Settings has the page of your AIs and nothing of the private edition', async () => {
     await page.getByTestId('nav-new-chat').click();
-    const provider = page.getByTestId('setup-provider');
-    for (const id of ['claude', 'codex', 'gemini'])
-      await expect(provider.locator(`option[value^="${id}"]`)).not.toHaveCount(0);
+    await page.getByTestId('model-button').click();
+    const pop = page.getByTestId('pop-ai');
+    for (const id of ['claude', 'codex', 'gemini']) await expect(pop.getByTestId(`pop-ai-${id}`)).toBeVisible();
+    await page.keyboard.press('Escape');
     await page.getByTestId('settings-button').click();
-    await expect(page.getByTestId('subscriptions-section')).toBeVisible();
+    await expect(page.locator('[data-section="common"]')).toBeVisible();
+    await page.getByTestId('settings-nav-ais').click();
+    await expect(page.locator('[data-section="ais"]')).toBeVisible();
+    const ais = page.getByTestId('provider-status');
+    for (const name of ['Claude', 'ChatGPT', 'Gemini', 'An AI on this computer']) await expect(ais).toContainText(name);
+    await expect(ais.getByTestId('accounts-card-gemini')).toBeVisible();
+    await expect(page.getByTestId('add-connection-btn')).toBeVisible();
+    // What only the private edition has: the lab's tools and its own way in for a phone.
+    for (const id of ['ais', 'tools', 'phone']) {
+      await page.getByTestId(`settings-nav-${id}`).click();
+      await expect(page.locator(`[data-section="${id}"]`)).toBeVisible();
+      await unfoldSettings(page);
+      if (id === 'tools') await expect(page.getByTestId('tools-section')).toBeVisible();
+      await expect(page.locator('[data-testid="mcp-lab"], #lab-for-claude, #settings-phone-access')).toHaveCount(0);
+      await expect(page.getByTestId('settings-pane')).not.toContainText(/Lab AI|homelab/i);
+    }
   });
 });

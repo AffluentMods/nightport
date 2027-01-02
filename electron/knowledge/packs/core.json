@@ -2,35 +2,17 @@
   {
     "id": "desktop/ui/dialog-focus",
     "title": "Keep keyboard focus predictable",
-    "summary": "Design a modal that can be completed and dismissed without a pointer.",
-    "when": "A settings dialog loses focus or shortcuts reach the window behind it.",
-    "keywords": ["accessibility", "keyboard", "dialog", "focus", "keyboard-trap"],
-    "body": "## Decision\nPrefer a native modal with built-in background isolation. Use a modeless panel when people need to compare two windows. Record the opener and choose a fallback before opening.\n\n## Worked example\nFor Delete project, label the dialog from its heading, focus Cancel and make the affected project explicit. On success move focus to the next project because the original row has gone.\n\n## Failure checks\nTab and Shift+Tab must stay in the modal. Escape must return to the opener without deletion. Repeat at 200% zoom and verify that a screen reader announces the name and buttons.",
-    "sources": ["https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/"],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
-  },
-  {
-    "id": "desktop/installer/upgrade-recovery",
-    "title": "Ship a recoverable desktop update",
-    "summary": "Separate installer rollback from profile recovery.",
-    "when": "Changing an installer, database schema or update channel.",
-    "keywords": ["software", "installation", "windows", "update", "rollback", "migration", "signing"],
-    "body": "## Decision\nKeep mutable data outside the installation directory. For MSI major upgrades, retain the UpgradeCode for the product family and change the ProductCode. Verify detection across versions and languages. Require a verified package before shutdown. A binary rollback only works if the previous build can still read the data.\n\n## Worked example\nWhen replacing a preferences column, first add the new column, write both formats and migrate a copy. Delay dropping the old column until the rollback window closes. Back up a consistent database snapshot with its schema version.\n\n## Failure checks\nUpgrade the two oldest supported profiles and a clean install under a standard account. Simulate a full disk at each write boundary. Check that saved records and unsent drafts survive and that failed startup offers a tested restore.",
-    "sources": ["https://learn.microsoft.com/en-us/windows/win32/msi/major-upgrades"],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
-  },
-  {
-    "id": "mobile/lifecycle/restore-drafts",
-    "title": "Restore drafts after process death",
-    "summary": "Choose what belongs in transient UI state and what needs durable storage.",
-    "when": "A form vanishes after rotation, backgrounding or low memory.",
-    "keywords": ["android", "ios", "draft", "persistence", "offline", "lifecycle"],
-    "body": "## Decision\nKeep focus and scroll anchors in restorable UI state. Save valuable edits in durable app storage keyed by account and document. Avoid large serialized UI bundles. A lifecycle callback alone cannot guarantee the latest edit was saved.\n\n## Worked example\nFor a field report, persist each accepted edit with an increasing revision. On reopen select the newest committed revision. Clear a sent draft only if its revision still matches the acknowledgement.\n\n## Failure checks\nRotate during editing, background and terminate the process, then reopen offline. A late response to revision 4 must never erase revision 5. Switch accounts and check that no previous draft appears.",
-    "sources": ["https://developer.android.com/topic/libraries/architecture/saving-states"],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
+    "summary": "Design a desktop modal that traps Tab, blocks background shortcuts, and always returns focus to a living control even when the opener row was deleted.",
+    "when": "A desktop settings or delete dialog loses focus, lets shortcuts reach the window behind it, or strands focus on document.body after closing.",
+    "keywords": ["accessibility", "keyboard", "dialog", "focus", "keyboard-trap", "modal", "escape", "return-focus"],
+    "body": "## Decision\nPrefer a native modal with built-in background isolation (`<dialog>.showModal()` or an OS modal sheet) so the browser or toolkit marks the background inert. Use a modeless panel beside the window when people need to compare two views or copy values from one to the other. Before opening any modal, record both the opener control and an ordered list of fallback targets in case the action deletes the opener.\n\nFive rules hold across Electron, WebView and native desktop toolkits:\n\n| Moment | What must happen | What breaks if skipped |\n| --- | --- | --- |\n| Open | Focus a safe default (`Cancel` for destructive dialogs, first field for forms) and suppress global window shortcuts | Pressing Enter deletes the wrong item, or Ctrl+K opens another overlay behind the modal |\n| Tab / Shift+Tab | Wrap strictly across live, visible, non-disabled controls inside the top modal only | Focus escapes to the sidebar or gets trapped on a disabled Save button |\n| Nested modal | Keep a stack of modals; only the top modal handles Escape and Tab | Closing the inner confirmation drops focus to the main window instead of the outer settings dialog |\n| Escape | Cancel with zero side effects and pop only the top modal | Destructive action runs or every open layer closes at once |\n| Close | Return focus to the opener if still connected and enabled; otherwise walk the recorded fallback chain | Focus falls to `body` and keyboard users must Tab from the top of the app |\n\n## Alternatives\n- **Modeless side panel or second window** when users must inspect or compare two documents at once. Keep keyboard switching (`F6` or pane shortcuts) predictable instead of trapping Tab.\n- **In-place confirmation bar** inside a row when deleting low-stakes items. Avoids stealing the whole window, and still needs a fallback focus target when the row disappears (see desktop/focus/where-it-goes-after-a-change).\n- **Web page tabs and dialog keys** for browser apps with ARIA tablists and modals: web/accessibility/tabs-and-dialog-keys.\n\n## Worked example\nFor Delete project, label the dialog from its heading, focus `Cancel` instead of `Delete`, and name the affected project in the body. Before opening, record `[opener, nextRow, prevRow, listContainer, toolbarNewButton]`. On Escape, focus returns to `opener`. On Delete, `opener` is removed from the DOM, so the stack walks the fallback list and lands on `nextRow` (or `prevRow` for the last row, or `toolbarNewButton` when the list becomes empty).\n\n```js\n/** Whether a control can take keyboard focus right now. */\nexport function isFocusable(node) {\n  return Boolean(node && node.connected && !node.disabled && !node.hidden && !node.inert);\n}\n\n/** Next or previous live focusable inside a dialog, wrapping at the ends. */\nexport function nextFocusable(controls, currentId, backwards = false) {\n  const live = controls.filter(isFocusable);\n  if (!live.length) return null;\n  const at = live.findIndex((c) => c.id === currentId);\n  if (at < 0) return backwards ? live.at(-1) : live[0];\n  return live[(at + (backwards ? live.length - 1 : 1)) % live.length];\n}\n\n/** First surviving focus target from opener -> fallbacks -> window fallback. */\nexport function pickReturnTarget(opener, fallbacks = [], lastResort = null) {\n  for (const candidate of [opener, ...fallbacks, lastResort]) {\n    if (isFocusable(candidate)) return candidate;\n  }\n  return null;\n}\n\n/** Manages nested desktop modals, Tab wrapping, Escape cancellation, and background shortcut gating. */\nexport function createFocusStack(lastResort = null) {\n  const stack = [];\n  let active = null;\n  const top = () => stack.at(-1) ?? null;\n  return {\n    active: () => active,\n    depth: () => stack.length,\n    /** Background shortcuts run only when no modal is open. */\n    allowBackgroundShortcut: () => stack.length === 0,\n    open({ id, opener, fallbacks = [], controls = [], initialFocusId = null }) {\n      const live = controls.filter(isFocusable);\n      const chosen = live.find((c) => c.id === initialFocusId) ?? live[0] ?? null;\n      stack.push({ id, opener, fallbacks: [...fallbacks], controls });\n      active = chosen;\n      return chosen;\n    },\n    tab(backwards = false) {\n      const current = top();\n      if (!current) return active;\n      active = nextFocusable(current.controls, active?.id ?? null, backwards);\n      return active;\n    },\n    close(expectedId) {\n      const current = top();\n      if (!current) return null;\n      if (expectedId && current.id !== expectedId) throw new Error(`top modal is ${current.id}, not ${expectedId}`);\n      stack.pop();\n      active = pickReturnTarget(current.opener, current.fallbacks, lastResort);\n      return active;\n    },\n    escape() {\n      const current = top();\n      if (!current) return { closed: null, focus: active };\n      const focus = this.close(current.id);\n      return { closed: current.id, focus };\n    },\n  };\n}\n```\n\n## Failure modes\n- **Global shortcut listener fires behind the modal.** Check `allowBackgroundShortcut()` (or inspect the top modal layer) before running window shortcuts like `Ctrl+K`, `Delete`, or single-key navigation.\n- **Focus returns to a detached or disabled row.** Calling `opener.focus()` without checking `connected && !disabled` silently drops focus to `document.body`.\n- **Initial focus lands on Delete.** A stray Enter or Space press destroys data; destructive dialogs must focus `Cancel` or require typing the target name.\n- **Dynamic controls become disabled while open.** Re-query live focusables on every Tab press instead of caching the list from open time.\n- **Closing an inner modal dismisses the outer modal too.** Escape must pop only the top entry of the stack.\n\n## Failure checks\nTab and Shift+Tab must stay in the modal. Escape must return to the opener without deletion. Repeat at 200% zoom and verify that a screen reader announces the name and buttons.\n- Open a Delete modal from row 2, delete row 2, and close: focus lands on row 3 (0 drops to `body`). Delete the last remaining row: focus lands on the list container or toolbar fallback.\n- Press Tab across 3 enabled and 1 disabled control 10 times forward and 10 times backward: focus visits only the 3 live controls and wraps cleanly on step 4.\n- Open a nested confirmation inside Settings: `allowBackgroundShortcut()` stays `false` until both modals close; Escape closes only the inner modal and restores focus inside Settings.\n- Proof: tests/unit/core-guides.test.ts runs the JavaScript above as it stands here.\n- Not tried here: NVDA, VoiceOver, macOS Full Keyboard Access, and native OS window managers.",
+    "sources": [
+      "https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/",
+      "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/dialog",
+      "https://learn.microsoft.com/en-us/windows/apps/design/input/keyboard-interactions"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested"
   },
   {
     "id": "web/ui/responsive-reflow",
@@ -63,17 +45,6 @@
     ],
     "reviewed": "2026-12-30",
     "evidence": "tested"
-  },
-  {
-    "id": "web/performance/interaction-budget",
-    "title": "Find slow interactions in the browser",
-    "summary": "Separate input delay, handler work and presentation delay.",
-    "when": "Typing or filtering feels sluggish despite fast network requests.",
-    "keywords": ["inp", "web-vitals", "latency", "performance", "responsiveness"],
-    "body": "## Decision\nMeasure field interactions by device class before optimizing. Trace a slow gesture. Move CPU-heavy pure work off the main thread if transfer costs are small. Batch DOM reads separately from writes if layout dominates.\n\n## Worked example\nFor typeahead, paint the input immediately. Cancel stale searches and attach a sequence number so old responses cannot replace newer results. Render only visible rows for large results, retaining keyboard navigation.\n\n## Failure checks\nCompare a repeatable trace on a constrained device before and after. Use p75 INP at or below 200 ms as a field target. Separately verify correct results under inverted response order and keyboard selection.",
-    "sources": ["https://web.dev/articles/inp"],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
   },
   {
     "id": "saas/billing/subscription-events",
@@ -111,24 +82,30 @@
   {
     "id": "backend/api/retry-safe-writes",
     "title": "Make retries safe for write requests",
-    "summary": "Recover from a lost response without creating duplicate resources.",
+    "summary": "Recover from a lost HTTP response without creating duplicate orders: pick PUT when the client owns the URI, or POST with a scoped Idempotency-Key, request fingerprint, and explicit expiry reconciliation.",
     "when": "A POST request timed out and the caller needs to know if retrying will create two orders.",
     "keywords": [
       "api",
       "http",
       "idempotency",
+      "idempotency-key",
       "retry",
       "transaction",
       "concurrency",
       "post",
+      "put",
       "duplicate",
       "timeout",
       "orders"
     ],
-    "body": "## Decision\nUse PUT when the client owns the resource URI and can supply a replacement. For server-assigned IDs, define an application idempotency key scoped to principal and operation. Save the request fingerprint and result with the mutation.\n\n## Worked example\nFor order creation, enforce uniqueness on tenant, operation and key. A replay with the same payload returns the saved order ID. A different payload under that key produces an explicit conflict. Queue external effects through an outbox.\n\n## Failure checks\nRace ten identical requests and drop the first response after commit. Require one order and one logical downstream effect. Document key expiry and how callers reconcile after expiry.",
-    "sources": ["https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2"],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
+    "body": "## Decision\nUse HTTP `PUT` when the client owns the resource URI (for example `PUT /orders/{clientOrderId}`) and can send the full replacement state. For server-assigned IDs or side-effecting `POST` endpoints, require an `Idempotency-Key` header scoped to `(tenant, operation, key)`. Persist the canonical request fingerprint, the stored response, and any downstream outbox record inside the same database transaction as the mutation.\n\nFour cases decide the HTTP answer:\n\n| Incoming request | Stored record | HTTP answer |\n| --- | --- | --- |\n| New `(tenant, operation, key)` | None (or expired past TTL) | Reserve key as `in_flight`, run once, commit result + outbox, return `201` |\n| Same key, identical canonical payload | `completed` | Replay the saved status and body with `Idempotent-Replayed: true` |\n| Same key, different payload | `completed` or `in_flight` | Return `422` (or `409`) payload mismatch; never silently replay the old order |\n| Same key, identical payload while first still runs | `in_flight` | Return `409 Conflict` with `Retry-After` so the caller backs off without double execution |\n\nFor database row locking, SQLite/PostgreSQL schemas and outbox worker delivery, pair this HTTP contract with `backend/idempotency-retries/one-key-one-effect`.\n\n## Alternatives\n- **Natural unique constraint alone** (for example unique `(tenant, client_order_id)`) without storing the response body. Works for simple creates when the caller can fetch the existing record on `409`, but fails when different payloads share the same client ID or when the response carries generated tokens.\n- **Client-side retry suppression only** (disabling the submit button). Does not survive a dropped mobile connection, browser refresh, or proxy timeout.\n- **Never expiring keys.** Bloats the idempotency table forever. Set an explicit TTL (commonly 24 hours) and document how callers reconcile after expiry by querying `GET /orders?client_ref=...` before issuing a new key.\n\n## Worked example\nFor order creation, enforce uniqueness on `(tenant, operation, key)`. A replay with the same payload returns the saved order ID even when JSON object keys arrive in a different order. A different payload under that key produces an explicit `422` conflict. Queue external effects through an outbox inside the same commit.\n\n```js\n/** Deterministic JSON string so reordered object keys hash identically. */\nexport function canonicalJson(value) {\n  if (value === null || typeof value !== 'object') return JSON.stringify(value);\n  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;\n  const keys = Object.keys(value).sort();\n  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;\n}\n\n/** In-memory HTTP write guard showing reserve -> commit/fail -> replay/conflict/expiry rules. */\nexport function createWriteGuard({ ttlMs = 86_400_000 } = {}) {\n  const records = new Map();\n  const outbox = [];\n  const scopeKey = (tenant, operation, key) => `${tenant}\\u0000${operation}\\u0000${key}`;\n  return {\n    outbox: () => outbox.slice(),\n    async handle({ tenant, operation, key, body, now }, execute) {\n      if (!tenant || !operation || !key) return { status: 400, body: { error: 'missing idempotency scope' } };\n      const id = scopeKey(tenant, operation, key);\n      const fingerprint = canonicalJson(body);\n      const existing = records.get(id);\n      if (existing && now >= existing.expiresAt) records.delete(id);\n      const live = records.get(id);\n      if (live) {\n        if (live.fingerprint !== fingerprint) {\n          return { status: 422, body: { error: 'idempotency key reused with different payload' } };\n        }\n        if (live.state === 'in_flight') {\n          return { status: 409, retryAfterSeconds: 1, body: { error: 'request in progress' } };\n        }\n        return { status: live.status, body: structuredClone(live.response), replayed: true };\n      }\n      records.set(id, { state: 'in_flight', fingerprint, expiresAt: now + ttlMs });\n      try {\n        const result = await execute(body);\n        const response = structuredClone(result.body);\n        records.set(id, {\n          state: 'completed',\n          fingerprint,\n          status: result.status,\n          response,\n          expiresAt: now + ttlMs,\n        });\n        if (result.outboxEvent) outbox.push(structuredClone(result.outboxEvent));\n        return { status: result.status, body: structuredClone(response), replayed: false };\n      } catch (err) {\n        // Release failed reservation so a retry after transient error can proceed.\n        records.delete(id);\n        throw err;\n      }\n    },\n  };\n}\n```\n\n## Failure modes\n- **Key scoped globally instead of per tenant and operation.** One tenant can probe or collide with another tenant's key, or reuse a payment key on a refund endpoint.\n- **Checking the key without comparing the payload fingerprint.** A client bug that reuses yesterday's key for a new $500 order silently receives yesterday's $10 order ID and thinks the new order succeeded.\n- **Using raw `JSON.stringify(body)` for the fingerprint.** Different key ordering (`{\"a\":1,\"b\":2}` vs `{\"b\":2,\"a\":1}`) triggers false `422` conflicts on valid retries.\n- **Leaving an `in_flight` row behind after a crash or uncaught exception.** Every later retry gets `409` until expiry; release on rollback or fail-timeout.\n- **Writing the order first and sending email or payment calls outside the transaction.** A crash between the two drops the side effect, or a retry before commit fires it twice. Queue side effects in an outbox.\n\n## Failure checks\nRace ten identical requests and drop the first response after commit. Require one order and one logical downstream effect. Document key expiry and how callers reconcile after expiry.\n- Send 10 concurrent requests with the same `(tenant, operation, key)` and payload: 1 executes, 9 receive `409`, 1 outbox event is queued; a follow-up retry after completion replays the exact `201` order ID with `replayed: true` and 0 extra executions.\n- Replay the same key with the same JSON fields in reversed key order: returns the saved order (`replayed: true`), not `422`.\n- Replay the same key with a changed amount: returns `422` and runs 0 executions.\n- Replay the same key under a second tenant: runs independently and never leaks tenant A's order.\n- Advance the clock past `ttlMs` (86,400,000 ms): key expires cleanly; document that callers query by client reference before minting a new key.\n- Proof: tests/unit/core-guides.test.ts runs the JavaScript above as it stands here.\n- Not tried here: multi-node PostgreSQL, HTTP reverse proxies, and network partitions.",
+    "sources": [
+      "https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2",
+      "https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header",
+      "https://docs.stripe.com/api/idempotent_requests"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested"
   },
   {
     "id": "game/gameplay/fixed-step-motion",
@@ -147,55 +124,30 @@
     "evidence": "tested"
   },
   {
-    "id": "mobile-game/performance/thermal-budget",
-    "title": "Budget for sustained play",
-    "summary": "Track frame pacing and heat over a representative session.",
-    "when": "An initially smooth mobile game degrades after a few minutes.",
-    "keywords": ["android", "gpu", "thermal", "mobile", "game", "fps", "battery"],
-    "body": "## Decision\nChoose a sustainable target on the lowest supported device. Trace CPU and GPU time separately. Reduce render scale when GPU-bound and stagger background work when CPU-bound. Use hysteresis to avoid oscillating quality settings.\n\nWhich guide goes on from here depends on what you saw:\n\n- **Hot, and slower by the minute:** lower the resolution first, before the system slows the chips. Android tells how near that is (`getThermalHeadroom`, where 1.0 is severe). The loop that steps down early and comes back slowly is in `mobile-game/thermal-battery/step-down-before-throttling`.\n- **Not sure that it is heat:** `whySlower` in `mobile-game/frame-pacing/a-rate-the-screen-can-show` tells heat, a heavier scene, a changed screen rate and bad pacing apart. The same guide picks a rate that the hot phone can hold.\n- **Even frames, late answers to touch:** that is a queue and not heat. See `mobile-game/input-latency/touch-to-photon`.\n\n## Alternatives\n- **A low fixed target for everyone** needs no control loop, and gives good phones less than they could show.\n- **Android's fixed performance mode** makes two builds comparable. It holds the clocks at a lower point and the phone can still overheat, so it says nothing about minute 20 of a player.\n\n## Worked example\nAt 30 fps the frame interval is 33.3 ms. Loop a crowded encounter for 20 minutes. Compare the first and final five minutes at fixed brightness. Record pacing, heat state and input delay.\n\n## Failure checks\nSet scene-specific p95 limits before testing. Check that a quality drop improves the limiting metric and leaves enemy cues, touch targets and simulation timing intact. Retest after background and resume.\n\n- Let the phone cool down between two runs, until its headroom is within 0.05 of the first start. A warm start makes a good change look bad.\n- Not tried: a phone. This guide rests on its sources, and the ones it names hold the tested code.",
-    "sources": [
-      "https://developer.android.com/games/optimize/adpf",
-      "https://developer.android.com/games/optimize/adpf/thermal",
-      "https://developer.android.com/games/optimize/adpf/fixed-performance-mode"
-    ],
-    "reviewed": "2026-12-30",
-    "evidence": "source"
-  },
-  {
-    "id": "vr/comfort/locomotion",
-    "title": "Evaluate comfortable spatial movement",
-    "summary": "Choose locomotion options and verify tracking recovery.",
-    "when": "Building a headset tutorial, teleport system or seated mode.",
-    "keywords": ["xr", "vr", "ar", "comfort", "tracking", "locomotion", "motion"],
-    "body": "## Decision\nKeep the camera driven by the tracked pose. Offer snap turning and teleport alongside continuous movement where appropriate. Keep essential controls reachable while seated. Pause world interaction on lost tracking.\n\n## Worked example\nPreview a teleport destination with a footprint matching the player clearance volume. Reject a target under low geometry. On recenter, recompute the destination from the current tracking origin.\n\n## Failure checks\nTest both hands, seated and standing, tracking interruption and repeated recentering on hardware. Record missed frames at the selected refresh rate. Stop on discomfort and collect voluntary feedback separately from timing data.",
-    "sources": [
-      "https://learn.microsoft.com/en-us/windows/mixed-reality/design/comfort",
-      "https://docs.unity3d.com/Packages/com.unity.xr.interaction.toolkit@3.0/manual/locomotion.html"
-    ],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
-  },
-  {
     "id": "ai/retrieval/topic-routing",
     "title": "Measure whether a knowledge map helps",
-    "summary": "Evaluate retrieval quality and cost against a fixed set of real tasks.",
-    "when": "Adding a topic router, changing prompts or expanding a library.",
-    "keywords": ["rag", "ai", "model", "retrieval", "evaluation", "ranking", "tokens"],
-    "body": "## Decision\nStart from workspace and intent, then fetch topic titles before full guides. Keep an explicit no-match route. Use exact terms for API identifiers and semantic retrieval only where it improves paraphrase recall.\n\n## Worked example\nFor a broken installer after a schema change, rank desktop upgrade recovery ahead of UI styling. Ask for at most the relevant guides and a primary reference for the target platform. Exclude unrelated project data.\n\n## Failure checks\nFreeze expected citations, ambiguous queries and unanswerable questions before tuning. Compare hit rate at three, unsupported claims, task pass rate, median input tokens and p95 latency against both no retrieval and a full-context baseline.",
-    "sources": ["https://developers.openai.com/api/docs/guides/evaluation-best-practices"],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
-  },
-  {
-    "id": "tools/cli/automation-contract",
-    "title": "Design a CLI for scripts and people",
-    "summary": "Separate stable machine output from interactive progress.",
-    "when": "Publishing automation, a command-line utility or CI integration.",
-    "keywords": ["cli", "sdk", "automation", "json", "stdout", "exit-code"],
-    "body": "## Decision\nIn Node, check process.stdout.isTTY before adding terminal styling. Reserve stdout for results and stderr for diagnostics. Offer explicit output formats and documented exit codes. Require explicit inputs in noninteractive runs and avoid prompts when stdin is a pipe.\n\n## Worked example\nFor a lint command, emit a versioned JSON object with findings and locations. Define 0 as clean, 1 as findings and 2 as failed execution. Publish the distinction so CI can report infrastructure failures separately.\n\n## Failure checks\nParse stdout as JSON under redirected streams. Test a missing file, Unicode path, empty input and cancellation. Assert that progress messages and terminal colors never corrupt the result.",
-    "sources": ["https://nodejs.org/api/process.html#processstdout"],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
+    "summary": "Evaluate retrieval quality, abstain safety, and token cost against frozen dev and held-out question sets before tuning a router or library.",
+    "when": "Adding a topic router, changing search weights or prompts, or expanding a knowledge library.",
+    "keywords": [
+      "rag",
+      "ai",
+      "model",
+      "retrieval",
+      "evaluation",
+      "ranking",
+      "tokens",
+      "abstain",
+      "precision",
+      "recall"
+    ],
+    "body": "## Decision\nStart from workspace and intent, then fetch short topic cards before full guides so irrelevant domains stay out of the prompt. Keep an explicit no-match (`gap`) route for questions outside the library. Use exact-term matching for API identifiers and semantic or everyday-word expansion only where it improves paraphrase recall without raising confident wrong hits.\n\nFreeze two question sets **before** editing ranking or prompts:\n\n| Set | Purpose | Rule |\n| --- | --- | --- |\n| Dev (tuning) set | Diagnose misses and iterate on weights or wording | Half answerable, half unanswerable (out of library) |\n| Held-out set | Honest final score | Never inspect individual questions while tuning; run once at the end |\n| Baselines | Prove retrieval actually helps | Compare against no-retrieval and full-context baselines on pass rate, median tokens and p95 latency |\n\nTrack four retrieval numbers together so improving one cannot silently break another:\n1. **Hit@1 and Hit@k** on answerable questions (both scoped to workspace and unscoped).\n2. **MRR** (mean reciprocal rank) to catch slides from rank 2 to rank 5.\n3. **Sure-wrong rate** (returned top-1 without a `gap` warning when the top-1 is wrong OR the question is unanswerable). This is the metric that stops confident hallucinations.\n4. **Median input tokens and p95 latency** to prove routing saves context rather than dumping everything.\n\n## Alternatives\n- **Stuffing the whole library into the prompt** avoids routing misses while the library fits in a few thousand tokens, and serves as the upper-bound quality baseline. It breaks down as soon as corpus size grows or unrelated workspaces dilute attention.\n- **Vector search alone** improves loose paraphrases, but misses exact error codes, flags, and identifier names unless paired with lexical search (see `ai/retrieval/chunk-rank-cite`).\n- **Tuning on a single test set** looks better every iteration while quietly overfitting. Always keep an untouched held-out split.\n\n## Worked example\nFor a broken installer after a schema change, rank desktop upgrade recovery ahead of UI styling. Ask for at most the relevant guides and a primary reference for the target platform. Exclude unrelated project data. Run `evaluateRetrieval` on the frozen set before and after a search change, then gate the change with `compareRuns` so `sureWrong` never rises and `hitAt1` improves.\n\n```js\nfunction percentile(values, p) {\n  if (!values.length) return 0;\n  const sorted = [...values].sort((a, b) => a - b);\n  const idx = Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1);\n  return sorted[Math.max(0, idx)];\n}\n\n/** Score a retrieval run over answerable and unanswerable (expect: []) cases. */\nexport function evaluateRetrieval(cases, results, k = 3) {\n  if (cases.length !== results.length) throw new Error('cases and results length mismatch');\n  let answerable = 0;\n  let unanswerable = 0;\n  let hitAt1 = 0;\n  let hitAtK = 0;\n  let rrSum = 0;\n  let sureRight = 0;\n  let sureWrongAnswer = 0;\n  let sureWrongNone = 0;\n  const tokens = [];\n  const latencies = [];\n\n  for (let i = 0; i < cases.length; i++) {\n    const c = cases[i];\n    const r = results[i];\n    const hits = r.hits ?? [];\n    const isSure = hits.length > 0 && !r.gap;\n    tokens.push(r.inputTokens ?? 0);\n    latencies.push(r.latencyMs ?? 0);\n    if (c.expect.length > 0) {\n      answerable++;\n      const idx = hits.findIndex((id) => c.expect.includes(id));\n      if (idx === 0) {\n        hitAt1++;\n        if (isSure) sureRight++;\n      } else if (isSure) {\n        sureWrongAnswer++;\n      }\n      if (idx >= 0 && idx < k) hitAtK++;\n      if (idx >= 0) rrSum += 1 / (idx + 1);\n    } else {\n      unanswerable++;\n      if (isSure) sureWrongNone++;\n    }\n  }\n  const rate = (n, d) => (d === 0 ? 0 : Math.round((n / d) * 1000) / 1000);\n  return {\n    answerable,\n    unanswerable,\n    hitAt1: rate(hitAt1, answerable),\n    hitAtK: rate(hitAtK, answerable),\n    mrr: rate(rrSum, answerable),\n    sureRight,\n    sureWrongAnswer,\n    sureWrongNone,\n    sureWrongTotal: sureWrongAnswer + sureWrongNone,\n    medianTokens: percentile(tokens, 50),\n    p95LatencyMs: percentile(latencies, 95),\n  };\n}\n\n/** Gate a candidate run against baseline: no regression in hit@1, hit@k, or sure-wrong count. */\nexport function compareRuns(before, after) {\n  const regressions = [];\n  if (after.hitAt1 < before.hitAt1) regressions.push(`hitAt1 dropped ${before.hitAt1} -> ${after.hitAt1}`);\n  if (after.hitAtK < before.hitAtK) regressions.push(`hitAtK dropped ${before.hitAtK} -> ${after.hitAtK}`);\n  if (after.sureWrongTotal > before.sureWrongTotal)\n    regressions.push(`sureWrong rose ${before.sureWrongTotal} -> ${after.sureWrongTotal}`);\n  const improved =\n    after.hitAt1 > before.hitAt1 ||\n    after.hitAtK > before.hitAtK ||\n    after.sureWrongTotal < before.sureWrongTotal ||\n    after.sureRight > before.sureRight;\n  return { ok: regressions.length === 0, improved, regressions };\n}\n```\n\n## Failure modes\n- **Scoring only answerable questions.** A threshold change that drops the `gap` warning everywhere looks great on recall while turning every out-of-scope question into a confident hallucination.\n- **Editing the evaluation questions after seeing failures.** Hides regressions; add new questions only as a fresh versioned set or keep the old set untouched.\n- **Computing p95 latency with an average.** One slow query in 20 vanishes in the mean; compute sorted percentiles.\n- **Ignoring token growth.** Doubling retrieved excerpts can push median input tokens up 3x for a 1% hit@3 gain.\n\n## Failure checks\nFreeze expected citations, ambiguous queries and unanswerable questions before tuning. Compare hit rate at three, unsupported claims, task pass rate, median input tokens and p95 latency against both no retrieval and a full-context baseline.\n- Run `evaluateRetrieval` on a mixed set of 4 answerable and 2 unanswerable cases: verify `hitAt1`, `hitAtK`, `mrr`, `sureWrongAnswer`, `sureWrongNone`, `medianTokens`, and `p95LatencyMs` match exact hand-calculated values.\n- Run `compareRuns` when `hitAt1` rises from 0.75 to 1.0 but `sureWrongTotal` rises from 0 to 1: `ok` must be `false` and name the `sureWrong` regression.\n- Proof: tests/unit/core-guides.test.ts runs the JavaScript above as it stands here.\n- Not tried here: live LLM judge calls, production query logs, and vector databases.",
+    "sources": [
+      "https://developers.openai.com/api/docs/guides/evaluation-best-practices",
+      "https://docs.anthropic.com/en/docs/test-and-evaluate/develop-tests",
+      "https://www.elastic.co/docs/reference/elasticsearch/rest-apis/rank-eval-api"
+    ],
+    "reviewed": "2026-12-31",
+    "evidence": "tested"
   },
   {
     "id": "data/pipelines/late-events",
@@ -215,19 +167,5 @@
     ],
     "reviewed": "2026-12-30",
     "evidence": "tested"
-  },
-  {
-    "id": "custom/systems/device-recovery",
-    "title": "Design for interrupted device updates",
-    "summary": "Define safe states for firmware, storage and external interfaces.",
-    "when": "A custom or embedded project needs a recoverable update path.",
-    "keywords": ["embedded", "iot", "firmware", "hardware", "rollback", "custom"],
-    "body": "## Decision\nInventory power, storage and timing constraints before choosing a dual-slot update or a dedicated recovery loader. Keep a known-good boot path. Confirm a new image only after essential initialization and storage compatibility checks.\n\n## Worked example\nFor a sensor, boot the candidate image in trial mode. Check calibration data and sensor response before confirmation. Defer irreversible data conversion until the recovery version can read it.\n\n## Failure checks\nOn a disposable simulator interrupt each update phase. Check boot selection, retained calibration and bounded retries. Verify on approved hardware separately, including low supply voltage and flash capacity limits.",
-    "sources": [
-      "https://docs.zephyrproject.org/latest/services/device_mgmt/dfu.html",
-      "https://docs.mcuboot.com/design.html"
-    ],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
   }
 ]

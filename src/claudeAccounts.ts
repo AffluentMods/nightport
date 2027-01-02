@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { ClaudeAccount, ProviderAccountInfo } from '../electron/shared/types';
 import { reloadWorkAccount } from './workAccount';
 import { api, unwrap } from './api';
+import { isRemote } from './remote/bridge';
 
 const listeners = new Set<() => void>();
 
@@ -36,6 +37,8 @@ export const accountName = (accounts: ClaudeAccount[], id: string | null) =>
 export function useProviderAccounts(): ProviderAccountInfo[] {
   const [accounts, setAccounts] = useState<ProviderAccountInfo[]>([]);
   useEffect(() => {
+    // Only the computer itself lists them.
+    if (isRemote) return;
     const load = () =>
       void unwrap(api.accounts.list({ status: false }))
         .then(setAccounts)

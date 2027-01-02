@@ -337,7 +337,7 @@ describe('a yes', () => {
     // Long enough for npm to have started it on a busy PC, and over before its child would write.
     deps.limitMs = 5000;
     checks = new Verification(deps);
-    put('child.js', "setTimeout(() => require('node:fs').writeFileSync('ran-late', ''), 9000)");
+    put('child.js', "setTimeout(() => require('node:fs').writeFileSync('ran-late', ''), 20000)");
     pkg({
       lint: mark(
         'lint',
@@ -346,9 +346,9 @@ describe('a yes', () => {
     });
     const run = await yes(look());
     expect(run.checks[0]).toMatchObject({ state: 'failed', summary: expect.stringMatching(/longer than/) as string });
-    await new Promise((r) => setTimeout(r, 9000));
+    await new Promise((r) => setTimeout(r, 20_000));
     expect(marks()).toEqual(['ran-lint']);
-  }, 60_000);
+  }, 90_000);
 
   it('ends what is running when Nightport closes, before it is gone', async () => {
     put('child.js', "setTimeout(() => require('node:fs').writeFileSync('ran-late', ''), 6000)");

@@ -72,7 +72,7 @@
 
 		<h2 id="devices">Your devices</h2>
 		<ul>
-			<li><strong>Your computer:</strong> chats, keys, profiles, notes and settings were never on our server, so deleting the account doesn't touch them. Nightport goes on working without an account.</li>
+			<li><strong>Your computer:</strong> chats, keys, notes and settings were never on our server, so deleting the account doesn't touch them. Nightport goes on working without an account.</li>
 			<li><strong>To remove them too,</strong> uninstall Nightport and delete its data folder (the Nightport folder in your user's app data) and the Nightport folder in your home folder, which holds your notes.</li>
 			<li><strong>Your phone:</strong> deleting the account in the app signs it out; your chats and keys on the phone stay until you uninstall it.</li>
 		</ul>

@@ -1,0 +1,28 @@
+.st-steps {
+  align-self: flex-start;
+  justify-self: start;
+}
+
+.st-progress {
+  display: grid;
+  gap: 12px;
+}
+
+.st-progress progress {
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--color-selected);
+  overflow: hidden;
+}
+
+.st-progress progress::-webkit-progress-bar {
+  background: var(--color-selected);
+}
+
+.st-progress progress::-webkit-progress-value {
+  border-radius: 4px;
+  background: var(--color-ok);
+}

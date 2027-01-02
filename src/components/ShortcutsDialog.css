@@ -1,0 +1,57 @@
+.shortcut-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  overflow: hidden;
+}
+
+.shortcut-list li + li {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.shortcut-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 16px;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+}
+
+button.shortcut-row {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+button.shortcut-row:hover,
+button.shortcut-row[aria-pressed='true'] {
+  background: var(--color-hover);
+}
+
+button.shortcut-row:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -3px;
+  border-radius: var(--radius-lg);
+}
+
+.shortcut-row em {
+  color: var(--color-brand-text, var(--color-brand));
+  font-style: normal;
+  font-size: var(--text-sm);
+}
+
+.shortcut-note {
+  margin: 0 0 12px;
+  color: var(--color-warning, var(--color-text));
+}

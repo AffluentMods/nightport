@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { useRedactor } from '../recording';
 import type { ModelProfile, ProfileIcon } from '../../electron/shared/profiles';
 import { borderTint, PROFILE_ICON_VISUALS, softTint } from '../public-ui/catalog';
 
@@ -64,6 +65,7 @@ export function ProfileChip({
   order?: number;
   compact?: boolean;
 }) {
+  const r = useRedactor();
   return (
     <span
       className={`profile-chip${compact ? ' compact' : ''}`}
@@ -74,7 +76,7 @@ export function ProfileChip({
     >
       {typeof order === 'number' && <span className="profile-chip-order">{order}</span>}
       <ProfileGlyph icon={profile.icon} color={profile.color} size={compact ? 12 : 13} />
-      <span className="profile-chip-name">{profile.name}</span>
+      <span className="profile-chip-name">{r.name(profile.name)}</span>
       {!compact && <span className="profile-chip-model mono">{profile.model}</span>}
     </span>
   );
@@ -91,12 +93,13 @@ export function ProfileTag({
   profile: Pick<ModelProfile, 'name' | 'model' | 'icon' | 'color'>;
   model?: string | null;
 }) {
+  const r = useRedactor();
   const shownModel = model || profile.model;
   return (
     <span className="model-tag profile-tag" data-testid="profile-tag">
       <ProfileGlyph icon={profile.icon} color={profile.color} size={13} />
       <span className="profile-tag-name" style={{ color: profile.color }}>
-        {profile.name}
+        {r.name(profile.name)}
       </span>
       {shownModel && <span className="model-name">{shownModel}</span>}
     </span>

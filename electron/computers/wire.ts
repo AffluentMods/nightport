@@ -80,11 +80,11 @@ export function inviteLink(i: Invite): string {
 }
 
 export function readInvite(text: string): Invite {
-  const bad = new UserError("That isn't an invitation from another PC. Copy the whole line it shows.");
+  const bad = new UserError("That isn't an invitation from another computer. Copy the whole line it shows.");
   const said = text.trim();
   if (said.length > 2000 || !said.startsWith('nightport://computer?')) throw bad;
   const q = new URLSearchParams(said.slice(said.indexOf('?') + 1));
-  if (q.get('v') !== '1') throw new UserError('That invitation is from a newer Nightport. Update this PC first.');
+  if (q.get('v') !== '1') throw new UserError('That invitation is from a newer Nightport. Update this computer first.');
   const invite: Invite = {
     hosts: (q.get('h') ?? '').split(','),
     port: Number(q.get('p')),
@@ -92,7 +92,7 @@ export function readInvite(text: string): Invite {
     pcId: q.get('pc') ?? '',
     identityKey: q.get('k') ?? '',
     token: q.get('t') ?? '',
-    name: cleanName(q.get('n') ?? '') || 'A PC',
+    name: cleanName(q.get('n') ?? '') || 'A computer',
   };
   if (
     !PC_ID.test(invite.pcId) ||
@@ -221,9 +221,10 @@ function post(host: string, place: Place, path: string, body: unknown, signal: A
         });
         res.on('end', () => {
           if (res.statusCode === 401)
-            return reject(new AskError('removed', "That PC doesn't let this one see its workspace."));
-          if (res.statusCode === 404) return reject(new AskError('off', "That PC isn't sharing its workspace now."));
-          if (res.statusCode !== 200) return reject(new AskError('refused', "That PC couldn't answer just now."));
+            return reject(new AskError('removed', "That computer doesn't let this one see its workspace."));
+          if (res.statusCode === 404)
+            return reject(new AskError('off', "That computer isn't sharing its workspace now."));
+          if (res.statusCode !== 200) return reject(new AskError('refused', "That computer couldn't answer just now."));
           try {
             const frames = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { data?: { frames?: unknown } }).data
               ?.frames;
@@ -239,7 +240,9 @@ function post(host: string, place: Place, path: string, body: unknown, signal: A
       s.once('secureConnect', () => {
         const cert = (s as TLSSocket).getPeerX509Certificate();
         if (!cert || fingerprintOf(cert.raw) !== place.fingerprint)
-          return void req.destroy(new AskError('other', 'A different PC, or a new certificate, is at that address.'));
+          return void req.destroy(
+            new AskError('other', 'A different computer, or a new certificate, is at that address.'),
+          );
         req.end(JSON.stringify(body));
       }),
     );
@@ -389,8 +392,8 @@ export async function askOverRelay(
         }
         const said = z.object({ status: z.number(), body: z.object({ data: z.unknown() }) }).parse(jsonValue(m));
         if (said.status === 401)
-          return reject(new AskError('removed', "That PC doesn't let this one see its workspace."));
-        if (said.status !== 200) return reject(new AskError('refused', "That PC couldn't answer just now."));
+          return reject(new AskError('removed', "That computer doesn't let this one see its workspace."));
+        if (said.status !== 200) return reject(new AskError('refused', "That computer couldn't answer just now."));
         resolve(ANSWER.parse(said.body.data));
       };
       ws.onopen = () =>

@@ -8,6 +8,7 @@ import { ChatMark } from './ChatMark';
 import { Icon } from './Icon';
 import { useContextMenu } from './ContextMenu';
 import { Menu, type MenuItem } from './Menu';
+import { QuietGlyph } from './Quiet';
 import type { ChatActivity } from './Sidebar';
 
 interface Props {
@@ -252,7 +253,7 @@ export function TabStrip({
 
   const room = huddles[0];
   const status = (h: HuddleSummary) =>
-    h.ready ? 'Needs you' : h.paused ? 'Paused' : h.status === 'running' ? 'Live' : 'Huddle';
+    h.ready ? 'Needs you' : h.paused ? 'Paused' : h.status === 'running' ? 'Live' : 'Over';
   const menuFor = (c: Chat): MenuItem[] => [
     {
       id: 'split',
@@ -326,7 +327,7 @@ export function TabStrip({
             className="ghost small top-room"
             data-testid="top-huddle"
             aria-current={room.id === currentHuddle ? 'page' : undefined}
-            title={`Huddle: ${status(room)} - ${rec.name(room.topic)}`}
+            title={`Talk it over: ${status(room)} - ${rec.name(room.topic)}`}
             onClick={() => openHuddle(room)}
           >
             <Icon name="opinion" size={15} />
@@ -336,7 +337,7 @@ export function TabStrip({
           {huddles.length > 1 && (
             <Menu
               align="start"
-              label="All active huddles"
+              label="All talks going on"
               items={huddles.map((h) => ({
                 id: String(h.id),
                 label: rec.name(h.topic),
@@ -369,7 +370,15 @@ export function TabStrip({
             const isActive = c.id === activeChatId;
             const isSplit = c.id === splitChatId;
             const stateClass =
-              (act?.waiting ?? 0) > 0 ? 'is-waiting' : act?.busy ? 'is-busy' : act?.unseen ? 'is-unseen' : '';
+              (act?.waiting ?? 0) > 0
+                ? 'is-waiting'
+                : act?.quiet
+                  ? ''
+                  : act?.busy
+                    ? 'is-busy'
+                    : act?.unseen
+                      ? 'is-unseen'
+                      : '';
             const shortcutHint = idx < 9 ? ` (Ctrl+${idx + 1})` : '';
             return (
               <div
@@ -419,6 +428,8 @@ export function TabStrip({
               >
                 {(act?.waiting ?? 0) > 0 ? (
                   <span className="dot waiting" aria-hidden="true" />
+                ) : act?.quiet ? (
+                  <QuietGlyph since={act.quiet} testId={`tab-quiet-${c.id}`} />
                 ) : act?.busy ? (
                   <span className="dot busy" aria-hidden="true" />
                 ) : (

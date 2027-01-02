@@ -28,7 +28,7 @@ const ENTRIES = [
 
 /** @type {import('./$types').PageServerLoad} */
 export function load({ url, setHeaders }) {
-	setHeaders({ 'Cache-Control': 'public, max-age=300' });
+	setHeaders({ 'Cache-Control': 'private, max-age=300' });
 	const q = (url.searchParams.get('q') ?? '').trim().slice(0, 80);
 	const words = q
 		.toLowerCase()

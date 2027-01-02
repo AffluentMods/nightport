@@ -16,7 +16,7 @@ it('a chat on a model profile is called what I called the profile, and any other
   const said = (chat: Parameters<typeof Name>[0]['chat']) => renderToStaticMarkup(createElement(Name, { chat }));
   expect(said({ provider: 'api', profileId: 'p1' })).toBe('Harbor');
   expect(said({ provider: 'api', profileId: 'gone' })).toBe('Model');
-  expect(said({ provider: 'codex', profileId: null })).toBe('Codex');
+  expect(said({ provider: 'codex', profileId: null })).toBe('ChatGPT');
 });
 
 it("a chat in a list has its model profile's own shape, and any other its model's mark", () => {

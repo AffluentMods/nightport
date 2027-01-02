@@ -111,16 +111,16 @@ export function menuLabelForProject(status: StudioStatus | null | undefined): {
   const wsNames = workspaceTitles(status?.workspaces);
   if (!status || status.state === 'none' || status.state === 'ready') {
     return {
-      label: 'Set up workspace',
+      label: 'Set up this project',
       hint: status?.engine ? ENGINE_NAMES[status.engine] : 'Web, Mobile, Desktop, Game...',
     };
   }
   if (status.state === 'upgrade') {
-    return { label: 'Upgrade workspace', hint: 'Update available' };
+    return { label: 'Update the setup', hint: 'Update available' };
   }
   const modeTitle = status.mode ? STUDIO_MODE_INFO[status.mode].name : 'Studio';
   const summary = wsNames.length > 0 ? wsNames.slice(0, 2).join(' + ') : modeTitle;
-  return { label: 'Workspace setup', hint: summary };
+  return { label: 'The setup of this project', hint: summary };
 }
 
 /** Splits preview changes into selectable supported items and read-only unsupported items. */
@@ -178,18 +178,18 @@ export function partitionPreviewBuckets(changes: readonly StudioChange[]): Previ
   const defs: { id: PreviewBucketId; title: string; subtitle: string }[] = [
     {
       id: 'setup',
-      title: 'Project and workspace setup',
-      subtitle: 'Workspaces, studio mode, engine or platform tools, design docs, team wiring, and verification.',
+      title: 'The project itself',
+      subtitle: 'Its kind, how many work on it, tools, design notes, the team and the checks.',
     },
     {
       id: 'roles',
-      title: 'Role and instruction updates',
+      title: 'Who does what',
       subtitle: 'Chat-to-specialist assignments and built-in role briefs (your custom role wording stays untouched).',
     },
     {
       id: 'knowledge',
-      title: 'Knowledge pack updates (independent)',
-      subtitle: 'Universal, workspace, engine, and specialist playbooks versioned separately from project migrations.',
+      title: 'What your AIs know',
+      subtitle: 'The guides they look things up in. They can be updated without the rest.',
     },
   ];
   return defs.filter((d) => byBucket[d.id].length > 0).map((d) => ({ ...d, items: byBucket[d.id] }));
@@ -470,7 +470,7 @@ export function formatStudioVersion(from: number | null, to: number): string {
 export type SetupStepId = 'workspace' | 'team' | 'review';
 
 export const SETUP_STEPS: readonly { id: SetupStepId; num: number; title: string }[] = [
-  { id: 'workspace', num: 1, title: 'Project type & workflow' },
+  { id: 'workspace', num: 1, title: 'What it is' },
   { id: 'team', num: 2, title: 'Team & chats' },
   { id: 'review', num: 3, title: 'Review & apply' },
 ];

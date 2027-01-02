@@ -93,7 +93,11 @@ const STORE_PACKAGES =
 async function codexStoreFolders(): Promise<string[]> {
   if (!WIN) return [];
   const reg = async (args: string[]) => {
-    const { error, stdout } = await runProgram('reg.exe', ['query', ...args], { timeout: 5000 });
+    const { error, stdout } = await runProgram(
+      path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'),
+      ['query', ...args],
+      { timeout: 5000 },
+    );
     if (error) throw error;
     return stdout;
   };

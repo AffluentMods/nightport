@@ -130,7 +130,7 @@ export class McpHub {
             tool: t.name,
             description: t.description,
             inputSchema: t.inputSchema,
-            // The server's own label counts only when I trust that server (Settings, Tools and MCP).
+            // The server's own label counts only when I trust that server (Settings, Extra tools).
             readOnly: s.trustReadOnly && t.readOnly,
           }));
         } catch {

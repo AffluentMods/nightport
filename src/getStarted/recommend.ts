@@ -2,7 +2,7 @@
 // recommended setup: who does which kind of work, and the model order Nightport uses for each
 // kind of task. Pure and config-driven so another app on the same core can reuse it with its
 // own preset. No React, no Electron.
-import type { ModelRef, ProviderId, TaskDomain } from '../../electron/shared/types';
+import { PROVIDER_NAMES, type ModelRef, type ProviderId, type TaskDomain } from '../../electron/shared/types';
 
 export type ClaudePlan = 'none' | 'pro' | 'max' | 'ultra' | 'team';
 export type CreativeTool = 'tripo' | 'elevenlabs' | 'meshy' | 'blender' | 'roblox-studio';
@@ -93,7 +93,7 @@ export interface Recommendation {
 const NAMES: Record<ProviderId, string> = {
   claude: 'Claude',
   'claude-api': 'Claude (API key)',
-  codex: 'Codex',
+  codex: PROVIDER_NAMES.codex,
   gemini: 'Gemini',
   ollama: 'Ollama',
   api: 'API profile',
@@ -192,7 +192,7 @@ export function recommend(inv: Inventory, config: OnboardingConfig = NIGHTPORT_O
   if (have.length === 0) {
     steps.push({
       key: 'connect',
-      text: 'Nothing can answer yet. Sign in to Claude Code, Codex or Antigravity, add an API key, or start Ollama.',
+      text: 'Nothing can answer yet. Sign in to Claude, ChatGPT or Gemini, add an API key, or start Ollama.',
       target: 'connections',
       action: 'Open Connections',
     });
@@ -211,7 +211,7 @@ export function recommend(inv: Inventory, config: OnboardingConfig = NIGHTPORT_O
       key: 'roblox',
       text: "Turn on Roblox Studio's built-in MCP server so your models can read and test your place.",
       target: 'tools',
-      action: 'Open Tools and MCP',
+      action: 'Open Extra tools',
     });
   }
   if (inv.creative.some((c) => c === 'tripo' || c === 'meshy' || c === 'elevenlabs')) {
@@ -227,7 +227,7 @@ export function recommend(inv: Inventory, config: OnboardingConfig = NIGHTPORT_O
       key: 'blender',
       text: "Add Blender's MCP server so a chat can build and export models.",
       target: 'tools',
-      action: 'Open Tools and MCP',
+      action: 'Open Extra tools',
     });
   }
   if (roblox || inv.focus.includes('mobile-games') || inv.creative.length > 0) {
@@ -283,7 +283,7 @@ export function setupPrompt(opts: {
     '',
     `4. When I agree, call propose_setup with the profiles, crew and project folders. ${app} shows me every change and nothing happens until I press Approve there.`,
     '',
-    `Never ask me for an API key or password, and never put one in a tool call. I type keys into ${app} myself, in Settings, AIs and accounts. If the tools are not available, guide me step by step through ${app}'s Get Started screen instead.`,
+    `Never ask me for an API key or password, and never put one in a tool call. I type keys into ${app} myself, in Settings, Your AIs. If the tools are not available, guide me step by step through ${app}'s Get Started screen instead.`,
   ].join('\n');
 }
 

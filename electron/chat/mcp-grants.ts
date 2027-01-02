@@ -21,6 +21,12 @@ export function mcpServerOf(tool: string): string | null {
   return /^mcp__(.+?)__/.exec(tool)?.[1] ?? null;
 }
 
+/** An MCP tool (mcp__<server>__<tool>) of a server not in `trusted`. */
+export function isUntrustedMcp(tool: string, trusted: readonly string[]): boolean {
+  const server = mcpServerOf(tool);
+  return server !== null && !trusted.includes(server);
+}
+
 /** What a yes is kept under: the server's name with where it goes or what it runs ('' when that isn't in Settings). */
 export function serverKey(
   name: string,

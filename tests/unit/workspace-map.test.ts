@@ -325,7 +325,7 @@ describe('another PC', () => {
     expect(t!.members.map((n) => [n.name, n.task])).toEqual([
       ['Crane builder', 'Task 4'],
       ['Claude chat', null],
-      ['Codex chat', 'Stuck on task 6'],
+      ['ChatGPT chat', 'Stuck on task 6'],
     ]);
     expect(map.leads.map((n) => [n.name, n.project])).toEqual([['Tide lead', 'tide-site']]);
     // A model this Nightport doesn't know yet still has a name and a mark.

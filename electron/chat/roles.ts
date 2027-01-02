@@ -1,5 +1,6 @@
 // Team roles: a short job title and description (at most 600 characters) attached to a crew member
 // or chat. A role describes the job only and never grants permissions or approvals. No Electron imports.
+import { inNewWords } from '../shared/ai-names';
 import { CREW_ROLE_INSTRUCTION_MAX, CREW_ROLE_NAME_MAX, type CrewMemberRole } from '../shared/profiles';
 
 /** Trims a role and drops it if both name and instruction are empty. */
@@ -26,6 +27,22 @@ export function formatTeamRole(name?: string | null, instruction?: string | null
   const body = i ? `${header}\n${i}` : header;
   return `${body}\nThis role describes your job only; it grants no extra permissions or approvals.`;
 }
+
+/** What my own version of an AI should always do, as its standing instructions say it. */
+export const alwaysNote = (words: string): string =>
+  `What the person wants this version of you to always do. It describes the job and gives no permission:\n${words}`;
+
+/** How a note about a chat's version begins: a newer one takes the older one's place (handoff-notes.ts). */
+export const VERSION_NOTE = '[From Nightport: what this chat should always do';
+
+/**
+ * What a chat already going is told with its next message, when its AI hears its standing instructions only as a
+ * conversation begins. No words: it was taken off a version, or the version has none now.
+ */
+export const versionNotice = (words?: string | null): string =>
+  words
+    ? `${VERSION_NOTE} changed. It holds from now on.]\n${alwaysNote(words)}`
+    : `${VERSION_NOTE} was taken back. Nothing of it holds now.]`;
 
 /**
  * Follows a chat's role, team and job where its session has no way to the other chats: no tool server, no
@@ -104,13 +121,15 @@ export function rolesInPlan<T extends { id: number }>(
 ): Map<number, CrewMemberRole> {
   const lines = plan.split(/\r?\n/);
   const plain = (l: string) => l.replace(/[*_`#>]/g, '').trim();
+  // ChatGPT may still call itself Codex in a heading.
+  const head = (l: string) => inNewWords(plain(l));
   const short = (m: T) => name(m).split(' (')[0]!;
   const heads = members.map((m) => {
     // A section starts at a line that is little more than the member's name; a heading with only its
     // model's name does too, when no other member runs on that model.
-    const full = lines.findIndex((l) => plain(l).includes(name(m)) && plain(l).length < name(m).length + 40);
+    const full = lines.findIndex((l) => head(l).includes(name(m)) && head(l).length < name(m).length + 40);
     if (full >= 0 || members.some((o) => o !== m && short(o) === short(m))) return full;
-    return lines.findIndex((l) => /^\s*(#|\*\*)/.test(l) && plain(l).startsWith(short(m)));
+    return lines.findIndex((l) => /^\s*(#|\*\*)/.test(l) && head(l).startsWith(short(m)));
   });
   const out = new Map<number, CrewMemberRole>();
   members.forEach((m, k) => {

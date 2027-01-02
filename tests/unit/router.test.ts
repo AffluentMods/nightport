@@ -443,7 +443,7 @@ describe('commands', () => {
     // In a Codex chat, /usage shows Codex's own plan, not Claude's; /usage gemini shows Gemini's.
     const inCodex = (await routeAndSend(deps, chat.codex.id, '/usage')).card!;
     expect(inCodex.sections[0]).toEqual({
-      heading: 'ChatGPT (Codex) plan',
+      heading: 'ChatGPT plan',
       rows: [{ text: 'codex 5-hour limit: 40% used' }],
     });
     expect((await card('/usage gemini')).sections[0]!.heading).toBe('Google AI (Gemini) plan');

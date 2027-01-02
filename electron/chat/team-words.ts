@@ -9,9 +9,12 @@ import {
   type TeamTaskState,
   type TurnActivity,
 } from '../shared/types';
+import { howLong } from '../shared/activity-words';
 import type { Answer } from './answers';
 import { CHAT_REFERENCES, replyText } from './crew';
 import { TEAM_TOOL } from './team-tool';
+
+export { howLong };
 
 /** Use the live assignment, keeping the numeric id for routing and duplicate names. */
 export function teamReference(team: Team, id: number, chat: (id: number) => Chat | null): string {
@@ -163,23 +166,19 @@ export type BuilderHealth =
   /** I paused its chat. */
   | { kind: 'paused' }
   | { kind: 'elsewhere' }
-  /** Its turn runs, and has begun no new step for a long while. */
-  | { kind: 'quiet'; doing: Exclude<TurnActivity['kind'], 'tool' | 'waiting'>; ms: number }
+  /** Its turn runs, and has given no sign of life for a long while (silence.ts). */
+  | { kind: 'quiet'; was: Extract<TurnActivity, { kind: 'quiet' }>['was']; tool?: string; ms: number }
   /** Its turn is over, and no report of it reached the list. `stopped`: I stopped it. */
   | { kind: 'lost'; stopped: boolean; ms: number };
 
 export type Stall = Extract<BuilderHealth, { kind: 'quiet' | 'lost' }>;
 export const isStall = (h: BuilderHealth): h is Stall => h.kind === 'quiet' || h.kind === 'lost';
 
-/** "24 min", "1 h 5 min". */
-export function howLong(ms: number): string {
-  const min = Math.floor(ms / 60_000);
-  if (min < 1) return 'under a minute';
-  const rest = min % 60;
-  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${rest ? ` ${rest} min` : ''}`;
-}
-
-const DOING = { starting: 'starting', thinking: 'thinking', writing: 'writing' } as const;
+/** What it was on when it gave its last sign. */
+const onWords = (h: Extract<BuilderHealth, { kind: 'quiet' }>) =>
+  h.was === 'tool'
+    ? `on a step (${h.tool ?? 'a tool'}) that no program of its own runs any more`
+    : { starting: 'starting', thinking: 'thinking', writing: 'writing' }[h.was];
 
 /** What follows "on 3" in the list; '' when there is nothing to add. */
 export function healthWords(h: BuilderHealth): string {
@@ -199,7 +198,7 @@ export function healthWords(h: BuilderHealth): string {
     case 'elsewhere':
       return ', and busy with something else in its chat';
     case 'quiet':
-      return `, may have stalled: ${DOING[h.doing]} for ${howLong(h.ms)} with no new step`;
+      return `, silent: nothing new for ${howLong(h.ms)}, last ${onWords(h)}`;
     case 'lost':
       return `, stands still: its turn ended ${howLong(h.ms)} ago${h.stopped ? ' when the user stopped it' : ''} and no report came`;
   }
@@ -209,11 +208,11 @@ export function healthWords(h: BuilderHealth): string {
 export function stallLine(t: Pick<TeamTask, 'n' | 'title'>, builder: string, chatId: number | null, h: Stall): string {
   if (h.kind === 'quiet')
     return (
-      `- ${cap(named(t))} (${builder}): its turn still runs, but it has been ${DOING[h.doing]} for ${howLong(h.ms)} with no ` +
-      'new step. It may only be slow, so the task and its files stay with it. ' +
-      `Look at what it did last, and message_chat chat ${chatId} to ask where it stands. If that brings nothing, ask the user ` +
-      'to look at that chat and stop it there: you then hear that it stopped, and can give the task to someone else. ' +
-      "Don't hand the same work out twice meanwhile."
+      `- ${cap(named(t))} (${builder}): its turn still runs, but nothing at all came from it for ${howLong(h.ms)}; it was last ` +
+      `${onWords(h)}. It most likely hangs, and a message to chat ${chatId} would only wait in its queue. The task and its ` +
+      'files stay with it until you decide. Look at what is there first. Then ' +
+      `send_back ${t.n} with a note so the same builder goes on, give it to another one (change ${t.n}, with to), or drop ` +
+      `${t.n}: Nightport stops the silent turn when you do. It repeats nothing by itself, as that could do things twice.`
     );
   return (
     `- ${cap(named(t))} (${builder}): its turn ended ${howLong(h.ms)} ago and no report reached the list, so nobody is ` +

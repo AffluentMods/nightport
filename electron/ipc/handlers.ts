@@ -1,11 +1,20 @@
 import { createZestSshIpcHandlers } from '../zestssh/ipc';
+import { localAddress, PreviewError } from '../preview/policy';
+import type { Previews } from '../preview/service';
 import type { ZestSshConnector } from '../zestssh/connector';
 import { Verification } from '../workspaces/verification';
-import { runGit } from '../git';
+import { gitLook } from '../git-look';
 import { findOnPath, nodeProgram } from '../providers/find';
 import { NOT_OPENED, opensInApp, opensSafely } from '../shared/file-kinds';
 import { randomUUID } from 'node:crypto';
-import { applyProposal, checkProjectFolder, markProposal, pendingProposals, proposalLines } from '../setup/bridge';
+import {
+  applyProposal,
+  checkProjectFolder,
+  markProposal,
+  pendingProposals,
+  proposalLines,
+  refusedFromPhone,
+} from '../setup/bridge';
 import { authorShown } from '../shared/types';
 import {
   ASSISTANT_SETTINGS,
@@ -36,6 +45,9 @@ import {
   type McpPluginCategory,
 } from '../shared/mcp-catalog';
 import { PROJECT_PROFILES_SETTING_KEY, parseProjectProfileMap } from '../shared/project-profiles';
+import { SIMPLE_VIEW_SETTING_KEY } from '../shared/simple-view';
+import { ScreenSnipWaiter } from '../screen-snip';
+import { PracticeSandbox } from '../practice';
 import type { AccountProvider, AssistantPluginProposal, ProviderAccountInfo, Tier } from '../shared/types';
 import os from 'node:os';
 import type { CodexAccounts } from '../subscriptions/codex-accounts';
@@ -45,7 +57,7 @@ import { CardIndex, type CardRoot } from '../cards/index';
 import { type FolderId, folderId } from '../watch-folder';
 import type { Watch } from '../watches';
 import { PLAYBOOKS, slugOf } from '../cards/model';
-import { brainGetIndexTool, cardById, cardsAt, listCards, resolveScope } from '../cards/queries';
+import { brainGetIndexTool, cardById, cardByPathId, cardsAt, listCards, resolveScope } from '../cards/queries';
 import { distillDraft, distillKey } from '../brain/distill';
 import { cardFile, cardFolders, createCardFile, saveCardFile } from '../cards/write';
 import { readGuard } from '../providers/read-guard';
@@ -60,6 +72,7 @@ import {
   type BrowserWindow,
   type IpcMainInvokeEvent,
   type OpenDialogOptions,
+  type SaveDialogOptions,
 } from 'electron';
 import type { CrewMemberRole } from '../shared/profiles';
 import { isLocalConnection } from '../store/profiles';
@@ -107,7 +120,7 @@ import { AnswerWatch, AnswersBack, aboutLine, answerWords, type Answer } from '.
 import { MAX_BUILDERS, Teams, turnSigns } from '../chat/teams';
 import { isEditorProvider } from '../editors';
 import { jobText, teamNote } from '../chat/team-words';
-import { NO_CHATS, roleNotice, rolesInPlan } from '../chat/roles';
+import { NO_CHATS, roleNotice, rolesInPlan, VERSION_NOTE, versionNotice } from '../chat/roles';
 import { Reminders, clock, reminderMessage } from '../chat/reminders';
 import { BudgetPacerService, type BudgetLink } from '../budgets/pacer';
 import { OrchestratorService, routingNote } from '../orchestrator/service';
@@ -162,8 +175,19 @@ import { absPathOf, graphMapTool, graphNodeTool, nodeDetail, projectBriefTool, r
 import { AssistantError, ask as askAssistant } from '../brain/assistant';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { phoneChangeDiff, phoneChanges, type PhoneChangesDeps } from '../link/phone-changes';
+import { phoneUndo, type PhoneUndoDeps, phoneUndoList, phoneUndoPlan } from '../link/phone-undo';
 import { graphForPhone } from '../link/phone-graph';
+import { phoneCommit, phoneCommitAll, phoneStage } from '../link/phone-commit';
+import { PHONE_KEPT, phoneNotThis, phonePaths, phoneSecretChange } from '../link/phone-paths';
 import { isPhoneSecretPath } from '../link/phone-safe';
+import {
+  modeFromPhone,
+  NEW_NOT_FROM_PHONE,
+  newFromPhone,
+  NOT_FROM_PHONE,
+  SCHEDULE_NOT_FROM_PHONE,
+  stricterMode,
+} from '../link/phone-switch';
 import type { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -179,20 +203,22 @@ import type { Router } from '../router/router';
 import { COMMANDS, tierEconomics, type Operator } from '../router/operator';
 import { changeRoute, routeAndSend, titleFrom } from '../router/send';
 import type { Secrets } from '../secrets';
+import { closeFolder, closedFolders } from '../vault/closed';
 import type { VaultIndexer } from '../vault/indexer';
+import { keyUsable, newChatAi, type NewChatAi } from '../shared/new-chat-ai';
 import { VAULT, absOf } from '../vault/layout';
 import { sharedMediaDir, studioLibrary } from '../chat/shared-media';
 import {
   WORKING_CLEANUP_KEY,
   WORKING_KEEP_DAYS,
   cleanupWorkingFiles,
+  oldWorkingBytes,
   lastCleanup,
   undoLastCleanup,
   workingChats,
 } from '../vault/working-cleanup';
 import {
   EXCLUDED_KEY,
-  cleanFolder,
   countIndexed,
   excludedFolders,
   isExcludedRel,
@@ -233,9 +259,9 @@ import type {
   Chat,
   ChatTrouble,
   ChatFiles,
+  ChatPermissionMode,
   ClaudeCatalog,
   DiffStat,
-  GitFile,
   GitStatus,
   Handoff,
   HuddleFile,
@@ -243,6 +269,8 @@ import type {
   ProviderId,
   Result,
   UiEvent,
+  SavedCopies,
+  SavedCopiesOf,
   Schedule,
 } from '../shared/types';
 import { openTerminal } from '../open-in';
@@ -266,6 +294,8 @@ import { AutoArchiver } from '../chat/auto-archive';
 import type { BroadcastSnapshot } from '../shared/broadcast';
 import { Storage } from '../storage';
 import { createDriveArchiveControl } from './drive-control';
+import { createFreeAi } from './free-ai';
+import { DOWNLOAD_PAGE } from '../free-ai/catalog';
 import { Store, UserError } from '../store/repo';
 import type { History } from '../store/history';
 import type { ChatManager } from '../chat/manager';
@@ -278,6 +308,10 @@ import { type KnowledgeGate, RobloxDesktop } from '../roblox/ipc';
 import { isPackPath, KNOWLEDGE_EXAMPLES } from '../roblox/vault-template';
 import type { Terminals } from '../terminal/terminals';
 import { pointInWords, type Worktrees } from '../chat/worktrees';
+import { beyondUndo } from '../undo/beyond';
+import { UNDO_KEEP, undoCap, undoKeep } from '../undo/keep';
+import { changesFiles, folderKey, type UndoMessages } from '../undo/messages';
+import { type Answer as UndoAnswer, PROBLEMS, UNDO_OWN } from '../undo/types';
 import { type ChatFolders, mimeOf } from '../chat/folders';
 import { huddleFiles as madeInHuddle, isListed } from '../chat/huddle-files';
 import { huddleOutput } from '../providers/attachments';
@@ -295,15 +329,21 @@ import type { LinkService } from '../link/service';
 import type { ArtworkVaultService } from '../assets/vault';
 import type { CatalogClient } from '../assets/catalog';
 import { PROVIDER_NAMES as CREATE_NAMES } from '../create/providers';
+import { ProjectFolders } from '../projects/folders';
 import { CreateStudioService } from '../create/service';
 import type { BrowserApi } from '../edition-layer';
 import type { RemoteService } from '../remote/service';
 import type { Profiles } from '../store/profiles';
 import { checkBaseUrl } from '../store/profiles';
 import { SharedRun } from '../store/shared-run';
-import type { Edition, ModelProfileInput } from '../shared/profiles';
+import type { AiVersion, AiVersionInput, Edition, ModelProfileInput } from '../shared/profiles';
 import { grantedWorkspace, setWorkspaceGrant } from '../chat/workspace-grant';
 import { listModels } from '../providers/api-catalog';
+import { apiTargetFor } from '../chat/api-target';
+import { addKey, helloOnFreeAi, helloOnKey } from '../sign-in/key';
+import { FOR_NEW_CHATS } from '../sign-in/new-accounts';
+import { HELLO } from '../sign-in/programs';
+import type { SignIns } from '../sign-in/service';
 import { alwaysAllowedFiles, setAlwaysAllowedFiles } from '../chat/always-allow';
 import { BASE_WORDS, keywordsFor, transcribe, transcriptionUrl, wordsFromText } from '../voice/transcribe';
 import { LocalVoice } from '../voice/local';
@@ -321,13 +361,17 @@ import { type Asker, createAsker } from './ask';
 import { type Channel, type Input, describeIssues, parseInput } from './contract';
 import { mayChangeStatus } from './reads';
 import { type Updater, UpdateError, unavailableStatus } from '../update/updater';
+import { BACKUP_EXTENSION } from '../backup/container';
+import type { Backups } from '../backup/service';
 import { type WorkNow, closeQuestion } from '../chat/busy-guard';
-import { goOnText, isGoOn, isUsageLimit, planBackAt } from '../shared/trouble';
+import { goOnText, isGoOn, isPlanUsedUp, isUsageLimit, planBackAt } from '../shared/trouble';
 import type { QuickAskManager } from '../quick-ask/manager';
 import type { KeepAwakeController } from '../power-awake';
 import { officialSupportUrl } from '../update/manifest';
 
 export interface IpcDeps {
+  /** The page beside a chat (electron/preview). */
+  previews?: Previews;
   /** A test run with stand-ins for the AI programs: nothing leaves this PC and nothing real is asked. Never in an installed app. */
   testRun?: boolean;
   /** Tests: how long a question from Ask Nightport waits for an answer. */
@@ -337,6 +381,8 @@ export interface IpcDeps {
   /** What watches the projects' folders (watches.ts). */
   watch?: Watch;
   store: Store;
+  /** Undo: a folder's first copy, and what each message changed (undo/messages.ts). */
+  undo?: UndoMessages;
   /** Connections, model profiles and crews (docs/contracts.md). */
   profiles: Profiles;
   edition: Edition;
@@ -385,16 +431,14 @@ export interface IpcDeps {
   codexAccounts: CodexAccounts;
   /** Whether Codex is signed in on this account's CODEX_HOME (Codex answers). */
   codexAccountStatus(folder: string | null): Promise<{ signedIn: boolean; detail: string }>;
-  /** Opens a console running Codex's own sign-in for this account. */
-  codexSignIn(folder: string | null, name: string): Promise<void>;
+  /** Signing in to an AI from a button, and its hello. */
+  signIns: SignIns;
   /** The status answers are kept for some seconds: not any more, a sign-in may have changed. */
   forgetStatuses(): void;
   /** Claude's crew tools, filled in here once the chat manager exists. */
   crew?: CrewLink;
   /** Whether Claude Code is signed in on this account (it asks Claude Code). */
   claudeAccountStatus(folder: string | null): Promise<{ signedIn: boolean; detail: string }>;
-  /** Opens a terminal running Claude Code's sign-in for this account. */
-  claudeSignIn(folder: string | null, name: string): Promise<void>;
   git: GitOps;
   /** Runs GitHub's own program; null when it isn't installed. */
   gh: Gh;
@@ -437,6 +481,10 @@ export interface IpcDeps {
   crewPlanWaitMs?: number;
   /** The public edition's updater (absent in tests that don't need it). */
   updater?: Updater;
+  /** Making a backup and putting one back (electron/backup). */
+  backups: Backups;
+  /** Closes Nightport and opens it again; what would stop was agreed to before. */
+  restart: () => void;
   /** Global Quick-Ask overlay and shortcut manager (desktop only). */
   quickAsk?: QuickAskManager;
   /** Keep-PC-awake controller while chats work (desktop only). */
@@ -467,12 +515,8 @@ export interface IpcDeps {
 /** The project chats go to when they aren't about one of mine ("Chats"). */
 export const GENERAL_PROJECT_KEY = 'generalProjectId';
 
-const PHONE_KEPT = 'That file may hold a key or a sign-in, so Nightport keeps it closed.';
 /** In place of such a file's name, where a phone has to know that there is one before it goes on. */
-const PHONE_UNNAMED = 'A file that may hold a key or a sign-in (named on the PC)';
-/** Whether git names a changed file that a phone never gets, by its name now or before. */
-const phoneSecretChange = (f: GitFile) =>
-  isPhoneSecretPath(f.path) || (f.origPath !== null && isPhoneSecretPath(f.origPath));
+const PHONE_UNNAMED = 'A file that may hold a key or a sign-in (named on your computer)';
 
 /** Whether a phone never gets a file (isPhoneSecretPath), by its name under the first of `roots` it is in. */
 function phoneSecret(abs: string, roots: readonly string[]): boolean {
@@ -550,6 +594,8 @@ export function registerIpc(deps: IpcDeps): {
   // What changes the Brain's graph: the graph is cached for a minute, so these clear it at once.
   const GRAPH_CHANNELS: ReadonlySet<string> = new Set([
     'projects:add',
+    'projects:create',
+    'projects:clone',
     'projects:remove',
     'projects:move',
     'projects:general',
@@ -621,6 +667,8 @@ export function registerIpc(deps: IpcDeps): {
   handle('app:info', () => ({
     ...deps.info,
     lastSeenVersion: store.getSetting<string | null>(LAST_SEEN_VERSION_KEY, deps.info.lastSeenVersion),
+    newChatMode: store.newChatMode(),
+    firstStart: store.firstStartState(),
     movedFromPrivate: moveNotice(deps.info.userData),
   }));
 
@@ -665,6 +713,8 @@ export function registerIpc(deps: IpcDeps): {
   // mine: the assistant's hidden chat lives there, and an empty project I never asked for shouldn't
   // show on Home or in the sidebar.
   const GENERAL_SHOWN_KEY = 'generalProjectShown';
+  /** Where new, empty projects and ones from GitHub go. */
+  const PROJECTS_PLACE_KEY = 'projectsPlace';
   const HUDDLE_GUEST_MODELS_KEY = 'huddleGuestModels';
   const emptyGeneralId = (): number | null => {
     const id = store.getSetting<number | null>(GENERAL_PROJECT_KEY, null);
@@ -707,32 +757,40 @@ export function registerIpc(deps: IpcDeps): {
   // "Chats": where a chat goes when it isn't about a project. Made the first time it's needed: a
   // git repository of its own in a hidden folder inside the Nightport folder (Obsidian, the vault
   // index and the City skip dot folders), so everything a project chat has (changes, files) works.
+  // Chats need no git: without it, or if it fails, the folder is used as it is and this is tried again with
+  // the next chat there and at the next start.
+  let historyGoing: Promise<void> | null = null;
+  let historySaid = '';
+  const generalHistory = (dir: string): Promise<void> =>
+    (historyGoing ??= deps.git
+      .ownHistory(dir)
+      .then((made) => {
+        if (made) log.info('general_history_made');
+        historySaid = '';
+      })
+      .catch((e: unknown) => {
+        const error = e instanceof Error ? e.message : String(e);
+        if (error !== historySaid) log.warn('general_history_failed', { error });
+        historySaid = error;
+      })
+      .finally(() => (historyGoing = null)));
   const ensureGeneralProject = async () => {
     const saved = store.getSetting<number | null>(GENERAL_PROJECT_KEY, null);
     if (saved) {
+      let known: Project | null = null;
       try {
-        return store.getProject(saved);
+        known = store.getProject(saved);
       } catch {
         // removed: made again below, which restores the same row
+      }
+      if (known) {
+        await generalHistory(known.path);
+        return known;
       }
     }
     const dir = path.join(vault.root, '.workspace');
     mkdirSync(dir, { recursive: true });
-    if (!existsSync(path.join(dir, '.git'))) {
-      await deps.git.run(dir, ['init', '-q']);
-      // One empty commit, so branches, worktrees and diffs have something to start from.
-      await deps.git.run(dir, [
-        '-c',
-        'user.name=Nightport',
-        '-c',
-        'user.email=nightport@localhost',
-        'commit',
-        '-q',
-        '--allow-empty',
-        '-m',
-        'Chats outside any project',
-      ]);
-    }
+    await generalHistory(dir);
     const project = store.addProject(dir, 'Chats');
     store.setSetting(GENERAL_PROJECT_KEY, project.id);
     // First in the list, above my projects.
@@ -795,6 +853,7 @@ export function registerIpc(deps: IpcDeps): {
           if (!folder.ok) throw new UserError(folder.message);
           const top = path.normalize(dir).replace(/[\\/]+$/, '');
           const project = store.addProject(top, path.basename(top) || top);
+          deps.undo?.added(project.id, project.path);
           vault.writeProjectIndex(project.id);
           vault.writeHome();
           projectsChanged();
@@ -809,7 +868,7 @@ export function registerIpc(deps: IpcDeps): {
     return { made };
   });
 
-  handle('projects:add', async ({ path: dir }) => {
+  const addProjectAt = (dir: string, remote = false): Project => {
     if (!path.isAbsolute(dir)) throw new UserError('Pick a folder with a full path.');
     let isDir = false;
     try {
@@ -821,26 +880,91 @@ export function registerIpc(deps: IpcDeps): {
     // Not a drive root, a system folder or Nightport's own data, from the window or a phone.
     const folder = checkProjectFolder(dir, app.getPath('userData'));
     if (!folder.ok) throw new UserError(folder.message);
+    const why = remote ? refusedFromPhone(folder.real, os.homedir()) : null;
+    if (why) throw new UserError(`That is ${why}. Add it on your computer if you want it as a project.`);
     const top = path.normalize(dir).replace(/[\\/]+$/, '');
     const project = store.addProject(top, path.basename(top) || top);
     log.info('project_added', { id: project.id, path: project.path });
+    deps.undo?.added(project.id, project.path);
     vault.writeProjectIndex(project.id);
     vault.writeHome();
     // One I had before comes back with its teams.
     teams.back(project.id);
     projectsChanged();
     return project;
-  });
+  };
+  handle('projects:add', async ({ path: dir }, { remote }) => addProjectAt(dir, remote));
 
+  // The window gives a name or an address, never a path: the place is picked in Windows' own window.
+  const projectFolders = new ProjectFolders({
+    documents: () => app.getPath('documents'),
+    place: {
+      get: () => store.getSetting<string | null>(PROJECTS_PLACE_KEY, null),
+      set: (dir) => store.setSetting(PROJECTS_PLACE_KEY, dir),
+    },
+    home: app.getPath('home'),
+    log: (event, data) => log.info(event, data),
+  });
+  app.on('before-quit', () => projectFolders.stopClone());
+  handle('projects:place', () => projectFolders.place());
+  handle('projects:pickPlace', async () => {
+    const options: OpenDialogOptions = {
+      title: 'Choose where new projects go',
+      defaultPath: projectFolders.place(),
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const win = deps.window();
+    const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    const dir = r.canceled ? undefined : r.filePaths[0];
+    if (dir) projectFolders.setPlace(dir);
+    return projectFolders.place();
+  });
+  handle('projects:create', async ({ name }) => addProjectAt(await projectFolders.create(name)));
+  handle('projects:clone', async ({ address }) => addProjectAt(await projectFolders.clone(address)));
+  handle('projects:stopClone', () => {
+    projectFolders.stopClone();
+    return null;
+  });
+  handle('projects:folders', () => projectFolders.lookAll(store.listProjects()));
+
+  /** Which project each of these folders of the saved copies belongs to. A project may be reached through a link. */
+  const projectsOf = async (folders: string[]): Promise<Map<string, number>> => {
+    const at = new Map(folders.map((f) => [folderKey(f), f]));
+    const of = new Map<string, number>();
+    const unknown: { projectId: number; folder: string }[] = [];
+    for (const w of store.workFolders()) {
+      const f = at.get(folderKey(w.folder));
+      if (f === undefined) unknown.push(w);
+      else of.set(f, w.projectId);
+    }
+    if (of.size < folders.length && deps.undo)
+      for (const w of unknown) {
+        const f = at.get(folderKey(await deps.undo.place(w.folder)));
+        if (f !== undefined && !of.has(f)) of.set(f, w.projectId);
+      }
+    return of;
+  };
+  /** The saved copies of a project I removed go at once. */
+  const forgetProject = async (id: number) => {
+    if (!deps.undo) return;
+    const places = await Promise.all(store.goneFolders(id).map((f) => deps.undo!.place(f)));
+    // Another project may be the same folder, through a link.
+    const others = await projectsOf(places);
+    await deps.undo.removed(
+      id,
+      places.filter((p) => !others.has(p)),
+    );
+  };
   handle('projects:remove', ({ id }) => {
     const inIt = store.listChats(id);
     // Its teams wait from here on, as after a restart: closing the chats cuts off what they were building.
     teams.shelve(id);
     for (const chat of inIt) {
-      chats.closeChat(chat.id);
+      void chats.endChat(chat.id);
       deps.terminals.closeChat(chat.id);
     }
     store.removeProject(id);
+    void forgetProject(id).catch((e) => log.warn('undo_forget_failed', { id, error: String(e) }));
     if (inIt[0]) deps.emitChat(inIt[0].id, { kind: 'team' });
     log.info('project_removed', { id });
     vault.writeProjectIndex(id);
@@ -909,7 +1033,7 @@ export function registerIpc(deps: IpcDeps): {
     if (chat.helperOf || store.helpersOf(chatId).length || chat.groupId)
       throw new UserError('A helper or comparison chat stays with its group.');
     if (huddleList.some((h) => h.state.status === 'running' && h.state.members.includes(chatId)))
-      throw new UserError('End the huddle before moving this chat.');
+      throw new UserError('End the talk before moving this chat.');
     if (schedules.list().some((s) => s.chatId === chatId))
       throw new UserError('Remove the schedule for this chat before moving it.');
     if (deps.terminals.list(chatId).length) throw new UserError('Close the terminals in this chat before moving it.');
@@ -926,7 +1050,14 @@ export function registerIpc(deps: IpcDeps): {
     return next;
   });
 
-  handle('chats:retarget', ({ chatId, projectId, provider, claudeAccount, codexAccount }) => {
+  /** The loosest mode a chat may have that a phone starts on that AI, or a refusal when it has none. */
+  const newAtMost = (provider: ProviderId): ChatPermissionMode => {
+    const atMost = newFromPhone(store.newChatMode(), provider);
+    if (atMost === null) throw new UserError(NEW_NOT_FROM_PHONE);
+    return atMost;
+  };
+
+  handle('chats:retarget', ({ chatId, projectId, provider, claudeAccount, codexAccount }, { remote }) => {
     const chat = store.getChat(chatId);
     if (chat.worktreePath) throw new UserError('A worktree chat stays in its worktree.');
     if (history.messageCount(chatId) > 0)
@@ -943,6 +1074,10 @@ export function registerIpc(deps: IpcDeps): {
     const wantedCodex =
       codexAccount === undefined ? (chat.provider === 'codex' ? chat.codexAccount : null) : codexAccount;
     const codex = to === 'codex' && wantedCodex ? deps.codexAccounts.get(wantedCodex) : null;
+    // From a phone it asks no less than before, and in another project no less than a new chat there.
+    let atMost = remote ? modeFromPhone(chat, to) : undefined;
+    if (atMost === null) throw new UserError(NOT_FROM_PHONE);
+    if (atMost && projectId !== undefined && projectId !== chat.projectId) atMost = stricterMode(atMost, newAtMost(to));
     chats.closeChat(chatId);
     history.clearProviderSessions(chatId);
     const next = store.retargetChat(chatId, {
@@ -950,30 +1085,94 @@ export function registerIpc(deps: IpcDeps): {
       provider: to,
       claudeAccount: account && !account.isDefault ? account.id : null,
       codexAccount: codex && !codex.isDefault ? codex.id : null,
+      atMost,
     });
     log.info('chat_retargeted', { id: chatId, projectId: next.projectId, provider: next.provider });
     deps.emitChat(chatId, { kind: 'chat', chat: next });
     return next;
   });
 
+  /** My own version and its account, both still there. Whether its AI is signed in shows in the chat, as for any. */
+  const usableVersion = (id: string): AiVersion => {
+    const v = deps.profiles.getVersion(id);
+    try {
+      if (v.on.account && v.on.provider === 'claude') deps.claudeAccounts.get(v.on.account);
+      if (v.on.account && v.on.provider === 'codex') deps.codexAccounts.get(v.on.account);
+    } catch {
+      throw new UserError(`The account "${v.name}" runs on is gone. Choose another for it in Settings, Your AIs.`);
+    }
+    return v;
+  };
+  const versionSettings = (v: AiVersion) => ({ model: v.model || null, effort: v.effort });
+  /** A new chat on my own version: its AI and account, then its model and effort. What it may do is as for any. */
+  const createOnVersion = async (
+    projectId: number,
+    title: string | undefined,
+    v: AiVersion,
+    worktree?: boolean,
+    extra: { teamRole?: CrewMemberRole | null; remote?: boolean } = {},
+  ): Promise<Chat> => {
+    const made = await createChat(projectId, title, v.on.provider, worktree, {
+      claudeAccount: v.on.provider === 'claude' ? v.on.account : null,
+      codexAccount: v.on.provider === 'codex' ? v.on.account : null,
+      ...extra,
+    });
+    store.setChatProfile(made.id, v.id);
+    return store.setChatOptions(made.id, versionSettings(v));
+  };
+  /**
+   * ChatGPT and Gemini hear their standing instructions only as a conversation begins: one that is going hears of
+   * other words with its next message. The others read them again at every start.
+   */
+  const tellVersionWords = (chat: Chat, was: string | undefined, now: string | undefined) => {
+    if ((was ?? '') === (now ?? '')) return;
+    if ((chat.provider === 'codex' || chat.provider === 'gemini') && chats.recent(chat.id, 1).length)
+      deps.handoffNotes?.leaveInstead(chat.id, VERSION_NOTE, versionNotice(now));
+  };
+
   // A chat moves to another AI at any time: it gets a recap of the chat with my next message.
   handle('chats:switchCost', ({ chatId, provider }) => chats.switchCost(chatId, provider));
-  handle('chats:switchTo', ({ chatId, provider, claudeAccount, codexAccount, profileId }) => {
+  handle('chats:switchTo', async ({ chatId, provider, claudeAccount, codexAccount, profileId }, { remote }) => {
     if (huddleList.some((h) => h.state.status === 'running' && h.state.members.includes(chatId)))
-      throw new UserError("This chat is in a huddle that's going. Switch it when the huddle has ended.");
+      throw new UserError("This chat is in a talk that's going. Switch it when the talk has ended.");
     if (store.getChat(chatId).provider !== provider && provider === 'api' && !profileId)
       throw new UserError('Pick which model profile the chat moves to.');
     const team = teams.of(chatId);
     if (team) checkTeamAi(provider, team.leadChatId === chatId);
-    const claude = provider === 'claude' && claudeAccount ? deps.claudeAccounts.get(claudeAccount) : null;
-    const codex = provider === 'codex' && codexAccount ? deps.codexAccounts.get(codexAccount) : null;
-    const was = planKey(store.getChat(chatId));
+    const version = provider !== 'api' && profileId ? usableVersion(profileId) : null;
+    if (version && version.on.provider !== provider) throw new UserError('That version is based on another AI.');
+    const toClaude = version ? version.on.account : claudeAccount;
+    const toCodex = version ? version.on.account : codexAccount;
+    const claude = provider === 'claude' && toClaude ? deps.claudeAccounts.get(toClaude) : null;
+    const codex = provider === 'codex' && toCodex ? deps.codexAccounts.get(toCodex) : null;
+    const before = store.getChat(chatId);
+    const was = planKey(before);
+    // A phone never makes a chat ask less. Read here, in one go with the switch: it may be set on the PC meanwhile.
+    const atMost = remote ? modeFromPhone(store.getChat(chatId), provider) : undefined;
+    if (atMost === null) throw new UserError(NOT_FROM_PHONE);
+    const claudeId = claude && !claude.isDefault ? claude.id : null;
+    const codexId = codex && !codex.isDefault ? codex.id : null;
+    const sameAi =
+      provider !== 'api' &&
+      before.provider === provider &&
+      before.claudeAccount === claudeId &&
+      before.codexAccount === codexId;
+    // To or from my own version of the AI that answers already: it knows the chat, so nothing is read again.
+    if (sameAi && (version !== null || before.profileId !== null)) {
+      const now = await chats.setVersion(chatId, version && { id: version.id, ...versionSettings(version) });
+      tellVersionWords(now, deps.profiles.findVersion(before.profileId)?.always, version?.always);
+      return now;
+    }
     const next = chats.switchTo(chatId, {
       provider,
-      claudeAccount: claude && !claude.isDefault ? claude.id : null,
-      codexAccount: codex && !codex.isDefault ? codex.id : null,
-      profileId: provider === 'api' && profileId ? deps.profiles.getProfile(profileId).id : null,
+      atMost,
+      claudeAccount: claudeId,
+      codexAccount: codexId,
+      profileId: version ? version.id : provider === 'api' && profileId ? deps.profiles.getProfile(profileId).id : null,
+      ...(version ? { version: versionSettings(version) } : {}),
     });
+    // What waited there for the AI it had: the new one starts with its own words.
+    deps.handoffNotes?.drop(chatId, VERSION_NOTE);
     // It waited for the plan it just left. Nothing is sent in its place: I say when it goes on.
     if (planKey(next) !== was && stopGoingOn(chatId))
       chats.note(chatId, 'It no longer waits for the old plan to come back. Send a message or try again to go on.');
@@ -1004,7 +1203,7 @@ export function registerIpc(deps: IpcDeps): {
       return { terminalsClosed: 0, liveTerminals: liveTerms.length };
     }
     const terminalsClosed = deps.terminals?.closeChat(chatId) ?? 0;
-    chats.closeChat(chatId);
+    void chats.endChat(chatId);
     log.info('chat_slept', { chatId, terminalsClosed });
     return { terminalsClosed, liveTerminals: 0 };
   });
@@ -1043,8 +1242,11 @@ export function registerIpc(deps: IpcDeps): {
       helperOf?: number | null;
       listFolderId?: number | null;
       teamRole?: CrewMemberRole | null;
+      /** A phone asked for it: it does no more by itself than that phone could get in a chat. */
+      remote?: boolean;
     } = {},
   ) => {
+    const atMost = extra.remote ? newAtMost(p) : null;
     // A chat's account must be one in Settings; the CLI's own one is stored as none. A chat that
     // names none starts on the account I chose for new chats on that model.
     const wantClaude = extra.claudeAccount === undefined ? forNewChats('claude') : extra.claudeAccount;
@@ -1060,6 +1262,8 @@ export function registerIpc(deps: IpcDeps): {
     const chat = worktree
       ? await worktrees.createChat(projectId, title ?? 'Worktree chat', p, more)
       : store.createChat(projectId, title ?? 'New chat', p, more);
+    if (atMost && stricterMode(chat.permissionMode, atMost) !== chat.permissionMode)
+      store.setChatOptions(chat.id, { permissionMode: atMost });
     // Filed in a sidebar folder first, so its folder is made inside that folder's directory.
     if (extra.listFolderId != null) store.setChatListFolder(chat.id, extra.listFolderId);
     deps.folders.ensure(chat.id);
@@ -1072,17 +1276,20 @@ export function registerIpc(deps: IpcDeps): {
 
   // Add Trio: what's missing of Gemini, Codex and Claude (personal "<Project> 1", work "<Project> 2"),
   // on the repo the folder's chats work in, filed in the folder.
-  handle('projectFolders:addTrio', async ({ id: folderId }) => {
+  handle('projectFolders:addTrio', async ({ id: folderId }, { remote }) => {
     const inFolder = store.listChatsInListFolder(folderId);
     const check = checkTrio(inFolder, (pid) => store.getProject(pid).name, deps.claudeAccounts.list());
     if (!check.ok) throw new UserError(check.message);
     const { plan } = check;
+    // All or none: one a phone may not start is refused before the others are made.
+    if (remote) for (const c of plan.add) newAtMost(c.provider);
     const made = [];
     for (const c of plan.add)
       made.push(
         await createChat(plan.projectId, c.title, c.provider, false, {
           claudeAccount: c.claudeAccount,
           listFolderId: folderId,
+          remote,
         }),
       );
     followFolders(made.map((c) => c.id));
@@ -1132,7 +1339,7 @@ export function registerIpc(deps: IpcDeps): {
     if (isEditorProvider(p)) return;
     const who = p === 'api' ? 'A chat on a model profile' : `${PROVIDER_NAMES[p]} in Nightport`;
     throw new UserError(
-      `${who} can't change files, so it can't ${lead ? 'lead' : 'build on'} a team. Claude, Codex and Gemini can.`,
+      `${who} can't change files, so it can't ${lead ? 'lead' : 'build on'} a team. Claude, ChatGPT and Gemini can.`,
     );
   };
   /** A place on a team, checked before anything is made or changed. */
@@ -1366,7 +1573,7 @@ export function registerIpc(deps: IpcDeps): {
             m.provider === 'claude'
               ? `${project.name} ${claudeIdx}`
               : m.provider === 'codex' && codexCount > 1
-                ? `${project.name} Codex ${codexIdx}`
+                ? `${project.name} ${PROVIDER_NAMES.codex} ${codexIdx}`
                 : project.name;
           const title = (m.title?.trim() || defaultTitle).slice(0, 80);
           made.push(
@@ -1391,9 +1598,16 @@ export function registerIpc(deps: IpcDeps): {
 
   handle(
     'chats:create',
-    async ({ projectId, title, provider, worktree, claudeAccount, codexAccount, profileId, teamRole }) => {
+    async ({ projectId, title, provider, worktree, claudeAccount, codexAccount, profileId, teamRole }, { remote }) => {
       if (!profileId)
-        return createChat(projectId, title, provider ?? 'claude', worktree, { claudeAccount, codexAccount, teamRole });
+        return createChat(projectId, title, provider ?? 'claude', worktree, {
+          claudeAccount,
+          codexAccount,
+          teamRole,
+          remote,
+        });
+      if (deps.profiles.findVersion(profileId))
+        return createOnVersion(projectId, title, usableVersion(profileId), worktree, { teamRole, remote });
       // A model-profile chat: checked first, so no chat is made for a profile that isn't there.
       const profile = deps.profiles.getProfile(profileId);
       const chat = await createChat(projectId, title ?? profile.name, 'api', worktree, { teamRole });
@@ -1430,7 +1644,6 @@ export function registerIpc(deps: IpcDeps): {
 
   // ---- My accounts on every model whose CLI keeps one sign-in per folder ----
 
-  const FOR_NEW_CHATS = 'accountForNewChats';
   const forNewChats = (provider: AccountProvider): string | null => {
     const id = store.getSetting<Partial<Record<AccountProvider, string>>>(FOR_NEW_CHATS, {})[provider] ?? null;
     if (!id) return null;
@@ -1510,19 +1723,6 @@ export function registerIpc(deps: IpcDeps): {
     return null;
   });
 
-  handle('accounts:signIn', async ({ provider, id }) => {
-    if (provider === 'claude') {
-      const a = deps.claudeAccounts.get(id);
-      await deps.claudeSignIn(deps.claudeAccounts.configDir(a.id), a.name);
-    } else {
-      const a = deps.codexAccounts.get(id);
-      await deps.codexSignIn(deps.codexAccounts.home(a.id), a.name);
-    }
-    deps.forgetStatuses();
-    log.info('account_sign_in_opened', { provider, id });
-    return null;
-  });
-
   handle('accounts:setForNewChats', ({ provider, id }) => {
     (provider === 'claude' ? deps.claudeAccounts : deps.codexAccounts).get(id);
     store.setSetting(FOR_NEW_CHATS, {
@@ -1565,14 +1765,6 @@ export function registerIpc(deps: IpcDeps): {
     return null;
   });
 
-  handle('claudeAccounts:signIn', async ({ id }) => {
-    const a = deps.claudeAccounts.get(id);
-    await deps.claudeSignIn(deps.claudeAccounts.configDir(a.id), a.name);
-    deps.forgetStatuses();
-    log.info('claude_account_sign_in_opened', { id: a.id });
-    return null;
-  });
-
   handle('claudeAccounts:setHelper', ({ id }) => {
     deps.claudeAccounts.setHelper(id);
     return null;
@@ -1609,7 +1801,7 @@ export function registerIpc(deps: IpcDeps): {
     return { handoff, question: q && q.type === 'message' ? q.text : null, targets: handoffTargets(handoff) };
   });
 
-  handle('handoffs:send', async ({ id, text, confirmed, targetChatId, newChatProvider }) => {
+  handle('handoffs:send', async ({ id, text, confirmed, targetChatId, newChatProvider }, { remote }) => {
     const h = deps.handoffs.get(id);
     if (h.status !== 'draft') throw new UserError(`This handoff was already ${h.status}.`, 'sb_bad_transition');
     let target: Chat;
@@ -1617,7 +1809,7 @@ export function registerIpc(deps: IpcDeps): {
     else if (newChatProvider) {
       if (deps.tiers.get(newChatProvider)?.tier !== h.targetTier)
         throw new UserError(`That model isn't in Tier ${h.targetTier}.`, 'sb_bad_target');
-      target = await createChat(h.projectId, h.summary.slice(0, 80), newChatProvider);
+      target = await createChat(h.projectId, h.summary.slice(0, 80), newChatProvider, false, { remote });
     } else throw new UserError('Pick a chat to send it to.');
     // A paused or busy chat refuses before anything is stored.
     chats.checkCanStart(target.id);
@@ -1665,11 +1857,15 @@ export function registerIpc(deps: IpcDeps): {
     return store.getChat(id);
   });
 
-  /** What a chat has open is closed: its session, the files it holds, its terminals. */
-  const letGo = (id: number) => {
-    chats.closeChat(id);
+  /**
+   * What a chat has open is closed: its session with all its AI started, the files it holds, its terminals. Comes
+   * back once the programs are gone.
+   */
+  const letGo = (id: number): Promise<void> => {
+    const ended = chats.endChat(id);
     deps.locks?.releaseForChat(id, { force: true });
     deps.terminals.closeChat(id);
+    return ended;
   };
   const putAway = (chat: Chat) => {
     const team = teams.of(chat.id);
@@ -1683,10 +1879,14 @@ export function registerIpc(deps: IpcDeps): {
   const archive = async (id: number) => {
     if (chats.isBusy(id)) throw new UserError('Stop the chat before archiving it.');
     const chat = store.getChat(id);
-    // Before its worktree goes: Windows keeps a folder a shell stands in.
-    letGo(id);
+    // Before its worktree goes: Windows keeps a folder a shell or a dev server stands in.
+    const gone = letGo(id);
+    if (chat.worktreePath) await gone;
+    const copy = chat.worktreePath && (await deps.undo?.place(chat.worktreePath));
     await worktrees.remove(chat);
     putAway(chat);
+    // Its own copy of the project is gone, so its files can't go back any more.
+    if (copy) void deps.undo?.forget([copy], { force: true });
   };
   handle('chats:archive', async ({ id }) => {
     await archive(id);
@@ -1708,7 +1908,7 @@ export function registerIpc(deps: IpcDeps): {
     if (!empty || deps.terminals.list(id).length) return null;
     await deps.folders.forgetTranscript(id);
     if (chats.isBusy(id)) return null;
-    const projectId = discardIfEmpty({ store, folders: deps.folders, log, closing: (c) => chats.closeChat(c) }, id);
+    const projectId = discardIfEmpty({ store, folders: deps.folders, log, closing: (c) => void chats.endChat(c) }, id);
     if (projectId !== null) {
       vault.writeProjectIndex(projectId);
       vault.writeHome();
@@ -1864,6 +2064,11 @@ export function registerIpc(deps: IpcDeps): {
       deps.skills({ chatId }).some((s) => s.name.toLowerCase() === name && s.source !== 'claude'),
     log,
   };
+  /** The same for a message from a phone: a chat made for it on another AI is one a phone may start. */
+  const sendDepsFor = (remote: boolean): typeof sendDeps =>
+    remote
+      ? { ...sendDeps, createChat: (pid, title, provider) => createChat(pid, title, provider, false, { remote }) }
+      : sendDeps;
   // A helper: a worktree chat on the helper account, briefed with the task, which works beside this
   // one; its commits show here to merge. From /helper (my command, so it starts at once) or from
   // Claude's start_helper (after I approve it).
@@ -1923,6 +2128,12 @@ export function registerIpc(deps: IpcDeps): {
     isAnswering: (id: number) => chats.isAnswering(id),
     turnItem: (id: number) => chats.turnItem(id),
     commandSince: (id: number, since: number) => chats.commandSince(id, since),
+  };
+  /** What a chat works on, and that nothing new comes from it, when nothing does. */
+  const onWhat = (id: number): string | null => {
+    const silent = chats.silentWords(id);
+    const on = workingOn(chats.lastSent(id));
+    return silent ? `${on ?? 'a turn'} (silent: ${silent.replace(/^N/, 'n')})` : on;
   };
   /** A chat whose last turn I stopped, and that has done nothing since: it stays stopped. */
   const isStopped = (id: number) => {
@@ -2010,6 +2221,8 @@ export function registerIpc(deps: IpcDeps): {
     helpers: (id) => chats.hasHelpers(id),
     signs: (id) => turnSigns(chats.work(id), chats.waitingPermissions().find((w) => w.chatId === id)?.count ?? 0),
     stopped: isStopped,
+    endSilent: (id) => chats.endSilent(id),
+    busyWith: (id) => onWhat(id) ?? 'a turn',
     tellLead: (lead, from, about, text, quiet) => {
       try {
         answerInto(lead, from, about, text, quiet);
@@ -2215,7 +2428,7 @@ export function registerIpc(deps: IpcDeps): {
   const describeChat = (c: Chat, from: Chat, plan: PlanUsage | null) => {
     const usage = fullestText(plan);
     const busy = chats.isBusy(c.id);
-    const doing = busy ? workingOn(chats.lastSent(c.id)) : null;
+    const doing = busy ? onWhat(c.id) : null;
     const cards = chats.waitingPermissions().find((w) => w.chatId === c.id)?.count ?? 0;
     const huddle = huddleOf(c.id);
     const waitingTarget = waitingOn.get(c.id);
@@ -2258,6 +2471,52 @@ export function registerIpc(deps: IpcDeps): {
   };
   // The chats a chat can reach: the ones in its sidebar folder when it's filed in one (whatever
   // folder on disk each works in), else the ones in its project; and its own helpers either way.
+  // ---- What a new chat starts on when nobody says it (shared/new-chat-ai.ts) ----
+  const NEW_CHATS_ON_KEY = 'chats.newChatsOn';
+  /** Which AIs could answer when they were asked last; empty until then. */
+  let aisReady: Partial<Record<ProviderId, boolean>> = {};
+  const lookWhoIsReady = async (): Promise<void> => {
+    const all = Object.fromEntries((await deps.providerStatus()).map((x) => [x.id, x.ok && !x.unused]));
+    // That list only knows Gemini's program is here: whether it is signed in, the program says itself.
+    if (all.gemini && !all.claude && !all.codex && !deps.testRun)
+      all.gemini = (await deps.signIns.ready()).gemini === 'ready';
+    aisReady = all;
+  };
+  /** The one I chose for new chats, while it is there and can answer. */
+  const chosenForNewChats = (): NewChatAi | null => {
+    const id = store.getSetting<string | null>(NEW_CHATS_ON_KEY, null);
+    if (typeof id !== 'string') return null;
+    const version = deps.profiles.findVersion(id);
+    if (version) return { provider: version.on.provider, profileId: id };
+    const profile = deps.profiles.listProfiles().find((p) => p.id === id);
+    return profile && keyUsable(deps.profiles.getConnection(profile.connectionId))
+      ? { provider: 'api', profileId: id }
+      : null;
+  };
+  const pickNewChatAi = (): NewChatAi => {
+    const connections = new Map(deps.profiles.listConnections().map((c) => [c.id, c]));
+    return newChatAi({
+      chosen: chosenForNewChats(),
+      ready: aisReady,
+      onKeys: deps.profiles.listProfiles().map((p) => {
+        const c = connections.get(p.connectionId);
+        return { id: p.id, usable: keyUsable(c), tested: c?.check?.ok === true };
+      }),
+    });
+  };
+  /** The AIs are asked first, unless I chose one or there is no key that could be taken by mistake. */
+  const aiForNewChat = async (): Promise<NewChatAi> => {
+    if (!chosenForNewChats() && deps.profiles.listProfiles().length)
+      await lookWhoIsReady().catch((e: unknown) => log.warn('who_is_ready_failed', { error: String(e) }));
+    return pickNewChatAi();
+  };
+  /** Makes a chat on it. */
+  const createOnAi = async (projectId: number, title: string | undefined, ai: NewChatAi): Promise<Chat> => {
+    if (!ai.profileId) return createChat(projectId, title, ai.provider, false);
+    if (ai.provider !== 'api') return createOnVersion(projectId, title, usableVersion(ai.profileId));
+    const made = await createChat(projectId, title, 'api', false);
+    return store.setChatProfile(made.id, ai.profileId);
+  };
   // ---- The assistant: one helper at the top of the window (electron/chat/assistant.ts) ----
   const ASSISTANT_MODEL_KEY = 'assistant.model';
   type AssistantModel = {
@@ -2270,11 +2529,11 @@ export function registerIpc(deps: IpcDeps): {
   const assistantModel = (): AssistantModel => {
     const saved = store.getSetting<AssistantModel | null>(ASSISTANT_MODEL_KEY, null);
     if (saved && (PROVIDER_IDS as readonly string[]).includes(saved.provider)) return saved;
-    // The public edition starts on its first model profile, if there is one; Claude Code otherwise.
-    const first = deps.profiles.listProfiles()[0];
-    return deps.edition === 'private' || !first
-      ? { provider: 'claude', claudeAccount: null, profileId: null }
-      : { provider: 'api', claudeAccount: null, profileId: first.id };
+    // Otherwise as a new chat does. My own version of an AI I am signed in to is for chats.
+    const ai = pickNewChatAi();
+    return ai.provider === 'api' || !ai.profileId
+      ? { provider: ai.provider, claudeAccount: null, profileId: ai.profileId }
+      : { provider: 'claude', claudeAccount: null, profileId: null };
   };
   const assistantModelName = (m: AssistantModel) => {
     if (m.provider !== 'api')
@@ -2446,7 +2705,7 @@ export function registerIpc(deps: IpcDeps): {
     assistantProposals = [];
     if (!chat) return;
     try {
-      chats.closeChat(chat.id);
+      void chats.endChat(chat.id);
       deps.locks?.releaseForChat(chat.id, { force: true });
       store.purgeTempChat(chat.id);
     } catch (e) {
@@ -2457,6 +2716,7 @@ export function registerIpc(deps: IpcDeps): {
     const have = assistantChatNow();
     if (have) return have;
     if (!deps.crew) throw new UserError("The assistant isn't available in this build.");
+    if (!store.getSetting(ASSISTANT_MODEL_KEY, null)) await aiForNewChat();
     const m = assistantModel();
     if (m.provider === 'api') deps.profiles.getProfile(m.profileId ?? '');
     const project = await ensureGeneralProject();
@@ -2833,7 +3093,7 @@ export function registerIpc(deps: IpcDeps): {
         const rule = deniedByRules(call.command, [...deps.fixedDenyRules, ...denyRules(store)]);
         if (rule)
           throw new UserError(
-            `That command is covered by the user's safety rule ${rule}, so it can't run from here. They can change the rule themselves in Settings, Recording and privacy.`,
+            `That command is covered by the user's safety rule ${rule}, so it can't run from here. They can change the rule themselves in Settings, Privacy.`,
           );
         log.info('assistant_proposed_command');
         return assistantPropose(fromId, {
@@ -3064,7 +3324,7 @@ export function registerIpc(deps: IpcDeps): {
         }
         if (matches.length === 0) {
           lines.push(
-            'No verified directory match. the user can search the public MCP Registry in Settings, Tools and MCP.',
+            'No verified directory match. the user can search the public MCP Registry in Settings, Extra tools.',
           );
         }
         return lines.join('\n');
@@ -3394,7 +3654,7 @@ export function registerIpc(deps: IpcDeps): {
       assistantNote(
         {
           text: `Added the tool server "${prop.title}"`,
-          detail: `It works: ${probe.tools.length} ${probe.tools.length === 1 ? 'tool' : 'tools'}. It is in Settings, Tools and MCP.`,
+          detail: `It works: ${probe.tools.length} ${probe.tools.length === 1 ? 'tool' : 'tools'}. It is in Settings, Extra tools.`,
         },
         prop.turn,
       );
@@ -3458,7 +3718,7 @@ export function registerIpc(deps: IpcDeps): {
               tags: [
                 ...(c.teamRoleName?.trim() ? [`role ${c.teamRoleName.trim()}`] : []),
                 modelOf(c),
-                chats.isBusy(c.id) ? 'working' : 'idle',
+                chats.isBusy(c.id) ? chats.silentWords(c.id).replace(/^N/, 'silent: n') || 'working' : 'idle',
                 ...(c.pausedAt ? ['paused by the user'] : []),
                 ...(c.helperOf ? [`helper of chat ${c.helperOf}`] : []),
               ].join(', '),
@@ -3565,8 +3825,7 @@ export function registerIpc(deps: IpcDeps): {
             `Chat ${target.id} ("${target.title}") is paused by the user, so nothing was sent. Ask another chat, or ` +
             'set queue to true to leave it in its queue for when it goes on.'
           );
-        if (busy && !waits)
-          return busyText(target, modelOf(target), workingOn(chats.lastSent(target.id)), await usablePlanOf(target));
+        if (busy && !waits) return busyText(target, modelOf(target), onWhat(target.id), await usablePlanOf(target));
         // A chat that is only there for a while (a huddle's, the assistant's) has no later to answer to.
         const comesBack = !store.isTemp(from.id);
         const asker = [{ chat: from.id, about: aboutLine(text) }];
@@ -3593,7 +3852,7 @@ export function registerIpc(deps: IpcDeps): {
           });
           return queuedAnswer({
             target,
-            doing: chats.isBusy(target.id) ? (workingOn(chats.lastSent(target.id)) ?? 'a turn') : null,
+            doing: chats.isBusy(target.id) ? (onWhat(target.id) ?? 'a turn') : null,
             paused: Boolean(target.pausedAt),
             comesBack,
             outside,
@@ -3850,7 +4109,7 @@ export function registerIpc(deps: IpcDeps): {
     return d;
   });
   handle('deliverables:pendingCards', () =>
-    chats.pendingCards().flatMap(({ chatId, pending }) => {
+    chats.pendingCards().flatMap(({ chatId, pending, askedAt }) => {
       try {
         const chat = store.getChat(chatId);
         const project = store.getProject(chat.projectId);
@@ -3864,6 +4123,8 @@ export function registerIpc(deps: IpcDeps): {
             claudeAccount: chat.claudeAccount,
             profileId: chat.profileId,
             cwd: worktrees.cwd(chat),
+            permissionMode: chats.permissionModeOf(chat),
+            askedAt,
             pending,
           },
         ];
@@ -3936,21 +4197,21 @@ export function registerIpc(deps: IpcDeps): {
 
   // What I type (window, phone, Quick Ask) is noted, so a chat I tell to hand work on can carry my
   // words as my go-ahead (go-ahead.ts). Nothing a model sends comes through these.
-  handle('chats:send', async ({ chatId, text, attachmentIds }) => {
+  handle('chats:send', async ({ chatId, text, attachmentIds }, { remote }) => {
     typed(chatId, text);
-    const r = await routeAndSend(sendDeps, chatId, text, attachmentIds ?? []);
+    const r = await routeAndSend(sendDepsFor(remote), chatId, text, attachmentIds ?? []);
     // On a team, what it was stopped on goes on with what I say (teams.ts); here and in the ones below.
     teams.follow(r.chatId);
     return sent(r, text);
   });
 
-  handle('chats:sendNow', async ({ chatId, text, attachmentIds }) => {
+  handle('chats:sendNow', async ({ chatId, text, attachmentIds }, { remote }) => {
     typed(chatId, text);
     // A command or a message for another chat doesn't need this one stopped.
     const decision = deps.router.decide(store.getChat(chatId), text);
     return teams.steered(chatId, async () => {
       if (decision.kind === 'send' && decision.chat?.id === chatId) await chats.stopAndWait(chatId);
-      return sent(await routeAndSend(sendDeps, chatId, text, attachmentIds ?? []), text);
+      return sent(await routeAndSend(sendDepsFor(remote), chatId, text, attachmentIds ?? []), text);
     });
   });
 
@@ -3962,7 +4223,6 @@ export function registerIpc(deps: IpcDeps): {
   });
   // A chat whose last turn ended badly: what is wrong and, for a plan that is used up, when it is back and
   // whether it goes on by itself then (a reminder of mine in that chat, listed under Schedules).
-  const PLANS: ProviderId[] = ['claude', 'codex', 'gemini'];
   const goingOn = (chatId: number) => reminders.pending(chatId).filter((r) => r.mine && isGoOn(r.text));
   /** Takes back a chat's wait for its plan, and nothing else it waits for. Whether there was one. */
   const stopGoingOn = (chatId: number): boolean => {
@@ -3980,7 +4240,7 @@ export function registerIpc(deps: IpcDeps): {
     const c = chatOrNull(chatId);
     const last = chats.recent(chatId, 1)[0];
     if (!c || chats.isBusy(chatId) || !last || last.author !== 'app' || last.kind !== 'error') return null;
-    if (!PLANS.includes(c.provider) || !isUsageLimit(last.text)) return { kind: 'stopped', backAt: null, goesOn: null };
+    if (!isPlanUsedUp(c.provider, last.text)) return { kind: 'stopped', backAt: null, goesOn: null };
     const read = (fresh: boolean) =>
       planOf(c, fresh)
         .then((p) => planBackAt(planForModel(p, c.model)))
@@ -4073,13 +4333,19 @@ export function registerIpc(deps: IpcDeps): {
   handle('chats:queueMove', ({ id, chatId, toChatId }) => chats.moveQueued(id, toChatId, chatId));
   handle('chats:queueReorder', ({ chatId, ids }) => chats.reorderQueued(chatId, ids));
 
-  handle('routes:change', async ({ eventId, tier }) => {
-    const { chatId, projectId } = await changeRoute(sendDeps, eventId, tier);
+  handle('routes:change', async ({ eventId, tier }, { remote }) => {
+    const { chatId, projectId } = await changeRoute(sendDepsFor(remote), eventId, tier);
     return { chatId, projectId };
   });
 
   handle('chats:interrupt', async ({ chatId }) => {
-    await chats.interrupt(chatId);
+    // One that fell silent is no Stop of mine against what it does: what waits there goes out after it.
+    if (!chats.endSilent(chatId)) await chats.interrupt(chatId);
+    return null;
+  });
+  handle('chats:silent', ({ chatId, again }) => {
+    if (!(again ? chats.sendSilentAgain(chatId) : chats.endSilent(chatId)))
+      throw new UserError(chats.isBusy(chatId) ? 'It goes on again, so nothing was stopped.' : 'It has ended already.');
     return null;
   });
 
@@ -4161,7 +4427,7 @@ export function registerIpc(deps: IpcDeps): {
   };
   handle('usage:plan', async ({ refresh, accountId }) => {
     const p = claudeProvider();
-    if (!p?.planUsage) return noPlan('Claude Code is not available on this PC.');
+    if (!p?.planUsage) return noPlan('Claude Code is not available on this computer.');
     return p.planUsage(refresh ? 0 : 10 * 60_000, configDirOf(accountId));
   });
   handle('usage:summary', (input) => {
@@ -4193,7 +4459,7 @@ export function registerIpc(deps: IpcDeps): {
   handle('usage:account', async ({ accountId }) => {
     const p = claudeProvider();
     if (!p?.accountUsage)
-      return { account: null, plan: noPlan('Claude Code is not available on this PC.'), insights: null };
+      return { account: null, plan: noPlan('Claude Code is not available on this computer.'), insights: null };
     return p.accountUsage(configDirOf(accountId));
   });
 
@@ -4361,12 +4627,19 @@ export function registerIpc(deps: IpcDeps): {
   const projectsChanged = () => void cardsCurrent().catch(cardsFailed);
   // The first scan waits a moment and goes a project at a time, so it never slows the window opening.
   const cardStart = setTimeout(() => void cardsCurrent().catch(cardsFailed), 2500);
+  // Git may have been installed since "Chats" was made.
+  const historyStart = setTimeout(() => {
+    const general = store
+      .listProjects()
+      .find((p) => p.id === store.getSetting<number | null>(GENERAL_PROJECT_KEY, null));
+    if (general) void generalHistory(general.path);
+  }, 2500);
   const cardOr = async (cardIdGiven: string) => {
     cardIndex.flush();
     const known = cardById(deps.db, cardIdGiven);
     if (known) return known;
     await cardsCurrent();
-    const d = cardById(deps.db, cardIdGiven);
+    const d = cardById(deps.db, cardIdGiven) ?? cardByPathId(deps.db, cardIdGiven);
     if (!d) throw new UserError("That card isn't in the index anymore.");
     return d;
   };
@@ -4426,7 +4699,7 @@ export function registerIpc(deps: IpcDeps): {
     const abs = cardFile(cardDeps, d.card.scope, d.card.path);
     if (!existsSync(abs)) throw new UserError('That card is no longer on disk.');
     const err = await opener.openPath(abs);
-    if (err) throw new UserError(`Windows couldn't open it: ${err}`);
+    if (err) throw new UserError(`This computer couldn't open it: ${err}`);
     return null;
   });
   handle('cards:folders', ({ scope }) => cardFolders(cardDeps, scope));
@@ -4608,7 +4881,7 @@ export function registerIpc(deps: IpcDeps): {
   const endSkillDraft = (chatId: number) => {
     if (!skillDrafts.delete(chatId)) return;
     try {
-      chats.closeChat(chatId);
+      void chats.endChat(chatId);
       deps.locks?.releaseForChat(chatId, { force: true });
       store.purgeTempChat(chatId);
     } catch (e) {
@@ -4616,6 +4889,7 @@ export function registerIpc(deps: IpcDeps): {
     }
   };
   handle('skills:draft', async ({ name, request, current }) => {
+    if (!store.getSetting(ASSISTANT_MODEL_KEY, null)) await aiForNewChat();
     const m = assistantModel();
     if (m.provider === 'api') deps.profiles.getProfile(m.profileId ?? '');
     const project = await ensureGeneralProject();
@@ -4696,7 +4970,11 @@ export function registerIpc(deps: IpcDeps): {
 
   handle('chats:setOptions', ({ chatId, ...opts }) => chats.setOptions(chatId, opts));
 
-  handle('chats:rewind', ({ chatId, messageId, dryRun }) => chats.rewind(chatId, messageId, dryRun));
+  handle('chats:rewind', async ({ chatId, messageId, dryRun }) => {
+    // Claude keeps copies of its own, and those don't go back into Nightport's data either.
+    if (await deps.undo?.isOwn(worktrees.cwd(store.getChat(chatId)))) throw new UserError(PROBLEMS.own, UNDO_OWN);
+    return chats.rewind(chatId, messageId, dryRun);
+  });
 
   handle('chats:setPaused', ({ chatId, paused }) => chats.setPaused(chatId, paused));
 
@@ -4708,7 +4986,7 @@ export function registerIpc(deps: IpcDeps): {
 
   handle('chats:setRole', ({ chatId, role }) => {
     if (store.getChat(chatId).provider !== 'claude')
-      throw new UserError('Only Claude chats build or review. Codex, Gemini and Ollama have one role each.');
+      throw new UserError('Only Claude chats build or review. ChatGPT, Gemini and Ollama have one role each.');
     return store.setChatRole(chatId, role);
   });
 
@@ -4788,15 +5066,27 @@ export function registerIpc(deps: IpcDeps): {
   firstTick.unref?.();
   everyTick.unref?.();
   handle('schedules:list', () => schedules.list());
-  handle('schedules:create', async ({ name, prompt, provider, claudeAccount, projectId, folderId, cadence }) => {
+  handle('schedules:create', async (input, { remote }) => {
+    const { name, prompt, provider, claudeAccount, projectId, folderId, mode, cadence } = input;
+    if (mode === 'plan' && provider !== 'claude')
+      throw new UserError('Only Claude can be held to reading. Pick Claude, or let it change files.');
+    // From a phone it does no more by itself than a chat that phone starts. ChatGPT works in the project's folder
+    // either way, so its Auto only becomes that; what would turn into another job than asked for is refused.
+    const atMost = remote ? newAtMost(provider) : null;
+    const starts = mode && atMost ? stricterMode(mode, atMost) : mode;
+    if (starts !== mode && (provider === 'claude' || atMost === 'plan')) throw new UserError(SCHEDULE_NOT_FROM_PHONE);
     const chat = await createChat(projectId, name, provider, false, {
       claudeAccount: provider === 'claude' ? (claudeAccount ?? null) : null,
       listFolderId: folderId,
+      remote,
     });
+    if (starts) store.setChatOptions(chat.id, { permissionMode: starts });
     if (folderId !== null) followFolders([chat.id]);
     log.info('schedule_created', { chatId: chat.id, every: cadence.every });
     return schedules.create({ name, prompt, chatId: chat.id, cadence });
   });
+  // Changing, starting or taking on a schedule from a phone leaves its chat's mode as it is: it is the chat's own,
+  // as with a message that phone writes in it.
   handle('schedules:update', ({ id: sid, ...p }) => {
     try {
       return schedules.update(sid, p);
@@ -5026,6 +5316,10 @@ export function registerIpc(deps: IpcDeps): {
   };
   /** Huddles a team's lead asked for on its own: they end by themselves, once. What I add after is mine to end. */
   const selfEnding = new Set<number>();
+  /** Talks whose answer I asked for with the start: written once they agree, without another press. */
+  const answersItself = new Set<number>();
+  /** Stopped with "Stop and sum up": written up as soon as the rounds have wound down. */
+  const sumUp = new Set<number>();
   /** Their guests: nobody said yes to them on a card, so they only read. */
   const ideaGuests = new Set<number>();
   if (deps.crew) deps.crew.onlyReads = (chatId) => ideaGuests.has(chatId);
@@ -5048,6 +5342,17 @@ export function registerIpc(deps: IpcDeps): {
       // Their sessions end with the rounds; the chats stay (the room can open them, and Carry on
       // picks their sessions up again, context and all) until quit.
       for (const t of made) chats.closeChat(t);
+      const asked = sumUp.delete(h.state.id);
+      const settled = answersItself.has(h.state.id) && h.state.status === 'agreed' && h.state.mode !== 'plan';
+      if (h.state.ready && (asked || settled)) {
+        try {
+          finishHuddle(h.state.id);
+          return;
+        } catch (e) {
+          // It waits for me instead, as any other.
+          log.warn('huddle_answer_failed', { id: h.state.id, error: e instanceof Error ? e.message : String(e) });
+        }
+      }
       // One I stopped myself has nothing to tell me.
       if (!h.state.ready || h.state.stoppedByMe) return;
       // A team lead's short huddle for ideas: it writes up what it takes from it, with no click of mine.
@@ -5060,9 +5365,7 @@ export function registerIpc(deps: IpcDeps): {
         }
       }
       const topic = h.state.topic.trim().split(/\r?\n/)[0]!.slice(0, 80);
-      chats.alert(
-        `The huddle on "${topic}" waits for you. ${h.endNote} End it for the final write-up, or keep talking.`,
-      );
+      chats.alert(`They talked over "${topic}". ${h.endNote} Get the answer written up, or keep talking.`);
     };
     void h
       .run()
@@ -5077,12 +5380,18 @@ export function registerIpc(deps: IpcDeps): {
         over();
       });
   };
+  /** An answer nobody pressed for is there: the one message this talk sends. */
+  const answerReady = (h: Huddle) => {
+    if (!answersItself.has(h.state.id)) return;
+    chats.alert(`Your answer on "${h.state.topic.trim().split(/\r?\n/)[0]!.slice(0, 80)}" is ready.`);
+  };
   /** A folder huddle I ended: one member writes it up; a plan they agreed on goes out to work, the rest is told. */
   const writeUp = async (h: Huddle) => {
     const written = await h.conclude();
     const out = written ? h.outcome() : null;
     if (!out || huddleById(h.state.id) !== h) return;
     log.info('huddle_written_up', { id: h.state.id, by: out.by, status: h.state.status });
+    answerReady(h);
     if (h.state.mode === 'plan' && h.state.status === 'agreed') return handOut(h, out);
     shareOutcome(h, out);
     if (h.state.mode === 'plan') h.note(NOBODY_STARTED);
@@ -5091,18 +5400,18 @@ export function registerIpc(deps: IpcDeps): {
   /** "End huddle and create final handoff": only from my window or my paired phone, no model tool. */
   const finishHuddle = (hid: number): HuddleState => {
     const h = huddleById(hid);
-    if (!h) throw new UserError('That huddle is gone (they last until Nightport closes).');
+    if (!h) throw new UserError('That talk is gone (they last until Nightport closes).');
     const st = h.state;
-    if (st.status === 'running') throw new UserError('That huddle is still going: stop it first, or let them finish.');
-    if (st.concluding) throw new UserError('That huddle is being written up already.');
+    if (st.status === 'running') throw new UserError('That talk is still going: stop it first, or let them finish.');
+    if (st.concluding) throw new UserError('That talk is being written up already.');
     if (!st.ready)
       throw new UserError(
         h.answers().size
-          ? 'That huddle is written up already. Write in it to keep talking.'
-          : "Nobody answered in that huddle, so there's nothing to write up.",
+          ? 'That talk is written up already. Write in it to keep talking.'
+          : "Nobody answered in that talk, so there's nothing to write up.",
       );
     const writer = h.writer();
-    if (!writer) throw new UserError('Nobody in that huddle can write it up any more.');
+    if (!writer) throw new UserError('Nobody in that talk can write it up any more.');
     if (writer.pausedAt) throw new UserError(`"${writer.title}" writes it up, and it's paused. Resume it first.`);
     log.info('huddle_finish', { id: hid, by: writer.id, status: st.status });
     if (st.chatId === null)
@@ -5142,6 +5451,7 @@ export function registerIpc(deps: IpcDeps): {
     mode,
     rounds,
     critic,
+    answer,
   }: {
     folderId: number;
     topic: string;
@@ -5150,22 +5460,24 @@ export function registerIpc(deps: IpcDeps): {
     mode?: HuddleMode;
     rounds?: 1 | 3;
     critic?: boolean;
+    answer?: boolean;
   }) => {
     const running = huddles.get(folderId);
-    if (running?.state.status === 'running') throw new UserError('This folder already has a huddle going.');
+    if (running?.state.status === 'running') throw new UserError('This folder already has a talk going.');
     const allowed = huddleMembers(store.listChatsInListFolder(folderId));
     const members = [...new Set(memberIds)].map((mid) => allowed.find((c) => c.id === mid));
     if (members.some((m) => !m))
-      throw new UserError('A huddle takes Claude, Codex and Gemini chats from this folder only.');
+      throw new UserError('A talk takes Claude, ChatGPT and Gemini chats from this folder only.');
     // Each chat takes part as itself, with everything it knows, so it can't be in the
     // middle of something else.
     const busy = members.filter((m) => chats.isBusy(m!.id));
     if (busy.length)
       throw new UserError(
-        `${busy.map((m) => `"${m!.title}"`).join(' and ')} ${busy.length === 1 ? 'is' : 'are'} working: huddle when ${busy.length === 1 ? "it's" : "they're"} done, or stop ${busy.length === 1 ? 'it' : 'them'} first.`,
+        `${busy.map((m) => `"${m!.title}"`).join(' and ')} ${busy.length === 1 ? 'is' : 'are'} working: talk when ${busy.length === 1 ? "it's" : "they're"} done, or stop ${busy.length === 1 ? 'it' : 'them'} first.`,
       );
     refusePaused(members.map((m) => m!));
     const hid = ++huddleIds;
+    if (answer) answersItself.add(hid);
     // My files are already in each chat's own files folder.
     const files = huddleFiles(
       members.map((m) => m!.id),
@@ -5203,11 +5515,11 @@ export function registerIpc(deps: IpcDeps): {
   ) => {
     const lead = store.getChat(chatId);
     if (lead.helperOf || store.tempChats().some((t) => t.id === chatId))
-      throw new UserError("A helper or a huddle's own chat can't lead a huddle.");
+      throw new UserError("A helper or a talk's own chat can't lead a talk.");
     if (huddleMembers([lead]).length === 0)
-      throw new UserError('A huddle takes a Claude, Codex, Gemini or model-profile chat.');
+      throw new UserError('A talk takes a Claude, ChatGPT, Gemini or model-profile chat.');
     if (!joins && chatHuddles.get(chatId)?.state.status === 'running')
-      throw new UserError('This chat already has a huddle going.');
+      throw new UserError('This chat already has a talk going.');
     // Each model, or each model profile, joins once besides the chat itself. Two subscription
     // models at most (one Claude), like before; profiles fill the rest.
     const joinKey = (x: { provider: string; profileId?: string | null }) =>
@@ -5216,7 +5528,7 @@ export function registerIpc(deps: IpcDeps): {
     if (new Set(keys).size !== keys.length || keys.includes(joinKey(lead)))
       throw new UserError('Each model joins once, besides the chat itself.');
     if (extras.filter((x) => x.provider !== 'api').length > 2)
-      throw new UserError('At most two of Claude, Codex and Gemini join a huddle on one chat.');
+      throw new UserError('At most two of Claude, ChatGPT and Gemini join a talk on one chat.');
     for (const x of extras)
       if (
         x.provider === 'claude' &&
@@ -5240,7 +5552,7 @@ export function registerIpc(deps: IpcDeps): {
     return next;
   });
   /** A fresh chat that joins a huddle on one chat, on the model I picked for it. */
-  const makeGuest = (hid: number, lead: Chat, x: HuddleExtra, n: number): Chat => {
+  const makeGuest = (hid: number, lead: Chat, x: HuddleExtra, n: number, remote = false): Chat => {
     const who = x.provider === 'api' ? deps.profiles.getProfile(x.profileId).name : PROVIDER_NAMES[x.provider];
     const t = store.createHuddleChat(
       lead.id,
@@ -5253,6 +5565,14 @@ export function registerIpc(deps: IpcDeps): {
     // The model I picked for it (the room's chips); a profile brings its own.
     const pick = x.provider === 'api' ? undefined : guestModels()[guestModelKey(x)];
     if (pick) store.setChatOptions(t.id, pick);
+    if (remote) {
+      // Asked in from a phone, it does no more by itself than the chat it joins. Gemini can't be told to ask: there
+      // it only reads.
+      const atMost = modeFromPhone(lead, t.provider);
+      if (atMost === null) ideaGuests.add(t.id);
+      else if (stricterMode(t.permissionMode, atMost) !== t.permissionMode)
+        store.setChatOptions(t.id, { permissionMode: atMost });
+    }
     deps.folders.ensure(t.id);
     return t;
   };
@@ -5265,17 +5585,23 @@ export function registerIpc(deps: IpcDeps): {
     mode?: HuddleMode,
     /** A team lead's own: a few rounds, and it ends by itself. */
     itself = false,
-    { rounds, critic }: { rounds?: 1 | 3; critic?: boolean } = {},
+    {
+      rounds,
+      critic,
+      answer,
+      remote,
+    }: { rounds?: 1 | 3; critic?: boolean; answer?: boolean; /** Asked for on a phone. */ remote?: boolean } = {},
   ): HuddleState => {
-    if (ledHuddles.isWaiting(chatId)) throw new UserError('This chat already has a huddle about to start.');
+    if (ledHuddles.isWaiting(chatId)) throw new UserError('This chat already has a talk about to start.');
     const lead = checkChatHuddle(chatId, extras);
     // It takes part as itself, so it can't be busy with something else.
-    if (chats.isBusy(chatId)) throw new UserError("This chat is working: huddle when it's done, or stop it first.");
+    if (chats.isBusy(chatId)) throw new UserError("This chat is working: talk when it's done, or stop it first.");
     refusePaused([lead]);
     const hid = ++huddleIds;
     if (itself) selfEnding.add(hid);
+    if (answer) answersItself.add(hid);
     const made = extras.map((x, i) => {
-      const t = makeGuest(hid, lead, x, i);
+      const t = makeGuest(hid, lead, x, i, remote);
       if (itself) ideaGuests.add(t.id);
       return t.id;
     });
@@ -5303,8 +5629,8 @@ export function registerIpc(deps: IpcDeps): {
       chatId,
     );
   };
-  handle('huddle:startChat', ({ chatId, topic, extras, attachments, mode, rounds, critic }) =>
-    startChatHuddle(chatId, topic, extras, attachments, mode, false, { rounds, critic }),
+  handle('huddle:startChat', ({ chatId, topic, extras, attachments, mode, rounds, critic, answer }, { remote }) =>
+    startChatHuddle(chatId, topic, extras, attachments, mode, false, { rounds, critic, answer, remote }),
   );
   /*
    * A chat's own huddles: asked for by the chat (start_huddle, after my OK on its card), started
@@ -5335,6 +5661,7 @@ export function registerIpc(deps: IpcDeps): {
     outcome: (hid, by, text) => {
       const h = huddleById(hid);
       h?.addOutcome(by, text);
+      if (h) answerReady(h);
       if (h?.state.mode === 'plan' && h.state.status !== 'agreed') h.note(NOBODY_STARTED);
     },
     gaveUp: (hid) => huddleById(hid)?.unwritten(),
@@ -5343,11 +5670,11 @@ export function registerIpc(deps: IpcDeps): {
   const huddleById = (hid: number) => huddleList.find((h) => h.state.id === hid);
   handle('huddle:say', ({ id: hid, text, attachments }) => {
     const h = huddleById(hid);
-    if (h?.state.status !== 'running') throw new UserError('That huddle has ended; send to start a new one.');
+    if (h?.state.status !== 'running') throw new UserError('That talk has ended; send to start a new one.');
     const files: Record<number, number[]> = {};
     for (const [k, ids] of Object.entries(huddleFiles(h.state.members, attachments)))
       files[Number(k)] = h.state.runIn[Number(k)] ? copyFiles(Number(k), h.state.runIn[Number(k)]!, ids) : ids;
-    if (!h.say(text, files)) throw new UserError("That huddle is stopping. Send it again once it's stopped.");
+    if (!h.say(text, files)) throw new UserError("That talk is stopping. Send it again once it's stopped.");
     return null;
   });
   /*
@@ -5358,12 +5685,12 @@ export function registerIpc(deps: IpcDeps): {
   handle('huddle:continue', ({ id: hid, text, attachments }) => {
     const h = huddleById(hid);
     const run = huddleRuns.get(hid);
-    if (!h || !run) throw new UserError('That huddle is gone (they last until Nightport closes).');
-    if (h.state.status === 'running') throw new UserError('That huddle is still going: write in it instead.');
+    if (!h || !run) throw new UserError('That talk is gone (they last until Nightport closes).');
+    if (h.state.status === 'running') throw new UserError('That talk is still going: write in it instead.');
     const other = run.keep.get(run.key);
     if (other && other !== h && other.state.status === 'running')
       throw new UserError(
-        h.state.chatId !== null ? 'This chat has another huddle going.' : 'This folder has another huddle going.',
+        h.state.chatId !== null ? 'This chat has another talk going.' : 'This folder has another talk going.',
       );
     const missing = h.state.members.filter((m) => {
       try {
@@ -5373,7 +5700,7 @@ export function registerIpc(deps: IpcDeps): {
         return true;
       }
     });
-    if (missing.length) throw new UserError("A chat in this huddle is gone, so it can't carry on. Start a new one.");
+    if (missing.length) throw new UserError("A chat in this talk is gone, so it can't carry on. Start a new one.");
     const files: Record<number, number[]> = {};
     for (const [k, ids] of Object.entries(huddleFiles(h.state.members, attachments)))
       files[Number(k)] = h.state.runIn[Number(k)] ? copyFiles(Number(k), h.state.runIn[Number(k)]!, ids) : ids;
@@ -5385,8 +5712,10 @@ export function registerIpc(deps: IpcDeps): {
     go(h);
     return copyOf(h.state);
   });
-  handle('huddle:stop', ({ id: hid }) => {
-    huddleById(hid)?.stop();
+  handle('huddle:stop', ({ id: hid, sumUp: writeIt }) => {
+    const h = huddleById(hid);
+    if (writeIt && h?.state.status === 'running') sumUp.add(hid);
+    h?.stop();
     return null;
   });
   // Gone from the sidebar for good: a running one is stopped first, its own chats' sessions closed.
@@ -5404,7 +5733,7 @@ export function registerIpc(deps: IpcDeps): {
     const run = huddleRuns.get(hid);
     if (run) {
       if (run.keep.get(run.key) === h) run.keep.delete(run.key);
-      for (const t of run.made) chats.closeChat(t);
+      for (const t of run.made) void chats.endChat(t);
       huddleRuns.delete(hid);
     }
     log.info('huddle_deleted', { id: hid });
@@ -5412,40 +5741,40 @@ export function registerIpc(deps: IpcDeps): {
   });
   handle('huddle:pause', ({ id: hid }) => {
     const h = huddleById(hid);
-    if (h?.state.status !== 'running') throw new UserError('That huddle has already ended.');
+    if (h?.state.status !== 'running') throw new UserError('That talk has already ended.');
     h.pause();
     return null;
   });
   handle('huddle:resume', ({ id: hid }) => {
     const h = huddleById(hid);
-    if (h?.state.status !== 'running') throw new UserError('That huddle has already ended.');
+    if (h?.state.status !== 'running') throw new UserError('That talk has already ended.');
     h.resume();
     return null;
   });
   // Only from my own window (or my paired phone): no model tool extends a huddle.
   handle('huddle:extend', ({ id: hid }) => {
     const h = huddleById(hid);
-    if (h?.state.status !== 'running') throw new UserError('That huddle has already ended.');
-    if (!h.extend()) throw new UserError('A huddle can be given more time in its last 5 minutes.');
+    if (h?.state.status !== 'running') throw new UserError('That talk has already ended.');
+    if (!h.extend()) throw new UserError('A talk can be given more time in its last 5 minutes.');
     return h.state;
   });
-  handle('huddle:add', ({ id: hid, who }) => {
+  handle('huddle:add', ({ id: hid, who }, { remote }) => {
     const h = huddleById(hid);
     const run = huddleRuns.get(hid);
-    if (!h || !run) throw new UserError('That huddle is gone (they last until Nightport closes).');
+    if (!h || !run) throw new UserError('That talk is gone (they last until Nightport closes).');
     if (h.state.concluding) throw new UserError('It is being written up now. Add someone when that is done.');
     const lead = h.state.chatId;
     if ('chatId' in who) {
-      if (lead !== null) throw new UserError('A huddle on one chat takes fresh chats, not your other ones.');
+      if (lead !== null) throw new UserError('A talk on one chat takes fresh chats, not your other ones.');
       const c = huddleMembers(store.listChatsInListFolder(h.state.folderId)).find((x) => x.id === who.chatId);
-      if (!c) throw new UserError('A huddle takes Claude, Codex and Gemini chats from this folder only.');
-      if (h.state.members.length >= 6) throw new UserError('At most six chats take part in a huddle.');
+      if (!c) throw new UserError('A talk takes Claude, ChatGPT and Gemini chats from this folder only.');
+      if (h.state.members.length >= 6) throw new UserError('At most six chats take part in a talk.');
       if (chats.isBusy(c.id)) throw new UserError(`"${c.title}" is working: add it when it's done, or stop it first.`);
       refusePaused([c]);
       if (!h.add(c.id)) throw new UserError(`"${c.title}" can't join now.`);
     } else {
       if (lead === null) throw new UserError("Pick one of the folder's chats.");
-      if (run.made.length >= 7) throw new UserError('At most 7 extra models can join a huddle on one chat.');
+      if (run.made.length >= 7) throw new UserError('At most 7 extra models can join a talk on one chat.');
       const here = h.state.members
         .filter((m) => m !== lead)
         .map((m): HuddleExtra => {
@@ -5454,19 +5783,29 @@ export function registerIpc(deps: IpcDeps): {
             ? { provider: 'api', profileId: c.profileId! }
             : { provider: c.provider as 'claude' | 'codex' | 'gemini', claudeAccount: c.claudeAccount };
         });
-      const t = makeGuest(hid, checkChatHuddle(lead, [...here, who], true), who, run.made.length);
+      const t = makeGuest(hid, checkChatHuddle(lead, [...here, who], true), who, run.made.length, remote);
       run.made.push(t.id);
       if (h.state.ideas) ideaGuests.add(t.id);
-      if (!h.add(t.id)) throw new UserError("It can't join now: the huddle is stopping.");
+      if (!h.add(t.id)) throw new UserError("It can't join now: the talk is stopping.");
     }
     log.info('huddle_joined', { id: hid, members: h.state.members });
     return copyOf(h.state);
   });
   handle('huddle:stopMember', async ({ id: hid, chatId }) => {
     const h = huddleById(hid);
-    if (!h?.state.members.includes(chatId)) throw new UserError("That chat isn't in this huddle.");
+    if (!h?.state.members.includes(chatId)) throw new UserError("That chat isn't in this talk.");
     await chats.interrupt(h.state.runIn[chatId] ?? chatId);
     return null;
+  });
+  handle('huddle:leaveOut', ({ id: hid, chatId }, { remote }) => {
+    const h = huddleById(hid);
+    if (!h) throw new UserError('That talk is gone (they last until Nightport closes).');
+    // Whose yes a plan needs before it goes to work is decided on the PC.
+    if (remote && h.state.mode === 'plan')
+      throw new UserError('This talk plans work, so you can only leave someone out on the computer.');
+    if (!h.leaveOut(chatId)) throw new UserError("That one can't be left out now.");
+    log.info('huddle_left_out', { id: hid, chatId });
+    return copyOf(h.state);
   });
   handle('huddle:members', ({ folderId, huddleId }) => {
     // A huddle's own members (a chat's huddle: the chat and the fresh ones that joined it).
@@ -5487,7 +5826,7 @@ export function registerIpc(deps: IpcDeps): {
   // guest's hidden chat left in its own folder, and what each member wrote during the huddle.
   const filesOf = async (hid: number) => {
     const h = huddleById(hid);
-    if (!h) throw new UserError('That huddle is gone.');
+    if (!h) throw new UserError('That talk is gone.');
     const run = (m: number) => {
       const r = h.state.runIn[m];
       return r !== undefined && r !== m ? r : undefined;
@@ -5510,7 +5849,7 @@ export function registerIpc(deps: IpcDeps): {
   const huddleFile = async (hid: number, given: string) => {
     const abs = path.resolve(given);
     if (!path.isAbsolute(given) || !isListed(await filesOf(hid), abs) || deps.folders.refused(abs))
-      throw new UserError("That file isn't one this huddle made.");
+      throw new UserError("That file isn't one this talk made.");
     return abs;
   };
   const huddleLists = new SharedRun<HuddleFile[]>();
@@ -5556,7 +5895,7 @@ export function registerIpc(deps: IpcDeps): {
     if (given) target = await huddleFile(hid, given);
     else {
       const first = (await filesOf(hid))[0];
-      if (!first) throw new UserError('This huddle has made nothing yet.');
+      if (!first) throw new UserError('This talk has made nothing yet.');
       target = first.path;
     }
     if (deps.recordOpenForTests) deps.recordOpenForTests('folder', target);
@@ -5673,6 +6012,23 @@ export function registerIpc(deps: IpcDeps): {
     if (!remote) return now;
     const files = now.files.filter((f) => !phoneSecretChange(f));
     return { ...now, files, hiddenChanges: files.length < now.files.length };
+  });
+
+  handle('git:startHistory', async ({ chatId }) => {
+    const chat = store.getChat(chatId);
+    if (chat.worktreePath) throw new UserError('This chat works in its own copy, which has a history already.');
+    if (chats.isBusy(chatId)) throw new UserError('Wait for the chat to finish before turning this on.');
+    try {
+      await git.startHistory(worktrees.cwd(chat), isPhoneSecretPath);
+    } catch (e) {
+      if (e instanceof UserError) throw e;
+      log.warn('git_history_failed', { chatId, error: String(e) });
+      throw new UserError(
+        `Couldn't turn it on, and your files are as they were. ${e instanceof Error ? e.message : ''}`,
+      );
+    }
+    log.info('git_history_started', { chatId });
+    return null;
   });
 
   /** Counts under way, by folder and base: several panes asking at once share one. */
@@ -5866,33 +6222,61 @@ export function registerIpc(deps: IpcDeps): {
     return phoneChangeDiff({ ...of, status: () => Promise.resolve(now) }, asked);
   });
 
-  handle('git:stage', async ({ chatId, paths, stage }) => {
-    await git.stage(worktrees.cwd(store.getChat(chatId)), paths, stage);
+  /** What a phone may name of a chat's changed files, checked against what git lists this moment (phonePaths). */
+  const fromPhone = async (chatId: number, asked: readonly string[]) => {
+    const of = phoneChangesOf(chatId);
+    return phonePaths(of, (await of.status()).files, asked);
+  };
+  handle('git:stage', async ({ chatId, paths, stage }, { remote }) => {
+    const cwd = worktrees.cwd(store.getChat(chatId));
+    const these = remote ? await fromPhone(chatId, paths) : paths;
+    if (remote && stage) await phoneStage(git, cwd, these, () => fromPhone(chatId, these));
+    else await git.stage(cwd, these, stage);
     return null;
   });
 
-  handle('git:discard', async ({ chatId, path: rel }) => {
+  handle('git:discard', async ({ chatId, path: given }, { remote }) => {
     if (chats.isBusy(chatId)) throw new UserError('Wait for the chat to finish before discarding changes.');
-    await git.discard(worktrees.cwd(store.getChat(chatId)), rel);
+    const rel = remote ? (await fromPhone(chatId, [given]))[0]! : given;
+    await git.discard(worktrees.cwd(store.getChat(chatId)), rel, remote);
     log.info('git_discard', { chatId, path: rel });
     return null;
   });
 
-  handle('git:commit', async ({ chatId, message, all }, { remote }) => {
-    if (chats.isBusy(chatId)) throw new UserError('Wait for the chat to finish before committing.');
-    if (remote) {
-      // A phone's list leaves these out, so a commit from there must not take one along unseen.
-      const kept = (await worktrees.status(store.getChat(chatId))).files.filter(phoneSecretChange);
-      if (kept.some((f) => f.index !== ' ' && f.index !== '?'))
+  /** What a phone's list leaves out may not go along unseen in a commit it makes without naming files. */
+  const nothingLeftOut = async (chatId: number, all: boolean) => {
+    const of = phoneChangesOf(chatId);
+    const { files } = await of.status();
+    if (files.some((f) => phoneSecretChange(f) && f.index !== ' ' && f.index !== '?'))
+      throw new UserError(
+        'A file that may hold a key or a sign-in is staged, and this list leaves it out. Commit on your computer.',
+      );
+    if (!all) return files;
+    for (const f of files) {
+      // What I staged on the PC as it is now, I have seen there.
+      const more = f.untracked || f.worktree !== ' ';
+      if (phoneSecretChange(f) || (more && (await phoneNotThis(of, f.path)) !== null))
         throw new UserError(
-          'A file that may hold a key or a sign-in is staged, and this list leaves it out. Commit on the PC.',
-        );
-      if (all && kept.length)
-        throw new UserError(
-          'That would also commit a file that may hold a key or a sign-in, which this list leaves out. Turn off "Stage everything first" and stage the files you want, or commit on the PC.',
+          'That would also commit something this list leaves out: a file that may hold a key or a sign-in, or a link that leads elsewhere. Turn off "Stage everything first" and stage the files you want, or commit on your computer.',
         );
     }
-    const commit = await git.commit(worktrees.cwd(store.getChat(chatId)), message, all);
+    return files;
+  };
+  const commitListed = async (chatId: number, message: string, all: boolean) => {
+    const cwd = worktrees.cwd(store.getChat(chatId));
+    const files = await nothingLeftOut(chatId, all);
+    if (!all) return git.commit(cwd, message, false);
+    const listed = new Set(files.flatMap((f) => [f.path, f.origPath ?? f.path]).map((p) => p.replace(/\\/g, '/')));
+    return phoneCommitAll(git, cwd, message, listed, () => nothingLeftOut(chatId, true));
+  };
+  handle('git:commit', async ({ chatId, message, all, paths }, { remote }) => {
+    if (chats.isBusy(chatId)) throw new UserError('Wait for the chat to finish before committing.');
+    const cwd = worktrees.cwd(store.getChat(chatId));
+    const commit = !remote
+      ? await git.commit(cwd, message, all, paths)
+      : paths
+        ? await phoneCommit(git, cwd, message, await fromPhone(chatId, paths), () => fromPhone(chatId, paths))
+        : await commitListed(chatId, message, all);
     log.info('git_commit', { chatId, sha: commit.sha });
     return commit;
   });
@@ -5920,7 +6304,7 @@ export function registerIpc(deps: IpcDeps): {
       const { files } = await worktrees.status(chat);
       if (files.some(phoneSecretChange))
         throw new UserError(
-          "Some changes that may hold a key or a sign-in aren't committed, and only commits are merged. Review them on the PC, then merge.",
+          "Some changes that may hold a key or a sign-in aren't committed, and only commits are merged. Review them on your computer, then merge.",
         );
       if (files.length)
         throw new UserError("Some changes aren't committed yet, and only commits are merged. Commit them first.");
@@ -6033,6 +6417,32 @@ export function registerIpc(deps: IpcDeps): {
       throw new UserError(`Attach up to ${MAX_MESSAGE_FILES} files at a time.`);
     return r.filePaths.map((p) => folders.importFile(chatId, p));
   });
+  const screenSnip = new ScreenSnipWaiter({
+    openSnip: async () => {
+      await opener.openExternal('ms-screenclip:');
+    },
+    readClipboardPng: async () => {
+      if (!(await clipboard.has('image/png'))) return Buffer.alloc(0);
+      const items = await clipboard.read();
+      for (const item of items) {
+        if (!item.types.includes('image/png')) continue;
+        const blob = await item.getType('image/png');
+        return Buffer.from(await blob.arrayBuffer());
+      }
+      return Buffer.alloc(0);
+    },
+  });
+  handle('attachments:snipScreen', async ({ chatId, token }) => {
+    if (!screenSnip.supported) return null;
+    const res = await screenSnip.waitForSnip(token);
+    if (res.cancelled || !res.png || res.png.length === 0) return null;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    return folders.importData(chatId, `screen-snip-${stamp}.png`, new Uint8Array(res.png), true);
+  });
+  handle('attachments:cancelSnip', ({ token }) => {
+    screenSnip.cancel(token);
+    return null;
+  });
   handle('attachments:remove', ({ id }) => {
     folders.removeAttachment(id);
     return null;
@@ -6090,7 +6500,7 @@ export function registerIpc(deps: IpcDeps): {
   handle('chatFiles:workspaceBytes', ({ chatId, path: rel, max }) => folders.workspaceBytes(chatId, rel, max));
   handle('chatFiles:open', async ({ chatId, path: given, browser }, { remote }) => {
     if (browser) {
-      if (remote) throw new UserError('Only available on this PC.');
+      if (remote) throw new UserError('Only available on your computer.');
       const preview = await folders.previewFile(folders.viewable(chatId, given, true), true);
       const { openBrowserPreview } = await import('../browser-preview');
       await openBrowserPreview(preview, (url) => opener.openExternal(url));
@@ -6144,7 +6554,9 @@ export function registerIpc(deps: IpcDeps): {
   });
   handle('chatFiles:saveSnippet', ({ chatId, lang, text }) => folders.saveSnippet(chatId, lang, text));
 
-  handle('chatFiles:moveToLibrary', ({ chatId, path: rel }) => {
+  handle('chatFiles:moveToLibrary', ({ chatId, path: rel }, { remote }) => {
+    // In the Library it gets another name: a phone could open there what it can't open here.
+    if (remote) folders.viewable(chatId, rel);
     const note = vault.moveToLibrary(chatId, rel);
     deps.indexer.indexFile(note);
     vault.writeHome();
@@ -6326,7 +6738,7 @@ export function registerIpc(deps: IpcDeps): {
   };
 
   handle('research:importGemini', ({ chatId, title, report }, { remote }) => {
-    if (remote) throw new UserError('Only available on this PC.');
+    if (remote) throw new UserError('Only available on your computer.');
     const chat = store.getChat(chatId);
     const projectName = store.getProject(chat.projectId).name;
     const saved = saveResearch(
@@ -6394,24 +6806,60 @@ export function registerIpc(deps: IpcDeps): {
     return file;
   });
 
-  handle('data:backup', async () => {
-    let dir: string | null;
-    if (deps.saveDirForTests) dir = deps.saveDirForTests;
+  // One file with everything but the keys (electron/backup). The phone can't reach these (wire.ts).
+  const { backups } = deps;
+  const BACKUP_FILES = { name: 'Nightport backup', extensions: [BACKUP_EXTENSION] };
+  handle('backup:status', () => backups.status());
+  handle('backup:make', async () => {
+    let file: string | null;
+    if (deps.saveDirForTests) file = path.join(deps.saveDirForTests, backups.name());
+    else {
+      const win = deps.window();
+      const options: SaveDialogOptions = {
+        title: 'Back up to...',
+        defaultPath: path.join(app.getPath('documents'), backups.name()),
+        filters: [BACKUP_FILES],
+      };
+      const r = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+      file = r.canceled ? null : r.filePath || null;
+    }
+    return file ? backups.make(file) : null;
+  });
+  handle('backup:choose', async () => {
+    let file: string | null;
+    if (deps.saveDirForTests) file = path.join(deps.saveDirForTests, backups.name());
     else {
       const win = deps.window();
       const options: OpenDialogOptions = {
-        title: 'Back up the database to...',
-        properties: ['openDirectory', 'createDirectory'],
+        title: 'Choose a backup',
+        defaultPath: path.dirname(backups.status().last?.file ?? path.join(app.getPath('documents'), 'x')),
+        // A copy of the database alone is what Nightport made before 2.0.
+        filters: [{ ...BACKUP_FILES, extensions: [BACKUP_EXTENSION, 'db'] }],
+        properties: ['openFile'],
       };
       const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
-      dir = r.canceled ? null : (r.filePaths[0] ?? null);
+      file = r.canceled ? null : (r.filePaths[0] ?? null);
     }
-    if (!dir) return null;
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const file = path.join(dir, `switchboard-backup-${stamp}.db`);
-    deps.db.prepare('VACUUM INTO ?').run(file);
-    log.info('db_backup', { file });
-    return file;
+    return file ? backups.choose(file) : null;
+  });
+  handle('backup:work', () => restartStops());
+  handle('backup:putBack', async ({ id: chosen, stopWork }) => {
+    const ask = () => {
+      const stops = stopWork ? null : restartStops();
+      if (stops) throw new UserError(stops, 'backup_work');
+    };
+    ask();
+    await backups.putBack(chosen, ask);
+    deps.restart();
+    return null;
+  });
+  handle('backup:forget', () => {
+    backups.forget();
+    return null;
+  });
+  handle('backup:seen', () => {
+    backups.seen();
+    return null;
   });
 
   const storage = new Storage({
@@ -6432,7 +6880,10 @@ export function registerIpc(deps: IpcDeps): {
     archive,
     database: deps.info.database,
   });
-  handle('data:storage', () => storage.look());
+  handle('data:storage', async () => ({
+    ...(await storage.look()),
+    oldFiles: await oldWorkingBytes(vault.root, workingChats(deps.store.chatFolderUse())),
+  }));
   handle('data:cleanCopy', async ({ chatId }) => {
     await storage.clean(chatId);
     projectsChanged();
@@ -6584,9 +7035,20 @@ export function registerIpc(deps: IpcDeps): {
     toolEventLogFile: deps.toolEventLogFile,
     whenPlanEmpty: whenPlanEmpty(store),
     vaultExcluded: excludedFolders(deps.db),
+    closedFolders: closedFolders(vault.root, excludedFolders(deps.db)),
     alwaysAllowedFiles: alwaysAllowedFiles(store),
     projectProfiles: parseProjectProfileMap(store.getSetting<unknown>(PROJECT_PROFILES_SETTING_KEY, {})),
+    simpleView: store.simpleView(),
+    newChatMode: store.newChatMode(),
+    notices: store.notices(),
+    noticesBefore: store.noticesBefore(),
   }));
+
+  handle('settings:setSimpleView', ({ enabled }) => {
+    store.setSetting(SIMPLE_VIEW_SETTING_KEY, enabled);
+    log.info('simple_view_changed', { enabled });
+    return { simpleView: enabled };
+  });
 
   handle('settings:setProjectProfile', ({ projectId, profileId }) => {
     const cur = parseProjectProfileMap(store.getSetting<unknown>(PROJECT_PROFILES_SETTING_KEY, {}));
@@ -6604,16 +7066,33 @@ export function registerIpc(deps: IpcDeps): {
     return { files: kept };
   });
 
-  handle('settings:setVaultExcluded', ({ folders }) => {
-    const clean = folders.map((f) => ({ f, c: cleanFolder(f) }));
-    const bad = clean.filter((x) => !x.c).map((x) => x.f);
-    if (bad.length) throw new UserError(`These aren't folders in the vault: ${bad.slice(0, 5).join(', ')}.`);
-    const list = [...new Set(clean.map((x) => x.c!))];
+  const closeFolders = (folders: readonly string[]) => {
+    const had = excludedFolders(deps.db);
+    const list: string[] = [];
+    for (const f of folders) {
+      // One that is there already stays as it is, also when its folder is gone: only a new one is looked at.
+      const c = had.includes(f) ? { ok: true as const, folder: f } : closeFolder(vault.root, f);
+      if (!c.ok) throw new UserError(c.why);
+      if (!list.some((x) => x.toLowerCase() === c.folder.toLowerCase())) list.push(c.folder);
+    }
     store.setSetting(EXCLUDED_KEY, list);
     chats.applySettings();
     void cardIndex.rulesChanged().catch(cardsFailed);
     log.info('vault_excluded_changed', { count: list.length });
-    return list;
+    return closedFolders(vault.root, list);
+  };
+  handle('settings:setVaultExcluded', ({ folders }) => closeFolders(folders));
+  handle('settings:chooseVaultExcluded', async () => {
+    const win = deps.window();
+    const options: OpenDialogOptions = {
+      title: 'Choose a folder to close to AIs',
+      buttonLabel: 'Close this folder',
+      defaultPath: vault.root,
+      properties: ['openDirectory'],
+    };
+    const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    const dir = r.canceled ? undefined : r.filePaths[0];
+    return dir ? closeFolders([...excludedFolders(deps.db), dir]) : null;
   });
 
   handle('settings:setDenyRules', ({ rules }) => {
@@ -6789,6 +7268,12 @@ export function registerIpc(deps: IpcDeps): {
     return null;
   });
 
+  handle('settings:setNewChatMode', ({ mode }) => {
+    store.setNewChatMode(mode);
+    log.info('new_chat_mode_changed', { mode });
+    return null;
+  });
+  handle('settings:setNotices', (on) => store.setNotices(on));
   handle('settings:setWhenPlanEmpty', ({ value }) => {
     store.setSetting(PLAN_EMPTY_KEY, value);
     return null;
@@ -6862,7 +7347,7 @@ export function registerIpc(deps: IpcDeps): {
   handle('remote:pair', ({ name }) => remote().pair(name));
   handle('remote:revoke', ({ id }) => remote().revoke(id));
 
-  // My browser, for my chats (Settings, Browser): on and off, pairing, the sites it may act on.
+  // My browser, for my chats (Settings, Extra tools): on and off, pairing, the sites it may act on.
   const browser = () => {
     if (!deps.browser) throw new UserError('The browser link is not available in this build.');
     return deps.browser;
@@ -6899,7 +7384,13 @@ export function registerIpc(deps: IpcDeps): {
   handle('link:status', () => link().status());
   handle('link:setEnabled', ({ enabled }) => link().setEnabled(enabled));
   handle('link:setListen', ({ listen }) => link().setListen(listen));
+  handle('link:usePort', () => link().usePort());
   handle('link:pair', () => link().pair());
+  handle('link:answerTyped', ({ id, yes }) => link().typed?.answer(id, yes) ?? false);
+  handle('link:hideTyped', () => {
+    link().typed?.stop();
+    return null;
+  });
   handle('link:revoke', ({ id }) => {
     link().revoke(id);
     return link().status();
@@ -6933,7 +7424,7 @@ export function registerIpc(deps: IpcDeps): {
       const acct = deps.account;
       if (!acct) throw new UserError('Using the phone app away from home is not set up in this build.');
       if (!acct.status().signedIn)
-        throw new UserError('Sign in to your Nightport account first (Settings, Devices and phone).');
+        throw new UserError('Sign in to your Nightport account first (Settings, Your phone).');
     }
     return link().chooseRelay(on);
   });
@@ -7042,7 +7533,7 @@ export function registerIpc(deps: IpcDeps): {
     if (problem || !conn) throw new UserError(problem?.message ?? 'Speech to text has no connection to use.');
     const key = deps.secrets.getConnection(conn.id);
     if (!key && conn.kind === 'openai')
-      throw new UserError(`The connection "${conn.label}" has no API key. Add one in Settings, AIs and accounts.`);
+      throw new UserError(`The connection "${conn.label}" has no API key. Add one in Settings, Your AIs.`);
     const names = [...store.listProjects().map((p) => p.name), ...store.listFolders().map((f) => f.name)];
     const started = Date.now();
     const text = await transcribe({
@@ -7083,8 +7574,36 @@ export function registerIpc(deps: IpcDeps): {
       throw e;
     }
   });
+  handle('aiSignIn:ready', (input) => deps.signIns.ready(input?.again));
+  handle('aiSignIn:start', ({ ai, account, again }) => deps.signIns.start(ai, account, again));
+  handle('aiSignIn:status', ({ ai }) => deps.signIns.status(ai));
+  handle('aiSignIn:openAgain', ({ ai }) => deps.signIns.openAgain(ai));
+  handle('aiSignIn:copyLink', ({ ai }) => deps.signIns.copyLink(ai));
+  handle('aiSignIn:giveCode', ({ ai, code }) => deps.signIns.giveCode(ai, code));
+  handle('aiSignIn:check', ({ ai }) => deps.signIns.check(ai));
+  handle('aiSignIn:cancel', ({ ai }) => deps.signIns.cancel(ai));
+  handle('aiSignIn:openPage', ({ ai }) => deps.signIns.openPage(ai));
+  handle('aiSignIn:hello', (input) => {
+    if ('ai' in input) return deps.signIns.hello(input.ai, input.account);
+    if ('freeAi' in input) return helloOnFreeAi(chats.provider('ollama'), HELLO, os.tmpdir());
+    return helloOnKey(chats.provider('api'), apiTargetFor(profiles(), deps.secrets, input.profile), HELLO, os.tmpdir());
+  });
+  handle('aiSignIn:addKey', (input) =>
+    addKey(
+      {
+        connections: () => profiles().listConnections(),
+        keyOf: (cid) => deps.secrets.getConnection(cid),
+        add: addConnection,
+        change: changeConnection,
+        checked: (cid, ok, detail) => profiles().recordCheck(cid, ok, detail),
+        models: listModels,
+      },
+      input,
+    ),
+  );
   handle('connections:list', () => profiles().listConnections());
-  handle('connections:add', ({ key, ...input }) => {
+  /** The connection and its key are kept together or not at all. */
+  const addConnection = (input: Parameters<Profiles['addConnection']>[0], key?: string | null) => {
     const c = profiles().addConnection(input);
     try {
       if (key) deps.secrets.setConnection(c.id, key);
@@ -7094,8 +7613,9 @@ export function registerIpc(deps: IpcDeps): {
     }
     log.info('connection_added', { id: c.id, kind: c.kind });
     return profiles().getConnection(c.id);
-  });
-  handle('connections:update', ({ id: cid, key, kind: _kind, ...input }) => {
+  };
+  handle('connections:add', ({ key, ...input }) => addConnection(input, key));
+  const changeConnection = (cid: string, input: { label?: string; baseUrl?: string | null }, key?: string | null) => {
     const before = profiles().getConnection(cid);
     const baseUrl = input.baseUrl === undefined ? before.baseUrl : checkBaseUrl(before.kind, input.baseUrl);
     const moved = baseUrl !== before.baseUrl;
@@ -7119,11 +7639,15 @@ export function registerIpc(deps: IpcDeps): {
       chats.applySettings(answersThrough(profiles(), cid));
     }
     return profiles().getConnection(cid);
-  });
-  handle('connections:remove', ({ id: cid }) => {
-    profiles().removeConnection(cid);
+  };
+  handle('connections:update', ({ id: cid, key, kind: _kind, ...input }) => changeConnection(cid, input, key));
+  handle('connections:remove', ({ id: cid, profiles: withIt = [] }) => {
+    // Before anything is stopped: refused while something else runs on it.
+    profiles().mayRemoveConnection(cid, withIt);
+    chats.applySettings(answersThrough(profiles(), cid));
+    profiles().removeConnection(cid, withIt);
     deps.secrets.setConnection(cid, null);
-    log.info('connection_removed', { id: cid });
+    log.info('connection_removed', { id: cid, versions: withIt.length });
     return null;
   });
   handle('connections:models', async ({ id: cid }) => {
@@ -7144,6 +7668,16 @@ export function registerIpc(deps: IpcDeps): {
     }
   });
   handle('profiles:list', () => profiles().listProfiles());
+  handle('profiles:forNewChats', async () => ({
+    chosen: chosenForNewChats()?.profileId ?? null,
+    ai: await aiForNewChat(),
+  }));
+  handle('profiles:setForNewChats', ({ id: pid }) => {
+    if (pid !== null && !deps.profiles.findVersion(pid)) profiles().getProfile(pid);
+    store.setSetting(NEW_CHATS_ON_KEY, pid);
+    log.info('new_chats_on_changed', { chosen: pid !== null });
+    return null;
+  });
   handle('profiles:add', (input) => profiles().addProfile(input as ModelProfileInput));
   handle('profiles:update', ({ id: pid, ...input }) => {
     const before = profiles().getProfile(pid);
@@ -7158,12 +7692,207 @@ export function registerIpc(deps: IpcDeps): {
     return null;
   });
   handle('profiles:reorder', ({ ids }) => profiles().reorderProfiles(ids));
+  handle('versions:list', () => profiles().listVersions());
+  handle('versions:add', (input) => {
+    const made = profiles().addVersion(input as AiVersionInput);
+    log.info('version_added', { id: made.id, provider: made.on.provider });
+    return made;
+  });
+  handle('versions:update', async ({ id: vid, ...input }) => {
+    const before = profiles().getVersion(vid);
+    const after = profiles().updateVersion(vid, input as AiVersionInput);
+    const sameBase = after.on.provider === before.on.provider && after.on.account === before.on.account;
+    const [old, now] = [versionSettings(before), versionSettings(after)];
+    for (const c of store.chatsOnProfile(vid)) {
+      if (!sameBase) {
+        // Never moved to another AI behind my back: it stays with the one it talks to, under that one's name.
+        deps.emitChat(c.id, { kind: 'chat', chat: store.setChatProfile(c.id, null) });
+        tellVersionWords(c, before.always, undefined);
+      } else {
+        // A model or effort I picked in the chat itself stays.
+        if ((old.model !== now.model || old.effort !== now.effort) && c.model === old.model && c.effort === old.effort)
+          await chats.setOptions(c.id, now);
+        tellVersionWords(c, before.always, after.always);
+      }
+      if (!sameBase || before.always !== after.always) chats.renew(c.id);
+    }
+    return after;
+  });
+  handle('versions:remove', ({ id: vid }) => {
+    const { always } = profiles().getVersion(vid);
+    const on = store.chatsOnProfile(vid);
+    profiles().removeVersion(vid);
+    for (const c of on) {
+      deps.emitChat(c.id, { kind: 'chat', chat: store.getChat(c.id) });
+      tellVersionWords(c, always, undefined);
+      if (always) chats.renew(c.id);
+    }
+    return null;
+  });
+  handle('versions:reorder', ({ ids }) => profiles().reorderVersions(ids));
   handle('crews:list', () => profiles().listCrews());
   handle('crews:save', ({ createdAt: _c, ...crew }) => profiles().saveCrew(crew));
   handle('crews:remove', ({ id: cid }) => {
     profiles().removeCrew(cid);
     return null;
   });
+  handle('undo:copying', () => deps.undo?.copying() ?? []);
+  handle('undo:startWithout', ({ id }) => {
+    deps.undo?.startWithout(id);
+    return null;
+  });
+  const undone = <T>(a: UndoAnswer<T>): T => {
+    if (!a.ok) throw new UserError(a.problem.text, a.problem.code === 'own' ? UNDO_OWN : undefined);
+    return a.value;
+  };
+  const undoCwd = (chatId: number) => worktrees.cwd(store.getChat(chatId));
+  const undoOf = (): UndoMessages => {
+    if (!deps.undo) throw new UserError('There are no saved copies here.');
+    return deps.undo;
+  };
+  /** Null from the store: that turn is not this chat's, or went with age. */
+  const ofThisChat = <T>(a: UndoAnswer<T | null>): T => {
+    const value = undone(a);
+    if (value === null) throw new UserError("That message's saved copies are gone.");
+    return value;
+  };
+  const closed = (file: string) => folders.refusedSoon(file);
+  /** An AI at work in the chat would write while files go back. */
+  const resting = (chatId: number) => {
+    if (chats.isBusy(chatId)) throw new UserError('Wait for the chat to finish before undoing.');
+  };
+  handle('undo:messages', async ({ chatId }) =>
+    deps.undo ? undone(await deps.undo.list(chatId, undoCwd(chatId))) : [],
+  );
+  handle('undo:files', async ({ chatId, turn }) => ofThisChat(await undoOf().files(chatId, undoCwd(chatId), turn)));
+  handle('undo:answer', async ({ chatId, messageId }) =>
+    deps.undo
+      ? undone(await deps.undo.answer(chatId, undoCwd(chatId), messageId))
+      : { state: 'no copies' as const, turn: null, files: [] },
+  );
+  handle('undo:lines', async ({ chatId, messageId, file }) =>
+    ofThisChat(await undoOf().lines(chatId, undoCwd(chatId), messageId, file)),
+  );
+  handle('undo:turns', async ({ chatId, limit }) =>
+    deps.undo ? undone(await deps.undo.points(chatId, undoCwd(chatId), limit)) : [],
+  );
+  handle('undo:plan', async ({ chatId, turn }) => ofThisChat(await undoOf().plan(chatId, undoCwd(chatId), turn)));
+  handle('undo:planTo', async ({ chatId, turn }) =>
+    ofThisChat(await undoOf().plan(chatId, undoCwd(chatId), turn, true)),
+  );
+  handle('undo:beyond', async ({ chatId, turn }) => {
+    const from = ofThisChat(await undoOf().from(chatId, undoCwd(chatId), turn));
+    return beyondUndo(history.stepsFrom(chatId, from));
+  });
+  handle('undo:undo', async ({ chatId, turn, also, only }) => {
+    resting(chatId);
+    return ofThisChat(await undoOf().act(chatId, undoCwd(chatId), { how: 'undo', turn, also, only, closed }));
+  });
+  handle('undo:undoTo', async ({ chatId, turn, also }) => {
+    resting(chatId);
+    return ofThisChat(await undoOf().act(chatId, undoCwd(chatId), { how: 'undoTo', turn, also, closed }));
+  });
+  handle('undo:bringBack', async ({ chatId, undo, also }) => {
+    resting(chatId);
+    return ofThisChat(await undoOf().act(chatId, undoCwd(chatId), { how: 'bringBack', turn: undo, also, closed }));
+  });
+  handle('undo:finish', async ({ chatId, undo, also }) => {
+    resting(chatId);
+    return ofThisChat(await undoOf().act(chatId, undoCwd(chatId), { how: 'finish', turn: undo, also, closed }));
+  });
+  handle('undo:canUndo', async ({ chatId, requestId }) => {
+    const request = chats.pendingCard(chatId, requestId);
+    if (!request || !deps.undo) return 'no copies' as const;
+    return deps.undo.canUndo(chatId, request.tool, request.input, request.risk ?? null);
+  });
+  const phoneUndoOf = (chatId: number): PhoneUndoDeps => {
+    const cwd = undoCwd(chatId);
+    return {
+      home: os.homedir(),
+      turns: async (limit) => undone(await undoOf().points(chatId, cwd, limit)),
+      plan: async (turn, to, inside) => ofThisChat(await undoOf().plan(chatId, cwd, turn, to, inside)),
+      beyond: async (turn) => beyondUndo(history.stepsFrom(chatId, ofThisChat(await undoOf().from(chatId, cwd, turn)))),
+      act: async (what) => {
+        resting(chatId);
+        return ofThisChat(await undoOf().act(chatId, cwd, { ...what, closed }));
+      },
+      notKept: async () => undone(await undoOf().notKept(cwd)),
+      refused: closed,
+    };
+  };
+  handle('undo:phoneList', ({ chatId }) => phoneUndoList(phoneUndoOf(chatId)));
+  handle('undo:phonePlan', ({ chatId, turn }) => phoneUndoPlan(phoneUndoOf(chatId), turn));
+  handle('undo:phoneUndo', ({ chatId, ...ask }) => {
+    resting(chatId);
+    return phoneUndo(phoneUndoOf(chatId), ask);
+  });
+  const isGeneral = (projectId: number) => store.getSetting<number | null>(GENERAL_PROJECT_KEY, null) === projectId;
+  handle('undo:promise', async ({ chatId }) => {
+    const chat = store.getChat(chatId);
+    // These only read, and "No project" is a folder of Nightport's that I didn't choose.
+    if (!deps.undo || !changesFiles(chat.provider) || isGeneral(chat.projectId)) return 'not yet';
+    return deps.undo.promise(worktrees.cwd(chat));
+  });
+  const savedCopies = async (): Promise<SavedCopies> => {
+    const keep = undoKeep(store.getSetting(UNDO_KEEP, null));
+    const s = undone(await undoOf().space());
+    const of = await projectsOf(s.folders.map((f) => f.folder));
+    const rows = new Map<number | null, SavedCopiesOf>();
+    for (const f of s.folders) {
+      if (!f.files && !f.turns) continue;
+      const projectId = of.get(f.folder) ?? null;
+      const p = projectId === null ? null : store.getProject(projectId);
+      const row = rows.get(projectId) ?? {
+        projectId,
+        name: !p ? 'Folders that are in no project' : isGeneral(p.id) ? 'Chats without a project' : p.name,
+        files: 0,
+        messages: 0,
+      };
+      row.files += f.files;
+      row.messages += f.turns;
+      rows.set(projectId, row);
+    }
+    return {
+      bytes: s.bytes,
+      ...keep,
+      fits: s.bytes <= undoCap(keep),
+      big: s.big,
+      projects: [...rows.values()].sort(
+        (a, b) => Number(a.projectId === null) - Number(b.projectId === null) || a.name.localeCompare(b.name),
+      ),
+    };
+  };
+  /** An AI at work would go on without the copies its message began with. */
+  const nobodyAtWork = (projectId: number | null | 'all') => {
+    for (const p of store.listProjects())
+      if (projectId === 'all' || projectId === p.id)
+        for (const c of store.listChats(p.id))
+          if (chats.isBusy(c.id))
+            throw new UserError(`An AI is at work in "${c.title}". Try again when it is done, or stop it first.`);
+  };
+  handle('undo:space', savedCopies);
+  handle('undo:setLimits', async ({ days, gb }) => {
+    const keep = { days, gb };
+    undone(await undoOf().limits(days, undoCap(keep)));
+    store.setSetting(UNDO_KEEP, keep);
+    return savedCopies();
+  });
+  handle('undo:forget', async ({ projectId }) => {
+    nobodyAtWork(projectId);
+    if (projectId === 'all') undone(await undoOf().forget(null));
+    else {
+      const folders = undone(await undoOf().space()).folders.map((f) => f.folder);
+      const of = await projectsOf(folders);
+      undone(await undoOf().forget(folders.filter((f) => (of.get(f) ?? null) === projectId)));
+    }
+    return savedCopies();
+  });
+  handle('undo:freeBig', async () => {
+    nobodyAtWork('all');
+    undone(await undoOf().freeBig());
+    return savedCopies();
+  });
+  handle('undo:notKept', async ({ chatId }) => (deps.undo ? undone(await deps.undo.notKept(undoCwd(chatId))) : []));
   handle('locks:list', () => deps.locks?.list() ?? []);
   handle('locks:get', ({ resource }) =>
     deps.locks
@@ -7290,7 +8019,7 @@ export function registerIpc(deps: IpcDeps): {
         chats.note(chatId, `Project budget reached: effort lowered to ${d.downgradedEffort}${off}.`);
         return null;
       }
-      return !d.allowed ? `${d.reason} Resume it or raise its limit on the Team routing page.` : null;
+      return !d.allowed ? `${d.reason} Change it in Settings, Plans and usage, Limits for each project.` : null;
     };
   }
   handle('budgets:tiers', () => pacer.tiers());
@@ -7312,7 +8041,18 @@ export function registerIpc(deps: IpcDeps): {
     log.info('game_budget_set', { gameId: b.gameId, policy: b.onLimitReached });
     return b;
   });
-  handle('orchestrator:state', () => orchestrator.state());
+  handle('orchestrator:state', () => {
+    const state = orchestrator.state();
+    // "Chats" is no project of mine: it stands here only while a limit or a pause holds it, so that can be taken away.
+    const held = ({ budget: b }: (typeof state.games)[number]) =>
+      b.paused || b.globalMaxPercent !== null || Object.keys(b.perProvider).length > 0;
+    return {
+      ...state,
+      games: state.games.flatMap((g) =>
+        !isGeneral(Number(g.gameId)) ? [g] : held(g) ? [{ ...g, gameName: 'Chats without a project' }] : [],
+      ),
+    };
+  });
   handle('orchestrator:saveRole', (input) => orchestrator.saveRole(input));
   handle('orchestrator:removeRole', ({ id: roleId }) => {
     orchestrator.removeRole(roleId);
@@ -7522,7 +8262,7 @@ export function registerIpc(deps: IpcDeps): {
       throw new UserError(`Job ${jobId} is not awaiting approval.`);
     }
     if (!deps.testRun) {
-      const name = CREATE_NAMES[job.provider] ?? job.provider;
+      const name = CREATE_NAMES[job.provider as keyof typeof CREATE_NAMES] ?? job.provider;
       const ok = await asker.ask({
         title: `Make this ${job.assetKind === 'sfx' ? 'sound' : 'model'} with ${name}?`,
         body: `It costs about $${job.estimatedUsd.toFixed(2)} on your ${name} account. Prompt: ${job.prompt.slice(0, 240)}`,
@@ -7540,6 +8280,23 @@ export function registerIpc(deps: IpcDeps): {
     const denied = deps.createStudio.denyJob(jobId);
     log.info('create_job_denied', { id: denied.id, provider: denied.provider });
     return CreateStudioService.sanitizeForRenderer(denied);
+  });
+
+  // A picture for a project, from Files and media: counted with the day's Gemini pictures and the spend cap.
+  handle('createStudio:makePicture', ({ projectId, prompt, maker }) => {
+    if (!deps.createStudio) throw new UserError('Create Studio is not initialized.');
+    const project = store.getProject(projectId);
+    images.checkPicture(prompt, maker);
+    const job = deps.createStudio.makePicture({
+      projectId,
+      prompt,
+      maker,
+      estimatedUsd: maker === 'gemini' ? images.geminiPrice() : 0,
+      repo: project.path,
+      make: () => images.picture({ prompt, maker }),
+    });
+    log.info('create_picture_started', { id: job.id, maker, estimatedUsd: job.estimatedUsd });
+    return CreateStudioService.sanitizeForRenderer(job);
   });
 
   // Embedded Android emulator and USB device bridge (desktop only).
@@ -7602,6 +8359,11 @@ export function registerIpc(deps: IpcDeps): {
       robloxGates.set(projectId, roblox.gate(projectId));
       await cardIndex.scanSlowly([root.scope]);
     },
+    // Of this project only: another one's drive may be away.
+    current: async (projectId) => {
+      const root = cardRootOf(projectId);
+      if (root) await cardIndex.current(root.scope);
+    },
   });
   /** The window asked how it stands, or changed that: the Brain's notes go by the same answer. */
   const robloxSays = <T>(projectId: number, answer: T): T => {
@@ -7616,7 +8378,7 @@ export function registerIpc(deps: IpcDeps): {
   handle('roblox:knowledge', async ({ projectId }) => {
     robloxSays(projectId, roblox.state(projectId));
     await robloxReading.get(projectId);
-    return roblox.knowledge(projectId);
+    return roblox.knowledgeNow(projectId);
   });
   handle('roblox:addKnowledge', ({ projectId, fingerprint }) => roblox.addKnowledge(projectId, fingerprint));
   // The built-in development knowledge, for the project in front (or none). Asked anew each time, so turning Roblox
@@ -7639,7 +8401,7 @@ export function registerIpc(deps: IpcDeps): {
         ? (findOnPath(name + '.exe') ?? findOnPath(name + '.cmd') ?? findOnPath(name + '.bat'))
         : findOnPath(name),
     node: nodeProgram,
-    git: (cwd, args) => runGit(args, { cwd, timeout: 30000, maxBuffer: 16 * 1024 * 1024 }),
+    git: (cwd, args) => gitLook(args, { cwd, timeout: 30000, maxBuffer: 16 * 1024 * 1024 }),
     changed: (id) => deps.verificationChanged?.(id),
     ended: (run) => deps.verificationChanged?.(run.projectId),
     log: (event, data) => log.info(event, data),
@@ -7699,7 +8461,7 @@ export function registerIpc(deps: IpcDeps): {
     },
     archiveChat: (chatId) => {
       const chat = store.getChat(chatId);
-      letGo(chatId);
+      void letGo(chatId);
       putAway(chat);
     },
     inUse: (chatId) =>
@@ -7875,6 +8637,41 @@ export function registerIpc(deps: IpcDeps): {
     return null;
   });
 
+  // ---- The page or app beside a chat (electron/preview) ----
+  const shown = async <T>(fn: (previews: Previews) => T | Promise<T>): Promise<T> => {
+    if (!deps.previews) throw new UserError('Pages can only be shown in the window on your computer.');
+    try {
+      return await fn(deps.previews);
+    } catch (e) {
+      if (e instanceof PreviewError) throw new UserError(e.message);
+      throw e;
+    }
+  };
+  handle('running:find', ({ chatId, said }) => shown((p) => p.find(worktrees.cwd(store.getChat(chatId)), said)));
+  handle('running:show', ({ chatId, what, size }) =>
+    shown((p) => p.show(chatId, worktrees.cwd(store.getChat(chatId)), what, size)),
+  );
+  handle('running:place', ({ chatId, bounds, size }) => shown((p) => p.place(chatId, bounds, size)));
+  handle('running:cover', ({ chatId, covered }) => shown((p) => p.cover(chatId, covered)));
+  handle('running:again', ({ chatId }) => shown((p) => p.again(chatId)));
+  handle('running:enter', ({ chatId }) => shown((p) => p.enter(chatId)));
+  handle('running:pick', ({ chatId }) => shown((p) => p.pick(chatId)));
+  handle('running:stopPick', ({ chatId }) => shown((p) => p.stopPick(chatId)));
+  handle('running:picture', ({ chatId }) =>
+    shown(async (p) => {
+      const png = await p.picture(chatId);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      return folders.importData(chatId, `page-${stamp}.png`, png);
+    }),
+  );
+  handle('running:openOutside', async ({ url }) => {
+    const address = localAddress(url);
+    if (!address) throw new UserError('Only an address on this computer opens from here.');
+    await opener.openExternal(address);
+    return null;
+  });
+  handle('running:close', ({ chatId }) => shown((p) => p.close(chatId)));
+
   handle('android:status', () => requireAndroid().firstStatus());
   handle('android:refresh', () => requireAndroid().lookAgain());
   handle('android:startEmulator', (input) => requireAndroid().startEmulator(input));
@@ -7954,7 +8751,7 @@ export function registerIpc(deps: IpcDeps): {
     requireQuickAsk().hide();
     return null;
   });
-  handle('quickAsk:targets', () => {
+  handle('quickAsk:targets', async () => {
     const qa = requireQuickAsk();
     const status = qa.status();
     const projects = store.listProjects();
@@ -7985,9 +8782,7 @@ export function registerIpc(deps: IpcDeps): {
       recent[0]?.id ??
       combined[0]?.id ??
       null;
-    const profileList = deps.profiles.listProfiles();
-    const defaultProfileId = deps.edition === 'public' ? (profileList[0]?.id ?? null) : null;
-    const defaultProvider: ProviderId = defaultProfileId ? 'api' : 'claude';
+    const { provider: defaultProvider, profileId: defaultProfileId } = await aiForNewChat();
     const generalId = store.getSetting<number | null>(GENERAL_PROJECT_KEY, null);
     const defaultProjectId = (generalId && projectById.has(generalId) ? generalId : null) ?? projects[0]?.id ?? null;
     return {
@@ -8030,21 +8825,18 @@ export function registerIpc(deps: IpcDeps): {
       target = store.getChat(chatId);
     } else {
       const pid = projectId ?? (await ensureGeneralProject()).id;
-      if (profileId) {
+      if (profileId && deps.profiles.findVersion(profileId)) {
+        target = await createOnVersion(pid, undefined, usableVersion(profileId));
+      } else if (profileId) {
         const profile = deps.profiles.getProfile(profileId);
         const made = await createChat(pid, undefined, 'api', false);
         target = store.setChatProfile(made.id, profile.id);
       } else {
-        const chosenProvider =
-          provider ?? (deps.edition === 'public' && deps.profiles.listProfiles().length ? 'api' : 'claude');
-        if (chosenProvider === 'api') {
-          const firstProfile = deps.profiles.listProfiles()[0];
-          if (!firstProfile) throw new UserError('Add a model profile in Settings first.');
-          const made = await createChat(pid, undefined, 'api', false);
-          target = store.setChatProfile(made.id, firstProfile.id);
-        } else {
-          target = await createChat(pid, undefined, chosenProvider, false);
-        }
+        target = await createOnAi(
+          pid,
+          undefined,
+          provider && provider !== 'api' ? { provider, profileId: null } : await aiForNewChat(),
+        );
       }
     }
     const attachmentIds: number[] = [];
@@ -8132,14 +8924,15 @@ export function registerIpc(deps: IpcDeps): {
         const pid = (await ensureGeneralProject()).id;
         // On the model I used last: that one is connected.
         const last = store.pinnedChats(1).recent[0];
-        const profiles = deps.profiles.listProfiles();
-        const profile =
-          !last || last.provider === 'api'
-            ? (profiles.find((p) => p.id === last?.profileId) ?? profiles[0])
-            : undefined;
-        const provider = last && last.provider !== 'api' ? last.provider : 'claude';
-        const made = await createChat(pid, undefined, profile ? 'api' : provider, false);
-        if (profile) store.setChatProfile(made.id, profile.id);
+        const stillThere =
+          last && (last.provider !== 'api' || deps.profiles.listProfiles().some((p) => p.id === last.profileId));
+        const made = await createOnAi(
+          pid,
+          undefined,
+          stillThere
+            ? { provider: last.provider, profileId: last.provider === 'api' ? last.profileId : null }
+            : await aiForNewChat(),
+        );
         // A page is a stranger's words: a chat made to read one asks before it does anything.
         target = store.setChatOptions(made.id, { permissionMode: 'default' });
       }
@@ -8194,7 +8987,7 @@ export function registerIpc(deps: IpcDeps): {
       deps.quickAsk?.showMain();
       return asker.ask({
         title: `Let chats act on ${site} without asking?`,
-        body: 'They may click and type there as you. Sign-in, payment, account and settings pages still ask each time. You can take it off the list in Settings, Browser.',
+        body: 'They may click and type there as you. Sign-in, payment, account and settings pages still ask each time. You can take it off the list in Settings, Extra tools.',
         confirm: 'Allow this site',
       });
     },
@@ -8228,6 +9021,41 @@ export function registerIpc(deps: IpcDeps): {
   app.on('browser-window-focus', () => {
     deps.forgetStatuses();
     setupService.forget();
+  });
+  // The free AI on this computer (electron/free-ai). Nothing is fetched before a size is pressed.
+  const freeAi = createFreeAi({
+    userData: deps.info.userData,
+    store,
+    log,
+    testRun: Boolean(deps.testRun),
+    window: deps.window,
+    changed: () => {
+      deps.forgetStatuses();
+      setupService.forget();
+    },
+  });
+  handle('freeAi:look', () => freeAi.look());
+  handle('freeAi:get', ({ size }) => freeAi.get(size));
+  handle('freeAi:pause', () => freeAi.pause());
+  handle('freeAi:resume', () => freeAi.resume());
+  handle('freeAi:cancel', () => freeAi.cancel());
+  handle('freeAi:remove', ({ size }) => freeAi.remove(size));
+  handle('freeAi:checkNewer', () => freeAi.checkNewer());
+  handle('freeAi:update', () => freeAi.update());
+  handle('freeAi:openPage', async () => {
+    await opener.openExternal(DOWNLOAD_PAGE);
+    return null;
+  });
+  void freeAi.boot();
+  const practiceSandbox = new PracticeSandbox();
+  handle('firstStart:get', () => store.firstStartState());
+  handle('firstStart:save', (patch) => store.saveFirstStartState(patch));
+  handle('practice:prepare', () => practiceSandbox.prepare());
+  handle('practice:apply', () => practiceSandbox.apply());
+  handle('practice:undo', () => practiceSandbox.undo());
+  handle('practice:cleanup', () => {
+    practiceSandbox.cleanup();
+    return null;
   });
   handle('setup:pasteText', ({ id: clientId }) => setupService.pasteText(clientId));
   handle('setup:connectClient', ({ id: clientId }) => setupService.connectClient(clientId));
@@ -8433,10 +9261,15 @@ export function registerIpc(deps: IpcDeps): {
   return {
     workNow,
     ask: asker,
-    pageGone: () => chats.dropHolds(),
+    pageGone: () => {
+      screenSnip.cancel();
+      chats.dropHolds();
+    },
     dispose: () => {
+      screenSnip.cancel();
       assistantClosing = true;
       localVoice.dispose();
+      freeAi.close();
       games.dispose();
       clearTimeout(firstTick);
       clearInterval(everyTick);
@@ -8446,6 +9279,7 @@ export function registerIpc(deps: IpcDeps): {
       broadcast.dispose();
       answersBack.close();
       clearTimeout(cardStart);
+      clearTimeout(historyStart);
       cardIndex.close();
     },
   };

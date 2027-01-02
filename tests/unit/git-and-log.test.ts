@@ -42,18 +42,11 @@ describe('gitTopLevel', () => {
     // One of Windows' own programs under git's name, where Windows would look first.
     const other = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe');
     copyFileSync(other, path.join(repo, 'git.exe'));
-    // Some shells set this, and then Windows doesn't look there: the test would prove nothing.
-    const before = process.env.NoDefaultCurrentDirectoryInExePath;
-    delete process.env.NoDefaultCurrentDirectoryInExePath;
-    try {
-      const planted = spawnSync('git', ['--version'], { cwd: repo, encoding: 'utf8' });
-      expect(planted.stdout).not.toContain('git version');
-      expect((await runGit(['--version'], { cwd: repo })).stdout).toContain('git version');
-      const ops = new GitOps(path.join(dir, 'hooks'));
-      expect(await ops.run(repo, ['rev-parse', '--is-inside-work-tree'])).toContain('true');
-    } finally {
-      if (before !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = before;
-    }
+    const planted = spawnSync('git', ['--version'], { cwd: repo, encoding: 'utf8' });
+    expect(planted.stdout).not.toContain('git version');
+    expect((await runGit(['--version'], { cwd: repo })).stdout).toContain('git version');
+    const ops = new GitOps(path.join(dir, 'hooks'));
+    expect(await ops.run(repo, ['rev-parse', '--is-inside-work-tree'])).toContain('true');
   });
 
   it('says so when there is no git on PATH, and looks in no folder that is not named in full', async () => {

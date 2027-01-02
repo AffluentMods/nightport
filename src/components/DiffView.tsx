@@ -106,16 +106,19 @@ interface Props {
   comments?: readonly DiffComment[];
   onSaveComment?(comment: DiffComment): void;
   onDeleteComment?(id: string): void;
+  /** There is room for old and new next to each other: shown so until I choose. */
+  wide?: boolean;
 }
 
-export function DiffView({ diff, path, comments = [], onSaveComment, onDeleteComment }: Props) {
-  const [sideBySide, setSideBySide] = useState<boolean>(() => {
+export function DiffView({ diff, path, comments = [], onSaveComment, onDeleteComment, wide = false }: Props) {
+  const [chosen, setChosen] = useState<string | null>(() => {
     try {
-      return localStorage.getItem(MODE_KEY) === 'split';
+      return localStorage.getItem(MODE_KEY);
     } catch {
-      return false;
+      return null;
     }
   });
+  const sideBySide = chosen === null ? wide : chosen === 'split';
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
 
@@ -132,9 +135,10 @@ export function DiffView({ diff, path, comments = [], onSaveComment, onDeleteCom
 
   const toggleMode = () => {
     const next = !sideBySide;
-    setSideBySide(next);
+    const mode = next ? 'split' : 'unified';
+    setChosen(mode);
     try {
-      localStorage.setItem(MODE_KEY, next ? 'split' : 'unified');
+      localStorage.setItem(MODE_KEY, mode);
     } catch {
       // Ignore storage error.
     }

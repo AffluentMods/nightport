@@ -102,6 +102,7 @@ export function ChatPicker({
   const modelOf = (c: ChatCandidate) => {
     const who = c.account ? r.name(c.account) : null;
     if (c.provider === 'api') return who ?? 'Model profile';
+    if (c.profileName) return r.name(c.profileName);
     return who ? `${MODEL_NAMES[c.provider]}, ${who}` : MODEL_NAMES[c.provider];
   };
   const row = (c: ChatCandidate, here: boolean) => {

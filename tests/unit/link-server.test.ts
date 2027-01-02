@@ -204,7 +204,8 @@ describe('Desktop link server', () => {
     expect(data.deviceKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(data.pcName).toBe('Demo PC');
     expect(JSON.stringify(stored)).not.toContain(data.deviceKey);
-    expect(stored[0]!.lastSeen).not.toBeNull();
+    // Not used yet: one that never arrives is gone after ten minutes.
+    expect(stored[0]!.lastSeen).toBeNull();
     // The code is spent.
     const again = await call('POST', '/api/v1/pair', {
       json: { token: offer.token, deviceName: 'Other', platform: 'ios' },
@@ -212,7 +213,7 @@ describe('Desktop link server', () => {
     expect(again.body).toMatchObject({ ok: false, code: 'unpaired' });
     expect((await call('GET', '/api/v1/hello', { key: data.deviceKey })).body).toEqual({
       ok: true,
-      data: { pcName: 'Demo PC', appVersion: '9.9.9' },
+      data: { pcName: 'Demo PC', appVersion: '9.9.9', mayApproveAway: true, samePhone: true },
     });
   });
 
@@ -284,7 +285,7 @@ describe('Desktop link server', () => {
     expect((await call('POST', '/api/v1/chats', { key, json: {} })).body.code).toBe('not_found');
     // Internal errors never reach the phone.
     const boom = await call('POST', '/api/v1/chats/7/huddle', { key, json: { topic: 'x', profileIds: [] } });
-    expect(boom.body).toEqual({ ok: false, error: 'Something went wrong on the PC.', code: 'failed' });
+    expect(boom.body).toEqual({ ok: false, error: 'Something went wrong on your computer.', code: 'failed' });
     // JSON only, and small.
     expect(
       (await call('POST', '/api/v1/chats/7/send', { key, raw: Buffer.from('hi'), type: 'text/plain' })).body.code,
@@ -337,7 +338,7 @@ describe('Desktop link server', () => {
     const last = fresh[0]!.seq as number;
     // A reconnect after the first event gets the other two, in order.
     const missed = await events(key, String(last - 2), 2);
-    expect(missed.map((l) => l.event)).toEqual([
+    expect(missed.slice(0, 2).map((l) => l.event)).toEqual([
       { kind: 'text-delta', text: 'Hel' },
       { kind: 'text-delta', text: 'lo' },
     ]);

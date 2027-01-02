@@ -1,5 +1,5 @@
-// When a huddle's rounds are over it waits for me: this bar ends it and has the final handoff written,
-// or I ignore it and keep talking. Above the message box in its room, and in the chat that leads it.
+// When a talk's rounds are over it waits for me: this bar ends it and has the answer written, or I ignore it and
+// keep talking. Over the message box of the chat that leads it; its own page has the same under the answer.
 import { useState } from 'react';
 import type { HuddleMode, HuddleState } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
@@ -7,11 +7,7 @@ import { Icon } from './Icon';
 
 /** What ending it does: a plan they all agreed on goes out to work, anything else is written up. */
 export const endingLabel = (mode: HuddleMode | undefined, status: HuddleState['status']) =>
-  mode !== 'plan'
-    ? 'End huddle and create final handoff'
-    : status === 'agreed'
-      ? 'End huddle and start the plan'
-      : 'End huddle and create final plan';
+  mode !== 'plan' ? 'Write up the answer' : status === 'agreed' ? 'Start the plan' : 'Write up the plan';
 
 export function HuddleEnding({
   id,
@@ -50,7 +46,7 @@ export function HuddleEnding({
       </div>
       {onOpen && (
         <button type="button" className="ghost small" onClick={onOpen} data-testid="huddle-ending-open">
-          Open huddle
+          Open the talk
         </button>
       )}
       <button type="button" className="primary small" disabled={ending} onClick={end} data-testid="huddle-finish">

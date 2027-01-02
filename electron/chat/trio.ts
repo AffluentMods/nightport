@@ -91,7 +91,7 @@ export function checkTrio(
       ok: false,
       why: 'full',
       hint: workAccount(accounts) ? 'All four are here' : 'All three are here',
-      message: `This folder already has Gemini, Codex and Claude on each account for ${projectName(plan.projectId)}.`,
+      message: `This folder already has Gemini, ChatGPT and Claude on each account for ${projectName(plan.projectId)}.`,
     };
   return { ok: true, plan };
 }

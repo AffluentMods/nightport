@@ -198,7 +198,7 @@ const GAPS: readonly (readonly [keyof UnknownBreakdown, string])[] = [
   ['confoundedLatencyExcluded', 'Of those, left out because the chat was paused or waited for you'],
   ['coarseLatencyOnly', 'Timed to the nearest second only'],
   ['missingRetryCount', "Retries weren't counted"],
-  ['unpricedPlanTurns', 'Ran on a plan or on this PC, so there is no exact price'],
+  ['unpricedPlanTurns', 'Ran on a plan or on this computer, so there is no exact price'],
   ['unpinnedCompareRunsExcluded', 'Compare runs that lack what a head to head needs'],
 ];
 
@@ -807,8 +807,8 @@ export function ModelComparison({
           <div>
             <h1>{title}</h1>
             <p className="page-intro">
-              How each model has done in your own chats on this PC. Opening this page asks no model anything, and no
-              prompts are shown.
+              How each model has done in your own chats on this computer. Opening this page asks no model anything, and
+              no prompts are shown.
             </p>
           </div>
           {onRefresh && (

@@ -272,7 +272,7 @@ describe('the tool', () => {
   it('maps, lists, searches and reads, and takes the empty fields models fill in', () => {
     expect(ask({})).toContain('- web (Websites, this project)');
     expect(ask({ query: '', ids: [], workspace: '', topic: '' })).toBe(ask({}));
-    expect(ask({ workspace: 'saas' })).toContain('billing (1)');
+    expect(ask({ workspace: 'saas' })).toContain('billing (2)');
     expect(ask({ workspace: 'saas', topic: 'billing' })).toContain(ANSWER);
     const found = ask({ query: QUESTION });
     expect(firstId(found)).toBe(ANSWER);

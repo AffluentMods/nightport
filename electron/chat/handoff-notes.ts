@@ -53,6 +53,21 @@ export class HandoffNotes {
     this.leave(chatId, note);
   }
 
+  /** Takes back a note that begins like this and hasn't been read yet: it was for the AI the chat had. */
+  drop(chatId: number, begins: string): void {
+    const all = this.all();
+    if (!all.some(([id, notes]) => id === chatId && notes.some((n) => n.startsWith(begins)))) return;
+    this.store.setSetting(
+      KEY,
+      all
+        .map(([id, notes]): [number, string[]] => [
+          id,
+          id === chatId ? notes.filter((n) => !n.startsWith(begins)) : notes,
+        ])
+        .filter(([, notes]) => notes.length),
+    );
+  }
+
   /** A message ([item]) as the chat's model gets it: what was waiting for it goes first, once. */
   withMessage(chatId: number, text: string, item?: number): string {
     // A slash command must stay the first thing in its message: it waits for the next one.

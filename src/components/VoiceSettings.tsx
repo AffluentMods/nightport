@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LocalVoiceStatus, Result, VoiceSettings as Settings } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { useRedactor } from '../recording';
 import { confirmDialog } from './ConfirmDialog';
-import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
+import { FoldingRow } from '../settings/parts';
+import { SettingNote, SettingRow } from './SettingsKit';
 import { Select } from './Select';
 
 /** The picker's value for this computer; a connection's is its id, and '' is the first that works. */
@@ -11,7 +13,7 @@ const LOCAL = 'local';
 const mb = (bytes: number) => Math.max(1, Math.round(bytes / 1_000_000));
 
 /**
- * Settings, Voice and Quick Ask: what turns my words into text (this computer, or a connection and its
+ * Settings, Extra tools: what turns my words into text (this computer, or a connection and its
  * model), and my own words to listen for. The mic is in the message box.
  */
 export function VoiceSettings({
@@ -21,6 +23,7 @@ export function VoiceSettings({
   onError(message: string): void;
   connectionCount: number;
 }) {
+  const r = useRedactor();
   const [s, setS] = useState<Settings | null>(null);
   const [words, setWords] = useState('');
   const [model, setModel] = useState('');
@@ -65,22 +68,37 @@ export function VoiceSettings({
   const chosen = s.connections.find((c) => c.id === s.connectionId);
   const canLocal = s.local.state !== 'unsupported';
   return (
-    <section className="voice-settings" id="voice-settings" data-testid="voice-settings">
-      <SettingsGroup
-        title="Dictation"
-        description={
-          local
-            ? 'The mic in the message box (or Ctrl+Shift+Space) turns what you say into text. Audio stays on this computer. A recording that fails stays in memory until you try again, delete it or close Nightport.'
-            : 'The mic in the message box (or Ctrl+Shift+Space) turns what you say into text. After you stop, audio goes to the connection below. A recording that fails stays in memory until you try again, delete it or close Nightport. Your project and folder names and your words below go with it, so names come out right.'
-        }
-      >
+    <FoldingRow
+      id="settings-voice"
+      testId="voice-settings"
+      icon="mic"
+      title="Speak instead of typing"
+      subtitle={
+        local
+          ? s.local.state === 'downloading'
+            ? `Downloading: ${mb(s.local.received)} of ${mb(s.local.total)} MB`
+            : s.local.state === 'absent'
+              ? `Needs one download first, ${mb(s.local.total)} MB. Then your voice stays on this computer`
+              : 'Your voice stays on this computer'
+          : 'What you say goes to the connection you picked'
+      }
+      button={local && s.local.state === 'absent' ? 'Set up' : 'More'}
+    >
+      <>
+        <SettingNote>
+          The microphone in the message box (or Ctrl+Shift+Space) turns what you say into text.{' '}
+          {local
+            ? ''
+            : 'After you stop, the sound goes to the connection below, with the names of your projects and folders and your words below, so names come out right. '}
+          A recording that fails stays in memory until you try again, delete it or close Nightport.
+        </SettingNote>
         {!canLocal && !local && s.connections.length === 0 ? (
           <SettingNote testId="voice-none">
-            Add an OpenAI connection with an API key in Settings, AIs and accounts (or a server that speaks OpenAI's
-            API, like a local Whisper server) to use it.
+            Add an OpenAI key in Settings, Your AIs (or a server that speaks OpenAI's API, like a local Whisper server)
+            to use it.
           </SettingNote>
         ) : (
-          <SettingRow label="Transcribe with" htmlFor="voice-connection">
+          <SettingRow label="Who turns speech into text" htmlFor="voice-connection">
             <Select
               id="voice-connection"
               value={local ? LOCAL : chosen ? chosen.id : ''}
@@ -97,7 +115,7 @@ export function VoiceSettings({
               {(s.connections.length > 0 || !local) && <option value="">The first OpenAI connection with a key</option>}
               {s.connections.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.label}
+                  {r.name(c.label)}
                   {c.hasKey ? '' : ' (no key)'}
                 </option>
               ))}
@@ -160,8 +178,8 @@ export function VoiceSettings({
             Microsoft's and may send your voice to them.
           </SettingNote>
         )}
-      </SettingsGroup>
-    </section>
+      </>
+    </FoldingRow>
   );
 }
 
@@ -194,9 +212,9 @@ function LocalModel({
   };
   const remove = async () => {
     const ok = await confirmDialog({
-      title: 'Remove the voice model?',
-      body: 'Dictation on this computer stops working until you download it again.',
-      confirm: 'Remove voice model',
+      title: 'Remove the download for speaking?',
+      body: 'Speaking instead of typing stops working on this computer until you download it again.',
+      confirm: 'Remove it',
       danger: true,
     });
     if (ok) press(onRemove)();
@@ -204,14 +222,14 @@ function LocalModel({
   if (state === 'unsupported')
     return (
       <SettingNote testId="voice-unsupported" tone="bad">
-        Dictation on this computer isn't available for this system. Pick a connection instead.
+        Turning speech into text does not work on this kind of computer. Pick a connection instead.
       </SettingNote>
     );
   const from = 'whisper.cpp from GitHub and the Whisper model from Hugging Face';
   const percent = total ? Math.min(100, Math.floor((received / total) * 100)) : 0;
   return (
     <SettingRow
-      label="Voice model"
+      label="Download for speaking"
       testId="voice-local"
       hint={
         state === 'absent' ? (
@@ -225,7 +243,7 @@ function LocalModel({
               className="limit-bar"
               style={{ marginTop: 8 }}
               role="progressbar"
-              aria-label="Voice model download"
+              aria-label="Download for speaking"
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={percent}
@@ -236,7 +254,7 @@ function LocalModel({
         ) : state === 'checking' ? (
           'Downloaded. Checking that it runs.'
         ) : state === 'removing' ? (
-          <span role="status">Removing the voice model.</span>
+          <span role="status">Removing it.</span>
         ) : state === 'failed' ? (
           <span role="alert" data-testid="voice-local-error">
             {error}
@@ -249,12 +267,12 @@ function LocalModel({
       <span ref={row} className="set-status">
         {(state === 'absent' || state === 'failed') && (
           <button type="button" className="primary" onClick={press(onDownload)} data-testid="voice-download">
-            {state === 'failed' ? 'Try again' : `Download voice model (${mb(total)} MB)`}
+            {state === 'failed' ? 'Try again' : `Download, ${mb(total)} MB`}
           </button>
         )}
         {state === 'failed' && (
           <button type="button" className="secondary" onClick={press(onRemove)} data-testid="voice-remove">
-            Remove voice model
+            Remove it
           </button>
         )}
         {(state === 'downloading' || state === 'checking') && (
@@ -264,7 +282,7 @@ function LocalModel({
         )}
         {state === 'ready' && (
           <button type="button" className="secondary" onClick={() => void remove()} data-testid="voice-remove">
-            Remove voice model
+            Remove it
           </button>
         )}
       </span>

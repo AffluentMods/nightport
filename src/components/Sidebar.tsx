@@ -1,15 +1,16 @@
 import { BulkChats } from './BulkChats';
 import { isRemote } from '../remote/bridge';
-import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Select } from './Select';
 import type { Crew } from '../../electron/shared/profiles';
 import type { Chat, Project, ProjectFolder, ProviderId, Schedule, HuddleSummary } from '../../electron/shared/types';
 import { FOLDER_COLORS } from '../../electron/shared/types';
 import { checkTrio, type TrioAccount } from '../../electron/chat/trio';
 import { useKeybindings } from '../keybindings';
-import { Icon, MODEL_NAMES, ModelIcon, type IconName } from './Icon';
+import { Icon, ModelIcon, type IconName } from './Icon';
+import { QuietGlyph } from './Quiet';
 import { ProfileGlyph } from './ProfileGlyph';
-import { agentLabel, plainNames, rowName } from '../agentLabel';
+import { plainNames, rowName } from '../agentLabel';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { Menu, type MenuItem } from './Menu';
 import { isMenuKey, useContextMenu } from './ContextMenu';
@@ -17,6 +18,8 @@ import { initial, useProfile } from '../profile';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import { groupRooms } from '../rooms';
+import { aiName } from '../pages/project/words';
+import { huddleFolderOf } from './project-waiting';
 import { filterSidebar } from '../sidebar-filter';
 import { formatSnoozeUntil, isChatSnoozed, matchesInboxFilter, type InboxFilter } from '../inbox';
 import { menuLabelForProject } from '../gameStudio/model';
@@ -38,7 +41,9 @@ import {
   useKeptIds,
   useSidebarView,
 } from '../sidebar-view';
+import { groupChatsByDay, SIDEBAR_DEFAULT_PX, SIDEBAR_MAX_PX, SIDEBAR_MIN_PX } from '../sidebar-time';
 import './project-rows.css';
+import './sidebar-20.css';
 
 /** Drag payloads: a project or a folder, by id. */
 /** A chat being dragged onto one of my folders, or back to the list. */
@@ -59,6 +64,11 @@ const half = (e: DragEvent): Where => {
 
 export type SidebarPage =
   | 'home'
+  | 'projects'
+  | 'library'
+  | 'guides'
+  | 'team'
+  | 'practice'
   | 'orchestrator'
   | 'artwork'
   | 'create'
@@ -93,11 +103,13 @@ export interface ChatActivity {
   unseen?: boolean;
   /** Subagents and shell commands of this chat still running (they can outlive its turn). */
   background?: number;
+  /** Its AI gives no sign of life any more: since when. */
+  quiet?: number;
 }
 
 /** How many background tasks, in words, for a tooltip. */
 export const backgroundWords = (n: number) =>
-  `${n} ${n === 1 ? 'subagent or command' : 'subagents or commands'} still running in the background`;
+  `${n} ${n === 1 ? 'helper or command' : 'helpers or commands'} still running in the background`;
 
 interface Props {
   /** A folder picked in Ctrl+K: it is shown and gets the focus, then onFolderJumped. */
@@ -124,6 +136,15 @@ interface Props {
   activity: Record<number, ChatActivity>;
   /** Apps shown at the top, in order, with their counts. `pressed` marks a panel that opens beside the page. */
   pages: { page: SidebarPage; count?: number; pressed?: boolean }[];
+  /** Extra pages shown when Simple view is off (after pressing More). */
+  morePages?: { page: SidebarPage; count?: number; pressed?: boolean }[];
+  /** Simple view: true shows the four main pages + Today/Earlier chats; false shows everything. */
+  simpleView?: boolean;
+  onToggleSimpleView?(): void;
+  /** Current sidebar width in pixels (default 272px), with drag/keyboard resize handlers. */
+  width?: number;
+  onResizeWidth?(px: number): void;
+  onResetWidth?(): void;
   current: string;
   /** Where New chat (Ctrl+N) works: the open chat's folder, or Chats. */
   newChatProject: Project | null;
@@ -187,33 +208,16 @@ interface Props {
   /** Something done to a chat from its right-click menu. */
   onChatAction(chat: Chat, action: ChatAction, title?: string): void;
   onOpenArchived(): void;
-  /** Project mode: the sidebar shows one project (null: every project, as before). */
-  scope?: SidebarScope | null;
-  onLeaveScope?(): void;
-  /** A folder's Focus, and a project's row: project mode on it, at its crew. */
-  onFocusProject?(projectId: number): void;
+  /** The page of one project. */
+  onOpenProject?(projectId: number): void;
+  /** Who works on a project together, and which chat leads it. */
+  onOpenTeam?(projectId: number): void;
   /** Pins a project to the top, here and on the phone. */
   onPinProject?(project: Project, pinned: boolean): void;
   /** Which chat leads a project (null: none I picked). */
   onSetLead?(projectId: number, chatId: number | null): void;
-  onOpenCrew?(): void;
-  onOpenShip?(): void;
-  onOpenChecks?(): void;
   studioStatuses?: Record<number, StudioStatus>;
   onOpenGameStudio?(projectId: number): void;
-}
-
-/** What the rows share: the right-click menu, and which chat's name is being typed. */
-/** The project the sidebar is scoped to, and what it shows for it. */
-export interface SidebarScope {
-  project: Project;
-  /** Its workspace profile's name (Mobile app, Game / Steam, ...), when it has one. */
-  profileTitle: string | null;
-  /** Ship / Store: only for a Mobile app or Game / Steam project. */
-  ship: boolean;
-  /** Its game checks, for a project that is a game: how many found problems. */
-  checks: { failed: number } | null;
-  studioStatus?: StudioStatus | null;
 }
 
 /** The project most of these chats are in, or null when there are none. */
@@ -230,6 +234,7 @@ export function mainProjectOf(chats: readonly Chat[]): number | null {
   return best;
 }
 
+/** What the rows share: the right-click menu, and which chat's name is being typed. */
 interface RowTools {
   picked: ReadonlySet<number>;
   leadByProject: ReadonlyMap<number, number>;
@@ -266,6 +271,36 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
     title: 'Your waterfront: every project and chat, and what needs you',
     testId: 'home-button',
   },
+  projects: {
+    icon: 'folder',
+    label: 'Projects',
+    title: 'Every project folder on this computer and what needs you',
+    testId: 'projects-button',
+  },
+  library: {
+    icon: 'book',
+    label: 'Library',
+    title: 'What your AIs remember, skills, guides, and the map of your work',
+    testId: 'library-button',
+  },
+  guides: {
+    icon: 'book',
+    label: 'Guides',
+    title: 'Checked know-how your AIs use',
+    testId: 'guides-button',
+  },
+  team: {
+    icon: 'users',
+    label: 'Team up',
+    title: 'Talk it over, split the work, try side by side, or tell several chats',
+    testId: 'team-up-button',
+  },
+  practice: {
+    icon: 'play',
+    label: 'Practice',
+    title: 'Try a first change on made-up files',
+    testId: 'practice-button',
+  },
   orchestrator: {
     icon: 'gauge',
     label: 'Usage limits',
@@ -274,8 +309,8 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
   },
   artwork: {
     icon: 'image',
-    label: 'Assets',
-    title: 'Assets: what your projects have, your packs, and making new ones',
+    label: 'Files and media',
+    title: 'Pictures, sounds and 3D models in your projects',
     testId: 'artwork-vault-button',
   },
   create: {
@@ -285,7 +320,7 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
     testId: 'create-studio-button',
   },
   needs: {
-    icon: 'eye',
+    icon: 'bell',
     label: 'Needs you',
     title: 'Everything waiting on you: tools asking for a go-ahead, and work the chats handed in for review',
     testId: 'needs-you-button',
@@ -309,10 +344,10 @@ const PAGE_INFO: Record<SidebarPage, { icon: IconName; label: string; title: str
     testId: 'handoffs-button',
   },
   tasks: {
-    icon: 'activity',
-    label: 'Tasks',
+    icon: 'play',
+    label: 'Running now',
     title: "What's running in every chat, and what finished today",
-    testId: 'tasks-button',
+    testId: 'running-now-button',
   },
   usage: {
     icon: 'gauge',
@@ -392,7 +427,6 @@ function ChatRow({
   onOpen,
   rows,
   slot,
-  words,
   label,
   tag,
 }: {
@@ -402,9 +436,7 @@ function ChatRow({
   /** A quiet word after its name: "Lead", or the folder of mine it is in. */
   tag?: string;
 
-  /** Say what it's doing in a word too ("Working", "Needs you", "Idle"), as project mode's agent list does. */
-  words?: boolean;
-  /** Shown instead of the title: project mode names an agent by role and model ("Builder · Claude"). */
+  /** Shown instead of the title: a role, or the AI when the title says nothing. */
   label?: string;
   /** A second, quieter line of context (the project, in Favorites and Recents). */
   note?: string;
@@ -417,8 +449,8 @@ function ChatRow({
   const r = useRedactor();
   if (rows.renamingChat === chat.id && note === undefined && !r.on)
     return <NameInput initial={chat.title} label="Chat name" max={200} onDone={(t) => rows.renamed(chat, t)} />;
-  const chatProfile = chat.provider === 'api' && chat.profileId ? (profileById.get(chat.profileId) ?? null) : null;
-  const providerLabel = chatProfile ? chatProfile.name : MODEL_NAMES[chat.provider];
+  const chatProfile = chat.profileId ? (profileById.get(chat.profileId) ?? null) : null;
+  const providerLabel = aiName(chat, chatProfile && r.name(chatProfile.name));
   const menu = (e: React.MouseEvent | React.KeyboardEvent) =>
     rows.openMenu(e, `Chat ${r.name(chat.title)}`, rows.chatMenu(chat));
   const schedule = rows.scheduleOf(chat.id);
@@ -483,28 +515,26 @@ function ChatRow({
             <span className="visually-hidden">, worktree</span>
           </span>
         )}
-        {words ? (
-          <span
-            className={`agent-state ${activity?.waiting ? 'is-waiting' : activity?.busy ? 'is-working' : 'is-idle'}`}
-            aria-hidden="true"
-          >
-            {activity?.waiting ? 'Needs you' : activity?.busy ? 'Working' : 'Idle'}
-          </span>
-        ) : null}
         {activity?.waiting ? (
           <span
-            className="dot waiting"
+            className="chat-state-glyph is-waiting"
             title="Waiting for your OK"
-            aria-label="Waiting for your OK"
             data-testid={note === undefined ? `waiting-${chat.id}` : undefined}
-          />
+          >
+            <Icon name="clock" size={12} />
+            <span className="visually-hidden">Waiting for your OK</span>
+          </span>
+        ) : activity?.quiet ? (
+          <QuietGlyph since={activity.quiet} testId={note === undefined ? `quiet-row-${chat.id}` : undefined} time />
         ) : activity?.busy ? (
           <span
-            className="dot busy"
+            className="chat-state-glyph is-working"
             title="Working"
-            aria-label="Working"
             data-testid={note === undefined ? `busy-${chat.id}` : undefined}
-          />
+          >
+            <span className="chat-state-ring" aria-hidden="true" />
+            <span className="visually-hidden">Working</span>
+          </span>
         ) : activity?.background ? (
           <span
             className="bg-running"
@@ -517,11 +547,13 @@ function ChatRow({
           </span>
         ) : activity?.unseen ? (
           <span
-            className="dot unseen"
-            title="Finished while you were elsewhere"
-            aria-label="Finished, not opened yet"
+            className="chat-state-glyph is-finished"
+            title="Finished, not looked at"
             data-testid={note === undefined ? `unseen-${chat.id}` : undefined}
-          />
+          >
+            <Icon name="check" size={12} />
+            <span className="visually-hidden">Finished, not looked at</span>
+          </span>
         ) : null}
       </button>
       <span className="row-action">
@@ -675,7 +707,7 @@ function HuddleRow({
         type="button"
         className={`row-main chat-row ${selected ? 'selected' : ''}`}
         aria-current={selected ? 'page' : undefined}
-        title={`Huddle: ${label.slice(0, 200)} (${HUDDLE_WORDS[h.status]}, started ${time}${h.ready ? '; end it or keep talking' : ''})`}
+        title={`Talk it over: ${label.slice(0, 200)} (${HUDDLE_WORDS[h.status]}, started ${time}${h.ready ? '; end it or keep talking' : ''})`}
         onClick={onOpen}
         data-testid={`huddle-row-${h.id}`}
       >
@@ -688,10 +720,10 @@ function HuddleRow({
       {onDelete && (
         <span className="row-action">
           <Menu
-            label={`More for the huddle ${label.slice(0, 60)}`}
+            label={`More for the talk ${label.slice(0, 60)}`}
             testId={`actions-huddle-${h.id}`}
             items={[
-              { id: 'delete', label: 'Delete huddle', danger: true, testId: `delete-huddle-${h.id}`, run: onDelete },
+              { id: 'delete', label: 'Delete the talk', danger: true, testId: `delete-huddle-${h.id}`, run: onDelete },
             ]}
           />
         </span>
@@ -756,7 +788,7 @@ function ChatFolder({
   onNewTeam?(): void;
   onGameStudio?(): void;
   studioStatus?: StudioStatus | null;
-  /** Project mode on this folder's main project (absent: no Focus item). */
+  /** The page of this folder's main project (absent: no item for it). */
   onFocus?(): void;
   focusName?: string | null;
   claudeAccounts: TrioAccount[];
@@ -836,7 +868,8 @@ function ChatFolder({
     const lead = rows.leadByProject.get(c.projectId);
     return activity[c.id]?.unseen && (!lead || !insideIds.has(lead) || c.id === lead);
   });
-  const working = inside.filter((c) => activity[c.id]?.busy).length;
+  const quiet = inside.map((c) => activity[c.id]?.quiet).find((since) => since !== undefined);
+  const working = inside.filter((c) => activity[c.id]?.busy && !activity[c.id]?.quiet).length;
   const current = inside.some((c) => c.id === selectedChatId);
   const { crews, edition, profileById } = useProfilesStore();
   // What its chats are called on their rows: never the folder's name again, unless I named one that.
@@ -844,14 +877,13 @@ function ChatFolder({
     f.name,
     inside.map((c) => projectName(c.projectId)),
   );
-  const nameOf = (c: Chat) =>
-    rowName(c, names, c.provider === 'api' && c.profileId ? profileById.get(c.profileId)?.name : null);
+  const nameOf = (c: Chat) => rowName(c, names, c.profileId ? profileById.get(c.profileId)?.name : null);
   // The same rule main uses: grey when there's nothing to add, or no one repo to add it to.
   const trio = checkTrio(inside, projectName, claudeAccounts);
   const crewItems: MenuItem[] = onAddCrew
     ? crews.map((crew) => ({
         id: `crew-${crew.id}`,
-        label: `Add crew: ${crew.name}`,
+        label: `Add saved team: ${crew.name}`,
         hint: `${crew.profileIds.length} ${crew.profileIds.length === 1 ? 'profile' : 'profiles'}`,
         icon: 'compare',
         testId: `folder-add-crew-${f.id}-${crew.id}`,
@@ -866,7 +898,7 @@ function ChatFolder({
           {
             id: 'trio',
             label: 'Add Trio',
-            hint: trio.ok ? 'Gemini, Codex, Claude' : trio.hint,
+            hint: trio.ok ? 'Gemini, ChatGPT, Claude' : trio.hint,
             icon: 'sparkle' as const,
             disabled: !trio.ok,
             testId: `folder-add-trio-${f.id}`,
@@ -884,8 +916,8 @@ function ChatFolder({
     },
     {
       id: 'huddle',
-      label: 'Huddle',
-      hint: 'group chat',
+      label: 'Talk it over',
+      hint: 'several AIs, one answer',
       icon: 'opinion',
       disabled: inside.length < 2,
       testId: `folder-huddle-${f.id}`,
@@ -920,9 +952,9 @@ function ChatFolder({
       ? [
           {
             id: 'focus',
-            label: 'Focus on this project',
+            label: 'Open the project',
             hint: focusName ? r.name(focusName) : undefined,
-            icon: 'eye' as const,
+            icon: 'folder' as const,
             testId: `folder-focus-${f.id}`,
             run: onFocus,
           },
@@ -1002,8 +1034,8 @@ function ChatFolder({
               title={
                 onFocus
                   ? open
-                    ? `Go into ${focusName ? r.name(focusName) : shownName}: its agents and work. The arrow on the left closes it.`
-                    : `Show the chats in ${shownName}. Double-click to go into it.`
+                    ? `Open the page of ${focusName ? r.name(focusName) : shownName}. The arrow on the left closes the folder.`
+                    : `Show the chats in ${shownName}. Double-click to open its project.`
                   : `${shownName}: ${inside.length} chat${inside.length === 1 ? '' : 's'}. Drag chats here to file them; drag the folder to move it.`
               }
               onClick={clickName}
@@ -1022,7 +1054,7 @@ function ChatFolder({
                   <Icon name="arrowRight" size={13} />
                 </span>
               )}
-              {/* The count stays when it opens, so the row doesn't jump; a working agent says so. */}
+              {/* The count stays when it opens, so the row doesn't jump; a working chat says so. */}
               {working > 0 ? (
                 <span className="row-meta is-active" data-testid={`folder-active-${f.id}`}>
                   {working} active
@@ -1039,18 +1071,19 @@ function ChatFolder({
                   title="A chat here is waiting for your OK"
                   aria-label="A chat here is waiting for your OK"
                 />
+              ) : quiet !== undefined && !open ? (
+                <QuietGlyph since={quiet} testId={`folder-quiet-${f.id}`} />
               ) : working === 0 && some('background') ? (
                 <span
                   className="dot background"
-                  title="A chat here has subagents or commands running in the background"
-                  aria-label="A chat here has subagents or commands running in the background"
+                  title="A chat here has helpers or commands running in the background"
+                  aria-label="A chat here has helpers or commands running in the background"
                 />
               ) : working === 0 && !open && unread ? (
-                <span
-                  className="dot unseen"
-                  title="A chat here finished while you were elsewhere"
-                  aria-label="A chat here finished, not opened yet"
-                />
+                <span className="chat-state-glyph is-finished" title="Finished, not looked at">
+                  <Icon name="check" size={12} />
+                  <span className="visually-hidden">A chat here finished, not looked at</span>
+                </span>
               ) : null}
             </button>
           </>
@@ -1173,7 +1206,8 @@ function ProjectGroup({
   const { lead, project } = row;
   const name = r.name(row.name);
   const waiting = shown.filter((c) => activity[c.id]?.waiting);
-  const working = shown.filter((c) => activity[c.id]?.busy).length;
+  const quiet = shown.map((c) => activity[c.id]?.quiet).find((since) => since !== undefined);
+  const working = shown.filter((c) => activity[c.id]?.busy && !activity[c.id]?.quiet).length;
   const background = shown.some((c) => activity[c.id]?.background);
   const unseen = lead && lead.id !== selectedChatId && activity[lead.id]?.unseen;
   const wide = open || forced;
@@ -1193,15 +1227,14 @@ function ProjectGroup({
     },
   );
   const names = [row.name, project.name, ...row.folders.map((f) => f.name)];
-  const labelOf = (c: Chat) =>
-    rowName(c, names, c.provider === 'api' && c.profileId ? profileById.get(c.profileId)?.name : null);
+  const labelOf = (c: Chat) => rowName(c, names, c.profileId ? profileById.get(c.profileId)?.name : null);
   /** "Lead", or which folder of mine it is in when the project's chats are in several. */
   const tagOf = (c: Chat) => {
     if (c.id === lead?.id) return row.chats.length < 2 || /^lead$/i.test(labelOf(c)) ? undefined : 'Lead';
     const f = row.folders.length > 1 ? row.folders.find((x) => x.id === c.listFolderId) : undefined;
     return f && r.name(f.name);
   };
-  const profile = lead?.provider === 'api' && lead.profileId ? (profileById.get(lead.profileId) ?? null) : null;
+  const profile = lead?.profileId ? (profileById.get(lead.profileId) ?? null) : null;
   const openMenu = (e: React.MouseEvent | React.KeyboardEvent) => rows.openMenu(e, `More for ${name}`, menu);
   const several = row.chats.length > 1;
   return (
@@ -1228,7 +1261,7 @@ function ProjectGroup({
             title={
               lead
                 ? `${name}: opens ${r.name(lead.title)}${several ? ', the chat that leads it' : ''}. Right-click for more.`
-                : `${name}: no chat leads it yet. Opens the project, where you pick one.`
+                : `${name}: no chat leads it yet. Opens the project.`
             }
             onClick={() => (lead ? onOpenChat(lead.id) : onFocus())}
             onContextMenu={openMenu}
@@ -1253,20 +1286,26 @@ function ProjectGroup({
                 {working} active
               </span>
             ) : null}
-            {waiting.length || working ? null : background ? (
+            {waiting.length ? null : quiet !== undefined && !wide ? (
+              <QuietGlyph since={quiet} testId={`project-quiet-${project.id}`} />
+            ) : working ? null : background ? (
               <span
                 className="dot background"
-                title="A chat here has subagents or commands running in the background"
-                aria-label="A chat here has subagents or commands running in the background"
+                title="A chat here has helpers or commands running in the background"
+                aria-label="A chat here has helpers or commands running in the background"
               />
             ) : null}
             {unseen ? (
               <span
-                className="dot unseen"
-                title={several ? 'Unread reply from the lead' : 'Unread reply'}
-                aria-label={several ? 'Unread reply from the lead' : 'Unread reply'}
+                className="chat-state-glyph is-finished"
+                title={several ? 'Lead finished, not looked at' : 'Finished, not looked at'}
                 data-testid={`project-unseen-${project.id}`}
-              />
+              >
+                <Icon name="check" size={12} />
+                <span className="visually-hidden">
+                  {several ? 'Lead finished, not looked at' : 'Finished, not looked at'}
+                </span>
+              </span>
             ) : null}
           </button>
         )}
@@ -1334,7 +1373,7 @@ function ProjectGroup({
                 data-testid={`project-upgrade-${project.id}`}
               >
                 <Icon name="sparkle" size={14} />
-                <span className="label">Upgrade workspace</span>
+                <span className="label">Update the setup</span>
               </button>
             </li>
           )}
@@ -1408,271 +1447,11 @@ function Section({
   );
 }
 
-/** The folder most of a project's chats are filed in, for its Huddle (null: none with two or more). */
-function huddleFolderOf(chats: readonly Chat[], folders: readonly ProjectFolder[]): ProjectFolder | null {
-  const n = new Map<number, number>();
-  for (const c of chats) if (c.listFolderId !== null) n.set(c.listFolderId, (n.get(c.listFolderId) ?? 0) + 1);
-  let best: ProjectFolder | null = null;
-  let most = 1;
-  for (const [id, count] of n) {
-    const f = folders.find((x) => x.id === id);
-    if (f && count > most) {
-      best = f;
-      most = count;
-    }
-  }
-  return best;
-}
-
-/**
- * Project mode: one project's pages and chats. Brain, Settings and search (Ctrl+K) stay where they
- * are; All projects goes back to everything.
- */
-function ScopedBody({
-  scope,
-  chats,
-  leadId,
-  folders,
-  current,
-  selectedChatId,
-  activity,
-  rows,
-  needsCount,
-  onLeave,
-  onNewChat,
-  onOpenChat,
-  onOpenPage,
-  onOpenCrew,
-  onOpenShip,
-  onOpenChecks,
-  onOpenGameStudio,
-  onHuddle,
-  newMenu,
-}: {
-  scope: SidebarScope;
-  /** Its chats, the one that leads first. */
-  chats: Chat[];
-  /** The one that leads, when there are others too. */
-  leadId: number | null;
-  folders: readonly ProjectFolder[];
-  current: string;
-  selectedChatId: number | null;
-  activity: Record<number, ChatActivity>;
-  rows: RowTools;
-  needsCount: number;
-  onLeave(): void;
-  onNewChat(): void;
-  onOpenChat(chatId: number): void;
-  onOpenPage(page: SidebarPage): void;
-  onOpenCrew(): void;
-  onOpenShip(): void;
-  onOpenChecks(): void;
-  onOpenGameStudio?(): void;
-  onHuddle(folder: ProjectFolder): void;
-  /** What New starts besides a chat; a huddle has its own button here. */
-  newMenu: MenuItem[];
-}) {
-  const keys = useKeybindings();
-  const r = useRedactor();
-  const { profileById } = useProfilesStore();
-  const huddleFolder = huddleFolderOf(chats, folders);
-  const setup = menuLabelForProject(scope.studioStatus);
-  const pages: { key: string; icon: IconName; label: string; testId: string; count?: number; run(): void }[] = [
-    { key: 'home', icon: 'home', label: 'Overview', testId: 'home-button', run: () => onOpenPage('home') },
-    { key: 'crew', icon: 'users', label: 'Crew', testId: 'crew-button', count: chats.length, run: onOpenCrew },
-    {
-      key: 'artwork',
-      icon: 'image',
-      label: 'Assets',
-      testId: 'artwork-vault-button',
-      run: () => onOpenPage('artwork'),
-    },
-    {
-      key: 'needs',
-      icon: 'alert',
-      label: 'Needs you',
-      testId: 'needs-you-button',
-      count: needsCount,
-      run: () => onOpenPage('needs'),
-    },
-    ...(scope.checks
-      ? [
-          {
-            key: 'checks',
-            icon: 'check' as IconName,
-            label: 'Checks',
-            testId: 'checks-button',
-            count: scope.checks.failed,
-            run: onOpenChecks,
-          },
-        ]
-      : []),
-    ...(scope.ship
-      ? [{ key: 'ship', icon: 'shield' as IconName, label: 'Ship / Store', testId: 'ship-button', run: onOpenShip }]
-      : []),
-    { key: 'city', icon: 'city', label: 'Brain', testId: 'city-button', run: () => onOpenPage('city') },
-  ];
-  // The card's second line: the profile and the branch the open (or latest) agent works on.
-  const branch = (chats.find((c) => c.id === selectedChatId) ?? chats.find((c) => c.branch))?.branch || null;
-  return (
-    <>
-      <div className="sidebar-header scope-header" data-testid="scope-header">
-        <div
-          className="scope-card"
-          onContextMenu={(e) => {
-            if (!onOpenGameStudio) return;
-            rows.openMenu(e, `More for ${r.name(scope.project.name)}`, [
-              {
-                id: 'scope-game-studio',
-                label: setup.label,
-                hint: setup.hint,
-                icon: 'sparkle',
-                testId: 'scope-menu-game-studio',
-                run: onOpenGameStudio,
-              },
-            ]);
-          }}
-        >
-          <button
-            type="button"
-            className="ghost small scope-back"
-            onClick={onLeave}
-            title="Back to every project"
-            data-testid="scope-back"
-          >
-            <Icon name="chevronLeft" size={13} />
-            All projects
-          </button>
-          <div className="scope-card-row">
-            <span className="scope-name" title={r.name(scope.project.name)} data-testid="scope-name">
-              {r.name(scope.project.name)}
-            </span>
-            {scope.profileTitle ? (
-              <span className="scope-pill" data-testid="scope-profile">
-                {scope.profileTitle}
-              </span>
-            ) : null}
-          </div>
-          <span className="scope-sub">
-            {[`${chats.length} ${chats.length === 1 ? 'agent' : 'agents'}`, branch ? r.name(branch) : null]
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
-        </div>
-        <div className="sidebar-pages">
-          {pages.map((pg) => {
-            const active = current === pg.key;
-            return (
-              <button
-                key={pg.key}
-                type="button"
-                className={`nav-item ${active ? 'active' : ''}`}
-                aria-current={active ? 'page' : undefined}
-                onClick={pg.run}
-                data-testid={pg.testId}
-              >
-                <Icon name={pg.icon} />
-                {pg.label}
-                {pg.count ? (
-                  // How many chats there are is no news: only what needs a look has the warning's color.
-                  <span
-                    className={`nav-count ${pg.key === 'crew' ? 'is-plain' : ''}`}
-                    data-testid={`${pg.testId}-count`}
-                  >
-                    {pg.count}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-          {onOpenGameStudio && (
-            <button
-              type="button"
-              className={`nav-item is-wide ${scope.studioStatus?.state === 'upgrade' ? 'has-upgrade' : ''}`}
-              title={setup.hint}
-              aria-haspopup="dialog"
-              onClick={onOpenGameStudio}
-              data-testid="scope-workspace"
-            >
-              <Icon name="sparkle" />
-              {setup.label}
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="sidebar-scroll">
-        <section className="sidebar-section scoped-agents" data-testid="scoped-chats">
-          <div className="section-title">
-            <h2>Specialist agents</h2>
-          </div>
-          {/* Over the list: under a long one they were out of sight. */}
-          <div className="scope-actions">
-            <button
-              type="button"
-              className="small"
-              title={`New chat in ${r.name(scope.project.name)} (${keys.newChat})`}
-              onClick={onNewChat}
-              data-testid="nav-new-chat"
-            >
-              <Icon name="plus" size={14} />
-              Add agent
-            </button>
-            <button
-              type="button"
-              className="secondary small"
-              disabled={!huddleFolder}
-              title={
-                huddleFolder
-                  ? `Huddle the chats in ${r.name(huddleFolder.name)}`
-                  : "A huddle needs two or more of this project's chats in one folder"
-              }
-              onClick={() => huddleFolder && onHuddle(huddleFolder)}
-              data-testid="scope-huddle"
-            >
-              <Icon name="opinion" size={14} />
-              Huddle
-            </button>
-            {newMenu.length > 0 && (
-              <Menu label="Start something else" items={newMenu} className="secondary small" testId="nav-new-menu">
-                <Icon name="more" size={14} />
-                <span className="visually-hidden">Start something else</span>
-              </Menu>
-            )}
-          </div>
-          <ul className="tree chat-list">
-            {chats.map((c) => (
-              <li key={c.id}>
-                <ChatRow
-                  chat={c}
-                  selected={selectedChatId === c.id}
-                  activity={activity[c.id]}
-                  onOpen={() => onOpenChat(c.id)}
-                  rows={rows}
-                  words
-                  tag={c.id === leadId && !/^lead$/i.test(c.teamRoleName ?? '') ? 'Lead' : undefined}
-                  label={
-                    agentLabel(
-                      c,
-                      [scope.project.name, ...folders.map((f) => f.name)],
-                      c.provider === 'api' && c.profileId ? profileById.get(c.profileId)?.name : null,
-                    ).text
-                  }
-                />
-              </li>
-            ))}
-            {chats.length === 0 && <li className="hint">No agents in this project yet. Add agent starts one.</li>}
-          </ul>
-        </section>
-      </div>
-    </>
-  );
-}
-
 export function Sidebar(props: Props) {
   const keys = useKeybindings();
   const profile = useProfile();
   const r = useRedactor();
-  // Which Nightport this is, under Settings' button (the rest is in Settings, About and updates).
+  // Which Nightport this is, under Settings' button (the rest is in Settings, About).
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
     void unwrap(api.app.info())
@@ -1728,14 +1507,14 @@ export function Sidebar(props: Props) {
     const picked = row.project.leadChatId === c.id;
     const several = row.chats.filter((x) => !x.helperOf).length > 1;
     return [
-      ...(props.onFocusProject && props.scope?.project.id !== c.projectId
+      ...(props.onOpenProject
         ? [
             {
               id: 'project',
               label: 'Open the project',
-              icon: 'users' as const,
+              icon: 'folder' as const,
               testId: 'chat-menu-project',
-              run: () => props.onFocusProject!(c.projectId),
+              run: () => props.onOpenProject!(c.projectId),
             },
           ]
         : []),
@@ -1755,11 +1534,6 @@ export function Sidebar(props: Props) {
   const [picked, setPicked] = useState(new Set<number>());
   const [editing, setEditing] = useState<{ chats: Chat[]; fromSelection: boolean } | null>(null);
   const anchor = useRef<HTMLElement | null>(null);
-  const scopeProjectId = props.scope?.project.id ?? null;
-  useEffect(() => {
-    setPicked(new Set());
-    anchor.current = null;
-  }, [scopeProjectId]);
   useEffect(() => {
     const live = new Set<number>(
       [...pinned.starred, ...pinned.recent, ...Object.values(chats).flat()].map((c) => c.id),
@@ -1939,7 +1713,6 @@ export function Sidebar(props: Props) {
     const at = row.folders.length === 1 ? row.folders[0]! : null;
     const hasTeam = teams.some((t) => t.projectId === id);
     const setup = menuLabelForProject(props.studioStatuses?.[id]);
-    const focus = () => props.onFocusProject?.(id);
     return [
       ...(lead
         ? [
@@ -1959,7 +1732,7 @@ export function Sidebar(props: Props) {
         hint: `${row.chats.length} ${several ? 'chats' : 'chat'}`,
         icon: 'folder',
         testId: 'project-menu-crew',
-        run: focus,
+        run: () => props.onOpenProject?.(id),
       },
       ...(several && props.onSetLead
         ? [
@@ -1968,7 +1741,7 @@ export function Sidebar(props: Props) {
               label: lead ? 'Change its lead chat' : 'Pick its lead chat',
               icon: 'users' as const,
               testId: 'project-menu-lead',
-              run: focus,
+              run: () => props.onOpenTeam?.(id),
             },
           ]
         : []),
@@ -1982,8 +1755,8 @@ export function Sidebar(props: Props) {
       },
       {
         id: 'huddle',
-        label: 'Huddle',
-        hint: 'group chat',
+        label: 'Talk it over',
+        hint: 'several AIs, one answer',
         icon: 'opinion',
         disabled: !room,
         testId: 'project-menu-huddle',
@@ -2054,13 +1827,10 @@ export function Sidebar(props: Props) {
   };
 
   const newChatHere = props.newChatProject;
-  const scope = props.scope ?? null;
-  const scopeRow = scope && everyRow.find((e) => e.project.id === scope.project.id);
-  const scopeLead = scopeRow && scopeRow.chats.length > 1 ? (scopeRow.lead?.id ?? null) : null;
   const available = new Map([...pinned.starred, ...pinned.recent, ...all].map((c) => [c.id, c]));
   const visibleChatIds = new Set<number>();
-  if (scope) {
-    for (const c of all) if (c.projectId === scope.project.id) visibleChatIds.add(c.id);
+  if (props.simpleView) {
+    for (const c of [...pinned.starred, ...all]) visibleChatIds.add(c.id);
   } else {
     if (favoritesOpen) for (const c of pinned.starred) visibleChatIds.add(c.id);
     if (recentsOpen) {
@@ -2183,7 +1953,7 @@ export function Sidebar(props: Props) {
         {
           id: 'sleep',
           label: 'Put to sleep',
-          hint: activity[c.id]?.busy ? 'working' : 'frees memory',
+          hint: activity[c.id]?.quiet ? 'nothing new for long' : activity[c.id]?.busy ? 'working' : 'frees memory',
           disabled: Boolean(activity[c.id]?.busy || (activity[c.id]?.waiting ?? 0) > 0),
           icon: 'pause',
           testId: 'chat-menu-sleep',
@@ -2195,7 +1965,7 @@ export function Sidebar(props: Props) {
           ? [
               {
                 id: 'huddle',
-                label: 'Huddle',
+                label: 'Talk it over',
                 icon: 'opinion' as const,
                 testId: 'chat-menu-huddle',
                 run: () => props.onHuddleChat?.(c),
@@ -2252,6 +2022,72 @@ export function Sidebar(props: Props) {
       return items.map((item) => (main.includes(item.id) ? item : { ...item, secondary: true }));
     },
   };
+  const pages = (
+    <div className="sidebar-pages">
+      {(() => {
+        const visiblePages = props.simpleView ? props.pages : [...props.pages, ...(props.morePages ?? [])];
+        const isPageActive = (page: SidebarPage): boolean => {
+          if (props.current === page) return true;
+          if (page === 'handoffs' && props.current === 'handoff') return true;
+          if (
+            page === 'library' &&
+            (props.current === 'notes' ||
+              props.current === 'note' ||
+              props.current === 'skills' ||
+              props.current === 'guides' ||
+              props.current === 'guide' ||
+              props.current === 'city')
+          )
+            return true;
+          if (
+            page === 'projects' &&
+            (props.current === 'project' ||
+              props.current === 'crew' ||
+              props.current === 'ship' ||
+              props.current === 'checks')
+          )
+            return true;
+          if (
+            page === 'team' &&
+            (props.current === 'huddle' || props.current === 'compare' || props.current === 'workspace')
+          )
+            return true;
+          return false;
+        };
+        return visiblePages.map(({ page, count, pressed }) => {
+          const info = PAGE_INFO[page];
+          const active = pressed ?? isPageActive(page);
+          return (
+            <button
+              key={page}
+              type="button"
+              className={`nav-item ${active ? 'active' : ''}`}
+              aria-current={pressed === undefined && active ? 'page' : undefined}
+              aria-pressed={pressed}
+              title={page === 'search' ? `${info.title} (${keys.searchAll})` : info.title}
+              onClick={() => props.onOpenPage(page)}
+              data-testid={info.testId}
+            >
+              <Icon name={info.icon} size={17} />
+              <span>{info.label}</span>
+              {count ? (
+                <>
+                  <span
+                    className={`nav-count ${page === 'tasks' ? 'is-info' : ''}`}
+                    data-testid={`${info.testId}-count`}
+                  >
+                    {count}
+                  </span>
+                  <span className="visually-hidden">{page === 'tasks' ? ' running' : ' waiting'}</span>
+                </>
+              ) : null}
+            </button>
+          );
+        });
+      })()}
+    </div>
+  );
+
   return (
     <nav
       onClickCapture={selectRow}
@@ -2309,109 +2145,125 @@ export function Sidebar(props: Props) {
           }}
         />
       )}
-      {scope ? (
-        <ScopedBody
-          scope={{
-            ...scope,
-            project: { ...scope.project, name: projectNames.get(scope.project.id) ?? scope.project.name },
-          }}
-          chats={all
-            .filter((c) => c.projectId === scope.project.id)
-            .sort((a, b) => Number(b.id === scopeLead) - Number(a.id === scopeLead) || byActivity(a, b))}
-          leadId={scopeLead}
-          folders={folders}
-          current={props.current}
-          selectedChatId={selectedChatId}
-          activity={activity}
-          rows={rows}
-          needsCount={props.pages.find((p) => p.page === 'needs')?.count ?? 0}
-          onLeave={() => props.onLeaveScope?.()}
-          onNewChat={() => props.onNewChat(scope.project.id, false, null)}
-          onOpenChat={props.onOpenChat}
-          onOpenPage={props.onOpenPage}
-          onOpenCrew={() => props.onOpenCrew?.()}
-          onOpenShip={() => props.onOpenShip?.()}
-          onOpenChecks={() => props.onOpenChecks?.()}
-          onOpenGameStudio={props.onOpenGameStudio ? () => props.onOpenGameStudio?.(scope.project.id) : undefined}
-          onHuddle={props.onHuddle}
-          newMenu={(props.newMenu ?? []).filter((i) => i.id !== 'huddle')}
-        />
-      ) : (
-        <>
-          <div className="sidebar-header">
-            <div className="sidebar-primary-row">
-              <button
-                type="button"
-                className="nav-item nav-primary"
-                title={
-                  newChatHere
-                    ? `New chat in ${r.name(newChatHere.name)} (${keys.newChat})`
-                    : `New chat, not in a project (${keys.newChat})`
-                }
-                onClick={() => props.onNewChat(newChatHere?.id ?? null, false, null)}
-                data-testid="nav-new-chat"
-              >
-                <Icon name="plus" />
-                New chat
-              </button>
-              {props.newMenu && props.newMenu.length > 0 && (
-                <Menu
-                  label="Start something else"
-                  items={props.newMenu}
-                  className="nav-item nav-primary nav-new-more"
-                  testId="nav-new-menu"
-                >
-                  <Icon name="chevronDown" size={16} />
-                  <span className="visually-hidden">Start something else</span>
-                </Menu>
-              )}
-            </div>
-            <div className="sidebar-pages">
-              {(() => {
-                const navPages = props.pages.some((p) => p.page === 'skills')
-                  ? props.pages
-                  : (() => {
-                      const idx = props.pages.findIndex((p) => p.page === 'city');
-                      const next = [...props.pages];
-                      next.splice(idx >= 0 ? idx + 1 : next.length, 0, { page: 'skills' });
-                      return next;
-                    })();
-                return navPages.map(({ page, count, pressed }) => {
-                  const info = PAGE_INFO[page];
-                  const active =
-                    pressed ?? (props.current === page || (page === 'handoffs' && props.current === 'handoff'));
-                  return (
-                    <button
-                      key={page}
-                      type="button"
-                      className={`nav-item ${active ? 'active' : ''}`}
-                      aria-current={pressed === undefined && active ? 'page' : undefined}
-                      aria-pressed={pressed}
-                      title={page === 'search' ? `${info.title} (${keys.searchAll})` : info.title}
-                      onClick={() => props.onOpenPage(page)}
-                      data-testid={info.testId}
-                    >
-                      <Icon name={info.icon} />
-                      {info.label}
-                      {count ? (
-                        <>
-                          <span
-                            className={`nav-count ${page === 'tasks' ? 'is-info' : ''}`}
-                            data-testid={`${info.testId}-count`}
-                          >
-                            {count}
-                          </span>
-                          <span className="visually-hidden">{page === 'tasks' ? ' running' : ' waiting'}</span>
-                        </>
-                      ) : null}
-                    </button>
-                  );
-                });
-              })()}
-            </div>
-          </div>
+      <div className={`sidebar-header${props.simpleView ? '' : ' is-full'}`}>
+        <div className="sidebar-primary-row">
+          <button
+            type="button"
+            className="nav-item nav-primary"
+            title={
+              newChatHere
+                ? `New chat in ${r.name(newChatHere.name)} (${keys.newChat})`
+                : `New chat, not in a project (${keys.newChat})`
+            }
+            onClick={() => props.onNewChat(newChatHere?.id ?? null, false, null)}
+            data-testid="nav-new-chat"
+          >
+            <Icon name="plus" />
+            New chat
+          </button>
+          {!props.simpleView && props.newMenu && props.newMenu.length > 0 && (
+            <Menu
+              label="More ways to start"
+              items={props.newMenu}
+              className="nav-item nav-new-more"
+              align="start"
+              testId="nav-new-menu"
+            >
+              <Icon name="chevronDown" size={16} />
+              <span className="visually-hidden">More ways to start</span>
+            </Menu>
+          )}
+        </div>
+        {props.simpleView && pages}
+      </div>
 
-          <div className="sidebar-scroll">
+      <div className="sidebar-scroll">
+        {/* All the pages together are too tall to stand still above the list: they scroll with it. */}
+        {!props.simpleView && pages}
+        {props.simpleView ? (
+          (() => {
+            // A pinned chat stands under Pinned only, and a snoozed one stays away until it wakes.
+            const pinnedOnes = new Set(pinned.starred.map((c) => c.id));
+            const { today, earlier } = groupChatsByDay(
+              all.filter((c) => !pinnedOnes.has(c.id) && matchesInboxFilter(c, 'all', activity, nowMs)),
+            );
+            return (
+              <ul className="tree chat-list" data-testid="sidebar-simple-chats">
+                {pinned.starred.length > 0 && (
+                  <>
+                    <li className="sidebar-day-group">Pinned</li>
+                    {pinned.starred.map((c) => (
+                      <li key={`star-${c.id}`}>
+                        <ChatRow
+                          chat={c}
+                          selected={selectedChatId === c.id}
+                          activity={activity[c.id]}
+                          onOpen={() => props.onOpenPinned(c)}
+                          rows={rows}
+                        />
+                      </li>
+                    ))}
+                  </>
+                )}
+                {all.length === 0 ? (
+                  <li className="sidebar-simple-empty">Your chats will be listed here.</li>
+                ) : (
+                  <>
+                    {today.length > 0 && (
+                      <>
+                        <li className="sidebar-day-group" data-testid="sidebar-group-today">
+                          Today
+                        </li>
+                        {today.map((c) => (
+                          <li key={`t-${c.id}`}>
+                            <ChatRow
+                              chat={c}
+                              selected={selectedChatId === c.id}
+                              activity={activity[c.id]}
+                              onOpen={() => props.onOpenChat(c.id)}
+                              rows={rows}
+                            />
+                          </li>
+                        ))}
+                      </>
+                    )}
+                    {earlier.length > 0 && (
+                      <>
+                        <li className="sidebar-day-group" data-testid="sidebar-group-earlier">
+                          Earlier
+                        </li>
+                        {earlier.map((c) => (
+                          <li key={`e-${c.id}`}>
+                            <ChatRow
+                              chat={c}
+                              selected={selectedChatId === c.id}
+                              activity={activity[c.id]}
+                              onOpen={() => props.onOpenChat(c.id)}
+                              rows={rows}
+                            />
+                          </li>
+                        ))}
+                      </>
+                    )}
+                  </>
+                )}
+                <li>
+                  <button
+                    type="button"
+                    className="row-main archived-link"
+                    onClick={props.onOpenArchived}
+                    title="Chats you archived: bring one back, or delete it for good"
+                    data-testid="open-archived"
+                  >
+                    <Icon name="archive" size={14} />
+                    <span className="label">Archived chats</span>
+                  </button>
+                </li>
+              </ul>
+            );
+          })()
+        ) : (
+          <>
             {pinned.starred.length > 0 && (
               <Section
                 title="Favorites"
@@ -2574,7 +2426,7 @@ export function Sidebar(props: Props) {
                       }}
                       onToggle={() => toggleProject(row.project.id)}
                       onOpenChat={props.onOpenChat}
-                      onFocus={() => props.onFocusProject?.(row.project.id)}
+                      onFocus={() => props.onOpenProject?.(row.project.id)}
                       onOpenHuddle={(h) => props.onOpenHuddle?.(h)}
                       onDeleteHuddle={props.onDeleteHuddle}
                       onDropChat={
@@ -2626,7 +2478,7 @@ export function Sidebar(props: Props) {
                     })()}
                     onFocus={(() => {
                       const main = mainProjectOf(e.inside);
-                      return main !== null && props.onFocusProject ? () => props.onFocusProject?.(main) : undefined;
+                      return main !== null && props.onOpenProject ? () => props.onOpenProject?.(main) : undefined;
                     })()}
                     focusName={(() => {
                       const main = mainProjectOf(e.inside);
@@ -2693,7 +2545,7 @@ export function Sidebar(props: Props) {
                     })()}
                     onFocus={(() => {
                       const main = mainProjectOf(e.inside);
-                      return main !== null && props.onFocusProject ? () => props.onFocusProject?.(main) : undefined;
+                      return main !== null && props.onOpenProject ? () => props.onOpenProject?.(main) : undefined;
                     })()}
                     focusName={(() => {
                       const main = mainProjectOf(e.inside);
@@ -2728,22 +2580,21 @@ export function Sidebar(props: Props) {
                     <span>Direct chats</span>
                   </li>
                 )}
-                {found.loose.map((c) => {
-                  const e = { chat: c };
-                  return (
-                    <Fragment key={`c${e.chat.id}`}>
+                {(() => {
+                  const { today, earlier } = groupChatsByDay(found.loose);
+                  const renderLoose = (c: Chat) => (
+                    <Fragment key={`c${c.id}`}>
                       <li>
                         <ChatRow
-                          chat={e.chat}
-                          selected={selectedChatId === e.chat.id}
-                          activity={activity[e.chat.id]}
-                          onOpen={() => props.onOpenChat(e.chat.id)}
+                          chat={c}
+                          selected={selectedChatId === c.id}
+                          activity={activity[c.id]}
+                          onOpen={() => props.onOpenChat(c.id)}
                           rows={rows}
                         />
                       </li>
-                      {/* Its huddles (right-click Huddle), when it's in no folder to list them under. */}
                       {(props.huddles ?? [])
-                        .filter((h) => h.folderId === 0 && h.chatId === e.chat.id)
+                        .filter((h) => h.folderId === 0 && h.chatId === c.id)
                         .map((h) => (
                           <li key={`huddle-${h.id}`}>
                             <HuddleRow
@@ -2756,7 +2607,27 @@ export function Sidebar(props: Props) {
                         ))}
                     </Fragment>
                   );
-                })}
+                  return (
+                    <>
+                      {today.length > 0 && (
+                        <>
+                          <li className="sidebar-day-group" data-testid="sidebar-group-today">
+                            Today
+                          </li>
+                          {today.map(renderLoose)}
+                        </>
+                      )}
+                      {earlier.length > 0 && (
+                        <>
+                          <li className="sidebar-day-group" data-testid="sidebar-group-earlier">
+                            Earlier
+                          </li>
+                          {earlier.map(renderLoose)}
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
                 {all.length === 0 && <li className="hint">No chats yet. New chat starts one.</li>}
                 {filtering && !shownRows.length && folderEntries.length === 0 && found.loose.length === 0 && (
                   <li className="hint" data-testid="sidebar-filter-none">
@@ -2777,79 +2648,129 @@ export function Sidebar(props: Props) {
                 </li>
               </ul>
             </Section>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
 
-      {props.status}
-      <div className="sidebar-footer">
-        <div className="sidebar-footer-profile">
-          <span className="profile">
-            <span className="avatar" aria-hidden="true" data-testid="profile-avatar">
-              {profile?.picture ? (
-                <img className="recording-cover" src={profile.picture} alt="" />
-              ) : (
-                initial(profile?.name ? r.name(profile.name) : 'You')
-              )}
-            </span>
-            <span className="profile-text">
-              <span
-                className="profile-name"
-                title="You. Change your name and picture in Settings."
-                data-testid="profile-name"
-              >
-                {profile?.name ? r.name(profile.name) : 'You'}
+      {!props.simpleView && props.status}
+      <div className={`sidebar-footer-v2${props.simpleView ? '' : ' is-full'}`}>
+        {!props.simpleView && (
+          <div className="sidebar-footer-profile">
+            <span className="profile">
+              <span className="avatar" aria-hidden="true" data-testid="profile-avatar">
+                {profile?.picture ? (
+                  <img className="recording-cover" src={profile.picture} alt="" />
+                ) : (
+                  initial(profile?.name ? r.name(profile.name) : 'You')
+                )}
               </span>
-              {props.usage}
+              <span className="profile-text">
+                <span
+                  className="profile-name"
+                  title="You. Change your name and picture in Settings."
+                  data-testid="profile-name"
+                >
+                  {profile?.name ? r.name(profile.name) : 'You'}
+                </span>
+                {props.usage}
+              </span>
             </span>
-          </span>
-          {version && (
-            <span className="app-version" title={`Nightport ${version}`} data-testid="app-version">
-              v{version}
-            </span>
-          )}
-        </div>
-        <div className="sidebar-footer-actions">
-          {props.onOpenGetStarted && (
-            <button
-              type="button"
-              className={`ghost sidebar-footer-btn ${props.getStartedOpen ? 'active' : ''}`}
-              aria-current={props.getStartedOpen ? 'page' : undefined}
-              title="Get started: what you have and who does what"
-              onClick={props.onOpenGetStarted}
-              data-testid="get-started-button"
-            >
-              <Icon name="sparkle" size={14} />
-              <span>Get started</span>
-            </button>
-          )}
-          {props.onOpenHelp && (
-            <button
-              type="button"
-              className={`ghost sidebar-footer-btn ${props.helpOpen ? 'active' : ''}`}
-              aria-current={props.helpOpen ? 'page' : undefined}
-              title="Help: how to do anything here, step by step"
-              onClick={props.onOpenHelp}
-              data-testid="help-button"
-            >
-              <Icon name="book" size={14} />
-              <span>Help</span>
-            </button>
-          )}
+          </div>
+        )}
+        {props.onToggleSimpleView && (
           <button
             type="button"
-            className={`ghost sidebar-footer-btn ${props.settingsOpen ? 'active' : ''}`}
+            className="ghost sidebar-more-toggle"
+            aria-expanded={!props.simpleView}
+            onClick={props.onToggleSimpleView}
+            data-testid="sidebar-more-toggle"
+          >
+            <Icon name="eye" size={16} />
+            <span>{props.simpleView ? 'More: teams, schedules, media' : 'Show less'}</span>
+          </button>
+        )}
+        <div className="sidebar-footer-row">
+          <button
+            type="button"
+            className={`nav-item ${props.settingsOpen ? 'active' : ''}`}
             aria-current={props.settingsOpen ? 'page' : undefined}
             title={`Settings (${keys.settings})`}
             onClick={props.onOpenSettings}
             data-testid="settings-button"
           >
-            <Icon name="settings" size={14} />
+            <Icon name="settings" size={16} />
             <span>Settings</span>
           </button>
+          {props.onOpenHelp && (
+            <button
+              type="button"
+              className={`nav-item ${props.helpOpen ? 'active' : ''}`}
+              aria-current={props.helpOpen ? 'page' : undefined}
+              title="Help: how to do anything here, step by step"
+              onClick={props.onOpenHelp}
+              data-testid="help-button"
+            >
+              <Icon name="help" size={16} />
+              <span>Help</span>
+            </button>
+          )}
+          {!props.simpleView && version && (
+            <span className="app-version" title={`Nightport ${version}`} data-testid="app-version">
+              v{version}
+            </span>
+          )}
         </div>
       </div>
+      {props.onResizeWidth && (
+        <SidebarResizer
+          width={props.width ?? SIDEBAR_DEFAULT_PX}
+          onResize={props.onResizeWidth}
+          onReset={props.onResetWidth}
+        />
+      )}
     </nav>
+  );
+}
+
+/** Drag and keyboard resize edge on the right side of the sidebar (default 272px, 220..440px). */
+function SidebarResizer({ width, onResize, onReset }: { width: number; onResize(px: number): void; onReset?(): void }) {
+  const [dragging, setDragging] = useState(false);
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      aria-valuemin={SIDEBAR_MIN_PX}
+      aria-valuemax={SIDEBAR_MAX_PX}
+      aria-valuenow={width}
+      tabIndex={0}
+      title="Drag to resize sidebar; double-click for 272 px"
+      className={`sidebar-resizer${dragging ? ' dragging' : ''}`}
+      data-testid="sidebar-resizer"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDragging(true);
+      }}
+      onPointerMove={(e) => {
+        if (dragging) onResize(e.clientX);
+      }}
+      onPointerUp={(e) => {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+        setDragging(false);
+      }}
+      onPointerCancel={() => setDragging(false)}
+      onDoubleClick={() => (onReset ? onReset() : onResize(SIDEBAR_DEFAULT_PX))}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowRight') onResize(width + 12);
+        else if (e.key === 'ArrowLeft') onResize(width - 12);
+        else if (e.key === 'Home') onResize(SIDEBAR_MIN_PX);
+        else if (e.key === 'End') onResize(SIDEBAR_MAX_PX);
+        else return;
+        e.preventDefault();
+      }}
+    />
   );
 }
 
@@ -2965,11 +2886,16 @@ function MoveChatDialog({
   const [to, setTo] = useState(initial);
   const options = projects.filter((p) => p.id !== chat.projectId);
   const target = options.find((p) => p.id === to);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = dialog.current!;
     el.showModal();
-    return () => el.close();
-  }, []);
+    return () => {
+      el.close();
+      // The menu it was opened from is gone: the keys go back to the chat.
+      if (document.activeElement === document.body || el.contains(document.activeElement))
+        document.querySelector<HTMLElement>(`[data-batch-chat="${chat.id}"]`)?.focus();
+    };
+  }, [chat.id]);
   return (
     <dialog
       ref={dialog}

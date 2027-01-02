@@ -77,21 +77,6 @@
   color: var(--color-text);
 }
 
-/* Inside a project: how many chats it has, and an upgrade of its workspace to look at. */
-.nav-item .nav-count.is-plain {
-  background: transparent;
-  color: var(--color-text-3);
-}
-
-.nav-item.has-upgrade,
-.nav-item.has-upgrade .icon {
-  color: var(--color-brand-text);
-}
-
-.scoped-agents .scope-actions {
-  padding: 2px 2px 8px;
-}
-
 /* The row's menu takes its room only while it shows, and it stands before "Needs you": the name keeps
    the width, and the button that answers never moves under the pointer. */
 @media (hover: hover) and (pointer: fine) {

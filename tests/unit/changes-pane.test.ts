@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('react', async (real) => ({ ...(await real<object>()), ...(await import('../fakes/page-hooks')).hooks }));
 const git = vi.hoisted(() => ({ status: vi.fn(), diff: vi.fn() }));
 vi.mock('../../src/api', () => ({ api: { git }, unwrap: <T>(p: T) => p }));
-vi.mock('../../src/recording', () => ({ useRedactor: () => ({ name: (n: string) => n }) }));
+vi.mock('../../src/recording', () => ({
+  useRedactor: () => ({ name: (n: string) => n, path: (p: string) => p, text: (t: string) => t }),
+}));
 vi.mock('../../src/components/useDraft', () => ({ useDraft: () => ['', () => undefined] }));
 vi.mock('../../src/components/ConfirmDialog', () => ({ confirmDialog: vi.fn() }));
 
-import type { Chat, FileDiff, GitStatus } from '../../electron/shared/types';
+import type { Chat, FileDiff, GitStatus, HistoryItem } from '../../electron/shared/types';
 import { ChangesPane } from '../../src/components/ChangesPane';
 import { calls, draw, words } from '../fakes/page-hooks';
 
@@ -32,13 +34,14 @@ describe('the Changes panel beside a working chat', () => {
       refreshKey: '1',
       busy: true,
       onAskChat: () => undefined,
+      items: [] as readonly HistoryItem[],
       onError,
     });
     return {
       ...pane,
       files: () => words(pane.find('changed-files')?.children),
       pick: (path: string) => {
-        pane.find((p) => p.title === path && typeof p.onClick === 'function')!.onClick!();
+        pane.find((p) => p.testId === `change-code-${path}`)!.onClick!();
         return pane.settle();
       },
       shown: () => (pane.find((p) => 'diff' in p)?.diff as FileDiff | undefined)?.diff ?? null,
@@ -60,13 +63,17 @@ describe('the Changes panel beside a working chat', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.stubGlobal('window', new EventTarget());
     list = calls();
     file = calls();
     git.status.mockReset().mockImplementation(() => list.call());
     git.diff.mockReset().mockImplementation(() => file.call());
     onError.mockReset();
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it('reads the list once at a time, and again after a rest when a step came meanwhile', async () => {
     const pane = open();
@@ -141,6 +148,50 @@ describe('the Changes panel beside a working chat', () => {
     expect(pane.shown()).toBeNull();
     await pane.lines(3, 'b.txt', '+b');
     expect(pane.shown()).toBe('+b');
+  });
+
+  it('says what each file does now in the words of the answer, and else what Git counted', async () => {
+    const pane = open();
+    pane.props({
+      busy: false,
+      items: [
+        { type: 'tool', id: 1, tool: 'Edit', input: { file_path: 'a.txt' }, ok: true, decision: 'auto' },
+        {
+          type: 'message',
+          id: 2,
+          author: 'claude',
+          text: 'Roses come first now.\n\n- `a.txt`: lists the roses first.',
+        },
+      ] as unknown as HistoryItem[],
+    });
+    await pane.list(0, 'a.txt', 'b.txt');
+    const card = (path: string) => words(pane.find(`change-${path}`)?.children);
+    expect(words(pane.find('changes-title')?.children)).toBe('2 files changed');
+    expect(words(pane.find('changes-overall')?.children)).toBe('Roses come first now.');
+    expect(card('a.txt')).toContain('Lists the roses first.');
+    expect(card('b.txt')).toContain('Changed.');
+  });
+
+  it('puts the code away again on a second press, and reads the list when I come back to the window', async () => {
+    const pane = open();
+    await pane.list(0, 'a.txt');
+    await pane.pick('a.txt');
+    await pane.lines(0, 'a.txt', '+rose');
+    expect(pane.shown()).toBe('+rose');
+    await pane.pick('a.txt');
+    expect(pane.shown()).toBeNull();
+    window.dispatchEvent(new Event('focus'));
+    await pane.wait(2600);
+    expect(list.count).toBe(2);
+  });
+
+  it('shows the first 30 of many files, and the rest on a press', async () => {
+    const pane = open();
+    await pane.list(0, ...Array.from({ length: 400 }, (_, i) => `f${i}.txt`));
+    expect([pane.find('change-f29.txt') !== null, pane.find('change-f30.txt')]).toEqual([true, null]);
+    pane.find((p) => p.testId === 'changes-all')!.onClick!();
+    await pane.settle();
+    expect(pane.find('change-f399.txt')).not.toBeNull();
   });
 
   it('never shows the list of a chat that was left', async () => {

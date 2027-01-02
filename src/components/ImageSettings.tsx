@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ImageSettings as Settings } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { FoldingRow } from '../settings/parts';
 import { SettingRow, SettingsGroup } from './SettingsKit';
 import { Select } from './Select';
 
@@ -49,20 +50,29 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
     : [s.geminiModel];
   const fileName = (p: string) => p.split(/[\\/]/).pop();
   return (
-    <>
+    <FoldingRow
+      id="settings-images"
+      testId="images-section"
+      icon="image"
+      title="Make pictures"
+      subtitle={
+        s.geminiKey
+          ? s.comfyFolder
+            ? 'Gemini makes them, about 3 cents each. Say "local", and this computer makes them for free'
+            : 'Gemini makes them, about 3 cents each'
+          : s.comfyFolder
+            ? 'This computer makes them, for free'
+            : 'Nobody makes them yet. Gemini can, for about 3 cents each, or this computer for free'
+      }
+      button={s.geminiKey || s.comfyFolder ? 'More' : 'Set up'}
+    >
+      <p className="set-note">
+        Type <code>/image</code> in a chat, or ask an AI for a picture. Pictures are kept in the chat&apos;s own folder,
+        never in a project.
+      </p>
       <SettingsGroup
-        title="Who makes images"
-        description={
-          <>
-            Anyone can make an image: type <code>/image</code> in a chat, or ask Claude or your local model. Gemini
-            makes them unless you say local. Images are saved in the chat's artifacts folder, never in a project.
-          </>
-        }
-      />
-
-      <SettingsGroup
-        title="Gemini"
-        description="Google's image models, with a key from Google AI Studio. Image models have no free tier, so billing has to be on for the key; Google charges about 3 cents an image. The key is kept with Windows' safeStorage and sent to Google's API only."
+        title="With Gemini"
+        description="Needs a key from Google AI Studio with billing on. Google charges about 3 cents a picture. The key stays on this computer, locked away, and goes only to Google."
       >
         <div className="image-settings">
           <SettingRow
@@ -116,11 +126,11 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
             </Select>
           </SettingRow>
           <SettingRow
-            label="Images a day"
+            label="Pictures a day"
             htmlFor="gemini-limit"
             hint={
               <span data-testid="gemini-today">
-                {s.geminiToday === 1 ? '1 made today' : `${s.geminiToday} made today`}, by you and the models together.
+                {s.geminiToday === 1 ? '1 made today' : `${s.geminiToday} made today`}, by you and your AIs together.
               </span>
             }
           >
@@ -145,22 +155,22 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
       </SettingsGroup>
 
       <SettingsGroup
-        title="On this PC"
-        description="ComfyUI makes images on your own graphics card, and your local model takes quick text jobs from Claude and Codex, so your plans go to the work only they can do."
+        title="On this computer"
+        description="ComfyUI makes pictures on your own graphics card, for free. A small model on this computer takes quick text jobs from Claude and ChatGPT, so your plans go to the work only they can do."
       >
         <SettingRow
           label="ComfyUI"
           hint={
             <>
               <span className="mono" data-testid="comfy-folder">
-                {s.comfyFolder ?? 'not found'}
+                {s.comfyFolder ?? 'Not on this computer, or in a folder Nightport does not know'}
               </span>
               <div data-testid="comfy-state">
                 {s.comfyRunning
                   ? s.comfyOurs
                     ? 'Running. Nightport started it and stops it after ten minutes without an image, to free the graphics card.'
                     : 'Running. You started it, so Nightport leaves it alone.'
-                  : 'Not running. Nightport starts it, on this PC only, when a local image is asked for.'}
+                  : 'Not running. Nightport starts it, on this computer only, when you ask for a picture from it.'}
               </div>
             </>
           }
@@ -200,7 +210,7 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
           )}
         </SettingRow>
         <SettingRow
-          label="Local model"
+          label="The small model for quick jobs"
           hint={
             <span data-testid="local-model">
               {s.localModel
@@ -210,6 +220,6 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
           }
         />
       </SettingsGroup>
-    </>
+    </FoldingRow>
   );
 }

@@ -82,8 +82,8 @@ describe('what a command would do, by fixed rules', () => {
     ['docker system prune -af', 'Deletes data'],
     ['kubectl delete pod web', 'Deletes data'],
     ['terraform destroy', 'Deletes data'],
-    ['reg delete HKCU\\Software\\X /f', 'Changes this PC'],
-    ['shutdown /s /t 0', 'Changes this PC'],
+    ['reg delete HKCU\\Software\\X /f', 'Changes this computer'],
+    ['shutdown /s /t 0', 'Changes this computer'],
   ])('can not be taken back: %s', (c, words) => {
     expect(riskOf({ command: c })).toEqual({ label: words, once: true });
   });

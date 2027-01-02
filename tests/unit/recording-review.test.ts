@@ -61,9 +61,9 @@ describe('a card that asks, while recording', () => {
     expect(html).not.toContain('samdoe');
     expect(html).toContain('rm -rf ');
     expect(html).toContain('npm test');
-    expect(html).toContain('wants to run this command');
+    expect(html).toContain('wants to delete files');
     expect(html).toContain('Deletes files');
-    expect(html).toContain('Allow once');
+    expect(html).toContain('Delete files');
     expect(html).toContain('Your answer is for the real ones.');
   });
 
@@ -71,9 +71,22 @@ describe('a card that asks, while recording', () => {
     const file = win('samdoe', 'a-rather-long-folder-name', 'another-long-folder-name', PROJECT, 'launch-plan.ts');
     const html = card({ tool: 'Edit', input: { file_path: file, old_string: 'one', new_string: 'two' } });
     for (const real of ['samdoe', PROJECT, 'launch-plan', 'a-rather-long']) expect(html).not.toContain(real);
-    expect(html).toContain('<strong>Edit</strong>');
+    expect(html).toContain('wants to edit');
     expect(html).toContain('- one');
     expect(html).toContain('+ two');
+  });
+
+  it('hides folders, file names and command parts in rememberScope while recording', () => {
+    const secretFolder = win('samdoe', PROJECT, 'private-docs');
+    const html = card({
+      canRemember: true,
+      input: { command: `npm test --prefix ${secretFolder}` },
+      rememberSummary: `Claude may also work in ${secretFolder} in this chat. Lasts until this session restarts. Other chats still ask.`,
+    });
+    for (const real of ['samdoe', PROJECT, 'private-docs']) expect(html).not.toContain(real);
+    expect(html).toContain('data-testid="permission-remember-scope"');
+    expect(html).toContain('Claude may also work in');
+    expect(html).toContain('until this session restarts');
   });
 
   it('offers the site without naming it', () => {

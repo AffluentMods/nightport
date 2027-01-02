@@ -77,7 +77,7 @@ const makeProofs = (now: () => number = Date.now) =>
       chat: (id) => {
         try {
           const c = store.getChat(id);
-          return { id, title: c.title, model: c.provider === 'codex' ? 'Codex' : 'Claude', projectId: c.projectId };
+          return { id, title: c.title, model: c.provider === 'codex' ? 'ChatGPT' : 'Claude', projectId: c.projectId };
         } catch {
           return null;
         }
@@ -506,7 +506,7 @@ describe("a chat's own work", () => {
     );
     expect(await use(other, { action: 'list' })).toContain(path.join(repo, AT, 'Screenshots', 'bar.png'));
     await use(other, { action: 'judge', ask: 1, holds: true, why: 'The bar is empty and red' });
-    expect(await point()).toMatchObject({ state: 'holds', says: 'chat', who: `chat ${other} (Codex)` });
+    expect(await point()).toMatchObject({ state: 'holds', says: 'chat', who: `chat ${other} (ChatGPT)` });
     expect(await only()).toMatchObject({ verdict: 'holds', seen: true });
     // The picture itself, another one beside it, or the engine's own files are no change to the game.
     put(`${AT}/Screenshots/second.png`, '1280x720');

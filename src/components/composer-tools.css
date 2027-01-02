@@ -84,25 +84,6 @@
   color: var(--color-text);
 }
 
-/* The one mark that says who I'm talking to. */
-.composer-tools .chat-who {
-  flex: none;
-  gap: 6px;
-  max-width: none;
-  min-height: 28px;
-  margin: 0;
-  padding: 0 2px 0 6px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--color-text-2);
-  font-weight: 400;
-}
-
-.composer-tools .chat-who > .chat-who-account {
-  max-width: 96px;
-}
-
 .composer-tools .composer-meter-group {
   flex: none;
 }
@@ -177,14 +158,4 @@
     order: -1;
     flex-basis: 100%;
   }
-}
-
-.composer-tools button.chat-who {
-  cursor: pointer;
-  border-radius: 6px;
-}
-.composer-tools button.chat-who:hover,
-.composer-tools button.chat-who[aria-expanded='true'] {
-  background: var(--color-raised);
-  color: var(--color-text);
 }

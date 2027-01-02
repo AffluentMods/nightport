@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { PROVIDER_NAMES, type ProviderId } from '../../electron/shared/types';
 import { VENDOR_LOGOS } from '#vendor-logos';
 import { useIsClaudeWork } from '../workAccount';
 
@@ -26,7 +27,7 @@ const PATHS = {
   panel: 'M3 4h18v16H3zM15 4v16',
   sidebar: 'M3 4h18v16H3zM9 4v16',
   opinion: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12zM9 10.5h6M9 14h4',
-  send: 'M5 12h14M13 6l6 6-6 6',
+  send: 'M12 19V5M6 11l6-6 6 6',
   stop: 'M7 7h10v10H7z',
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3M9 21h6',
   pause: 'M8 6v12M16 6v12',
@@ -74,6 +75,8 @@ const PATHS = {
   list: 'M8 6h12M8 12h12M8 18h12M4 6v.01M4 12v.01M4 18v.01',
   eye: 'M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2',
+  bell: 'M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9M10 20a2.3 2.3 0 0 0 4 0',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 17v.1',
   users:
     'M15 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M8.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 4.13a3.5 3.5 0 0 1 0 6.74',
 } as const;
@@ -150,18 +153,11 @@ export function BrandMark({ size = 18 }: { size?: number }) {
   );
 }
 
-export const MODEL_NAMES = {
-  claude: 'Claude',
-  codex: 'Codex',
-  gemini: 'Gemini',
-  ollama: 'Ollama',
-  'claude-api': 'Claude (API)',
-  api: 'Model',
-} as const;
-export type ModelId = keyof typeof MODEL_NAMES;
+export const MODEL_NAMES = PROVIDER_NAMES;
+export type ModelId = ProviderId;
 export const isModelId = (v: string): v is ModelId => Object.hasOwn(MODEL_NAMES, v);
 
-/** Who makes each model, as I'd say it: "Codex (OpenAI)". */
+/** Who makes each model, as I'd say it: "ChatGPT (OpenAI)". */
 export const MODEL_MAKERS: Record<ModelId, string> = {
   claude: 'Anthropic',
   codex: 'OpenAI',
@@ -253,8 +249,11 @@ export function ModelTag({
   provider,
   model,
   account,
+  name,
 }: {
   provider: ModelId;
+  /** Another name for it than its maker's: "Private AI" for the free one. */
+  name?: string;
   model?: string | null;
   account?: string | null;
 }) {
@@ -262,7 +261,7 @@ export function ModelTag({
   return (
     <span className="model-tag">
       <span className={`model-dot m-${work ? 'claude-work' : provider}`} aria-hidden="true" />
-      <span>{MODEL_NAMES[provider]}</span>
+      <span>{name ?? MODEL_NAMES[provider]}</span>
       {model && <span className="model-name">{model}</span>}
     </span>
   );

@@ -145,10 +145,25 @@ describe('worktrees and status', () => {
     expect((await git.status(wt('w'), 'main', true)).branch).toBe(sh(wt('w'), 'rev-parse', 'HEAD'));
   });
 
-  it('says there is no commit yet for a folder without git, too', async () => {
+  it('says which it is: no history, no commit, no folder, no Git, or one that git cannot read', async () => {
     const plain = path.join(dir, 'plain');
     mkdirSync(plain);
-    await expect(git.status(plain, null, false)).rejects.toThrow(/no commits yet/);
+    const code = (at: string) => git.status(at, null, false).then(String, (e: UserError) => [e.code, e.message]);
+    expect(await code(plain)).toEqual(['git_none', expect.stringContaining('no history of changes yet')]);
+    await expect(git.currentBranch(plain)).rejects.toThrow(/press Turn on/);
+    expect(await code(path.join(dir, 'gone'))).toEqual([undefined, expect.stringContaining("isn't there")]);
+    mkdirSync(path.join(plain, '.git'));
+    expect(await code(plain)).toEqual([undefined, expect.stringContaining("couldn't read")]);
+    await expect(git.startHistory(plain, () => false)).rejects.toThrow(/couldn't read/);
+    expect(readdirSync(path.join(plain, '.git'))).toEqual([]);
+    const before = process.env.PATH;
+    process.env.PATH = plain;
+    try {
+      expect(await code(plain)).toEqual(['git_missing', expect.stringContaining("isn't installed")]);
+      await expect(git.startHistory(plain, () => false)).rejects.toThrow(/isn't installed/);
+    } finally {
+      process.env.PATH = before;
+    }
   });
 
   it('reads the files as the older format has them: every kind, in the same order', async () => {
@@ -262,6 +277,22 @@ describe('commits and merge-back', () => {
     const c = await git.commit(repo, 'No hooks please', true);
     expect(c.subject).toBe('No hooks please');
     expect(readdirSync(dir).filter((f) => f.startsWith('hook-'))).toEqual([]);
+  });
+
+  it('commits only the files it was given: a new one, a renamed one, and none that was staged before', async () => {
+    writeFileSync(path.join(repo, 'b.txt'), 'b\n'.repeat(20));
+    await git.commit(repo, 'B', true);
+    writeFileSync(path.join(repo, 'a.txt'), 'staged\n');
+    sh(repo, 'add', 'a.txt');
+    sh(repo, 'mv', 'b.txt', 'c.txt');
+    writeFileSync(path.join(repo, 'new [1].txt'), 'new\n');
+    await git.commit(repo, 'One new', false, ['new [1].txt']);
+    expect(sh(repo, 'show', '--name-only', '--format=')).toBe('new [1].txt');
+    await git.commit(repo, 'Renamed', false, ['b.txt', 'c.txt']);
+    expect(sh(repo, 'show', '--name-status', '--format=', '-M')).toBe('R100\tb.txt\tc.txt');
+    expect(sh(repo, 'status', '--porcelain')).toBe('M  a.txt');
+    await expect(git.commit(repo, 'Out', false, ['../x.txt'])).rejects.toThrow(UserError);
+    await expect(git.commit(repo, 'Nothing', false, ['c.txt'])).rejects.toThrow('Nothing is staged');
   });
 
   it('keeps how a copy was before each message: only when it changed, the last 15, and apart from the others', async () => {
@@ -465,6 +496,24 @@ describe('commits and merge-back', () => {
     await git.restorePoint(copy, 8, 1);
     expect(read(path.join(copy, 'a.txt'))).toBe('changed\n');
     expect(read(path.join(real, 'keep.js'))).toBe('mine\n');
+  });
+
+  it('commits very many files by name, more than one command line holds, and leaves the rest', async () => {
+    const names = Array.from({ length: 1000 }, (_, n) => `${'a-long-name-'.repeat(8)}${n}.txt`);
+    for (const n of [...names, 'later.txt']) writeFileSync(path.join(repo, n), 'x\n');
+    sh(repo, 'mv', 'a.txt', 'b.txt');
+    await git.commit(repo, 'Many', false, [...names, 'a.txt', 'b.txt']);
+    expect((await git.status(repo, null, false)).files.map((f) => f.path)).toEqual(['later.txt']);
+    await expect(git.commit(repo, 'Again', false, names)).rejects.toThrow(/Nothing is staged/);
+  }, 60_000);
+
+  it('commits a folder by its name, with all that is in it', async () => {
+    for (const name of ['pier', 'pier/', '.']) {
+      mkdirSync(path.join(repo, 'pier/deep'), { recursive: true });
+      writeFileSync(path.join(repo, 'pier/deep/a.txt'), `for ${name}\n`);
+      await git.commit(repo, 'Pier', false, [name]);
+      expect((await git.status(repo, null, false)).files, name).toEqual([]);
+    }
   });
 
   it('refuses an empty commit', async () => {
@@ -676,6 +725,28 @@ describe('what a second opinion reads', () => {
     expect(text).toContain('+in the index');
     expect(text).toContain('+not yet');
   });
+
+  it.each(['sha1', 'sha256'])(
+    'compares with nothing before the first commit, also where names are %s',
+    async (format) => {
+      const fresh = path.join(dir, 'fresh');
+      mkdirSync(fresh);
+      sh(fresh, 'init', '-q', '-b', 'main', `--object-format=${format}`);
+      writeFileSync(path.join(fresh, 'a.txt'), 'in the index\n');
+      await git.stage(fresh, ['a.txt'], true);
+      for (const text of [
+        await git.reviewDiff(fresh, null),
+        await git.stagedDiff(fresh),
+        (await git.diff(fresh, 'a.txt')).diff,
+      ])
+        expect(text).toContain('+in the index');
+      await git.stage(fresh, ['a.txt'], false);
+      expect(await git.stagedDiff(fresh)).toBe('');
+      await git.stage(fresh, ['a.txt'], true);
+      await git.commit(fresh, 'first', false);
+      expect(await git.lastOrNothing(fresh)).toBe('HEAD');
+    },
+  );
 });
 
 describe("the helpers' commits, asked for every few seconds", () => {
@@ -740,5 +811,81 @@ describe("the helpers' commits, asked for every few seconds", () => {
     expect(await subjects(['nightport/a-1', 'main'])).toEqual([[]]);
     run.mockRestore();
     expect(await subjects(['nightport/a-1', 'main'])).toEqual([['A one']]);
+  });
+});
+
+describe('starting a history', () => {
+  let plain: string;
+  const put = (rel: string, text = 'x\n') => {
+    mkdirSync(path.dirname(path.join(plain, rel)), { recursive: true });
+    writeFileSync(path.join(plain, rel), text);
+  };
+  const secret = (rel: string) => /(^|\/)\.env|key\[1\]/.test(rel);
+  beforeEach(() => {
+    plain = path.join(dir, 'plain');
+    mkdirSync(plain);
+  });
+
+  it('saves the files as they are, without packages and private files, and touches none', async () => {
+    for (const f of ['a.txt', 'sub/b.txt', '.env', 'sub/.env', 'key[1].txt', 'key1.txt', 'node_modules/x/index.js'])
+      put(f);
+    await git.startHistory(plain, secret);
+    expect(sh(plain, 'ls-files').split('\n')).toEqual(['a.txt', 'key1.txt', 'sub/b.txt']);
+    expect(await git.status(plain, null, false)).toMatchObject({ files: [] });
+    expect(readFileSync(path.join(plain, 'a.txt'), 'utf8')).toBe('x\n');
+    expect(readdirSync(plain).sort()).toEqual(
+      ['.env', '.git', 'a.txt', 'key1.txt', 'key[1].txt', 'node_modules', 'sub'].sort(),
+    );
+    // A second press finds it done.
+    await git.startHistory(plain, secret);
+    expect(sh(plain, 'rev-list', '--count', 'HEAD')).toBe('1');
+  });
+
+  it('makes the first commit in a repository without one, and in an empty folder', async () => {
+    await git.startHistory(plain, secret);
+    expect(sh(plain, 'rev-list', '--count', 'HEAD')).toBe('1');
+    const fresh = path.join(dir, 'fresh');
+    mkdirSync(fresh);
+    sh(fresh, 'init', '-q', '-b', 'harbor');
+    writeFileSync(path.join(fresh, 'n.txt'), 'n\n');
+    await git.startHistory(fresh, secret);
+    expect(await git.status(fresh, null, false)).toMatchObject({ branch: 'harbor', files: [] });
+  });
+
+  it('leaves no repository behind when it fails, and never one that was there', async () => {
+    put('a.txt');
+    const real = GitOps.prototype.run.bind(git);
+    const run = vi
+      .spyOn(git, 'run')
+      .mockImplementation((cwd, args, opts) =>
+        args.includes('commit') ? Promise.reject(new Error('disk full')) : real(cwd, args, opts),
+      );
+    await expect(git.startHistory(plain, secret)).rejects.toThrow('disk full');
+    expect(readdirSync(plain)).toEqual(['a.txt']);
+    sh(plain, 'init', '-q');
+    await expect(git.startHistory(plain, secret)).rejects.toThrow('disk full');
+    expect(existsSync(path.join(plain, '.git', 'HEAD'))).toBe(true);
+    run.mockRestore();
+    await git.startHistory(plain, secret);
+    expect(sh(plain, 'ls-files')).toBe('a.txt');
+  });
+
+  it("makes Nightport's own folder whole, whatever is there, also inside another repository", async () => {
+    const own = path.join(repo, '.workspace');
+    mkdirSync(own);
+    writeFileSync(path.join(own, 'kept.txt'), 'k\n');
+    const count = () => sh(own, '--git-dir=.git', 'log', '--format=%s');
+    for (const half of [() => undefined, () => mkdirSync(path.join(own, '.git')), () => sh(own, 'init', '-q')]) {
+      rmSync(path.join(own, '.git'), { recursive: true, force: true });
+      half();
+      expect(await git.ownHistory(own)).toBe(true);
+      expect(count()).toBe('Chats outside any project');
+      expect(sh(own, 'status', '--porcelain')).toBe('?? kept.txt');
+      const run = vi.spyOn(git, 'run');
+      expect(await git.ownHistory(own)).toBe(false);
+      expect(run).not.toHaveBeenCalled();
+      run.mockRestore();
+    }
+    expect(sh(repo, 'rev-list', '--count', 'HEAD')).toBe('1');
   });
 });

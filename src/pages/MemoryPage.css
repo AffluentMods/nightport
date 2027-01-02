@@ -1,0 +1,91 @@
+.mem-suggested {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mem-suggested:empty {
+  display: none;
+}
+
+.mem-suggested .ui-tag {
+  margin-bottom: 8px;
+}
+
+.mem-text {
+  margin: 0 0 4px;
+  color: var(--color-text);
+  font-weight: 550;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.mem-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.mem-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mem-add-box {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.mem-add-box .ui-field-input {
+  min-height: 48px;
+}
+
+select.mem-for {
+  flex: 0 1 180px;
+  min-width: 0;
+  min-height: 48px;
+  border-radius: 10px;
+}
+
+.mem-go {
+  flex: none;
+}
+
+.mem-find {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.mem-find > .lib-chips {
+  flex: 1 1 260px;
+}
+
+.mem-filter {
+  flex: 0 1 240px;
+}
+
+.mem-fact {
+  flex-wrap: nowrap;
+  gap: 14px;
+  min-height: 60px;
+  padding: 12px 10px 12px 18px;
+}
+
+.mem-words {
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.mem-fact .ui-btn {
+  flex: none;
+}
+
+.mem-notice {
+  box-shadow: none;
+}

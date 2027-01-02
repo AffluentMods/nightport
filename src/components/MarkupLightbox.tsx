@@ -1,5 +1,5 @@
 // Image review lightbox with simple markup tools (Pin, Box, Arrow, Pen) and explicit review actions.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { Icon } from './Icon';
 import { useSafeClose } from './useSafeClose';
@@ -84,7 +84,7 @@ export function MarkupLightbox({
     close,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = dialog.current!;
     el.showModal();
     const img = new Image();

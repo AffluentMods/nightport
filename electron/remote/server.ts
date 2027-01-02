@@ -306,7 +306,7 @@ export class RemoteServer {
         return this.send(res, 404, { ok: false, error: 'Unknown call.' });
       if (!remoteAllowed(channel)) {
         this.deps.log.warn('remote_refused', { channel, device: found.device.name });
-        return this.send(res, 403, { ok: false, error: 'That can only be done on the PC.' });
+        return this.send(res, 403, { ok: false, error: 'That can only be done on your computer.' });
       }
       const decoded = decodeWire(input);
       // Security: remote clients may switch model or effort, never escalate permission mode or file edits.
@@ -319,7 +319,7 @@ export class RemoteServer {
           (decoded as Record<string, unknown>).allowEdits !== undefined)
       ) {
         this.deps.log.warn('remote_refused', { channel, field: 'permissionMode', device: found.device.name });
-        return this.send(res, 403, { ok: false, error: 'Permission mode can only be changed on the PC.' });
+        return this.send(res, 403, { ok: false, error: 'Permission mode can only be changed on your computer.' });
       }
       const pending = this.deps.call(channel, decoded);
       if (!pending) return this.send(res, 404, { ok: false, error: 'Unknown call.' });

@@ -1,5 +1,38 @@
 [
   {
+    "version": "2.0.0",
+    "date": "2027-01-01",
+    "items": [
+      "Nightport opens on Home: one box for what you want done, what needs you, and the chats you were in.",
+      "Undo what an AI changed in your project, also without Git, and from your phone once you allow it. You see first what would go back, and you can take the undo back.",
+      "Changes says in words what happened to each file, with the code one press away. Preview shows your page beside the chat, and you can point at the part to change.",
+      "No AI yet? Nightport can set up a free one on your computer. It needs no account, and what you write to it stays there.",
+      "Press Sign in to connect an AI and finish in your browser. Nightport says hello to it, so you know it answers.",
+      "Needs you tells you in plain words what an AI wants, whether it can be undone and why it asks. Say no with a reason and the AI gets it.",
+      "Team up has the four ways to use several AIs: Talk it over (was Huddle), Split the work (was Team and Hivemind), Try it side by side (was Compare) and Tell several chats (was Broadcast).",
+      "Library has what your AIs remember, your skills, the guides and the map of your work (was the Brain).",
+      "Make your own version of an AI, signed in or free: a name, how hard it thinks, and what it should always do. Pick it by its name in any chat.",
+      "Settings is nine shorter pages, with a light look and a text size to pick. Search finds every setting by its old name too. Codex is now called ChatGPT.",
+      "Put a backup back from Settings, Storage and backup. It holds your chats, notes, settings and colors, never keys, sign-ins, the files in chats or your projects.",
+      "A long command is shown in full before your yes counts, a paired phone has tighter limits, and ChatGPT on Looks only can no longer delete files on Windows.",
+      "What stays: your chats, projects, settings and shortcuts, what each chat may do, the full sidebar, and the terminal."
+    ]
+  },
+  {
+    "version": "1.8.1",
+    "date": "2026-12-31",
+    "items": [
+      "Start your first chat on a PC that doesn't have Git.",
+      "If an AI isn't installed or signed in, the chat now says so and shows how to connect one.",
+      "See the command before you allow it. If it is out of sight, Allow opens it first.",
+      "Resize a window snapped to the edge of a screen without it growing onto the next monitor.",
+      "The New team window tells you which AI isn't connected before it makes the team.",
+      "Setup tells you whether your key was turned down or the service can't be reached.",
+      "Open chat in a comparison opens the chat you picked.",
+      "The count of changed files is right after you rewind."
+    ]
+  },
+  {
     "version": "1.8.0",
     "date": "2026-12-31",
     "items": [

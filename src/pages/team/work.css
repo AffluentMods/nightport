@@ -1,0 +1,114 @@
+/* A team at work: how far it is, what needs me, the parts, and who is on it. */
+.work-bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-selected);
+}
+
+.work-bar::-webkit-progress-bar {
+  background: var(--color-selected);
+}
+
+.work-bar::-webkit-progress-value {
+  background: var(--color-ok);
+}
+
+.work-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-list > li + li,
+.work-seam {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.work-list .ui-row {
+  border-top: 0;
+}
+
+.work-list .ui-row-title,
+.work-list .ui-row-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.work-side {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Three dots are as tall as the button beside them. */
+.work-side button.icon-only,
+.tu-buttons button.icon-only {
+  min-width: 34px;
+  min-height: 34px;
+}
+
+.work-more {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 0 18px 16px;
+}
+
+.work-more p {
+  margin: 0;
+  max-width: 68ch;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--color-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.work-more strong {
+  color: var(--color-text);
+}
+
+.work-more .permission-card {
+  width: 100%;
+}
+
+.work-files {
+  font-family: var(--font-mono);
+}
+
+.work-folds {
+  display: grid;
+  gap: 8px;
+}
+
+.work-adding {
+  display: grid;
+  gap: 10px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.work-others {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 680px) {
+  .work-side {
+    justify-content: flex-start;
+  }
+}
+
+/* A part that is next in line waits for its turn, not for me. */
+.work-queued {
+  background: var(--color-selected);
+  color: var(--color-text-2);
+}

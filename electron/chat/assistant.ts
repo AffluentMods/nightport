@@ -11,6 +11,7 @@ import { WORKSPACE_IDS, type WorkspaceId } from '../shared/workspace';
 // key, or changes my safety rules. No Electron imports.
 
 import { GUIDE, GUIDE_TOPICS, guideText, searchGuide } from '../shared/guide';
+import { wordAsked } from '../shared/words';
 import type { ScheduleCadence } from '../shared/types';
 import { parseCadence } from './schedules';
 
@@ -131,7 +132,7 @@ export const ASSISTANT_TOOL_DESCRIPTION =
   '- open {chat}, {page} or {topic}: show a chat, a page (home, needs, notes, skills, assets, brain, reminders, usage, tasks, settings, get_started, help), or the place a help topic is about (its topic id from help) with its steps beside it.\n' +
   '- settings: the settings you may change, with their values now.\n' +
   '- change_settings {changes: [{setting, value}]}: ask the user to accept changes to settings from that list (several in one call). Nothing changes until they accept on the card; the result says what they decided.\n' +
-  '- run_command {command, why}: ask the user to accept one setup command (to install or check a tool server, for example). It runs on this PC in an empty temporary folder, only after they accept; the result is its output. One program and its arguments: no &&, pipes or redirection, and nothing that deletes.\n' +
+  '- run_command {command, why}: ask the user to accept one setup command (to install or check a tool server, for example). It runs on this computer in an empty temporary folder, only after they accept; the result is its output. One program and its arguments: no &&, pipes or redirection, and nothing that deletes.\n' +
   '- tool_server {setup, projects?}: fill in the Add a tool server dialog from the setup text on its maker\'s page (the {"mcpServers": ...} block) for the user to check, add their key and save. Never put a key in it: leave the placeholder. projects (names) limits it to those projects\' chats.\n' +
   '- reminders: every reminder waiting to go and every schedule, with their chats.\n' +
   '- schedule_chat {chat, name, text, every, time, weekday?, day?}: ask for a schedule: every day, workday (Monday to Friday), week or month at a time of day (time like 9:00 or 14:30; weekday a day name for week; day 1 to 28 for month), Nightport sends text into that chat as a message. It does not start: it waits on the Schedules page for the user to accept. For something once or within a day, use remind_chat.\n' +
@@ -165,13 +166,17 @@ export const ASSISTANT_BRIEF =
 /** What help answers: the best topics in full, and the names of a few more. */
 export function assistantHelp(query: string): string {
   const found = searchGuide(query, 8);
+  const word = wordAsked(query);
+  const meaning = word ? `In Nightport, ${word.word} means: ${word.means}.\n\n` : '';
   if (!found.length) {
     const all = GUIDE.map((g) => `${g.title}\n${g.topics.map((t) => `- ${t.id}: ${t.title}`).join('\n')}`).join('\n');
-    return `${query ? `Nothing in the guide fits "${query}". ` : ''}Its topics (id: title), to look up with help:\n${all}`;
+    return `${meaning}${query ? `Nothing in the guide fits "${query}". ` : ''}Its topics (id: title), to look up with help:\n${all}`;
   }
   const more = found.slice(3).map((t) => `${t.id} (${t.title})`);
   return (
-    found.slice(0, 3).map(guideText).join('\n\n') + (more.length ? `\n\nAlso in the guide: ${more.join(', ')}.` : '')
+    meaning +
+    found.slice(0, 3).map(guideText).join('\n\n') +
+    (more.length ? `\n\nAlso in the guide: ${more.join(', ')}.` : '')
   );
 }
 
@@ -257,7 +262,7 @@ export interface AssistantSettingDef {
   id: string;
   /** Its name as Settings shows it. */
   label: string;
-  /** Where it lives, for the card: "Settings, Devices and phone". */
+  /** Where it lives, for the card: "Settings, Your phone". */
   where: string;
   kind: 'switch' | 'text' | 'number' | 'choice';
   choices?: readonly string[];
@@ -273,16 +278,16 @@ export interface AssistantSettingDef {
 export const ASSISTANT_SETTINGS = [
   {
     id: 'phone_app',
-    label: 'Let the Nightport phone app connect',
-    where: 'Settings, Devices and phone',
+    label: 'Let your phone connect',
+    where: 'Settings, Your phone',
     kind: 'switch',
     about:
-      'the phone app can reach this PC over the home network or Tailscale; pairing a phone is still done by the user',
+      'the phone app can reach this computer over the home network or Tailscale; pairing a phone is still done by the user',
   },
   {
     id: 'phone_browser',
-    label: "Open Nightport in a phone's browser",
-    where: 'Settings, Devices and phone',
+    label: "Nightport in a phone's browser",
+    where: 'Settings, Your phone',
     kind: 'switch',
     privateOnly: true,
     about: 'a phone without the app can open Nightport in its browser, with the same pairing',
@@ -290,7 +295,7 @@ export const ASSISTANT_SETTINGS = [
   {
     id: 'browser_extension',
     label: 'Let chats use my browser',
-    where: 'Settings, Browser',
+    where: 'Settings, Extra tools',
     kind: 'switch',
     privateOnly: true,
     about:
@@ -305,24 +310,24 @@ export const ASSISTANT_SETTINGS = [
   },
   {
     id: 'lab_in_claude',
-    label: 'Use the lab in Claude chats',
-    where: 'Settings, Tools and MCP',
+    label: 'Your homelab in Claude chats',
+    where: 'Settings, Extra tools',
     kind: 'switch',
     privateOnly: true,
     about: "Claude chats can run the homelab's read-only tools, asking before each run",
   },
   {
     id: 'quick_ask_shortcut',
-    label: 'Quick Ask shortcut',
-    where: 'Settings, Voice and Quick Ask',
+    label: 'Keys for a quick question',
+    where: 'Settings, Extra tools',
     kind: 'text',
     maxLength: 80,
     about: 'the keys that open Quick Ask from anywhere, written like Ctrl+Alt+Space',
   },
   {
     id: 'quick_ask_opens',
-    label: 'Quick Ask opens as',
-    where: 'Settings, Voice and Quick Ask',
+    label: 'What a quick question does when you send',
+    where: 'Settings, Extra tools',
     kind: 'choice',
     choices: ['overlay', 'chat'],
     about: 'a small box over the screen (overlay) or a chat in the window (chat)',
@@ -330,7 +335,7 @@ export const ASSISTANT_SETTINGS = [
   {
     id: 'pictures_a_day',
     label: 'Pictures a day',
-    where: 'Settings, Images and local AI',
+    where: 'Settings, Extra tools',
     kind: 'number',
     min: 0,
     max: 500,
@@ -339,10 +344,10 @@ export const ASSISTANT_SETTINGS = [
   {
     id: 'display_name',
     label: 'Your name',
-    where: 'Settings, Devices and phone',
+    where: 'Settings, Common',
     kind: 'text',
     maxLength: 40,
-    about: 'how Nightport shows the user on this PC',
+    about: 'how Nightport shows the user on this computer',
   },
 ] as const satisfies readonly AssistantSettingDef[];
 export type AssistantSettingId = (typeof ASSISTANT_SETTINGS)[number]['id'];
@@ -451,12 +456,12 @@ export function assistantRefusal(action: string): { title: string; how: string }
   if (/key|secret|token|password|credential/.test(a))
     return {
       title: "I can't see or type your keys.",
-      how: 'You add a key yourself, in Settings: AIs and accounts for a model, Tools and MCP for a tool server. I can open that page for you.',
+      how: 'You add a key yourself, in Settings: Your AIs for an AI, Extra tools for a tool. I can open that page for you.',
     };
   if (/deny|rule|safety|permission|allow/.test(a))
     return {
       title: "I can't change your safety rules.",
-      how: 'They are yours alone, in Settings, Recording and privacy. I can open that page for you.',
+      how: 'They are yours alone, in Settings, Privacy. I can open that page for you.',
     };
   if (/edit|write|file|code|commit|push|deploy/.test(a))
     return {

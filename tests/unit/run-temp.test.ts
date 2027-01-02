@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import runTemp, { removeOldRuns } from '../run-temp';
+import runTemp, { nodeCanCrash, removeOldRuns } from '../run-temp';
 
 describe("a test run's own temp folder", () => {
   let temp: string;
@@ -43,5 +43,14 @@ describe("a test run's own temp folder", () => {
     await removeOldRuns(temp);
     expect(['old', 'new'].map((n) => existsSync(path.join(temp, `nightport-tests-${n}`)))).toEqual([false, true]);
     expect(existsSync(path.join(temp, 'something-else'))).toBe(true);
+  });
+});
+
+describe('the Node that runs the tests', () => {
+  it('is named when its own fault can end a test on Windows, and only then', () => {
+    const bad = ['24.0.0', '24.15.0', '25.9.0', '26.0.0'];
+    const good = ['24.16.0', '24.24.0', '26.1.0', '26.15.1', '27.0.0'];
+    expect([...bad, ...good].filter((v) => nodeCanCrash(v, 'win32'))).toEqual(bad);
+    expect(bad.filter((v) => nodeCanCrash(v, 'linux') || nodeCanCrash(v, 'darwin'))).toEqual([]);
   });
 });

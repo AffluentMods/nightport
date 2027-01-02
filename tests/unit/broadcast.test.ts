@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -15,7 +15,7 @@ import type { BroadcastSnapshot } from '../../electron/shared/broadcast';
 import { openDatabase } from '../../electron/store/db';
 import { History } from '../../electron/store/history';
 import { Store } from '../../electron/store/repo';
-import { applyBroadcastRevision } from '../../src/components/BroadcastStrip';
+import { applyBroadcastRevision } from '../../src/pages/team/told';
 import { startOrder } from '../../src/start-order';
 
 interface Deferred<T> {
@@ -248,7 +248,7 @@ describe('BroadcastDispatcher', () => {
     expect(dispatcher.get(d)!.rows[0]!.phase).toBe('done');
   });
 
-  it('ignores stale revisions in renderer helper and uses valid CSS tokens in broadcast.css', () => {
+  it('ignores stale revisions in renderer helper and the Team up pages use valid CSS tokens', () => {
     const rev5: BroadcastSnapshot = {
       dispatchId: '55555555-5555-4555-8555-555555555555',
       text: 'Hello',
@@ -263,10 +263,15 @@ describe('BroadcastDispatcher', () => {
     expect(applyBroadcastRevision(rev5, rev5)).toBe(rev5);
     expect(applyBroadcastRevision(rev5, rev6)).toBe(rev6);
 
-    const css = readFileSync(path.join(process.cwd(), 'src/components/broadcast.css'), 'utf8');
+    // The stylesheets of every Team up page.
+    const dir = path.join(process.cwd(), 'src/pages/team');
+    const css = readdirSync(dir)
+      .filter((f) => f.endsWith('.css'))
+      .map((f) => readFileSync(path.join(dir, f), 'utf8'))
+      .join('\n');
     const styles = readFileSync(path.join(process.cwd(), 'src/styles.css'), 'utf8');
     const defined = new Set([...styles.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
-    const used = [...css.matchAll(/var\((--[a-z0-9-]+)/gi)].map((m) => m[1]!);
+    const used = [...css.matchAll(/var\((--[a-z0-9-]+)\)/gi)].map((m) => m[1]!);
     expect(used.length).toBeGreaterThan(0);
     for (const token of used) {
       expect(defined.has(token), `Undefined CSS token ${token}`).toBe(true);

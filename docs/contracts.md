@@ -82,7 +82,26 @@ All of these return `Result<T>` like every other call.
 | `crews.remove({ id })` | | `null` |
 
 A chat gets a `profileId: string | null`. Chats on a subscription (Claude Code, Codex, Antigravity)
-have none and work through their own program.
+have none and work through their own program, unless they are on a version (below).
+
+### Versions of an AI without a key (since 2.0)
+
+`AiVersion` is a `ModelProfile` with `on: { provider: 'claude' | 'codex' | 'gemini' | 'ollama', account: string | null }`,
+`connectionId: ''`, and `model: ''` for the one that AI picks itself. They are one setting, `versions.own`, not rows of
+`model_profiles`, so an older Nightport opens the same database. `profiles.list()` never has them, and crews, groups,
+comparisons and new seats in a talk don't take them. A chat on one keeps its AI's `provider` and has the version's id in
+`profileId`; its model and effort are the chat's own, and `always` goes with the AI's other standing instructions.
+What the chat may do is never part of a version.
+
+| Call | Input | Returns |
+|---|---|---|
+| `versions.list()` | none | `AiVersion[]`. The only one of these a phone's browser may call |
+| `versions.add(input)` | `AiVersionInput` (`on` in place of `connectionId`) | `AiVersion` |
+| `versions.update({ id, ...AiVersionInput })` | On another AI or account, its chats stay where they are and leave it | `AiVersion` |
+| `versions.remove({ id })` | Its chats go on with the plain AI | `null` |
+| `versions.reorder({ ids })` | | `AiVersion[]` |
+
+`chats.create`, `chats.switchTo` and `quickAsk.submit` take a version's id as `profileId`.
 
 Chats on a profile (live on `main`):
 
@@ -177,8 +196,34 @@ The desktop also shows the same values as text, for a phone that can't scan.
 - Wrong device keys are counted the same way: after 10 within a minute from one address, calls
   from it without a valid key get 429 for a minute. A paired phone's own calls from that address
   still work.
-- The desktop shows "Pixel 9 paired" and lists it under Settings, Devices and phone, where it can be removed.
+- The key has to be used within 10 minutes (any call does), or the phone is dropped from the list again.
+- The desktop shows "Pixel 9 paired" and lists it under Settings, Your phone, where it can be removed.
   A removed phone gets 401 on its next call, and its open event stream is closed.
+
+### Pairing by a typed code (version 1 of its own, switched off)
+
+Three more calls without a device key, answered only while eight letters are on the PC's screen. What they hold, and
+why, is in `docs/PAIRING.md`. A PC without them, or with the switch off, answers 401 `unpaired`; the phone then says that
+the PC is too old, and tries nothing weaker.
+
+- `POST /api/v1/pair/code/start` `{ v: 1, run, y, promise, name, platform }` gives `{ y, random }`.
+- `POST /api/v1/pair/code/prove` `{ run, random, seal }` gives `{ seal, pcName }`.
+- `POST /api/v1/pair/code/finish` `{ run, same, identityKey?, seal }` gives 202 and `null` until the PC has said yes,
+  then what `/pair` gives, with `hosts` and `port`. The same answer again for 60 seconds, or until the key is used.
+  `same: false` gives `{}`.
+
+| Code | Status | When |
+|---|---|---|
+| `invalid` | 400 | Not a run at all, or a point that would force the key (that one is a used try) |
+| `code_wrong` | 401 | The proof doesn't fit. `left`: how many tries there still are |
+| `pc_no` | 403 | No was pressed on the PC, or its page was left |
+| `pc_silent` | 408 | Nobody answered on the PC for 2 minutes |
+| `code_busy` | 409 | Another phone's run is going. No try is used |
+| `phones_full` | 409 | Ten phones are paired |
+| `code_over` | 410 | No code is on screen, or it is used or too old |
+| `app_old`, `pc_old` | 426 | `v` is lower, or higher, than the PC's |
+| `code_used_up`, `code_paused` | 429 | Five tries were used; three codes were used up within 10 minutes |
+| `rate_limited` | 429 | More than 240 of these calls within a minute from one address. Counted before the body is read |
 
 ### Every other call
 
@@ -207,12 +252,12 @@ The desktop also shows the same values as text, for a phone that can't scan.
 | `GET /api/v1/chats/:id/queue` | none | the messages waiting in the chat, in the order they go: `{ id, text, attachments, held, createdAt }[]`. One another chat left (from 1.2.89) also has `from: { title, provider }`, `priority` (`now`, `normal` or `later`), and `topic` and `editedAt` when it has them |
 | `POST /api/v1/chats/:id/stop` | none | `null` |
 | `POST /api/v1/chats/:id/permission` | `{ requestId, allow, message? }`, `message` the reason for a no | `null`. A yes to a card marked `answerOnPc` (from 1.4.0) is `403 forbidden` with a sentence for the phone to show; a no is always taken |
-| `POST /api/v1/chats` | `{ projectId, title? }` with `profileId` or `provider` (`claude`, `codex` or `gemini`), one of the two | `ChatSummary`, a new chat on the desktop: a model-profile chat, or one of its own |
+| `POST /api/v1/chats` | `{ projectId, title? }` with `profileId` or `provider` (`claude`, `codex` or `gemini`), one of the two | `ChatSummary`, a new chat on the desktop: a model-profile chat, or one of its own. Since 2.0 it does no more without asking than new chats on the PC do (`newFromPhone`): ChatGPT never starts on `auto`, and where new chats look or ask, ChatGPT only looks and Gemini is refused with a sentence |
 | `POST /api/v1/attachments?chatId=&name=` | raw bytes, `content-type` one of `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf`, `text/plain`, `text/markdown`, `application/json`, `text/csv`; at most 20 MB. The bytes must be that type (checked by their first bytes, or UTF-8 for text). `name` gets the type's extension if it has another (`photo.heic` sent as PNG is stored as `photo.heic.png`); Windows device names and a trailing dot or space are refused | `{ attachmentId, name, mime, bytes }`, `name` as stored |
 | `GET /api/v1/huddles` | none | `HuddleSummary[]` |
 | `POST /api/v1/huddles/:id/say` | `{ text }` | `null`. From 1.2.90 it also keeps a huddle going whose rounds are over |
-| `POST /api/v1/huddles/:id/finish` (from 1.2.90) | none | `null`. Ends a huddle that waits for me (`ending` is set): its final handoff is written, or the plan they agreed on starts |
-| `POST /api/v1/chats/:id/huddle` | `{ topic, profileIds }` (1 to 7) | `HuddleSummary` |
+| `POST /api/v1/huddles/:id/finish` (from 1.2.90) | none | `null`. Ends a huddle that waits for me (`ending` is set): its final handoff is written, or the plan they agreed on starts. Since 2.0 (`huddleStop`) also one that still talks: it is stopped first, then written up. From outside the home network it needs the phone's `approveRemote` (since 2.0) |
+| `POST /api/v1/chats/:id/huddle` | `{ topic, profileIds }` (1 to 7) | `HuddleSummary`. From outside the home network it needs the phone's `approveRemote` (since 2.0). Who joins does no more without asking than this chat; Gemini beside one that looks or asks only reads |
 | `GET /api/v1/profiles` | none | `{ connections: Connection[], profiles: ModelProfile[], crews: Crew[] }` from section 1, so `hasKey` but never a key |
 | `GET /api/v1/brain` | none | `{ nodes: GraphNode[], edges: GraphEdge[], generatedAt, activity: { [projectId]: number[14] }, assistant: { hasKey, spent, cap } }`: the knowledge graph capped at 600 nodes (every project and folder, then the best linked), and only the edges between those |
 | `GET /api/v1/brain/node?id=` | a graph node id, printable, up to 1200 characters | `{ node, excerpt, outline, neighbors }` (at most 40 neighbors); never the node's path on the PC's disk |
@@ -403,6 +448,8 @@ The shapes are in `electron/link/service.ts`.
   `GET /api/v1/chats`.
 - A `HuddleSummary` carries `members`: `{ chatId, name, provider, profileId }` for each of `chatIds` that can be read,
   in the same order. One that is missing was thrown away on the PC.
+- A `ChatSummary` carries `versionName`: what I called the version of an AI the chat is on (since 2.0), or `null`. Its
+  `profileId` is then `null`, as for any chat that isn't on a key.
 
 ### Announced in hello (added calls; everything before stands)
 
@@ -447,6 +494,62 @@ Each of these is there when `hello` says so with `true`. A phone hides what isn'
 - An approval card (from 1.4.0) has room for 20,000 characters in one text and 40,000 in all; a step in the transcript
   keeps the shorter limits above. A card that still doesn't fit whole has `answerOnPc: true`, unless it writes a file
   (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`), whose name and purpose are on it: the phone shows no yes for it.
+- `chatActions` (since 2.0): a chat's summary carries `ended`: `plan` (its plan is used up), `stopped` (its last turn
+  broke off otherwise) or null. `GET /api/v1/chats/:id/trouble` says more: null, or `{ kind, backAt, goesOnAt }`, the
+  times in ms or null. `POST .../wait-for-plan` has it go on by itself once the plan is back, and answers the same.
+  `POST .../rename` takes `{ title }`. `POST .../archive` and `.../delete` (for good, its folder to the Recycle Bin)
+  take `{ sure }`: a chat with its own copy of the project that would lose something answers
+  `{ done: false, loses: { files, commits, points } }` (`commits` null: git can't tell) until `sure` is true, then
+  `{ done: true }`. From outside the home network both need the phone's `approveRemote`.
+- `keepChanges` (since 2.0): `POST /api/v1/chats/:id/changes/keep` `{ message, files, seen }` commits what isn't committed,
+  by the window's own `git:commit`, and answers `{ kept }`. `files` are the paths the phone showed and `seen` the
+  mark that came with that list: when a file came, went or was written again since, **409** `changed` and nothing is done. With a `hiddenCount` it is a **403**. It needs the
+  phone's `approveRemote`, at home too.
+- `undo` (since 2.0): going back to an earlier point of a chat, from the saved copies of the PC (`docs/UNDO.md`).
+  `GET /api/v1/chats/:id/undo` answers `{ points, recent, halfway, onComputer, notKept, notKeptMore, hiddenCount, seen }`: `points`
+  `{ turn, label, at, files }`, the newest first, 30 at most; `recent` the undo that can be taken back; `halfway` the
+  number of one that was cut off; `onComputer` true when only files outside the project's folder are left of either, and
+  then both are null. `GET .../undo/plan?turn=` answers `{ turn, back, files, more, hiddenBack, hiddenStays,
+  beyond, seen }`, each file `{ id, name, outside, what, does, why, because, chats }` with `what` one of `back`, `ask`, `cannot`.
+  A file outside the folder is always `cannot` with `why` `outside`: a phone never changes it, the PC can.
+  `POST .../undo` takes `{ how, turn, seen, also, clientId }`: `how` is `undoTo` (with the `seen` of the plan, and in
+  `also` the ids of files with `ask` that got a yes), `bringBack` or `finish` (with the `seen` of the list). It answers
+  `{ how, turn, moved, left, more, hiddenLeft, list }`. The same `clientId` is done once and gets the same answer
+  again; without one it is a **400**. When the chat or a file changed since, **409** `changed` and nothing is done.
+  Files that may hold keys, or that the app keeps closed, are only ever counted. The POST needs the phone's
+  `approveRemote`, at home too.
+- A chat that was archived, or whose project was removed (since 2.0): every `/api/v1/chats/:id/...` call and its files
+  answer **409** `archived` with a sentence, except `stop` and `delete`.
+- `stricterMode` (since 2.0): `POST .../options` takes `{ permissionMode }` alone, and only to make the chat ask more
+  often: `plan` for Claude and ChatGPT, `default` unless that is more than now (ChatGPT can't ask, so not from
+  `plan`). Anything looser stays on the PC.
+- `switchAi` (since 2.0): `POST /api/v1/chats/:id/switch` takes `{ provider }` (`claude`, `codex`, `gemini`, `ollama`) or
+  `{ profileId }`, hands the chat to that AI by the window's own `chats:switchTo`, and answers its summary. A phone,
+  at home or away, never makes a chat ask less that way (`electron/link/phone-switch.ts`): one that only looks or asks
+  first is on `plan` with ChatGPT, and Gemini, which can do neither, is a **400**; one that works without asking is never
+  on `auto` with ChatGPT or Gemini. From outside the home network it needs the phone's `approveRemote`.
+- `noProject` (since 2.0): `POST /api/v1/chats` takes `projectId: null` for a chat with no project, and that place has
+  `general: true` in `GET /api/v1/projects` once it is there.
+- `guides` (since 2.0): the built-in guides, read only and never Roblox's (they need a project with its support on).
+  `GET /api/v1/guides`: `{ entries, workspaces: [{ id, title, entries }] }`. `GET /api/v1/guides/topics?workspace=`, with
+  `&topic=` and `&offset=` for a topic's guides: `{ topics: [{ topic, entries }], entries, total, next }`.
+  `GET /api/v1/guides/search?q=`: `{ entries, total, gap }`, `gap` being `none`, `weak` or null. Each entry is
+  `{ id, title, summary, evidence, reviewed, freshness }`. `GET /api/v1/guides/read?id=` adds `when`, `body` (Markdown),
+  `sources` and `next`, the id that gives the rest.
+- `memory` (since 2.0): `GET /api/v1/memory`: `{ pending, known, more }`, each fact `{ id, text, project, chat }`.
+  `POST /api/v1/memory/:id` `{ keep }` remembers a suggestion, or turns it down or forgets it. One that was answered on
+  the PC meanwhile is a **409**; one too long to send whole has `answerOnPc`. Away from home it needs `approveRemote`.
+- `teams` (since 2.0): `GET /api/v1/teams`: `{ id, projectId, leadChatId, builders, jobs, paused, tasks }`, each task
+  `{ n, title, state, chatId }`. Its text, files and report stay in the chats.
+- `huddleStop` (since 2.0): `POST /api/v1/huddles/:id/finish` also takes a huddle that is still going. It answers at once;
+  the huddle then shows as stopped, and after that as being written up. With nobody's answer yet it is only stopped.
+- `planEmpty` (since 2.0): `GET /api/v1/plan-empty` is `{ value }`: `ask` or `wait` (it goes on by itself once the plan is
+  back). `POST` sets it; away from home it needs `approveRemote`.
+- `hello` itself carries `mayApproveAway` (since 2.0): this phone's `approveRemote`.
+  When it is switched, the event stream says so to that phone alone, with no `seq`:
+  `{ "chatId": null, "event": { "kind": "rights", "mayApproveAway": false } }`. The same line ends the replay after a
+  reconnect with `since`. An app that doesn't know the kind skips it.
+- `hello` also carries `samePhone: true`: `POST /same-phone/ask` and `/same-phone/prove`, see docs/PAIRING.md "Paired again".
 
 ### The same calls over the relay (protocol 1)
 
@@ -494,5 +597,5 @@ as from outside the home network.
 - **Approving from afar:** each paired phone has a switch on the PC, "May approve from outside my
   network", on by default. It is stored and shown in v1; it is enforced once a phone can reach the
   PC from outside the home network.
-- **Listening:** the desktop listens only when "Desktop link" is on in Settings, Devices and phone. Then it
+- **Listening:** the desktop listens only when "Desktop link" is on in Settings, Your phone. Then it
   listens on the addresses it shows, never on `0.0.0.0` unless the user picks "All networks".

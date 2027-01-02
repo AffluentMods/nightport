@@ -11,11 +11,12 @@ export type InboxFilter = 'all' | 'working' | 'needs' | 'snoozed';
  */
 export function isChatSnoozed(
   chat: Pick<Chat, 'snoozedUntil'>,
-  activity?: Pick<ChatActivity, 'waiting'>,
+  activity?: Pick<ChatActivity, 'waiting' | 'quiet'>,
   now = Date.now(),
 ): boolean {
   if (!chat.snoozedUntil) return false;
   if ((activity?.waiting ?? 0) > 0) return false;
+  if (activity?.quiet) return false;
   const until = Date.parse(chat.snoozedUntil);
   return Number.isFinite(until) && until > now;
 }
@@ -64,7 +65,8 @@ export function matchesInboxFilter(
   const act = activity[chat.id];
   const snoozed = isChatSnoozed(chat, act, now);
   if (mode === 'snoozed') return snoozed;
-  if (mode === 'working') return Boolean(act?.busy || (act?.background ?? 0) > 0);
-  if (mode === 'needs') return (act?.waiting ?? 0) > 0;
+  // A chat that gives no sign any more isn't working: it waits for a look from me.
+  if (mode === 'working') return Boolean((act?.busy && !act.quiet) || (act?.background ?? 0) > 0);
+  if (mode === 'needs') return (act?.waiting ?? 0) > 0 || Boolean(act?.quiet);
   return !snoozed;
 }

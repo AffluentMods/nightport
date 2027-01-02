@@ -1,5 +1,5 @@
 // What Get started's Next steps can see is already connected, so it says "Connected" instead of
-// asking me to turn on something that is on: my servers in Tools and MCP (an enabled Roblox Studio
+// asking me to turn on something that is on: my servers in Extra tools (an enabled Roblox Studio
 // or Blender server; a Tripo or ElevenLabs server signed in through the browser) and the keys saved
 // in Create Studio. Matches servers by name, since I name them. No React.
 import type { McpServerView } from '../../electron/shared/mcp';

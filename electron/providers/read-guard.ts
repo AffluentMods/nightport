@@ -13,9 +13,28 @@ const SECRET_NAME =
   /^(?:\.env(?:\..+)?|\.envrc|id_(?:rsa|dsa|ecdsa|ed25519)|\.?credentials\.json|(?:.*[-_])?service[-_]?account.*\.json|.*firebase-adminsdk.*\.json|client_secret.*\.json|\.npmrc|[._]netrc|\.pypirc|\.pgpass|\.git-credentials|.*\.(?:pem|key|p8|p12|pfx|kdbx|jks|keystore|ppk))$/i;
 const SAMPLE_ENV = /^\.env\.(?:.+\.)?(?:example|sample|template)$/i;
 
+/** A drive a path begins with: `C:`, `/C:/` as some programs write it, and `\\?\C:`. */
+const DRIVE = /^(?:[\\/]{2}[?.][\\/](?=[A-Za-z]:)|[\\/](?=[A-Za-z]:[\\/]))?[A-Za-z]:/;
+
+/**
+ * A path without its streams. On Windows a colon after the drive names a stream of the file before it, so
+ * `.env::$DATA` opens `.env`, and `.ssh::$INDEX_ALLOCATION` is the folder. On Mac and Linux a colon is a letter of
+ * the name like any other, and the path stays as it is.
+ */
+export function withoutStreams(p: string): string {
+  if (process.platform !== 'win32' || !p.includes(':')) return p;
+  const drive = DRIVE.exec(p)?.[0] ?? '';
+  return drive + p.slice(drive.length).replace(/([^\\/:]):[^\\/]*/g, '$1');
+}
+
+/** Whether a path names a stream, which nothing in Nightport has a reason to open. */
+export const namesStream = (p: string): boolean => process.platform === 'win32' && p.replace(DRIVE, '').includes(':');
+
 /** Whether a file usually holds keys or a sign-in, by its name alone (`.env.example` and its like don't). */
 export function holdsSecrets(file: string): boolean {
-  const name = file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+  const opened = asOpened(file);
+  // What is left of `C:id_rsa` after the drive is a name too.
+  const name = (process.platform === 'win32' ? opened.replace(DRIVE, '') : opened).replace(/^.*[\\/]/s, '');
   return SECRET_NAME.test(name) && !SAMPLE_ENV.test(name);
 }
 
@@ -69,11 +88,11 @@ function fixedFolder(pattern: string): string | null {
 }
 
 /**
- * A path as Windows opens it: it drops the dots and spaces a name ends in, so `.env.` is `.env`. Node takes them
- * as they are, and would say there is no such file.
+ * A path as Windows opens it: without its streams (withoutStreams), and without the dots and spaces a name ends in,
+ * so `.env.` is `.env`. Node takes those as they are, and would say there is no such file.
  */
 export const asOpened = (p: string): string =>
-  process.platform === 'win32' ? p.replace(/([^\\/:. ])[. ]+(?=[\\/]|$)/g, '$1') : p;
+  process.platform === 'win32' ? withoutStreams(p).replace(/([^\\/:. ])[. ]+(?=[\\/]|$)/g, '$1') : p;
 
 /** Device and network paths (`\\?\`, `\\.\`, `\\server\share`): never vouched for. */
 const isOddPath = (p: string) => /^[\\/]{2}/.test(p.trim());

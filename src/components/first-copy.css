@@ -1,0 +1,28 @@
+.first-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 auto 8px;
+  width: calc(100% - 48px);
+  max-width: var(--reading-w);
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  background: var(--color-raised);
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+.first-copy-words {
+  flex: 1 1 260px;
+  font-variant-numeric: tabular-nums;
+}
+.first-copy strong {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.first-copy progress {
+  flex: 0 1 120px;
+  height: 4px;
+  accent-color: var(--color-brand);
+}

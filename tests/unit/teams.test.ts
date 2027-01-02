@@ -12,7 +12,6 @@ import {
   MAX_OPEN_TASKS,
   MAX_STALL_WORDS,
   PLAN_EVERY_MS,
-  QUIET_MS,
   STILL_MS,
   TEAM_LIMIT,
   Teams,
@@ -51,6 +50,10 @@ let w: {
   changed: number;
   /** What each running turn shows of itself. */
   signs: Map<number, TurnSigns>;
+  /** Silent turns that were ended, chats that give signs again just then, and what each busy chat is on. */
+  endedSilent: number[];
+  alive: Set<number>;
+  doing: Map<number, string>;
   /** How full the weekly plan is; null when nobody says. */
   week: number | null;
 };
@@ -74,6 +77,14 @@ const make = () =>
       ended: (item) => w.ended.get(item) ?? null,
       helpers: (c) => w.helpers.has(c),
       signs: (c) => w.signs.get(c) ?? null,
+      endSilent: (c) => {
+        if (w.alive.has(c)) return false;
+        w.endedSilent.push(c);
+        w.signs.delete(c);
+        w.busy.delete(c);
+        return true;
+      },
+      busyWith: (c) => w.doing.get(c) ?? '',
       stopped: (c) => w.stopped.has(c),
       send: (_lead, to, text) => {
         if (w.fail) throw new Error(w.fail);
@@ -118,6 +129,9 @@ beforeEach(() => {
     stopped: new Set(),
     changed: 0,
     signs: new Map(),
+    endedSilent: [],
+    alive: new Set(),
+    doing: new Map(),
     week: null,
   };
   teams = make();
@@ -399,7 +413,7 @@ describe('handing out', () => {
     const note = teamNote(teams.get(id), { id: b2 }, (c) => store.getChat(c), false);
     expect(note).toContain('You have a standing job on the team: "Playtester", which means: "Plays every build"');
     expect(note).toContain('allows nothing new');
-    expect(run({ action: 'list' })).toContain('Codex, Playtester: free');
+    expect(run({ action: 'list' })).toContain('ChatGPT, Playtester: free');
     expect(() => run({ action: 'job', to: lead, name: 'Playtester' })).toThrow("doesn't build on this team");
   });
 });
@@ -719,6 +733,10 @@ describe('a builder that may stand still', () => {
   };
   const shows = (activity: TurnSigns['activity'], more: Partial<TurnSigns> = {}) =>
     void w.signs.set(b1, { activity, since: w.now, cards: 0, tasks: false, ...more });
+  const QUIET = 20 * MIN;
+  /** What the silence watch (silence.ts) makes of a turn without any sign. */
+  const silent = (was: 'thinking' | 'writing' | 'tool' = 'thinking', tool?: string) =>
+    shows({ kind: 'quiet', since: w.now - QUIET, was, ...(tool ? { tool } : {}), again: true });
   const list = (who = lead) => run({ action: 'list' }, who);
   /** Its turn ended, and the word of it never came. */
   const lose = (end: 'done' | 'stopped' = 'done') => {
@@ -733,32 +751,73 @@ describe('a builder that may stand still', () => {
     expect(teams.get(id).paused).toBeNull();
   };
 
-  it('tells the lead once when a turn has no new step for long, and leaves the work alone', () => {
+  it('tells the lead once when a turn fell silent, and leaves the work alone', () => {
     shows({ kind: 'thinking' });
-    pass(QUIET_MS - 10_000);
+    pass(QUIET * 3);
     expect(w.nudges).toEqual([]);
-    pass(10_000);
+    silent();
+    teams.look();
     expect(w.nudges).toHaveLength(1);
-    expect(w.nudges[0]).toContain('has been thinking for 20 min with no new step');
-    expect(w.nudges[0]).toContain(`message_chat chat ${b1}`);
-    expect(w.nudges[0]).not.toContain('send_back 1');
-    expect(list()).toContain('may have stalled: thinking for 20 min');
-    pass(QUIET_MS * 3);
+    expect(w.nudges[0]).toContain('nothing at all came from it for 20 min; it was last thinking');
+    expect(w.nudges[0]).toContain('send_back 1');
+    expect(w.nudges[0]).toContain('stops the silent turn when you do');
+    expect(list()).toContain('silent: nothing new for 20 min, last thinking');
+    pass(QUIET * 3);
     expect(w.nudges).toHaveLength(1);
+    expect(w.endedSilent).toEqual([]);
     untouched();
   });
 
-  it('refuses to give work on that may only be slow, and says how it stands', () => {
+  it('refuses to give work on that gives signs, and says with what its chat is busy', () => {
     shows({ kind: 'writing' });
-    pass(QUIET_MS);
+    pass(QUIET);
+    w.doing.set(b1, 'task 1, writing');
     for (const args of [
       { action: 'accept', task: 1 },
       { action: 'send_back', task: 1, note: 'x' },
-      { action: 'change', task: 1, to: b2 },
-      { action: 'drop', task: 1 },
     ])
-      expect(() => run(args)).toThrow('may have stalled: writing for 20 min');
+      expect(() => run(args)).toThrow('being built');
+    expect(() => run({ action: 'change', task: 1, to: b2 })).toThrow('has gone out already');
+    expect(() => run({ action: 'drop', task: 1 })).toThrow(
+      `dropping it wouldn't stop chat ${b1}, which is busy with task 1, writing`,
+    );
+    expect(w.endedSilent).toEqual([]);
     untouched();
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['send_back', { note: 'Go on.' }, 'doing'],
+    ['drop', {}, 'dropped'],
+    ['change', { to: 0 }, 'doing'],
+  ])('ends the silent turn when the lead decides to %s', (action, more, then) => {
+    silent('tool', 'Bash');
+    teams.look();
+    expect(list()).toContain('on a step (Bash) that no program of its own runs any more');
+    const said = run({ action, task: 1, ...more, ...('to' in more ? { to: b2 } : {}) });
+    expect(w.endedSilent).toEqual([b1]);
+    expect(said).toContain(`Chat ${b1} had been silent for 20 min: that turn was stopped, and the chat is free.`);
+    expect(state(1).state).toBe(then);
+  });
+
+  it('leaves a turn alone that gives signs again just as the lead decides', () => {
+    silent();
+    teams.look();
+    w.alive.add(b1);
+    expect(() => run({ action: 'drop', task: 1 })).toThrow('being built');
+    untouched();
+  });
+
+  it('tells the lead that a chat goes on with its turn when its task is dropped', () => {
+    lose();
+    pass(LOST_MS + 10_000);
+    w.ended.set(w.sent[0]!.item, 'done');
+    teams.finished(w.sent[0]!.item, said('Map is in.'));
+    w.busy.add(b1);
+    w.turn.set(b1, 900);
+    w.doing.set(b1, 'a message of the user, writing');
+    expect(run({ action: 'drop', task: 1 })).toContain(
+      `Chat ${b1} is still busy with a message of the user, writing. This doesn't stop it`,
+    );
   });
 
   it.each<[string, TurnSigns['activity'], Partial<TurnSigns>, string]>([
@@ -858,15 +917,16 @@ describe('a builder that may stand still', () => {
       shows({ kind: 'tool', tool: 'Bash' });
       pass(MIN);
       shows({ kind: 'thinking' });
-      pass(QUIET_MS);
+      silent();
+      pass(MIN);
     }
     expect(w.nudges).toHaveLength(MAX_STALL_WORDS);
   });
 
   it('waits until the lead is free, and leaves one I stopped or paused alone', () => {
-    shows({ kind: 'thinking' });
+    silent();
     w.busy.add(lead);
-    pass(QUIET_MS);
+    pass(MIN);
     w.busy.delete(lead);
     w.stopped.add(lead);
     pass(MIN);
@@ -954,10 +1014,10 @@ describe('a builder that may stand still', () => {
   });
 
   it('is shown to the lead with what to do, and to a builder without', () => {
-    shows({ kind: 'thinking' });
-    pass(QUIET_MS);
+    silent();
+    pass(10_000);
     expect(list()).toContain('Seems to stand still:');
-    expect(list(b2)).toContain('may have stalled');
+    expect(list(b2)).toContain('silent: nothing new for');
     expect(list(b2)).not.toContain('Seems to stand still:');
     expect([59_000, 5 * MIN, 60 * MIN, 125 * MIN].map(howLong)).toEqual([
       'under a minute',

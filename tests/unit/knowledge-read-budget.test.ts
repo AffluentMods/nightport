@@ -155,7 +155,17 @@ describe('sharing one read', () => {
     const answer = readKnowledge(catalog, { ids: ['web/a/g0', 'web/a/g1', 'web/a/g2'] }, {}, NOW);
     const cut = answer.entries.flatMap((e) => e.next ?? []);
     expect(cut).toHaveLength(3);
-    for (const next of cut) expect(knowledgeText(answer)).toContain(`(It goes on: read ${next})`);
+    const text = knowledgeText(answer);
+    for (const next of cut) expect(text).toContain(`(It goes on: read ${next})`);
+    expect(text).toContain('Read one id at a time to get a long guide whole.');
+    // A single-guide read or a multi-guide read where everything fits omits the sharing note.
+    expect(knowledgeText(readKnowledge(catalog, { ids: ['web/a/g0'] }, {}, NOW))).not.toContain(
+      'Read one id at a time',
+    );
+    const small = catalogOf([guide(500, 500), guide(500, 500)]);
+    expect(knowledgeText(readKnowledge(small, { ids: ['web/a/g0', 'web/a/g1'] }, {}, NOW))).not.toContain(
+      'Read one id at a time',
+    );
   });
 });
 

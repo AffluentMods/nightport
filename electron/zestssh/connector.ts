@@ -96,7 +96,16 @@ export class ZestSshConnector {
     this.now = deps.now ?? (() => Date.now());
     this.nonceGenerator = deps.nonceGenerator;
     this.state = loadPersistedState(this.stateStore);
-    this.syncIdleStatus(this.secretStore.isAvailable());
+    // Not asked while it is off: on Linux the question can open the keyring's password window.
+    this.syncIdleStatus(!this.state.enabled || this.secretStore.isAvailable());
+  }
+
+  /**
+   * At Nightport's start. Whoever never set this up isn't asked for the password of a Linux keyring because of it,
+   * before there is a window.
+   */
+  async wake(): Promise<void> {
+    if (this.state.enabled || (this.secretStore.hasRootToken?.() ?? true)) await this.init();
   }
 
   /**
@@ -174,12 +183,12 @@ export class ZestSshConnector {
     }
     if (!storageAvailable) {
       this.liveState = 'storage_unavailable';
-      this.problem = 'OS protected storage is unavailable. ZestSSH tokens cannot be read or saved.';
+      this.problem = 'This computer has no safe place for the token, so it can not be kept.';
       return;
     }
     if (!this.configured) {
       this.liveState = 'unconfigured';
-      this.problem = 'Paste a ZestSSH MCP token in Settings to connect.';
+      this.problem = 'Paste the token from ZestSSH first.';
       return;
     }
     if (
@@ -204,7 +213,7 @@ export class ZestSshConnector {
       return {
         ok: false,
         state: 'storage_unavailable',
-        problem: 'OS protected storage is unavailable. ZestSSH tokens cannot be read or saved.',
+        problem: 'This computer has no safe place for the token, so it can not be kept.',
       };
     }
     try {

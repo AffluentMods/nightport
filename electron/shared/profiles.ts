@@ -24,7 +24,7 @@ export const CONNECTION_KIND_NAMES: Record<ConnectionKind, string> = {
   'openai-compatible': 'OpenAI-compatible (OpenRouter, LM Studio, ...)',
   ollama: 'Ollama',
   'claude-subscription': 'Claude subscription',
-  'codex-subscription': 'ChatGPT subscription (Codex)',
+  'codex-subscription': 'ChatGPT subscription',
   'gemini-subscription': 'Gemini subscription',
 };
 
@@ -119,12 +119,44 @@ export interface ModelProfile {
   color: string;
   /** Reasoning effort where the model takes one; null: the model's default. */
   effort: 'low' | 'medium' | 'high' | null;
+  /** What it should always do, in my words (up to PROFILE_ALWAYS_MAX). It describes the job and allows nothing. */
+  always?: string;
   /** Its place in lists (lower first). */
   order: number;
   createdAt: number;
+  /**
+   * Set when it is based on an AI I am signed in to, or the free one on this computer, instead of a connection:
+   * then `connectionId` is '' and `model` is '' for the one that AI picks itself. Its chats keep that AI's provider.
+   */
+  on?: VersionBase;
 }
 
-export type ModelProfileInput = Omit<ModelProfile, 'id' | 'createdAt' | 'order'> & { order?: number };
+/** The AIs a version can be based on without a key. */
+export const VERSION_PROVIDERS = ['claude', 'codex', 'gemini', 'ollama'] as const;
+export type VersionProvider = (typeof VERSION_PROVIDERS)[number];
+export interface VersionBase {
+  provider: VersionProvider;
+  /** Which of my accounts on it; null is the AI's own first one. */
+  account: string | null;
+}
+
+/** My own version of an AI I am signed in to. */
+export type AiVersion = ModelProfile & { on: VersionBase };
+export interface AiVersionInput {
+  name: string;
+  on: VersionBase;
+  /** '' for the one the AI picks itself. */
+  model: string;
+  icon: ProfileIcon;
+  color: string;
+  effort: ModelProfile['effort'];
+  always?: string;
+}
+
+export type ModelProfileInput = Omit<ModelProfile, 'id' | 'createdAt' | 'order' | 'on'> & { order?: number };
+
+/** The longest "What should it always do?". */
+export const PROFILE_ALWAYS_MAX = 600;
 
 /** Limits for optional per-member roles on a crew. */
 export const CREW_ROLE_NAME_MAX = 40;

@@ -48,6 +48,7 @@ describe('file kinds', () => {
     expect(previewsInCard('assets/sfx/click.wav')).toBe(true);
     expect(previewsInCard('assets/music/theme.flac')).toBe(true);
     expect(previewsInCard('assets/models/ship.glb')).toBe(true);
+    expect(previewsInCard('assets/icons/sun.svg')).toBe(true);
     expect(previewsInCard('src/audio/click.wav')).toBe(false);
     expect(previewsInCard('assets/models/ship.fbx')).toBe(false);
     for (const ext of Object.keys(MEDIA_MIME)) expect(fileKindOf(`x${ext}`)).toMatch(/^asset_/);

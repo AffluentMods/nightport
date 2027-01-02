@@ -19,7 +19,8 @@ declare global {
 // arriving on the event stream. The phone here is this test, doing exactly what the app does.
 test.describe.configure({ mode: 'serial' });
 
-const PORT = 47898;
+/** Of this run alone: the tests of another checkout may be running beside it. */
+const PORT = 48_000 + (process.pid % 1000);
 const ENV = { SWITCHBOARD_FAKE_PROVIDERS: '1', NIGHTPORT_LINK_HOST: '127.0.0.1', NIGHTPORT_LINK_PORT: String(PORT) };
 let userData: string;
 let app: ElectronApplication;

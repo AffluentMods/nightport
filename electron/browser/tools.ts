@@ -6,6 +6,8 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
   ACT_TOOLS,
+  UPLOAD_MIB,
+  UPLOAD_FILES,
   BROWSER_SERVER,
   FREE_TOOLS,
   fenceNote,
@@ -227,8 +229,7 @@ export const TOOL_DEFS: { name: BrowserTool; description: string; inputSchema: R
   },
   {
     name: 'upload',
-    description:
-      'Give files on this PC to a file field, an upload button or a place to drop files, by its [n]. At most 10 files and 25 MB at once; never keys, sign-in or .env files. The user approves it on a card, on their allowed sites too.',
+    description: `Give files on this computer to a file field, an upload button or a place to drop files, by its [n]. At most ${UPLOAD_FILES} files and ${UPLOAD_MIB} MiB total; never keys, sign-in or .env files. The user approves it on a card, on their allowed sites too.`,
     inputSchema: obj(
       {
         tab,
@@ -237,7 +238,7 @@ export const TOOL_DEFS: { name: BrowserTool; description: string; inputSchema: R
           type: 'array',
           items: { type: 'string', maxLength: 1000 },
           minItems: 1,
-          maxItems: 10,
+          maxItems: UPLOAD_FILES,
           description: "Each file's whole path.",
         },
         ...boxes,

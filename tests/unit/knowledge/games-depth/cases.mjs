@@ -248,7 +248,26 @@ export const CASES = {
     eq([pickRate([60], 12).rate, pickRate([60, 120], 17).rate, pickRate([60], 17).rate], [60, 40, 30]);
   },
 
-  'vr/comfort-locomotion/turning-teleport-and-vignette': ({ viewMotion, vignette, ghost, hudFault }) => {
+  'vr/comfort-locomotion/turning-teleport-and-vignette': ({ viewMotion, vignette, followPanel, ghost, hudFault }) => {
+    // The panel stands still while the head shakes, follows a real turn to the edge of the zone, and goes the short way.
+    for (const shake of [-15, -14, 3, 14, 15]) assert.equal(followPanel(shake, 0, 1 / 72), 0);
+    assert.ok(followPanel(40, 0, 1 / 72) > 0 && followPanel(40, 0, 1 / 72) < 25);
+    near(
+      range(720).reduce((p) => followPanel(40, p, 1 / 72), 0),
+      25,
+      0.01,
+    );
+    near(
+      range(720).reduce((p) => followPanel(-175, p, 1 / 72), 175),
+      175,
+      1e-9,
+    );
+    near(
+      range(720).reduce((p) => followPanel(-155, p, 1 / 72), 170),
+      -170,
+      0.01,
+    );
+    near(followPanel(40, followPanel(40, 0, 0.05), 0.05), followPanel(40, 0, 0.1), 1e-9); // the same at any frame rate
     assert.equal(viewMotion(0, 0), 0);
     near(viewMotion(0, -90), 1.4, 1e-9);
     near(viewMotion(0.7, 9), 0.7, 1e-9);

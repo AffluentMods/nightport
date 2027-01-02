@@ -1,9 +1,8 @@
 import { Harbor } from './Harbor';
-// chats you were last in. Restrained and flat, using only the app's own tokens from src/styles.css.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from 'react';
 import type {
   AppInfo,
-  CityApprovals,
+  ChatPermissionMode,
   CityWork,
   CityWorkChat,
   Deliverable,
@@ -13,57 +12,57 @@ import type {
   PendingCards,
   Project,
   ProviderId,
-  Schedule,
 } from '../../electron/shared/types';
+import { quietWords } from '../../electron/shared/activity-words';
 import { RELEASE_NOTES, whatsNewAfterUpdate } from '../../electron/shared/release-notes';
 import { api, unwrap } from '../api';
 import { atMostEvery } from '../atMostEvery';
-import { STARTERS, startedWith } from '../starters';
+import { startedWith } from '../starters';
 import { appendToDraft, chatDraftKey, useDraft } from './useDraft';
 import { isRemote } from '../remote/bridge';
 import { useRedactor } from '../recording';
+import { anyReady, isReady, useReadiness, withReadiness } from '../aiReady';
+import { keepAnswer, keptAnswer } from '../keptAnswer';
 import { useProfilesStore } from '../public-ui/profilesStore';
-import { getStartedDone, markGetStartedDone } from './GetStartedPane';
-import { HomeSide } from './HomeSide';
-import { useModelName } from './ChatMark';
-import { Icon } from './Icon';
+import { useAccountGone, versionTarget } from '../answerers';
+import { useAiName } from './needs/useAiName';
+import { aiDisplayName, aiPermissionSpec } from './chat20/aiPermissions';
+import { Icon, ModelIcon } from './Icon';
 import { PermissionCard } from './PermissionCard';
+import { needsYouTotal, type NeedsYouCounts } from './needsYouLogic';
 import { topicLine } from './project-waiting';
 import { useCardGuard } from './useCardGuard';
 import { WhatsNewCard, WhatsNewDialog } from './WhatsNewDialog';
-import './home.css';
-import './workspace-map.css';
+import { Button, Card, Row, StateMark } from '../ui';
 import { Select } from './Select';
+import './home.css';
 
 interface Props {
   projects: Project[];
-  /** Where "Start chat" opens one: the project you are in, or null for Chats. */
+  /** Where "Start" opens a chat: the project you are in, or null for Chats. */
   newChatProject: Project | null;
   /** Changes when a chat is made, renamed, archived or deleted, so Home reloads. */
   chatsKey: string;
-  /** What runs on its own later: the next ones show beside the page. */
-  schedules: readonly Schedule[];
-  onOpenSchedules(): void;
-  onOpenSkills(): void;
   busyChatIds: number[];
-  setups?: number;
+  /** Chats that give no sign of life any more, since when. */
+  silentChats?: ReadonlyMap<number, number>;
+  /** What waits for me, counted once for the whole window (needsYouLogic.ts). */
+  needsCounts: NeedsYouCounts;
+  /** The notes an AI wants to remember. */
+  notes: readonly NoteItem[];
   waitingChatIds: number[];
-  onNewHivemind?(): void;
-  onOpenConnectAIs?(): void;
-  /** Opens Get Started; Home offers it on a first launch, before any chat. */
-  onOpenGetStarted?(): void;
+  /** Opens First Start at Choose an AI (d-ai), carrying any draft goal the user typed. */
+  onConnectAi?(draftGoal?: string): void;
+  /** Opens the one-minute practice sandbox (d-practice). */
+  onOpenPractice?(): void;
+  /** Opens Settings at Phone pairing. */
+  onOpenPhone?(): void;
   /** Picks a folder and adds it as a project; tells which one it became. */
   onAddProject(added?: (projectId: number) => void): void;
-  /** The one minute tour, while it hasn't been seen or put away. */
-  onTour?(): void;
-  onHideTour?(): void;
-  onSearch(): void;
   onOpenChat(id: number): void;
-  /** Opens the Workspace page: the teams, and what the chats tell each other. */
-  onOpenWorkspace?(): void;
   onOpenNotes(): void;
   onOpenApprovals(): void;
-  /** The huddles waiting for me, and the way into one. */
+  /** Huddles waiting for you: their rounds are over. */
   huddles: readonly HuddleSummary[];
   /** The project a huddle is in, or null. */
   huddleProject(huddle: HuddleSummary): number | null;
@@ -77,11 +76,17 @@ const DELIVERABLE_LABELS: Record<Deliverable['kind'], string> = {
   asset: 'Asset',
 };
 
+const DAY1_CHIPS = [
+  { id: 'make-page', label: 'Make a small page', fill: 'Make me a birthday card page' },
+  { id: 'explain', label: 'Explain something', fill: 'Explain to me how ' },
+  { id: 'write', label: 'Write something', fill: 'Write a friendly message that ' },
+] as const;
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 declare global {
   interface Window {
-    /** For the tests: pretend these chats are working or waiting for your OK. */
+    /** For tests: pretend these chats are working or waiting for your OK. */
     __nightcity?: { setLive(busy: number[], waiting: number[]): void };
   }
 }
@@ -143,18 +148,18 @@ export function homeSummaryParts(input: {
   chatCount: number;
   projectCount: number;
 }): HomeSummaryParts {
-  const { asking, working, chatCount, projectCount } = input;
+  const { asking, working, chatCount } = input;
   if (asking > 0) {
-    const needLink = `${plural(asking, 'thing')} ${asking === 1 ? 'needs' : 'need'} you.`;
+    const needLink = `${plural(asking, 'thing')} ${asking === 1 ? 'needs' : 'need'} your answer.`;
     if (working > 0) {
       return {
         needLink,
-        tail: `${plural(working, 'chat')} ${working === 1 ? 'is' : 'are'} working, the rest are idle.`,
+        tail: `${plural(working, 'chat')} ${working === 1 ? 'is' : 'are'} working.`,
       };
     }
     return {
       needLink,
-      tail: chatCount > 0 ? 'All other chats are idle.' : 'Open Needs you to answer.',
+      tail: '',
     };
   }
   if (working > 0) {
@@ -164,22 +169,21 @@ export function homeSummaryParts(input: {
     };
   }
   if (chatCount > 0) {
-    const scope =
-      projectCount > 0
-        ? `${plural(chatCount, 'chat')} in ${plural(projectCount, 'project')}, all idle.`
-        : `${plural(chatCount, 'chat')}, all idle.`;
-    return { needLink: null, tail: `All caught up. ${scope}` };
+    return {
+      needLink: null,
+      tail: 'Nothing is running. Write what you want, and it begins.',
+    };
   }
   return {
     needLink: null,
-    tail: 'Start a chat below, or add a project folder on this PC.',
+    tail: 'Nothing is running. Write what you want, and it begins.',
   };
 }
 
 export interface HomeNeedItem {
   key: string;
-  /** Whose dot it shows; a huddle is several models'. */
-  provider: ProviderId | 'huddle';
+  /** Whose mark it shows; a huddle is several models'. */
+  provider: ProviderId | 'huddle' | 'setup';
   title: string;
   detail: string;
   sinceMs: number | null;
@@ -197,16 +201,20 @@ export function buildHomeNeeds(input: {
   deliverables: readonly Deliverable[];
   handoffs: readonly Handoff[];
   notes: readonly NoteItem[];
-  /** Huddles waiting for me: their rounds are over. */
+  /** How many setups an AI proposed. */
+  setups?: number;
   huddles?: readonly HuddleSummary[];
   huddleProject?(huddle: HuddleSummary): number | null;
   waitingChatIds: ReadonlySet<number>;
+  /** Chats that give no sign any more, since when. */
+  silentChats?: ReadonlyMap<number, number>;
   chatsById: ReadonlyMap<number, CityWorkChat>;
   projectName(id: number): string;
-  /** Only what is about this project; null or absent for all of them. */
+  /** Who asks, as the chat itself names it. */
+  aiName(group: PendingCards): string;
   projectId?: number | null;
   maxItems?: number;
-}): { items: HomeNeedItem[]; total: number; notes: number } {
+}): { items: HomeNeedItem[]; total: number } {
   const all: (HomeNeedItem & { projectId: number | null })[] = [];
   const cardChatIds = new Set<number>();
 
@@ -224,8 +232,8 @@ export function buildHomeNeeds(input: {
         request: { chatId: group.chatId, requestId: req.requestId },
         key: `perm-${group.chatId}-${req.requestId}`,
         provider: group.provider,
-        title: `${group.chatTitle} wants to ${toolLabel}`,
-        detail: `${detailText}, in ${group.projectName}`,
+        title: `${input.aiName(group)} wants to ${toolLabel}`,
+        detail: `${detailText}. ${group.chatTitle}, in ${group.projectName}`,
         sinceMs: input.chatsById.get(group.chatId)?.lastAt ?? null,
         target: { kind: 'chat', chatId: group.chatId },
       });
@@ -247,13 +255,27 @@ export function buildHomeNeeds(input: {
     });
   }
 
+  for (const [chatId, since] of input.silentChats ?? []) {
+    const c = input.chatsById.get(chatId);
+    if (!c) continue;
+    all.push({
+      projectId: c.projectId,
+      key: `quiet-${c.id}`,
+      provider: c.provider,
+      title: `${c.title}: ${quietWords(since).replace(/^N/, 'n')}`,
+      detail: `It may hang. In ${input.projectName(c.projectId)}`,
+      sinceMs: null,
+      target: { kind: 'chat', chatId: c.id },
+    });
+  }
+
   for (const h of input.huddles ?? []) {
     all.push({
       projectId: input.huddleProject?.(h) ?? null,
       key: `huddle-${h.id}`,
       provider: 'huddle',
-      title: 'A huddle is done talking',
-      detail: `${topicLine(h.topic)} End it for the write-up, or keep talking`,
+      title: 'They are done talking it over',
+      detail: `${topicLine(h.topic)} Get the answer, or let them keep talking`,
       sinceMs: null,
       target: { kind: 'huddle', huddle: h },
     });
@@ -299,117 +321,133 @@ export function buildHomeNeeds(input: {
     });
   }
 
+  for (let i = 0; i < (input.setups ?? 0); i++)
+    all.push({
+      projectId: null,
+      key: `setup-${i}`,
+      provider: 'setup',
+      title: 'An AI proposed a setup',
+      detail: 'Read what it would make, then say yes or no',
+      sinceMs: null,
+      target: { kind: 'approvals' },
+    });
+
   const only = input.projectId ?? null;
   const items = all.filter((i) => only === null || i.projectId === only);
   const max = input.maxItems ?? 4;
   return {
     items: items.slice(0, max),
     total: items.length,
-    notes: items.filter((i) => i.target.kind === 'notes').length,
   };
 }
 
-/**
- * How many things Needs you has, as Home says it. The lists and the live counts load at different
- * moments, so the larger one is right.
- */
-export function homeAsking(n: {
-  listed: number;
-  requests: number;
-  handoffs: number;
-  huddles: number;
-  setups: number;
-}): number {
-  return Math.max(n.listed, n.requests + n.handoffs + n.huddles) + n.setups;
-}
+const HOME_STARTERS = [
+  {
+    id: 'fix-a-bug',
+    label: 'Fix a problem',
+    skill: 'fix-a-bug',
+    hint: 'What went wrong? What did you expect instead?',
+  },
+  {
+    id: 'plan-first',
+    label: 'Plan it first',
+    skill: 'plan-first',
+    hint: 'What would you like to build? Include one thing it needs to do.',
+  },
+  {
+    id: 'explain',
+    label: 'Explain this project',
+    prefix: 'Explain this project: ',
+    hint: 'Which part should it explain, or press Start for an overview.',
+  },
+  {
+    id: 'security-check',
+    label: 'Check it is safe',
+    skill: 'security-check',
+    hint: 'Which part should I check? Leave out passwords and keys.',
+  },
+] as const;
 
-function dotClass(provider: ProviderId | 'huddle'): string {
-  return `hm-dot ${provider}`;
-}
-
-const starterHints = new Map([
-  ['/plan-first', 'What would you like to build? Include one thing it needs to do.'],
-  ['/fix-a-bug', 'What happened? What did you expect instead?'],
-  ['/review-my-changes', 'Which change should I review? What worries you most?'],
-  ['/security-check', 'Which part should I check? Leave out passwords and keys.'],
+const starterHints = new Map<string, string>([
+  ['/fix-a-bug', HOME_STARTERS[0].hint],
+  ['/plan-first', HOME_STARTERS[1].hint],
+  ['Explain this project:', HOME_STARTERS[2].hint],
+  ['/security-check', HOME_STARTERS[3].hint],
 ]);
+
+function defaultPermFor(provider: ProviderId, saved: AppInfo['newChatMode'] | undefined): ChatPermissionMode {
+  if (provider === 'ollama' || provider === 'api') return 'plan';
+  if (provider === 'claude') return saved ?? 'default';
+  if (saved === 'acceptEdits') return 'default';
+  return saved ?? 'default';
+}
+
+function NeedIcon({ provider }: { provider: HomeNeedItem['provider'] }) {
+  if (provider === 'setup') return <Icon name="settings" size={18} />;
+  if (provider === 'huddle') return <Icon name="users" size={18} />;
+  return <ModelIcon provider={provider} size={22} />;
+}
 
 export default function HomePane({
   projects,
   newChatProject,
   chatsKey,
-  schedules,
-  onOpenSchedules,
-  onOpenSkills,
   busyChatIds,
-  setups = 0,
+  silentChats,
+  needsCounts,
+  notes,
   waitingChatIds,
+  onConnectAi,
+  onOpenPractice,
+  onOpenPhone,
   onAddProject,
-  onTour,
-  onHideTour,
   onOpenChat,
-  onOpenWorkspace,
   onOpenNotes,
   onOpenApprovals,
   huddles,
   huddleProject,
   onOpenHuddle,
-  onOpenGetStarted,
   onError,
 }: Props) {
   const promptId = useId();
   const store = useProfilesStore();
-  const modelName = useModelName();
+  const aiName = useAiName();
   const r = useRedactor();
   const [work, setWork] = useState<CityWork | null>(null);
-  const [approvals, setApprovals] = useState<CityApprovals>({ handoffs: 0, permissions: 0, notes: 0 });
   const [cards, setCards] = useState<PendingCards[]>([]);
   const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
   const [handoffs, setHandoffs] = useState<Handoff[]>([]);
-  const [notes, setNotes] = useState<NoteItem[]>([]);
-  /** Setup another AI proposed, waiting in Needs you. */
 
-  // What I typed here and didn't send is still here when I come back (useDraft.ts).
   const [prompt, setPrompt] = useDraft('nightport:draft:home');
-  const [getStartedHidden, setGetStartedHidden] = useState(getStartedDone);
   const [starting, setStarting] = useState(false);
-  const [focus, setFocus] = useState(() => {
-    try {
-      return localStorage.getItem('nightport.home.focus') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const toggleFocus = () => {
-    setOnly(null);
-    setFocus(!focus);
-    try {
-      localStorage.setItem('nightport.home.focus', focus ? '0' : '1');
-    } catch {
-      /* Session only. */
-    }
-  };
-  const [only, setOnly] = useState<number | null>(null);
   const promptBox = useRef<HTMLTextAreaElement>(null);
   const [pickedProject, setPickedProject] = useState<string | null>(null);
   const [pickedModel, setPickedModel] = useState<string>('');
+  const [pickedMode, setPickedMode] = useState<ChatPermissionMode | null>(null);
   const [pretend, setPretend] = useState<{ busy: number[]; waiting: number[] } | null>(null);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [whatsNewDismissed, setWhatsNewDismissed] = useState(false);
   const [whatsNewDialogOpen, setWhatsNewDialogOpen] = useState(false);
+  const [openNeedKey, setOpenNeedKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (isRemote) return;
     let alive = true;
-    void unwrap(api.app.info())
-      .then((info) => {
-        if (alive) setAppInfo(info);
-      })
-      .catch(() => undefined);
+    const fetchInfo = () =>
+      void unwrap(api.app.info())
+        .then((info) => {
+          if (alive) setAppInfo(info);
+        })
+        .catch(() => undefined);
+    fetchInfo();
+    window.addEventListener('focus', fetchInfo);
+    window.addEventListener('nightport:first-start-done', fetchInfo);
     return () => {
       alive = false;
+      window.removeEventListener('focus', fetchInfo);
+      window.removeEventListener('nightport:first-start-done', fetchInfo);
     };
-  }, []);
+  }, [chatsKey]);
 
   const whatsNewEntry = useMemo(
     () => (whatsNewDismissed ? null : whatsNewAfterUpdate(appInfo?.lastSeenVersion, appInfo?.version, RELEASE_NOTES)),
@@ -431,7 +469,6 @@ export default function HomePane({
   const load = useCallback(() => {
     const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
     unwrap(api.city.work()).then(setWork).catch(fail);
-    unwrap(api.city.approvals()).then(setApprovals).catch(fail);
     unwrap(api.deliverables.pendingCards())
       .then(setCards)
       .catch(() => undefined);
@@ -440,9 +477,6 @@ export default function HomePane({
       .catch(() => undefined);
     unwrap(api.handoffs.list({ status: 'draft' }))
       .then(setHandoffs)
-      .catch(() => undefined);
-    unwrap(api.notes.list({ status: 'pending' }))
-      .then(setNotes)
       .catch(() => undefined);
   }, [onError]);
 
@@ -486,18 +520,11 @@ export default function HomePane({
   const waiting = useMemo(() => new Set(pretend?.waiting ?? waitingChatIds), [waitingChatIds, pretend]);
   const withChats = useMemo(() => new Set(chats.map((c) => c.projectId)).size, [chats]);
   const working = useMemo(
-    () => [...busy].filter((id) => byId.has(id) && !waiting.has(id)).length,
-    [busy, waiting, byId],
+    () => [...busy].filter((id) => byId.has(id) && !waiting.has(id) && !silentChats?.has(id)).length,
+    [busy, waiting, silentChats, byId],
   );
   const latest = useMemo(() => [...chats].sort((a, b) => b.lastAt - a.lastAt), [chats]);
-  // The projects I was in last, to look at one of them alone. One that is gone since shows all again.
-  const lately = useMemo(() => [...new Set(latest.map((c) => c.projectId))].slice(0, 3), [latest]);
-  const shownProject = only !== null && lately.includes(only) ? only : null;
-  const inView = useCallback(
-    (c: CityWorkChat) => shownProject === null || c.projectId === shownProject,
-    [shownProject],
-  );
-  const recent = useMemo(() => latest.filter(inView).slice(0, 6), [latest, inView]);
+  const recent = useMemo(() => latest.slice(0, 5), [latest]);
 
   const needs = useMemo(
     () =>
@@ -506,75 +533,116 @@ export default function HomePane({
         deliverables,
         handoffs,
         notes,
+        setups: needsCounts.setupProposals,
         huddles,
         huddleProject,
         waitingChatIds: waiting,
+        silentChats,
         chatsById: byId,
         projectName,
-        projectId: shownProject,
+        aiName,
         maxItems: 4,
       }),
-    [cards, deliverables, handoffs, notes, huddles, huddleProject, waiting, byId, projectName, shownProject],
+    [
+      cards,
+      deliverables,
+      handoffs,
+      notes,
+      needsCounts.setupProposals,
+      huddles,
+      huddleProject,
+      waiting,
+      silentChats,
+      byId,
+      projectName,
+      aiName,
+    ],
   );
 
-  // What waits on me in Needs you, the same count as on that page, whichever project shows here (its
-  // link opens all of it). Notes to approve are listed below too, but they are answered in Notes, so
-  // they aren't part of this number; setup another AI proposed is only there, and is.
-  const everywhere = useMemo(
-    () =>
-      shownProject === null
-        ? needs
-        : buildHomeNeeds({
-            cards,
-            deliverables,
-            handoffs,
-            notes,
-            huddles,
-            waitingChatIds: waiting,
-            chatsById: byId,
-            projectName,
-          }),
-    [needs, shownProject, cards, deliverables, handoffs, notes, huddles, waiting, byId, projectName],
-  );
-  const asking = homeAsking({
-    listed: everywhere.total - everywhere.notes,
-    requests: Math.max([...waiting].filter((id) => byId.has(id)).length, approvals.permissions),
-    handoffs: approvals.handoffs,
-    huddles: huddles.length,
-    setups,
-  });
+  const asking = needsYouTotal(pretend ? { ...needsCounts, goAheads: pretend.waiting.length } : needsCounts);
 
-  const defaultProject = projects.find((p) => p.id === latest[0]?.projectId) ?? newChatProject ?? projects[0] ?? null;
+  const isDay1 = work !== null && chats.length === 0;
+  const userProjects = useMemo(() => projects.filter((p) => !p.general), [projects]);
+  const defaultProject =
+    userProjects.find((p) => p.id === latest[0]?.projectId) ??
+    (newChatProject && !newChatProject.general ? newChatProject : null) ??
+    userProjects[0] ??
+    null;
   const activeProjectValue =
-    pickedProject !== null && (pickedProject === '' || projects.some((p) => String(p.id) === pickedProject))
+    pickedProject !== null && (pickedProject === '' || userProjects.some((p) => String(p.id) === pickedProject))
       ? pickedProject
       : defaultProject
         ? String(defaultProject.id)
         : '';
   const activeProjectId = activeProjectValue ? Number(activeProjectValue) : null;
 
+  const readiness = useReadiness();
+  const accountGone = useAccountGone();
   const modelOptions = useMemo(() => {
-    const builtIn: { value: string; label: string; provider: ProviderId }[] = [
-      { value: 'claude', label: 'Claude', provider: 'claude' },
-      { value: 'codex', label: 'Codex', provider: 'codex' },
-      { value: 'gemini', label: 'Gemini', provider: 'gemini' },
-      { value: 'ollama', label: 'Ollama', provider: 'ollama' },
+    const builtIn: { value: string; label: string; provider: ProviderId; claudeAccount?: string | null }[] = [
+      { value: 'claude', label: aiDisplayName('claude'), provider: 'claude' },
+      { value: 'codex', label: aiDisplayName('codex'), provider: 'codex' },
+      { value: 'gemini', label: aiDisplayName('gemini'), provider: 'gemini' },
+      { value: 'ollama', label: aiDisplayName('ollama'), provider: 'ollama' },
     ];
     const profiles = store.profiles.map((p) => ({
       value: `profile:${p.id}`,
       label: p.name,
       provider: 'api' as ProviderId,
     }));
-    // The same first choice as New chat: with model profiles in the public edition, the first of them.
-    return store.edition === 'public' ? [...profiles, ...builtIn] : [...builtIn, ...profiles];
-  }, [store.profiles, store.edition]);
+    // Last, so the one that is picked already stays the same when I make my first.
+    const versions = store.versions
+      .filter((v) => !accountGone(v))
+      .map((v) => ({ value: `profile:${v.id}`, label: v.name, ...versionTarget(v) }));
+    return [...builtIn, ...profiles, ...versions];
+  }, [store.profiles, store.versions, accountGone]);
 
-  const activeModel = modelOptions.some((o) => o.value === pickedModel)
-    ? pickedModel
-    : (modelOptions[0]?.value ?? 'claude');
+  // Until the check answers, what it said last time: "No AI connected yet" must not come and go at every start.
+  const checked = useMemo(() => anyReady(readiness, modelOptions), [readiness, modelOptions]);
+  // A no counts only once my own AIs are in the list too.
+  const known = checked || store.loaded ? checked : undefined;
+  const [lastKnown] = useState(() => keptAnswer('nightport:last-any-ai') ?? true);
+  useEffect(() => {
+    if (known !== undefined) keepAnswer('nightport:last-any-ai', known);
+  }, [known]);
+  const anyAiReady = known ?? lastKnown;
+
+  const activeModel = useMemo(() => {
+    if (modelOptions.some((o) => o.value === pickedModel)) return pickedModel;
+    // The same one the New chat button takes: never a key by itself while another AI can answer.
+    const ai = store.newChats?.ai;
+    const forNew = ai && (ai.profileId ? `profile:${ai.profileId}` : ai.provider);
+    if (forNew && modelOptions.some((o) => o.value === forNew)) return forNew;
+    const firstReady = modelOptions.find((o) => isReady(readiness, o) === true);
+    return firstReady?.value ?? modelOptions[0]?.value ?? 'claude';
+  }, [modelOptions, pickedModel, readiness, store.newChats]);
+
   const activeProvider: ProviderId =
     modelOptions.find((o) => o.value === activeModel)?.provider ??
     (activeModel.startsWith('profile:') ? 'api' : 'claude');
+
+  const permOptions = useMemo(() => {
+    const spec = aiPermissionSpec(activeProvider);
+    const base: { mode: ChatPermissionMode; label: string }[] = spec.options.map((o) => ({
+      mode: o.mode,
+      label: o.label,
+    }));
+    if (
+      (activeProvider === 'claude' || activeProvider === 'codex' || activeProvider === 'gemini') &&
+      appInfo?.newChatMode === 'auto' &&
+      !base.some((o) => o.mode === 'auto')
+    ) {
+      base.push({ mode: 'auto', label: 'Auto' });
+    }
+    return base;
+  }, [activeProvider, appInfo?.newChatMode]);
+
+  const activePermMode: ChatPermissionMode = useMemo(() => {
+    if (pickedMode && permOptions.some((o) => o.mode === pickedMode)) return pickedMode;
+    const def = defaultPermFor(activeProvider, appInfo?.newChatMode);
+    if (permOptions.some((o) => o.mode === def)) return def;
+    return permOptions[0]?.mode ?? 'default';
+  }, [pickedMode, permOptions, activeProvider, appInfo?.newChatMode]);
 
   const summary = homeSummaryParts({
     asking,
@@ -583,7 +651,6 @@ export default function HomePane({
     projectCount: withChats,
   });
 
-  /** False once I've gone to another page: a chat still being made then doesn't take me off it. */
   const here = useRef(true);
   useEffect(() => {
     here.current = true;
@@ -595,26 +662,47 @@ export default function HomePane({
   const startChat = async () => {
     if (starting) return;
     const text = prompt.trim();
+    // On Day 1 with no AI connected yet: keep what they wrote and open Connect an AI!
+    if (!anyAiReady && onConnectAi) {
+      onConnectAi(text);
+      return;
+    }
     setStarting(true);
     let made: number | null = null;
     try {
-      // Not about a project: the Chats one, made here the first time.
       const targetProjectId =
-        activeProjectId ?? projects.find((p) => p.name === 'Chats')?.id ?? (await unwrap(api.projects.general())).id;
-      const profileId = activeModel.startsWith('profile:') ? activeModel.slice(8) : undefined;
+        activeProjectId ?? projects.find((p) => p.general)?.id ?? (await unwrap(api.projects.general())).id;
+      // Sent before it is known which AIs can answer: that is waited for, so it doesn't go to one that can't.
+      const ai = pickedModel || store.newChats ? null : await store.aiForNewChat().catch(() => null);
+      const profileId = ai ? ai.profileId : activeModel.startsWith('profile:') ? activeModel.slice(8) : null;
       const created = await unwrap(
         api.chats.create({
           projectId: targetProjectId,
-          provider: activeProvider,
+          provider: ai?.provider ?? activeProvider,
           ...(profileId ? { profileId } : {}),
         }),
       );
       made = created.id;
+      if (
+        created.permissionMode !== activePermMode &&
+        (created.provider === 'claude' || created.provider === 'codex' || created.provider === 'gemini')
+      ) {
+        try {
+          await unwrap(api.chats.setOptions({ chatId: created.id, permissionMode: activePermMode }));
+        } catch (e) {
+          if (text) appendToDraft(chatDraftKey(created.id), text);
+          setPrompt('');
+          if (here.current) onOpenChat(created.id);
+          onError(
+            `Could not set the permission level you chose (${e instanceof Error ? e.message : String(e)}). Choose the level below before sending.`,
+          );
+          return;
+        }
+      }
       setPrompt('');
       if (here.current) onOpenChat(created.id);
       if (text) await unwrap(api.chats.send({ chatId: created.id, text }));
     } catch (e) {
-      // Refused after the chat opened: what I wrote waits in its message box.
       if (made !== null && text) appendToDraft(chatDraftKey(made), text);
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -623,9 +711,13 @@ export default function HomePane({
   };
 
   const starterHint = starterHints.get(prompt.trim());
-  /** Puts a skill's name at the start of what I am writing, in place of another one there. */
-  const startWith = (skill: string) => {
-    setPrompt(startedWith(skill, prompt));
+  const startWith = (starter: (typeof HOME_STARTERS)[number]) => {
+    const rest = prompt.replace(/^\s*(?:\/[a-z0-9-]+|Explain this project:)\s*/i, '');
+    if ('skill' in starter) {
+      setPrompt(startedWith(starter.skill, rest));
+    } else {
+      setPrompt(`${starter.prefix}${rest}`);
+    }
     promptBox.current?.focus();
   };
 
@@ -636,11 +728,13 @@ export default function HomePane({
   ) => {
     try {
       await unwrap(api.chats.answerPermission({ chatId, requestId, ...a }));
+      setOpenNeedKey(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     }
     loads.ask();
   };
+
   const requestOf = (item: HomeNeedItem) => {
     const chat = item.request && cards.find((c) => c.chatId === item.request!.chatId);
     const request = chat?.pending.find((p) => p.requestId === item.request!.requestId);
@@ -657,334 +751,326 @@ export default function HomePane({
   };
 
   return (
-    <section className={focus ? 'hm-pane hm-focus' : 'hm-pane'} data-testid="home" aria-label="Home">
-      <div className="hm-inner hm-grid">
-        <div className="hm-hero">
-          <header className="hm-head">
-            <Harbor working={working} asking={asking} />
-            <h1>
-              {projects.length === 0 && chats.length === 0
-                ? 'Start a chat, or add a project'
-                : homeGreeting(new Date().getHours())}
-            </h1>
+    <section className="hm-pane" data-testid="home" data-home-form={isDay1 ? 'day1' : 'active'} aria-label="Home">
+      <div className="hm-inner">
+        <header className="hm-banner">
+          <Harbor working={working} asking={asking} />
+          <div className="hm-banner-text">
+            <h1>{homeGreeting(new Date().getHours())}</h1>
             <p className="hm-lead" data-testid="home-summary">
+              {summary.tail ? `${summary.tail} ` : ''}
               {summary.needLink && (
-                <>
-                  <button
-                    type="button"
-                    className="hm-lead-link"
-                    onClick={onOpenApprovals}
-                    data-testid="home-needs-link"
-                  >
-                    {summary.needLink}
-                  </button>{' '}
-                </>
-              )}
-              {summary.tail}
-            </p>
-            <button
-              type="button"
-              className="hm-mode"
-              aria-pressed={focus}
-              onClick={toggleFocus}
-              data-testid="home-focus"
-              title="Simplify Home to the prompt and decisions that need you"
-            >
-              {focus ? 'Show full Home' : 'Focus view'}
-            </button>
-            {onOpenWorkspace && chats.length > 0 && (
-              <button
-                type="button"
-                className="hm-workspace"
-                onClick={onOpenWorkspace}
-                title="Your teams, who is working, and what the chats tell each other"
-                data-testid="home-workspace"
-              >
-                <span>
-                  <Icon name="users" size={14} /> Workspace
-                </span>
-              </button>
-            )}
-          </header>
-
-          <div className="hm-start" data-testid="home-start">
-            <label htmlFor={promptId} className="visually-hidden">
-              What do you want to work on?
-            </label>
-            <textarea
-              id={promptId}
-              ref={promptBox}
-              value={prompt}
-              placeholder="What do you want to work on?"
-              disabled={starting}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && prompt.trim()) {
-                  e.preventDefault();
-                  void startChat();
-                }
-              }}
-              data-testid="home-prompt"
-            />
-            <div className="hm-start-bar">
-              {projects.length > 0 ? (
-                <label className="hm-picker">
-                  <Icon name="folder" size={14} />
-                  <span className="visually-hidden">Project</span>
-                  <Select
-                    value={activeProjectValue}
-                    disabled={starting}
-                    onChange={(e) => {
-                      if (e.target.value !== 'add') return setPickedProject(e.target.value);
-                      e.target.value = activeProjectValue;
-                      onAddProject((id) => setPickedProject(String(id)));
-                    }}
-                    data-testid="home-project-select"
-                  >
-                    <option value="">No project</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={String(p.id)}>
-                        {r.name(p.name)}
-                      </option>
-                    ))}
-                    <option value="add">Add a project folder...</option>
-                  </Select>
-                </label>
-              ) : (
-                <button
-                  type="button"
-                  className="secondary small"
-                  onClick={() => onAddProject((id) => setPickedProject(String(id)))}
-                  data-testid="home-add-project"
-                >
-                  <Icon name="folder" size={14} />
-                  Add project
+                <button type="button" className="hm-lead-link" onClick={onOpenApprovals} data-testid="home-needs-link">
+                  {summary.needLink}
                 </button>
               )}
-
-              {modelOptions.length > 0 && (
-                <label className="hm-picker">
-                  <span className={dotClass(activeProvider)} aria-hidden="true" />
-                  <span className="visually-hidden">Model</span>
-                  <Select
-                    value={activeModel}
-                    disabled={starting}
-                    onChange={(e) => setPickedModel(e.target.value)}
-                    data-testid="home-model-select"
-                  >
-                    {modelOptions.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-              )}
-
-              <span className="hm-spacer" />
-
-              <button
-                type="button"
-                className="primary"
-                disabled={starting}
-                onClick={() => void startChat()}
-                data-testid="home-new-chat"
-              >
-                {starting ? 'Starting...' : 'Start chat'}
-              </button>
-            </div>
+            </p>
           </div>
-          {starterHint && (
-            <div role="status" className="muted">
-              {starterHint}
+        </header>
+
+        {!isRemote && !anyAiReady && onConnectAi && (
+          <Card padded className="hm-no-ai" testId="home-no-ai-card">
+            <Icon name="sparkle" size={18} />
+            <div className="hm-no-ai-text">
+              <strong>No AI connected yet</strong>
+              <span>You need one before anything can answer. There is a free one</span>
             </div>
-          )}
-          <div className="hm-starters" role="group" aria-label="Start with a skill">
-            {STARTERS.map((s) => (
-              <button
-                key={s.skill}
-                type="button"
-                className="hm-link"
-                title={`Starts your message with /${s.skill}`}
+            <Button kind="main" onClick={() => onConnectAi(prompt.trim())} testId="home-connect-ai">
+              Connect an AI
+            </Button>
+          </Card>
+        )}
+
+        <div className="hm-start" data-testid="home-start">
+          <label htmlFor={promptId} className="visually-hidden">
+            What do you want done?
+          </label>
+          <textarea
+            id={promptId}
+            ref={promptBox}
+            value={prompt}
+            placeholder={
+              isDay1 ? 'What do you want done? For example: make me a birthday card page' : 'What do you want done?'
+            }
+            disabled={starting}
+            onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && prompt.trim()) {
+                e.preventDefault();
+                void startChat();
+              }
+            }}
+            data-testid="home-prompt"
+          />
+          <div className="hm-start-bar">
+            <label className="hm-picker">
+              <Icon name="folder" size={14} />
+              <span className="visually-hidden">Project</span>
+              <Select
+                value={activeProjectValue}
                 disabled={starting}
-                onClick={() => startWith(s.skill)}
-                data-testid={`home-skill-${s.skill}`}
+                onChange={(e) => {
+                  if (e.target.value !== 'add') return setPickedProject(e.target.value);
+                  e.target.value = activeProjectValue;
+                  onAddProject((id) => setPickedProject(String(id)));
+                }}
+                data-testid="home-project-select"
+              >
+                <option value="">{isDay1 ? 'No folder yet' : 'No project'}</option>
+                {userProjects.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {r.name(p.name)}
+                  </option>
+                ))}
+                <option value="add">Add a folder...</option>
+              </Select>
+            </label>
+
+            {(anyAiReady || !isDay1) && modelOptions.length > 0 && (
+              <label className="hm-picker">
+                <ModelIcon provider={activeProvider} size={14} />
+                <span className="visually-hidden">AI</span>
+                <Select
+                  value={activeModel}
+                  disabled={starting}
+                  onChange={(e) => setPickedModel(e.target.value)}
+                  data-testid="home-model-select"
+                >
+                  {modelOptions.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {withReadiness(o.value.startsWith('profile:') ? r.name(o.label) : o.label, isReady(readiness, o))}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            )}
+
+            {(anyAiReady || !isDay1) && (
+              <label className="hm-picker">
+                <Icon name="shield" size={14} />
+                <span className="visually-hidden">What may it do</span>
+                <Select
+                  value={activePermMode}
+                  disabled={starting || permOptions.length <= 1}
+                  onChange={(e) => setPickedMode(e.target.value as ChatPermissionMode)}
+                  data-testid="home-permission-select"
+                >
+                  {permOptions.map((o) => (
+                    <option key={o.mode} value={o.mode}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            )}
+
+            <span className="hm-spacer" />
+
+            <Button
+              kind={anyAiReady ? 'main' : 'plain'}
+              size="sm"
+              icon="send"
+              disabled={starting}
+              onClick={() => void startChat()}
+              testId="home-new-chat"
+            >
+              {starting ? 'Starting...' : 'Start'}
+            </Button>
+          </div>
+        </div>
+
+        {starterHint && (
+          <div role="status" className="hm-hint">
+            {starterHint}
+          </div>
+        )}
+
+        {isDay1 ? (
+          <div className="hm-chips" role="group" aria-label="Examples to try">
+            {DAY1_CHIPS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="hm-chip"
+                disabled={starting}
+                onClick={() => {
+                  setPrompt(c.fill);
+                  promptBox.current?.focus();
+                }}
+                data-testid={`home-day1-chip-${c.id}`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="hm-chips" role="group" aria-label="Start with a skill">
+            {HOME_STARTERS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="hm-chip"
+                title={'skill' in s ? `Starts your message with /${s.skill}` : s.label}
+                disabled={starting}
+                onClick={() => startWith(s)}
+                data-testid={`home-skill-${s.id}`}
               >
                 {s.label}
               </button>
             ))}
-            <button type="button" className="hm-link" onClick={onOpenSkills} data-testid="home-skills">
-              All skills
-            </button>
-            {onTour && work !== null && (getStartedHidden || chats.length > 0) && (
-              <div className="hm-tour" data-testid="home-tour">
-                <button type="button" className="hm-link" onClick={onTour} data-testid="home-tour-start">
-                  <Icon name="book" size={14} /> Take the tour
-                </button>
-                <button
-                  type="button"
-                  className="ghost icon-only"
-                  aria-label="Hide the tour"
-                  onClick={onHideTour}
-                  data-testid="home-tour-hide"
-                >
-                  <Icon name="x" size={14} />
-                </button>
-              </div>
-            )}
           </div>
-          {onOpenGetStarted && work !== null && chats.length === 0 && !getStartedHidden && (
-            <div className="hm-getstarted" data-testid="home-get-started">
-              <Icon name="sparkle" size={16} />
-              <span className="hm-getstarted-text">
-                <strong>New here? Get started in two minutes.</strong>
-                <span>Tell Nightport what you already have, and it sets up who does what.</span>
-              </span>
-              <button type="button" className="small" onClick={onOpenGetStarted} data-testid="home-get-started-open">
-                Get started
-              </button>
-              <button
-                type="button"
-                className="ghost icon-only"
-                aria-label="Hide Get started"
-                onClick={() => {
-                  markGetStartedDone();
-                  setGetStartedHidden(true);
-                }}
-                data-testid="home-get-started-hide"
-              >
-                <Icon name="x" size={14} />
-              </button>
-            </div>
-          )}
+        )}
 
-          {whatsNewEntry && (
+        {whatsNewEntry && (
+          <div className="hm-section">
             <WhatsNewCard
               entry={whatsNewEntry}
               onShowAll={() => setWhatsNewDialogOpen(true)}
               onDismiss={dismissWhatsNew}
             />
-          )}
+          </div>
+        )}
 
-          {lately.length > 1 && (
-            <div className="hm-projects" role="group" aria-label="Show">
-              {[null, ...lately].map((id) => (
-                <button
-                  key={id ?? 'all'}
-                  type="button"
-                  aria-pressed={shownProject === id}
-                  onClick={() => setOnly(id)}
-                  data-testid={`home-show-${id ?? 'all'}`}
-                >
-                  {id === null ? 'All projects' : r.name(projectName(id))}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="hm-main">
-          {needs.items.length > 0 && (
-            <section className="hm-section" aria-label="Needs you" data-testid="home-needs-you">
-              <div className="hm-section-head">
-                <h2>Needs you</h2>
-                <button type="button" className="hm-link" onClick={onOpenApprovals} data-testid="home-needs-all">
-                  {asking > 0 ? `See all ${asking}` : 'See all'}
-                </button>
-              </div>
-              <div className="hm-card">
-                <ul className="hm-list">
+        {isDay1 ? (
+          <section className="hm-section" aria-label="Ways to begin" data-testid="home-day1-actions">
+            <Card>
+              {!isRemote && onOpenPractice && (
+                <Row
+                  icon="play"
+                  title="Practice with made-up files"
+                  subtitle="One minute. Nothing can go wrong"
+                  chevron
+                  onClick={onOpenPractice}
+                  testId="home-day1-practice"
+                />
+              )}
+              <Row
+                icon="folder"
+                title="Add a folder I already have"
+                subtitle="So an AI can work on it"
+                chevron
+                onClick={() => onAddProject((id) => setPickedProject(String(id)))}
+                testId="home-add-project"
+              />
+              {!isRemote && onOpenPhone && (
+                <Row
+                  icon="phone"
+                  title="Put Nightport on my phone"
+                  subtitle="Answer from the sofa"
+                  chevron
+                  onClick={onOpenPhone}
+                  testId="home-day1-phone"
+                />
+              )}
+            </Card>
+          </section>
+        ) : (
+          <>
+            {needs.items.length > 0 && (
+              <section className="hm-section" aria-label="Needs you" data-testid="home-needs-you">
+                <div className="hm-section-head">
+                  <h2>Needs you</h2>
+                  <button type="button" className="hm-see-all" onClick={onOpenApprovals} data-testid="home-needs-all">
+                    {asking === 2 ? 'See both' : asking > 2 ? `See all ${asking}` : 'See all'}
+                  </button>
+                </div>
+                <Card>
                   {needs.items.map((item) => {
                     const asked = requestOf(item);
+                    const expanded = Boolean(asked && openNeedKey === item.key);
                     return (
-                      <li key={item.key}>
-                        <button
-                          type="button"
-                          className="hm-row"
-                          onClick={() => openNeed(item)}
-                          data-testid={`home-need-${item.key}`}
-                        >
-                          <span className={dotClass(item.provider)} aria-hidden="true" />
-                          <span className="hm-row-text">
-                            <span className="hm-row-title">
-                              <strong>{r.text(item.title)}</strong>
-                            </span>
-                            <span className="hm-row-sub">{r.text(item.detail)}</span>
-                          </span>
-                          <span className="hm-when need">{homeWaitingFor(item.sinceMs)}</span>
-                        </button>
-                        {/* The whole request, as in its chat and in Needs you: what would run is always on show. */}
-                        {asked && (
+                      <div key={item.key} className="hm-need-entry">
+                        <Row
+                          leading={<NeedIcon provider={item.provider} />}
+                          title={r.text(item.title)}
+                          subtitle={
+                            item.sinceMs
+                              ? `${r.text(item.detail)}, ${homeWaitingFor(item.sinceMs)}`
+                              : r.text(item.detail)
+                          }
+                          trailing={
+                            <Button
+                              kind="plain"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (asked) setOpenNeedKey(expanded ? null : item.key);
+                                else openNeed(item);
+                              }}
+                              testId={`home-need-look-${item.key}`}
+                            >
+                              {expanded ? 'Hide' : 'Look'}
+                            </Button>
+                          }
+                          onClick={() => {
+                            if (asked) setOpenNeedKey(expanded ? null : item.key);
+                            else openNeed(item);
+                          }}
+                          testId={asked ? `needs-row-${item.key}` : `home-need-${item.key}`}
+                        />
+                        {asked && expanded && (
                           <fieldset className="hm-ask" disabled={settling}>
                             <PermissionCard
                               request={asked.request}
-                              providerName={modelName(asked.chat)}
+                              providerName={aiName(asked.chat)}
+                              provider={asked.chat.provider}
+                              chatId={asked.chat.chatId}
+                              mode={asked.chat.permissionMode}
                               cwd={asked.chat.cwd}
                               onAnswer={(a) => void answer(asked.chat.chatId, asked.request.requestId, a)}
                             />
                           </fieldset>
                         )}
-                      </li>
+                      </div>
                     );
                   })}
-                </ul>
-              </div>
-            </section>
-          )}
+                </Card>
+              </section>
+            )}
 
-          <section className="hm-section hm-recent" aria-label="Pick up where you left off" data-testid="home-recent">
-            <div className="hm-section-head">
-              <h2>Pick up where you left off</h2>
-            </div>
-            <div className="hm-card">
-              {recent.length === 0 ? (
-                <p className="hm-empty" data-testid="home-recent-empty">
-                  No chats yet. Write what you want to work on above, or press Start chat.
-                </p>
-              ) : (
-                <ul className="hm-list">
-                  {recent.map((c) => {
-                    const isBusy = busy.has(c.id);
-                    const isWaiting = waiting.has(c.id);
-                    return (
-                      <li key={c.id}>
-                        <button
-                          type="button"
-                          className="hm-row"
-                          onClick={() => onOpenChat(c.id)}
-                          data-testid={`home-recent-${c.id}`}
-                        >
-                          <span className={dotClass(c.provider)} aria-hidden="true" />
-                          <span className="hm-row-text">
-                            <span className="hm-row-title">
-                              <strong>{r.name(c.title)}</strong>
-                              {isBusy && <span className="hm-pill busy">Working</span>}
-                              {isWaiting && <span className="hm-pill waiting">Waiting</span>}
-                            </span>
-                            <span className="hm-row-sub">
-                              {r.name(projectName(c.projectId))} · {modelName(c)}
-                              {c.messages > 0 && ` · ${plural(c.messages, 'message')}`}
-                            </span>
-                          </span>
-                          <span className="hm-when">{homeAgo(c.lastAt)}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </section>
-        </div>
-        <HomeSide
-          working={latest.filter((c) => busy.has(c.id) && !waiting.has(c.id) && inView(c))}
-          coming={schedules.filter((s) => {
-            const chat = byId.get(s.chatId);
-            return s.enabled && !s.waiting && (shownProject === null || chat?.projectId === shownProject);
-          })}
-          projectName={projectName}
-          onOpenChat={onOpenChat}
-          onOpenSchedules={onOpenSchedules}
-        />
+            <section className="hm-section" aria-label="Go on with" data-testid="home-recent">
+              <div className="hm-section-head">
+                <h2>Go on with</h2>
+              </div>
+              <Card>
+                {recent.map((c) => {
+                  const isBusy = busy.has(c.id);
+                  const isWaiting = waiting.has(c.id);
+                  const proj = projects.find((p) => p.id === c.projectId);
+                  const projLabel = proj?.general ? 'No project' : r.name(projectName(c.projectId));
+                  const stateText = isWaiting
+                    ? 'Needs your answer'
+                    : silentChats?.has(c.id)
+                      ? quietWords(silentChats.get(c.id)!)
+                      : isBusy
+                        ? 'Working'
+                        : `Finished ${homeAgo(c.lastAt)}`;
+                  return (
+                    <Row
+                      key={c.id}
+                      leading={<ModelIcon provider={c.provider} size={22} />}
+                      title={r.name(c.title)}
+                      subtitle={`${projLabel}. ${stateText}`}
+                      trailing={
+                        isWaiting ? (
+                          <StateMark state="waiting" label="Needs you" compact />
+                        ) : silentChats?.has(c.id) ? (
+                          <StateMark state="silent" compact />
+                        ) : isBusy ? (
+                          <StateMark state="working" label="Working" compact />
+                        ) : undefined
+                      }
+                      chevron
+                      onClick={() => onOpenChat(c.id)}
+                      testId={`home-recent-${c.id}`}
+                    />
+                  );
+                })}
+              </Card>
+            </section>
+          </>
+        )}
+
         {whatsNewDialogOpen && (
           <WhatsNewDialog
             open={whatsNewDialogOpen}

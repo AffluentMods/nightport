@@ -6,6 +6,7 @@ import {
   cleanupWorkingFiles,
   cleanupWorkingFilesSlowly,
   lastCleanup,
+  oldWorkingBytes,
   undoLastCleanup,
   workingChats,
 } from '../../electron/vault/working-cleanup';
@@ -139,6 +140,20 @@ describe('old working files', () => {
       expect([rel, existsSync(v.at(rel))]).toEqual([rel, stays]);
     expect(await run()).toEqual({ batch: null, files: 0, chats: 0 });
     expect(undoLastCleanup(v.root)).toMatchObject({ restored: 3, kept: 0 });
+  });
+
+  it('says beforehand how much a clean-up would move', async () => {
+    const v = vault();
+    v.put('Old (1)/files/a.md', 'x'.repeat(700));
+    v.put('Old (1)/artifacts/b.md', 'x'.repeat(300));
+    v.put('Old (1)/notes.md', 'x'.repeat(5000));
+    v.put('New (2)/files/c.md', 'x'.repeat(9000));
+    const chats = workingChats([
+      { id: 1, folder: 'Old (1)', times: ['2026-10-01 08:00:00'] },
+      { id: 2, folder: 'New (2)', times: ['2026-12-10 08:00:00'] },
+      { id: 3, folder: '../library', times: ['2026-10-01 08:00:00'] },
+    ]);
+    expect(await oldWorkingBytes(v.root, chats, NOW)).toEqual({ bytes: 1000, whole: true });
   });
 
   it('never reaches outside chats, or into a hidden folder', async () => {

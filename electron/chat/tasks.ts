@@ -113,13 +113,38 @@ function detailOf(t: Kept, end: End): TaskDetail {
   return { ...rest, ...end, steps: [...t.steps], agents };
 }
 
+/** When a turn last gave a sign of life, and what it has open: from here silence.ts tells one that hangs. */
+interface Pulse {
+  heard: number;
+  /** It said or did something: sent again, it could do that twice. */
+  worked: boolean;
+  /** Its steps that are not over, and when each began. */
+  steps: Map<string, { tool: string; at: number }>;
+  quiet: boolean;
+  /** It is for a message of mine, which can go once more. */
+  again: boolean;
+  /** Nightport sent that message once more by itself already. */
+  resent: boolean;
+}
+
+export interface Beat extends Pick<Pulse, 'heard' | 'worked' | 'quiet' | 'resent'> {
+  chatId: number;
+  provider: ProviderId;
+  /** Since when a step, or a subagent, is open; null for none. */
+  openSince: number | null;
+}
+
 const sameActivity = (a: TurnActivity, b: TurnActivity) =>
   a.kind === b.kind && ('tool' in a ? a.tool : '') === ('tool' in b ? b.tool : '');
 
 export class TaskBoard {
   private readonly turns = new Map<number, RunningTurn>();
+  private readonly pulses = new Map<number, Pulse>();
   private readonly tasks = new Map<string, Kept>();
-  private readonly plans = new Map<number, { steps: PlanStep[]; left: number; asked: Map<string, Asked> }>();
+  private readonly plans = new Map<
+    number,
+    { steps: PlanStep[]; left: number; asked: Map<string, Asked>; toolSteps: Map<string, number> }
+  >();
   private finished: FinishedTask[] = [];
   /** Finished tasks with their details, oldest first. */
   private readonly over = new Map<string, { task: Kept; end: End }>();
@@ -141,9 +166,11 @@ export class TaskBoard {
     this.finished.splice(inner < 0 ? MAX_FINISHED : inner, 1);
   }
 
-  turnStarted(chatId: number, provider: ProviderId): void {
+  /** `again`: it is for a message of mine. `resent`: for one Nightport sent once more by itself. */
+  turnStarted(chatId: number, provider: ProviderId, again = false, resent = false): void {
     const t = this.now();
     this.plans.delete(chatId);
+    this.pulses.set(chatId, { heard: t, worked: false, steps: new Map(), quiet: false, again, resent });
     this.turns.set(chatId, {
       chatId,
       provider,
@@ -155,7 +182,62 @@ export class TaskBoard {
     this.changed(chatId);
   }
 
-  /** Updates a chat's current-turn plan when it uses TodoWrite, TaskCreate or TaskUpdate. */
+  /** Preserves recorded toolUseId -> stepIndex attribution when the AI updates its step list. */
+  private remapToolSteps(
+    prev: { steps: PlanStep[]; toolSteps: Map<string, number> } | undefined,
+    nextSteps: readonly PlanStep[],
+  ): Map<string, number> {
+    const mapped = new Map<string, number>();
+    if (!prev || prev.toolSteps.size === 0) return mapped;
+    const byText = new Map<string, number>();
+    nextSteps.forEach((s, i) => byText.set(s.text.toLowerCase(), i));
+    for (const [toolUseId, oldIdx] of prev.toolSteps) {
+      const oldText = prev.steps[oldIdx]?.text.toLowerCase();
+      if (oldText && byText.has(oldText)) {
+        mapped.set(toolUseId, byText.get(oldText)!);
+      }
+      // Step text is gone from the new list: drop the attribution rather than guessing by index.
+    }
+    return mapped;
+  }
+
+  /** Records which plan step was in_progress when a real tool call started (never guessed later). */
+  recordToolStep(chatId: number, toolUseId: string, tool: string): void {
+    if (tool === 'TodoWrite' || tool === 'update_steps' || tool === 'TaskCreate' || tool === 'TaskUpdate') return;
+    const entry = this.plans.get(chatId);
+    if (!entry || entry.steps.length === 0) return;
+    const activeIdx = entry.steps.findIndex((s) => s.status === 'in_progress');
+    if (activeIdx >= 0) entry.toolSteps.set(toolUseId, activeIdx);
+  }
+
+  /** Replaces a chat's current-turn plan directly (Codex todo_list, ACP plan updates). */
+  setPlan(chatId: number, steps: PlanStep[], left = 0): void {
+    const cleaned: PlanStep[] = [];
+    let overflow = Math.max(0, left);
+    for (const s of steps) {
+      const text = cleanStepText(s.text);
+      if (!text) continue;
+      if (cleaned.length < MAX_PLAN_STEPS) {
+        cleaned.push({
+          text,
+          doing: cleanStepText(s.doing),
+          status: stepStatus(s.status),
+          ...(s.id ? { id: s.id } : {}),
+        });
+      } else {
+        overflow++;
+      }
+    }
+    if (cleaned.length === 0) {
+      if (this.plans.delete(chatId)) this.changed(chatId);
+      return;
+    }
+    const toolSteps = this.remapToolSteps(this.plans.get(chatId), cleaned);
+    this.plans.set(chatId, { steps: cleaned, left: overflow, asked: new Map(), toolSteps });
+    this.changed(chatId);
+  }
+
+  /** Updates a chat's current-turn plan when it uses TodoWrite, update_steps, TaskCreate or TaskUpdate. */
   planToolStart(chatId: number, tool: string, input: unknown, toolUseId: string): void {
     if (!input || typeof input !== 'object') return;
     const rec = input as Record<string, unknown>;
@@ -174,14 +256,35 @@ export class TaskBoard {
           left++;
         }
       }
-      this.plans.set(chatId, { steps, left, asked: new Map() });
+      const toolSteps = this.remapToolSteps(this.plans.get(chatId), steps);
+      this.plans.set(chatId, { steps, left, asked: new Map(), toolSteps });
+      this.changed(chatId);
+      return;
+    }
+    if (tool === 'update_steps' && Array.isArray(rec.steps)) {
+      const steps: PlanStep[] = [];
+      let left = 0;
+      for (const raw of rec.steps) {
+        if (!raw || typeof raw !== 'object') continue;
+        const t = raw as Record<string, unknown>;
+        const text = cleanStepText(t.title ?? t.content ?? t.text);
+        if (!text) continue;
+        const rawStatus = t.status === 'done' ? 'completed' : t.status;
+        if (steps.length < MAX_PLAN_STEPS) {
+          steps.push({ text, doing: cleanStepText(t.activeForm), status: stepStatus(rawStatus) });
+        } else {
+          left++;
+        }
+      }
+      const toolSteps = this.remapToolSteps(this.plans.get(chatId), steps);
+      this.plans.set(chatId, { steps, left, asked: new Map(), toolSteps });
       this.changed(chatId);
       return;
     }
     if (tool === 'TaskCreate') {
       const text = cleanStepText(rec.subject);
       if (!text) return;
-      const entry = this.plans.get(chatId) ?? { steps: [], left: 0, asked: new Map() };
+      const entry = this.plans.get(chatId) ?? { steps: [], left: 0, asked: new Map(), toolSteps: new Map() };
       entry.asked.set(toolUseId, { add: { text, doing: cleanStepText(rec.activeForm), status: 'pending' } });
       this.plans.set(chatId, entry);
       return;
@@ -243,14 +346,95 @@ export class TaskBoard {
     if (turn) turn.toolUses += 1;
   }
 
+  private stepOf(chatId: number): RunningTurn['step'] {
+    const plan = this.plans.get(chatId);
+    const at = plan?.steps.findIndex((s) => s.status === 'in_progress') ?? -1;
+    if (!plan || at < 0) return null;
+    const step = plan.steps[at]!;
+    return { at: at + 1, of: plan.steps.length + plan.left, text: (step.doing ?? step.text).slice(0, 200) };
+  }
+
   turnActivity(chatId: number): TurnActivity | null {
-    return this.turns.get(chatId)?.activity ?? null;
+    const turn = this.turns.get(chatId);
+    return turn ? this.activityOf(turn) : null;
+  }
+
+  /** What it is on, or that it gives no sign any more. */
+  private activityOf(turn: RunningTurn): TurnActivity {
+    const p = this.pulses.get(turn.chatId);
+    if (!p?.quiet) return { ...turn.activity };
+    const step = [...p.steps.values()].at(-1);
+    const was = step
+      ? 'tool'
+      : turn.activity.kind === 'waiting' || turn.activity.kind === 'quiet'
+        ? 'thinking'
+        : turn.activity.kind;
+    const tool = step?.tool ?? (turn.activity.kind === 'tool' ? turn.activity.tool : undefined);
+    return { kind: 'quiet', since: p.heard, was, ...(tool ? { tool } : {}), again: p.again };
+  }
+
+  // ---------- Signs of life (silence.ts) ----------
+
+  /** Anything at all came from its AI. `worked`: it said or did something. Called for every piece of text. */
+  sign(chatId: number, worked = false): void {
+    const p = this.pulses.get(chatId);
+    if (!p) return;
+    p.heard = this.now();
+    if (worked) p.worked = true;
+    if (!p.quiet) return;
+    p.quiet = false;
+    this.changed(chatId);
+  }
+
+  stepBegan(chatId: number, toolUseId: string, tool: string): void {
+    this.pulses.get(chatId)?.steps.set(toolUseId, { tool, at: this.now() });
+  }
+
+  stepEnded(chatId: number, toolUseId: string): void {
+    this.pulses.get(chatId)?.steps.delete(toolUseId);
+  }
+
+  beats(): Beat[] {
+    return [...this.turns.values()].flatMap(({ chatId, provider }) => {
+      const p = this.pulses.get(chatId);
+      if (!p) return [];
+      const open = [...p.steps.values()].map((s) => s.at);
+      // A command left running in the background says nothing about the turn.
+      for (const t of this.tasks.values())
+        if (t.chatId === chatId && (t.kind !== 'shell' || !t.background)) open.push(t.startedAt);
+      const { heard, worked, quiet, resent } = p;
+      return [{ chatId, provider, heard, worked, quiet, resent, openSince: open.length ? Math.min(...open) : null }];
+    });
+  }
+
+  /** The silence so far was not its AI's: a question waited for me, the PC slept or was offline. */
+  restPulse(chatId: number): void {
+    const p = this.pulses.get(chatId);
+    if (p) p.heard = this.now();
+  }
+
+  setQuiet(chatId: number): void {
+    const p = this.pulses.get(chatId);
+    if (!p || p.quiet) return;
+    p.quiet = true;
+    this.changed(chatId);
+  }
+
+  /** Since when it gives no sign, and whether its message can go again; null while it works. */
+  quietOf(chatId: number): { since: number; again: boolean; worked: boolean } | null {
+    const p = this.pulses.get(chatId);
+    return p?.quiet ? { since: p.heard, again: p.again, worked: p.worked } : null;
+  }
+
+  heardAt(chatId: number): number | null {
+    return this.pulses.get(chatId)?.heard ?? null;
   }
 
   turnEnded(chatId: number, outcome: TaskOutcome, reason?: string): void {
     const turn = this.turns.get(chatId);
     if (!turn) return;
     this.turns.delete(chatId);
+    this.pulses.delete(chatId);
     // A foreground task can't outlive the call that waits for it, unless a subagent or a workflow that
     // goes on in the background is what waits. The turn goes on top, as the newest.
     for (const task of [...this.tasks.values()])
@@ -438,7 +622,11 @@ export class TaskBoard {
     const midnight = new Date(this.now());
     midnight.setHours(0, 0, 0, 0);
     return {
-      turns: [...this.turns.values()].map((t) => ({ ...t, activity: { ...t.activity } })),
+      turns: [...this.turns.values()].map((t) => ({
+        ...t,
+        activity: this.activityOf(t),
+        step: this.stepOf(t.chatId),
+      })),
       tasks: [...this.tasks.values()].map(listed),
       finished: this.finished.filter((f) => f.endedAt >= midnight.getTime()),
     };
@@ -459,9 +647,15 @@ export class TaskBoard {
     );
     const rawPlan = turn ? this.plans.get(chatId) : undefined;
     const plan: ChatPlan | null =
-      rawPlan && rawPlan.steps.length > 0 ? { steps: rawPlan.steps.map((s) => ({ ...s })), left: rawPlan.left } : null;
+      rawPlan && rawPlan.steps.length > 0
+        ? {
+            steps: rawPlan.steps.map((s) => ({ ...s })),
+            left: rawPlan.left,
+            ...(rawPlan.toolSteps.size > 0 ? { toolSteps: Object.fromEntries(rawPlan.toolSteps) } : {}),
+          }
+        : null;
     return {
-      turn: turn ? { ...turn, activity: { ...turn.activity } } : null,
+      turn: turn ? { ...turn, activity: this.activityOf(turn) } : null,
       running: mine.filter((t) => t.background || (t.parentId ? !ids.has(t.parentId) : !t.owned)).map(listed),
       finished: past
         .filter((f) => f.kind !== 'turn' && !f.inner && f.endedAt >= since)

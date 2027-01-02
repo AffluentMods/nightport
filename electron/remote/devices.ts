@@ -8,6 +8,8 @@ import { UserError } from '../store/repo';
 
 export const DEVICES_KEY = 'remoteDevices';
 export const PAIR_WINDOW_MS = 10 * 60 * 1000;
+/** So long a new phone has to prove that it is an old one, before I am asked. It does so right after pairing. */
+export const PROVE_MS = 15_000;
 /** How long a Desktop link phone's key stays good without being used. */
 export const LINK_KEY_LAPSE_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_DEVICES = 10;
@@ -24,6 +26,8 @@ export interface Device {
   approveRemote?: boolean;
   /** The phone's public identity key (X25519, base64url), given when it paired; the relay's sealed session uses it. */
   identityKey?: string;
+  /** It was paired again and took its old place: what it may do from elsewhere went off, and nobody set it since. */
+  again?: true;
 }
 
 /** What Settings shows: never the hash. */
@@ -34,20 +38,30 @@ export interface DeviceInfo {
   lastSeen: number | null;
   /** Whether this phone may answer permission requests when it isn't on my own network. */
   approveRemote: boolean;
+  /** Paired again, in its old place: `approveRemote` went off with that, and I haven't set it since. */
+  again?: true;
+  /**
+   * Older entries of the same name that may be the same phone. Left out while the phone may still prove it, which
+   * settles that by itself.
+   */
+  older?: string[];
 }
 
-const infoOf = ({ id, name, created, lastSeen, approveRemote }: Device): DeviceInfo => ({
+const infoOf = ({ id, name, created, lastSeen, approveRemote, again }: Device): DeviceInfo => ({
   id,
   name,
   created,
   lastSeen,
   approveRemote: approveRemote !== false,
+  ...(again ? { again } : {}),
 });
 
 export interface DeviceStorage {
   load(): Device[];
   save(devices: Device[]): void;
 }
+
+const sameKey = (a: Device, b: Device) => a.identityKey !== undefined && a.identityKey === b.identityKey;
 
 const hashOf = (key: string) => createHash('sha256').update(key).digest();
 
@@ -72,8 +86,22 @@ export class Devices {
     return kept;
   }
 
+  /** As many phones as there may be. */
+  get full(): boolean {
+    return this.live().length >= MAX_DEVICES;
+  }
+
   list(): DeviceInfo[] {
-    return this.live().map(infoOf);
+    const all = this.live();
+    return all.map((d, i) => {
+      const info = infoOf(d);
+      // The list is in the order of pairing.
+      const before = all.slice(0, i);
+      const older = before.filter((o) => o.name === d.name).map((o) => o.id);
+      // Its first call, and then the proof, if it can give one. A phone with another key than all of them can't.
+      const may = before.some((o) => sameKey(o, d)) && this.now() - d.created < PROVE_MS;
+      return older.length && d.lastSeen !== null && !may ? { ...info, older } : info;
+    });
   }
 
   /** Whether a phone with this id is paired now. */
@@ -99,8 +127,29 @@ export class Devices {
     const found = devices.find((d) => d.id === id);
     if (!found) return false;
     found.approveRemote = on;
+    delete found.again;
     this.storage.save(devices);
     return true;
+  }
+
+  /**
+   * This phone has proven (link/same-phone.ts) that it holds the key it paired with: it takes the place of the
+   * older entries with that key, under the name it had, in one write. Gives the ids that went. What it was allowed
+   * beyond that isn't taken over.
+   */
+  takePlace(id: string): string[] {
+    const devices = this.live();
+    const at = devices.findIndex((d) => d.id === id);
+    const me = devices[at];
+    if (!me) return [];
+    const old = devices.slice(0, at).filter((d) => sameKey(d, me));
+    if (!old.length) return [];
+    const last = old.reduce((a, b) => ((b.lastSeen ?? 0) > (a.lastSeen ?? 0) ? b : a));
+    me.name = last.name;
+    me.approveRemote = false;
+    me.again = true;
+    this.storage.save(devices.filter((d) => !old.includes(d)));
+    return old.map((d) => d.id);
   }
 
   /** A new phone's key. It is shown once (in the pairing link) and never stored. */

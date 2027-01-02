@@ -45,7 +45,7 @@ const ALL_COMMANDS: [string, string][] = [
   ['/route suggest <on|off>', 'A small model reads each message and suggests a better fitting model (off at first)'],
   [
     '/image [local] [16:9] <description>',
-    "Make an image with Gemini (or on this PC with local), saved in this chat's artifacts",
+    "Make an image with Gemini (or on this computer with local), saved in this chat's artifacts",
   ],
   [
     '/helper <task>',
@@ -174,7 +174,7 @@ function monthUsage(db: DatabaseSync, provider: ProviderId | 'router' | 'images'
 /** Whose plan each model runs on, for /usage's heading. */
 const PLAN_NAMES: Partial<Record<ProviderId, string>> = {
   claude: 'Claude',
-  codex: 'ChatGPT (Codex)',
+  codex: 'ChatGPT',
   gemini: 'Google AI (Gemini)',
 };
 
@@ -253,7 +253,7 @@ export class Operator {
           {
             rows: [
               { text: 'Like: /image a lighthouse on a rocky coast at night, flat illustration' },
-              { text: 'Add local to make it on this PC with ComfyUI, and 16:9, 4:3, 3:4 or 9:16 for its shape.' },
+              { text: 'Add local to make it on this computer with ComfyUI, and 16:9, 4:3, 3:4 or 9:16 for its shape.' },
             ],
           },
         ],
@@ -278,7 +278,7 @@ export class Operator {
                 text:
                   m.maker === 'gemini'
                     ? `Made by Gemini (${m.model}), about ${money(m.costUsd)}.`
-                    : 'Made by ComfyUI on this PC, free.',
+                    : 'Made by ComfyUI on this computer, free.',
               },
             ],
           },
@@ -381,7 +381,7 @@ export class Operator {
         {
           rows: [
             { text },
-            { text: 'Settings, Tools and MCP, Lab AI', link: { kind: 'page', page: 'settings', at: 'lab-for-claude' } },
+            { text: 'Settings, Extra tools, Lab AI', link: { kind: 'page', page: 'settings', at: 'lab-for-claude' } },
           ],
         },
       ],

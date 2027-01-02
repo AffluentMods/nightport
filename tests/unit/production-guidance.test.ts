@@ -4,7 +4,7 @@ import { knowledgeFor } from '../../electron/knowledge/retrieve';
 
 for (const [id, query, key, alt] of [
   [
-    'game/asset-pipeline/generated-mesh-handoff',
+    'game/asset-pipeline/generated-models-worth-keeping',
     'should I use Blender or Tripo for hard surface props',
     '1 to 2 on Quest',
     'Tripo Meshy Blender mesh handoff',

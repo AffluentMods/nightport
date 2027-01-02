@@ -416,9 +416,9 @@ function closeReason(code: number): string {
     case RELAY_CLOSE.signedOut:
       return 'Signed out. Sign in again to use the phone app away from home.';
     case RELAY_CLOSE.noSuchPc:
-      return "This PC isn't on your account any more. Turn the phone app away from home off and on again.";
+      return "This computer isn't on your account any more. Turn the phone app away from home off and on again.";
     case RELAY_CLOSE.replaced:
-      return 'Another copy of Nightport on this PC took over the connection.';
+      return 'Another copy of Nightport on this computer took over the connection.';
     default:
       return 'The connection closed.';
   }

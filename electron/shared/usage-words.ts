@@ -30,7 +30,7 @@ export function costWords(
   provider: ProviderId,
   usage: Pick<ChatUsage, 'costUsd'>,
   credential: string | null,
-  pc = 'this PC',
+  pc = 'this computer',
 ): string {
   const dollars = `$${usage.costUsd.toFixed(usage.costUsd < 1 ? 3 : 2)}`;
   switch (provider) {

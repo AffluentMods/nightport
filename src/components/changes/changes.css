@@ -1,0 +1,381 @@
+/* What changed, See it running, Undo, Keep, and the next steps under an answer. */
+
+.change-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.change-head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.change-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-2);
+  cursor: pointer;
+}
+
+.change-close:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.change-overall,
+.change-says {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-base);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.change-small {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.change-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.change-card .ui-card.is-padded {
+  padding: 14px 16px 10px;
+}
+
+.change-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  margin-bottom: 4px;
+}
+
+.change-name strong {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.change-name .change-folder {
+  flex-basis: 100%;
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.change-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.change-card .change-actions {
+  margin: 6px -8px 0;
+}
+
+.change-card .diff-view {
+  margin: 8px 0 6px;
+}
+
+.change-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.change-git {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Always there, not only under the mouse: the keyboard can't reach what is hidden. */
+.change-git .file-list li > button.ghost {
+  visibility: visible;
+}
+
+.change-names {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+/* A wide pane: the buttons stand next to one another. */
+.changes {
+  container: changes / inline-size;
+}
+
+@container changes (min-width: 620px) {
+  .change-main {
+    flex-direction: row;
+  }
+}
+
+/* See it running */
+.changes.running {
+  gap: 12px;
+}
+
+.running-room {
+  flex: 1 1 0;
+  min-height: 260px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.changes.running > .running-room {
+  flex-shrink: 1;
+}
+
+.running-frame.is-phone {
+  border: 8px solid #000;
+  border-radius: 34px;
+  background: #000;
+}
+
+/* A black frame needs an edge on a dark page. */
+.running-frame.is-phone {
+  box-shadow: 0 0 0 1px var(--color-border-control);
+}
+
+.running-frame.is-computer {
+  border: 1px solid var(--color-border-control);
+  border-radius: 9px;
+}
+
+.running-slot {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--color-raised);
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.is-phone > .running-slot {
+  border-radius: 26px;
+}
+
+.running-slot:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 10px;
+}
+
+.running-slot img {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.running-said {
+  margin: 0;
+  min-height: 1.5em;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.running-empty,
+.running-more {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.running-address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.running-address .ui-field {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+/* A low window: the two buttons share a line, so the page keeps its room. */
+@media (max-height: 760px) {
+  .running .change-main {
+    flex-direction: row;
+  }
+  .running .change-main .ui-btn {
+    min-width: 0;
+    white-space: normal;
+  }
+  .running-room {
+    min-height: 300px;
+  }
+}
+
+/* Lower still, as at 200%: no taller than the pane, so all of the page can be seen at once. */
+@media (max-height: 560px) {
+  .running-room {
+    min-height: 220px;
+  }
+}
+
+/* Undo */
+.undo-points {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.undo-plan,
+.undo-halfway {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: var(--text-sm);
+}
+
+.undo-plan p,
+.undo-halfway p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.undo-plan .is-bad {
+  color: var(--color-danger);
+}
+
+.undo-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-md);
+}
+
+.undo-ask legend {
+  padding: 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.undo-ask label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+
+.undo-not-kept {
+  margin: 12px 0 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+/* Under a finished answer */
+.answer-next-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.answer-question-card {
+  margin-top: 8px;
+}
+
+.answer-question-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.answer-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* In a folder without Git: keep it, undo it or look at it */
+.answer-copies {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.answer-copies-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.answer-copies-note {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.answer-next-wrap > .answer-copies-note {
+  margin-top: 10px;
+}
+
+/* Changes and Preview at the top right of a chat */
+/* Nothing to show in them yet: out of sight and out of the Tab order, with their room kept. */
+button.not-yet {
+  visibility: hidden;
+}
+
+.chat-actions button.ghost.small.head-panel {
+  min-height: 32px;
+  margin-right: 4px;
+  border: 1px solid var(--color-border-control);
+  color: var(--color-text);
+}
+
+.chat-actions button.ghost.small.head-panel.active {
+  background: var(--color-selected);
+}
+
+.head-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-raised);
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

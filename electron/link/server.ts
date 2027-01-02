@@ -8,6 +8,7 @@ import type { AddressInfo, Socket } from 'node:net';
 import type { Devices, DeviceInfo } from '../remote/devices';
 import type { ComputersFront } from '../computers/service';
 import type { LinkCert } from './cert';
+import type { TypedPairing } from './typed-pairing';
 import {
   LINK_VERSION,
   LinkCore,
@@ -48,6 +49,7 @@ export interface LinkServerDeps {
   pcId(): string;
   /** A phone just paired: the desktop says so. */
   onPaired?(device: DeviceInfo): void;
+  onFirstUse?(device: DeviceInfo): void;
   /** The last run's highest seq, if it was saved. */
   lastSeq?(): number;
   now?(): number;
@@ -55,6 +57,8 @@ export interface LinkServerDeps {
   computers?: Pick<ComputersFront, 'handle'>;
   /** Whether phones are served too. False: only computers are, and a phone finds nothing here. */
   phones?: boolean;
+  /** Pairing by a typed code. Left out, its calls are unknown here, as on an older PC. */
+  typed?: TypedPairing;
   /** The core to serve. Left out, the server makes its own and runs it while it listens. */
   core?: LinkCore;
 }
@@ -107,7 +111,7 @@ export class LinkServer {
       { key: this.deps.cert.keyPem, cert: this.deps.cert.certPem, minVersion: 'TLSv1.2', handshakeTimeout: 10_000 },
       (req, res) =>
         void this.handle(req, res).catch(() =>
-          this.fail(res, new LinkError(500, 'failed', 'Something went wrong on the PC.')),
+          this.fail(res, new LinkError(500, 'failed', 'Something went wrong on your computer.')),
         ),
     );
     server.headersTimeout = 20_000;
@@ -242,6 +246,17 @@ export class LinkServer {
         }
         return this.send(res, 200, okBody(this.core.finishPair(ip, token, body)));
       }
+      const { typed } = this.deps;
+      if (typed && path.startsWith('/api/v1/pair/code/')) {
+        this.core.typedCall(ip);
+        if (req.method !== 'POST') throw notFound();
+        const body = await readJsonBody(req);
+        if (path === '/api/v1/pair/code/start') return this.send(res, 200, okBody(typed.start(ip, body)));
+        if (path === '/api/v1/pair/code/prove') return this.send(res, 200, okBody(typed.prove(ip, body)));
+        if (path !== '/api/v1/pair/code/finish') throw notFound();
+        const done = typed.finish(body);
+        return this.send(res, done ? 200 : 202, okBody(done));
+      }
       const key = /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(req.headers.authorization ?? '')?.[1];
       const device = this.core.authenticate(key, ip);
       // Counted before any body is read; from here on every limit is the phone's own.
@@ -277,7 +292,7 @@ export class LinkServer {
     } catch (e) {
       if (e instanceof LinkError) return this.fail(res, e);
       this.deps.log.warn('link_failed', { path, error: e instanceof Error ? e.message : String(e) });
-      return this.fail(res, new LinkError(500, 'failed', 'Something went wrong on the PC.'));
+      return this.fail(res, new LinkError(500, 'failed', 'Something went wrong on your computer.'));
     }
   }
 

@@ -1,5 +1,5 @@
 // Speech to text in the message box: the mic button records (click again, or Ctrl+Shift+Space, to
-// stop; the x drops it), then the recording is turned into words by what Settings, Voice and Quick Ask
+// stop; the x drops it), then the recording is turned into words by what Settings, Extra tools
 // has picked (this computer, or a connection) and they land in the box where the caret was. Nothing
 // leaves the PC until I stop, and nothing ever does when this computer is picked. It then begins with a long
 // recording while I still speak (voiceChunks.ts); the words come after I stop all the same.
@@ -7,6 +7,7 @@ import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } 
 import type { Result, VoiceProblem } from '../../electron/shared/types';
 import { WAV_RATE, encodeWav } from '../../electron/shared/voice';
 import { api, unwrap } from '../api';
+import { HERE } from '../systemWords';
 import { Icon } from './Icon';
 import { insertDictation } from './dictationText';
 import { useLoadingPhase } from './loadingPhase';
@@ -89,7 +90,7 @@ const record: MicDeps['record'] = async (on) => {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
   } catch {
-    throw new Error("Couldn't use the microphone. Check that one is plugged in and that Windows lets apps use it.");
+    throw new Error(`Couldn't use the microphone. ${HERE.microphone}`);
   }
   let audio: AudioContext | null = null;
   let frame: number | null = null;

@@ -457,7 +457,7 @@ async function findGit(dir: string, git: RunGit): Promise<FoundGit> {
       top.error.code === 'ENOENT'
         ? "Git isn't installed or isn't on PATH."
         : /dubious ownership/i.test(top.stderr)
-          ? 'Another user of this PC owns that folder, so git will not read it.'
+          ? 'Another user of this computer owns that folder, so git will not read it.'
           : "Git can't read that folder.";
     return { state: 'unreadable', why };
   }

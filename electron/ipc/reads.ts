@@ -95,6 +95,9 @@ const READS: readonly Channel[] = [
   'chatFiles:workspaceBytes',
   'chatFiles:linked',
   'voice:get',
+  'freeAi:look',
+  'freeAi:checkNewer',
+  'freeAi:openPage',
   'vault:info',
   'vault:cleanupInfo',
   'vault:search',
@@ -122,8 +125,12 @@ const READS: readonly Channel[] = [
   'account:status',
   'update:status',
   'update:work',
+  'aiSignIn:ready',
+  'aiSignIn:status',
   'connections:list',
   'profiles:list',
+  'profiles:forNewChats',
+  'versions:list',
   'crews:list',
   'locks:list',
   'locks:get',
@@ -176,6 +183,10 @@ const READS: readonly Channel[] = [
   'broadcast:get',
   'broadcast:list',
   'asks:seen',
+  'undo:promise',
+  'undo:space',
+  'undo:phoneList',
+  'undo:phonePlan',
 ];
 
 /** These do save or steer something, but nothing the file tells of; they come as I type, open a chat or drag. */

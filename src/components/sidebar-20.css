@@ -1,0 +1,507 @@
+/* Nightport 2.0 sidebar and top-bar frame refinements, strictly on theme tokens. */
+
+/* Resizable sidebar right-edge handle. */
+.sidebar {
+  position: relative;
+}
+
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 12;
+  background: transparent;
+}
+
+.sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background-color var(--dur-fast) ease;
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer:focus-visible::after,
+.sidebar-resizer.dragging::after {
+  background: var(--color-brand);
+}
+
+.app.narrow .sidebar-resizer {
+  display: none;
+}
+
+/* Primary New chat + More ways to start button row (d-home / d-pop-newmenu). */
+.sidebar-primary-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.sidebar-primary-row .nav-primary {
+  flex: 1;
+  min-height: 40px;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  font-size: var(--text-nav);
+  font-weight: 600;
+}
+
+.sidebar-primary-row .nav-primary:hover {
+  background: var(--color-brand-hover);
+  color: var(--color-on-brand);
+}
+
+.sidebar-primary-row .nav-primary .icon {
+  color: var(--color-on-brand);
+}
+
+.sidebar-primary-row .nav-new-more {
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 9px;
+  border: 1px solid var(--color-border-control);
+  background: var(--color-raised);
+  color: var(--color-text);
+}
+
+.sidebar-primary-row .nav-new-more:hover {
+  background: var(--color-overlay);
+  color: var(--color-text);
+}
+
+.sidebar-primary-row .nav-new-more .icon {
+  color: var(--color-text-2);
+}
+
+/* 2.0 sidebar nav rows (40px touch/click height, calm hover and active pill). */
+.sidebar-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-pages .nav-item {
+  min-height: 40px;
+  padding: 0 12px;
+  gap: 12px;
+  border-radius: 9px;
+  font-size: var(--text-nav);
+  font-weight: 550;
+  color: var(--color-text-2);
+}
+
+.sidebar-pages .nav-item:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.sidebar-pages .nav-item.active {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+.sidebar-pages .nav-item .nav-count {
+  min-width: 22px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-align: center;
+}
+
+.sidebar-pages .nav-item .nav-count.is-info {
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+}
+
+/* With every page shown they scroll with the chats, closer together, so the list begins sooner. */
+.sidebar-scroll > .sidebar-pages {
+  gap: 1px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in oklch, var(--color-border-subtle) 70%, transparent);
+}
+
+.sidebar-scroll > .sidebar-pages .nav-item {
+  min-height: 30px;
+}
+
+.sidebar-header.is-full .sidebar-primary-row {
+  margin-bottom: 0;
+}
+
+.sidebar-scroll > .sidebar-pages ~ .sidebar-section .section-title {
+  padding-top: 4px;
+}
+
+.sidebar-scroll .inbox-pills {
+  padding-bottom: 4px;
+}
+
+/* A low window: the pages stand two in a row, so a folder and its chats are in sight here too. */
+@media (max-height: 760px) {
+  .sidebar-scroll > .sidebar-pages {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+
+  .sidebar-scroll > .sidebar-pages .nav-item {
+    min-height: 28px;
+    gap: 8px;
+    padding: 0 8px;
+    font-size: var(--text-sm);
+  }
+
+  .sidebar-scroll > .sidebar-pages ~ .sidebar-section .inbox-pill {
+    min-height: 26px;
+    padding-block: 1px;
+  }
+
+  /* How much of the plan is used: words and meter on one line. */
+  .sidebar > button.profile-usage {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    min-height: 26px;
+    padding-block: 2px;
+  }
+
+  .sidebar > button.profile-usage > span:first-child {
+    flex: none;
+  }
+
+  .sidebar > button.profile-usage > .plan-meter {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .sidebar .sidebar-footer-v2.is-full {
+    padding-block: 4px;
+  }
+
+  .sidebar .sidebar-footer-v2.is-full .nav-item,
+  .sidebar .sidebar-footer-v2.is-full .sidebar-more-toggle {
+    min-height: 30px;
+  }
+}
+
+/* Simple view Today / Earlier chat list. */
+.sidebar-day-group {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-3);
+  padding: 12px 12px 4px;
+}
+
+.sidebar-day-group:first-child {
+  padding-top: 6px;
+}
+
+.sidebar-simple-empty {
+  padding: 14px 12px;
+  font-size: var(--text-sm);
+  color: var(--color-text-3);
+}
+
+/* Still, shape-distinct chat state indicator in sidebar rows (never animated, readable in grey). */
+.chat-state-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.chat-state-glyph.is-working {
+  color: var(--color-brand);
+}
+
+.chat-state-glyph.is-waiting {
+  color: var(--color-warn);
+}
+
+.chat-state-glyph.is-finished {
+  color: var(--color-ok);
+}
+
+.chat-state-glyph.is-idle {
+  color: var(--color-text-3);
+}
+
+.chat-state-ring {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid currentcolor;
+  background: transparent;
+}
+
+.chat-state-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.chat-state-glyph.is-idle .chat-state-dot {
+  width: 7px;
+  height: 7px;
+  opacity: 0.55;
+}
+
+/* Footer: More / Show less toggle + Settings and Help side by side (d-home). */
+.sidebar-more-toggle {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 12px;
+  gap: 10px;
+  border-radius: 9px;
+  font-size: var(--text-base);
+  font-weight: 550;
+  color: var(--color-text-2);
+  white-space: normal;
+  text-align: left;
+  line-height: 1.3;
+}
+
+.sidebar-more-toggle:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.sidebar-footer-v2 {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+/* With everything shown, my name and Show less share a line: the chats get the height. */
+.sidebar-footer-v2.is-full {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.sidebar-footer-v2.is-full .sidebar-more-toggle {
+  width: auto;
+  padding-inline: 8px;
+  gap: 6px;
+  font-size: var(--text-sm);
+}
+
+.sidebar-footer-v2.is-full .sidebar-footer-row {
+  grid-column: 1 / -1;
+}
+
+.sidebar-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Which Nightport this is. */
+.sidebar-footer-row .app-version {
+  flex: none;
+  padding-right: 8px;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-footer-row .nav-item {
+  flex: 1;
+  min-height: 38px;
+  padding: 0 10px;
+  gap: 9px;
+  border-radius: 9px;
+  font-size: var(--text-base);
+  font-weight: 550;
+  color: var(--color-text-2);
+}
+
+.sidebar-footer-row .nav-item:hover,
+.sidebar-footer-row .nav-item.active {
+  color: var(--color-text);
+}
+
+/* Top bar 2.0: clickable Nightport logo, unified search/ask pill, and "N working" chip. */
+button.window-brand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 700;
+  font-size: var(--text-nav);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+button.window-brand-btn:hover {
+  background: var(--color-hover);
+}
+
+.window-bar-end button.tasks-top.is-working-chip {
+  min-height: 34px;
+  padding: 0 12px;
+  gap: 8px;
+  border-radius: 9px;
+  border: 1px solid var(--color-border-control);
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: 550;
+}
+
+.window-bar-end button.tasks-top.is-working-chip:hover {
+  background: var(--color-overlay);
+}
+
+.working-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-brand);
+  flex: none;
+}
+
+/* Unified center Search/Ask bar (d-home). */
+.asst.asst-bar {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--color-border-control);
+  border-radius: 9px;
+  background: var(--color-control);
+  min-height: 34px;
+  min-width: 0;
+  width: min(520px, 100%);
+  max-width: 100%;
+  padding: 0 2px;
+}
+
+.asst.asst-bar:hover {
+  border-color: var(--color-text-3);
+}
+
+.asst.asst-bar button.asst-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-3);
+  padding: 0 10px;
+  gap: 10px;
+  font-size: var(--text-base);
+  font-weight: 450;
+  justify-content: flex-start;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.asst.asst-bar button.asst-search .icon,
+.asst.asst-bar button.asst-field .icon {
+  flex: none;
+}
+
+.asst.asst-bar button.asst-search .asst-search-long,
+.asst.asst-bar button.asst-search .asst-search-short {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.asst.asst-bar button.asst-search:hover {
+  background: var(--color-hover);
+  color: var(--color-text-2);
+}
+
+.asst.asst-bar button.asst-search .asst-field-key {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}
+
+.asst.asst-bar button.asst-field {
+  flex: none;
+  min-width: auto;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 9px;
+  margin-right: 2px;
+  border: 0;
+  border-left: 1px solid var(--color-border-subtle);
+  border-radius: 0 7px 7px 0;
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.asst.asst-bar button.asst-field:hover,
+.asst.asst-bar button.asst-field.active {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+@container windowbar (max-width: 820px) {
+  .asst.asst-bar button.asst-search .asst-field-key {
+    display: none;
+  }
+}
+
+@container windowbar (max-width: 620px) {
+  .asst.asst-bar {
+    width: auto;
+  }
+
+  .asst.asst-bar button.asst-search {
+    flex: 0 0 32px;
+    width: 32px;
+    min-width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .asst.asst-bar button.asst-search .asst-search-long,
+  .asst.asst-bar button.asst-search .asst-search-short {
+    display: none;
+  }
+}
+
+@container windowbar (max-width: 420px) {
+  .asst.asst-bar button.asst-field {
+    width: 32px;
+    min-width: 32px;
+    padding: 0;
+    margin-right: 0;
+    justify-content: center;
+  }
+}

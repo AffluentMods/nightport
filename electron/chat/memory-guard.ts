@@ -2,13 +2,14 @@
 // OK on a card: in every permission mode (Auto and Accept edits included), never "Always allow"
 // and never "Allow for this chat". This says whether a step would change one. No Electron.
 import path from 'node:path';
+import { asOpened } from '../providers/read-guard';
 import { stepFiles } from './made-files';
 
 /** Nightport's own tool for changing them (Claude's name; Codex and Gemini call it update_memory). */
 export const MEMORY_TOOL = 'mcp__switchboard__update_memory';
 
 const norm = (p: string) => {
-  const abs = path.resolve(p).split(path.sep).join('/');
+  const abs = asOpened(path.resolve(p)).split(path.sep).join('/');
   return process.platform === 'win32' ? abs.toLowerCase() : abs;
 };
 

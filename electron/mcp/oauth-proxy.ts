@@ -78,6 +78,11 @@ export class OAuthProxy {
     return this.server !== null;
   }
 
+  /** Where it listens, or nothing. Its server is unref'd, so the process's own list of handles leaves it out. */
+  get ports(): number[] {
+    return this.server ? [this.port] : [];
+  }
+
   /** What Claude Code is given for this server: the relay's address and key, the same for the whole run. */
   configFor(name: string): { type: 'http'; url: string; headers: Record<string, string> } {
     return {

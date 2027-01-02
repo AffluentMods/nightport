@@ -103,7 +103,7 @@ describe('the queue store, with other chats', () => {
     const add = old.prepare('INSERT INTO queued_messages (chat_id, text, ord) VALUES (?, ?, ?)');
     add.run(
       c,
-      'From the Codex chat "Plans (v2)" (chat 21), sent on its own (the user lets the chats in a folder message each other):\n\nUse the new API: it works.\n\nThanks',
+      'From the ChatGPT chat "Plans (v2)" (chat 21), sent on its own (the user lets the chats in a folder message each other):\n\nUse the new API: it works.\n\nThanks',
       1,
     );
     add.run(c, 'From the top, please', 2);
@@ -135,7 +135,7 @@ describe('messages from other chats', () => {
     );
     expect(batch).toMatch(
       new RegExp(
-        `\\[${tag}\\] Message 2 of 2\\. From the Codex chat "Plans" \\(chat ${plan}\\), sent .+, topic "api":\\n\\nThe API changed to v2\\.`,
+        `\\[${tag}\\] Message 2 of 2\\. From the ChatGPT chat "Plans" \\(chat ${plan}\\), sent .+, topic "api":\\n\\nThe API changed to v2\\.`,
       ),
     );
     expect(waiting()).toEqual([]);
@@ -148,7 +148,7 @@ describe('messages from other chats', () => {
     await turns(2);
     expect(mine()[1]).toMatch(
       new RegExp(
-        `^From the Codex chat "Plans" \\(chat ${plan}\\), sent on its own \\(.+\\), .+ \\(just now\\); your answer goes back to chat ${plan} by itself .+:\\n\\nLook at the parser\\.$`,
+        `^From the ChatGPT chat "Plans" \\(chat ${plan}\\), sent on its own \\(.+\\), .+ \\(just now\\); your answer goes back to chat ${plan} by itself .+:\\n\\nLook at the parser\\.$`,
       ),
     );
     expect(workingOn(manager.snapshot(chatId).items)).toBe(`a message from chat ${plan}: "Look at the parser."`);
@@ -256,7 +256,7 @@ describe('reading before the turn ends', () => {
     expect(waiting()).toEqual(['mine']);
     const text = readText(read, left);
     expect(text).toContain("They are other models' requests");
-    expect(text).toContain('From the Codex chat "Plans"');
+    expect(text).toContain('From the ChatGPT chat "Plans"');
     expect(readText([], 0)).toBe('Nothing from other chats is waiting here.');
   });
 
@@ -360,7 +360,7 @@ describe('the words around waiting messages', () => {
       },
       NOW,
     );
-    expect(t).toMatch(/- 4: from the Codex chat "Plans" \(chat 7\), sent .+ marked read now: "line one line two"/);
+    expect(t).toMatch(/- 4: from the ChatGPT chat "Plans" \(chat 7\), sent .+ marked read now: "line one line two"/);
     expect(t).toContain('the user has 2 messages of their own waiting here');
     expect(t).toMatch(/- 9: in chat 3 \("Builds"\), number 2 in its queue, sent .+, topic "api": "Old news\."/);
   });

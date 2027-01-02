@@ -10,11 +10,13 @@ import type { EffortLevel, ModelOption, RewindPreview } from '../shared/types';
 import type { ConnectionKind } from '../shared/profiles';
 import type { ChatEvent, PermissionAnswer, Provider, ProviderSession, SendAttachment, StartOptions } from './types';
 import { isInlineImage } from './attachments';
+import { alwaysNote } from '../chat/roles';
 import { readGuard, type ReadGuard } from './read-guard';
 import os from 'node:os';
 import { WORKSPACE_TOOLS, runWorkspaceTool } from './workspace-tools';
 import { Asides, KNOWLEDGE_TOOL, KNOWLEDGE_TOOL_DEF, type SessionKnowledge } from '../knowledge/chat';
 import { TransportError, discard, providerFetch, readCapped, type Fetch } from './http-guard';
+import { apiCost } from './prices';
 import { MAX_ERROR_BYTES, mayMeanNoTools, saysNoTools } from './no-tools';
 
 /** Where an API chat sends its turns: resolved from the chat's profile by the chat manager. */
@@ -27,6 +29,8 @@ export interface ApiTarget {
   effort: 'low' | 'medium' | 'high' | null;
   /** The profile's name, for the session line and errors. */
   label: string;
+  /** What the profile should always do, in my words: it goes in the system message. */
+  always?: string;
 }
 
 export interface ToolCall {
@@ -64,6 +68,15 @@ export interface StepRequest {
   tools: ToolSpec[];
   signal: AbortSignal;
   onDelta(text: string): void;
+  /** What the company says is used so far, for a reply that is cut off before its end. */
+  onUsage?(u: StepUsage): void;
+}
+
+export interface StepUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
 }
 
 /** Limits on what a provider may send back in one step (an endless or hostile stream stops here). */
@@ -388,6 +401,7 @@ export async function anthropicStep(t: ApiTarget, req: StepRequest, fetchImpl: F
       inputTokens = d.message?.usage?.input_tokens ?? 0;
       cacheReadTokens = d.message?.usage?.cache_read_input_tokens ?? 0;
       cacheWriteTokens = d.message?.usage?.cache_creation_input_tokens ?? 0;
+      req.onUsage?.({ input: inputTokens, output: 0, cacheRead: cacheReadTokens, cacheWrite: cacheWriteTokens });
     } else if (event === 'content_block_start' && d.content_block?.type === 'tool_use') {
       if (blocks.size >= STREAM_LIMITS.callsPerStep)
         throw new StreamLimitError('asked for too many tool calls at once');
@@ -467,7 +481,35 @@ export interface ApiSessionDeps {
    */
   workspace?: () => string | null;
   fetch?: Fetch;
+  /** The monthly limit on Claude with a key. Without it nothing is counted or stopped. */
+  spending?: Spending;
 }
+
+/**
+ * The monthly limit in Settings, for Claude on a key from Anthropic: the only company whose prices are known here.
+ * Shared by every chat on a key, so several that answer at once count each other's replies.
+ */
+export class Spending {
+  /** Spent by replies that are still going: written down when they end. */
+  private going = 0;
+  constructor(private readonly budget: () => { spent: number; cap: number | null }) {}
+  reached(): boolean {
+    const { spent, cap } = this.budget();
+    return cap !== null && spent + this.going >= cap;
+  }
+  add(usd: number): void {
+    this.going += usd;
+  }
+  /** That reply's cost is written down now. */
+  settle(usd: number): void {
+    this.going = Math.max(0, this.going - usd);
+  }
+}
+
+export const LIMIT_REACHED =
+  'The monthly limit for Claude with a key is reached, so nothing was sent. Raise it in Settings, Plans and usage, ' +
+  'or choose another AI under the message box.';
+class LimitReached extends Error {}
 
 function runKnowledge(knowledge: SessionKnowledge, args: unknown): { ok: boolean; text: string } {
   try {
@@ -536,6 +578,7 @@ export class ApiSession implements ProviderSession {
       API_SYSTEM,
       tools && this.workspace ? WORKSPACE_NOTE : '',
       this.opts.preamble ?? '',
+      this.deps.target.always ? alwaysNote(this.deps.target.always) : '',
       tools ? (this.opts.knowledge?.hint ?? '') : '',
       this.opts.teamRoleNote?.({ tools: false }) ?? '',
     ]
@@ -570,6 +613,47 @@ export class ApiSession implements ProviderSession {
     let output = 0;
     let cacheRead = 0;
     let cacheWrite = 0;
+    /** In dollars, where the prices are known: only for a key from Anthropic. */
+    const spending = this.deps.target.kind === 'anthropic' ? this.deps.spending : undefined;
+    let cost = 0;
+    /** The request that is going, until it says itself what it used. */
+    let going: { used: StepUsage; from: number } | null = null;
+    const count = (u: StepUsage) => {
+      input += u.input;
+      output += u.output;
+      cacheRead += u.cacheRead;
+      cacheWrite += u.cacheWrite;
+      if (this.deps.target.kind !== 'anthropic') return;
+      const usd = apiCost(this.model, u);
+      cost += usd;
+      spending?.add(usd);
+    };
+    let noted = false;
+    /** Writes down what the reply used, once, also when it was stopped halfway: it is paid for all the same. */
+    const noteUsage = (ended = false) => {
+      if (noted) return;
+      noted = true;
+      let exact = true;
+      if (going) {
+        // Cut off before it said how much it wrote, so that is guessed from the text: three letters to a token. What
+        // it thought to itself is not in there.
+        count({ ...going.used, output: Math.ceil((shown.length - going.from) / 3) });
+        going = null;
+        exact = false;
+      }
+      if (!ended && !input && !output && !cacheRead && !cacheWrite) return;
+      this.emit({
+        kind: 'usage',
+        model: this.model,
+        inputTokens: input,
+        outputTokens: output,
+        ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
+        ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
+        costUsd: cost,
+        exact,
+      });
+      spending?.settle(cost);
+    };
     let callsLeft = MAX_TOOL_CALLS;
     let outputLeft = MAX_TOOL_OUTPUT;
     const mine = this.turns.at(-1)!;
@@ -587,6 +671,7 @@ export class ApiSession implements ProviderSession {
         // Tools are offered only while I've granted the folder and the limits allow; what's offered
         // is all that runs.
         const offered = i < MAX_TOOL_STEPS && callsLeft > 0 && outputLeft > 0 ? this.tools() : [];
+        if (spending?.reached()) throw new LimitReached();
         const ask = step({
           system: this.system(),
           turns: this.turns,
@@ -596,6 +681,7 @@ export class ApiSession implements ProviderSession {
             shown += t;
             this.emit({ kind: 'text-delta', text: t });
           },
+          onUsage: (used) => (going = { used, from: shown.length }),
         });
         const r = await ask.catch((e: unknown) => {
           // Only when the server says so: any other bad request is shown as it is, and tools stay on.
@@ -615,10 +701,13 @@ export class ApiSession implements ProviderSession {
           if (this.workspace)
             this.emit({ kind: 'notice', text: "This model can't use tools, so it can't look at the project's files." });
         }
-        input += r.inputTokens;
-        output += r.outputTokens;
-        cacheRead += r.cacheReadTokens ?? 0;
-        cacheWrite += r.cacheWriteTokens ?? 0;
+        going = null;
+        count({
+          input: r.inputTokens,
+          output: r.outputTokens,
+          cacheRead: r.cacheReadTokens ?? 0,
+          cacheWrite: r.cacheWriteTokens ?? 0,
+        });
         if (!r.calls.length || !offered.length || r.cut) {
           // Calls the model wasn't offered, or that were cut off halfway, are never run: the turn ends
           // with what it said.
@@ -666,16 +755,7 @@ export class ApiSession implements ProviderSession {
           model: this.model,
           author: authorOfKind(this.deps.target.kind),
         });
-      this.emit({
-        kind: 'usage',
-        model: this.model,
-        inputTokens: input,
-        outputTokens: output,
-        ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
-        ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
-        costUsd: 0,
-        exact: true,
-      });
+      noteUsage(true);
       if (cut)
         this.emit({
           kind: 'notice',
@@ -695,6 +775,7 @@ export class ApiSession implements ProviderSession {
       } else this.emit({ kind: 'done', reason: 'end_turn', isError: false });
     } catch (e) {
       if (trying) this.takesTools = null;
+      noteUsage();
       if (!shown) {
         if (mine.role === 'user') mine.text = plain;
         this.asides.failed();
@@ -723,13 +804,25 @@ export class ApiSession implements ProviderSession {
         this.emit({ kind: 'done', reason: 'interrupted', isError: false });
       } else {
         const label = this.deps.target.label;
+        // What it said before the limit, or before something broke off between two looks at the project.
+        if (e instanceof LimitReached && shown.trim())
+          this.emit({
+            kind: 'message',
+            text: shown.trim(),
+            model: this.model,
+            author: authorOfKind(this.deps.target.kind),
+          });
         // Our own sentences only (the adapters make them); anything else is a general one.
         const message =
-          e instanceof StreamLimitError
-            ? `${label} ${e.message}, so the reply was stopped.`
-            : e instanceof TransportError || (e instanceof Error && e.message.startsWith(label))
-              ? e.message
-              : `Couldn't reach ${label}. Check the connection in Settings.`;
+          e instanceof LimitReached
+            ? shown
+              ? LIMIT_REACHED.replace('so nothing was sent', 'so the reply stopped here')
+              : LIMIT_REACHED
+            : e instanceof StreamLimitError
+              ? `${label} ${e.message}, so the reply was stopped.`
+              : e instanceof TransportError || (e instanceof Error && e.message.startsWith(label))
+                ? e.message
+                : `Couldn't reach ${label}. Check the connection in Settings.`;
         this.emit({ kind: 'error', message });
         this.emit({ kind: 'done', reason: 'error', isError: true });
       }
@@ -778,10 +871,13 @@ export class ApiProvider implements Provider {
   readonly id = 'api' as const;
   readonly statelessHistory = true;
 
-  constructor(private readonly fetchImpl: Fetch = fetch) {}
+  constructor(
+    private readonly fetchImpl: Fetch = fetch,
+    private readonly spending?: Spending,
+  ) {}
 
   start(opts: StartOptions): ProviderSession {
-    if (!opts.api) throw new Error('This chat has no model profile. Pick one in the chat.');
+    if (!opts.api) throw new Error('The AI this chat ran on was removed. Choose another one under the message box.');
     // The chat's own read rules, read at start like every other provider's.
     const guard = readGuard(opts.denyRules ?? [], os.homedir());
     return new ApiSession(opts, {
@@ -789,6 +885,7 @@ export class ApiProvider implements Provider {
       guard,
       ...(opts.workspace ? { workspace: opts.workspace } : {}),
       fetch: this.fetchImpl,
+      ...(this.spending ? { spending: this.spending } : {}),
     });
   }
 

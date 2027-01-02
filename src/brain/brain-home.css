@@ -25,7 +25,10 @@
   gap: 14px;
 }
 
-.bh-head h1 {
+.bh-head h2 {
+  margin: 0;
+  font-size: calc(24px * var(--text-scale, 1));
+  line-height: 1.25;
   padding: 0 2px;
   overflow-wrap: anywhere;
 }

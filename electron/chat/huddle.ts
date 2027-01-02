@@ -27,6 +27,8 @@ const RETRY_WAIT_MS = 5_000;
 const MISSES_MAX = 2;
 /** How long the wrap-up waits for its writer to be free and to finish writing. */
 const CONCLUDE_WAIT_MS = 15 * 60_000;
+/** Why one that I left out has no more say. */
+const LEFT_OUT = 'You left it out.';
 /** After Stop, how long the huddle waits for its round to wind down before it ends regardless. */
 const STOP_FORCE_MS = 15_000;
 
@@ -511,6 +513,7 @@ export class Huddle {
       topic: init.topic,
       members: init.memberIds,
       startedAt: start,
+      runAt: start,
       endsAt: start + (d.limitMs ?? HUDDLE_LIMIT_MS),
       round: 0,
       status: 'running',
@@ -658,14 +661,43 @@ export class Huddle {
     this.state.status = 'running';
     // One that couldn't take its message may be put right since, and a limit may have reset: each gets
     // another try, and one that still can't leaves again with a line saying why.
-    this.state.out = {};
+    // One I left out stays out.
+    this.state.out = Object.fromEntries((this.state.left ?? []).map((id) => [id, LEFT_OUT]));
     this.failed.clear();
+    for (const id of this.state.left ?? []) this.failed.add(id);
     this.misses.clear();
     this.state.verdicts = {};
+    this.state.runAt = this.now();
     this.state.endsAt = this.now() + (this.d.limitMs ?? HUDDLE_LIMIT_MS);
     // With anything I wrote that no round had taken along yet (it ran out of time, or I stopped it).
     this.said = [...this.said, { text, attachments }];
     this.state.entries.push({ from: 'affluent', round: this.state.round, text, at: this.now() });
+    this.emit();
+    return true;
+  }
+
+  /**
+   * I leave one out: no more rounds, no vote, and its turn is stopped. The others go on without it, and so does a
+   * write-up. False for one that isn't in, for the chat that leads (it writes the answer), and while one is written.
+   */
+  leaveOut(id: number): boolean {
+    const st = this.state;
+    if (!st.members.includes(id) || st.out?.[id] || st.chatId === id || st.concluding || this.stopping) return false;
+    st.out = { ...st.out, [id]: LEFT_OUT };
+    st.left = [...(st.left ?? []), id];
+    this.failed.add(id);
+    delete st.verdicts[id];
+    this.last.delete(id);
+    if (st.waitingOn.includes(id)) {
+      st.waitingOn = st.waitingOn.filter((x) => x !== id);
+      void this.d.interrupt(id).catch(() => undefined);
+    }
+    st.entries.push({
+      from: 'nightport',
+      round: st.round,
+      text: `You left ${this.nameOf(id)} out. The others go on without it.`,
+      at: this.now(),
+    });
     this.emit();
     return true;
   }
@@ -714,7 +746,7 @@ export class Huddle {
     this.state.entries.push({
       from: 'nightport',
       round,
-      text: `${this.nameOf(id)} couldn't answer: ${why.slice(0, 300)} ${leaves ? 'The huddle goes on without it.' : 'It gets another try next round.'}`,
+      text: `${this.nameOf(id)} couldn't answer: ${why.slice(0, 300)} ${leaves ? 'The talk goes on without it.' : 'It gets another try next round.'}`,
       at: this.now(),
     });
   }
@@ -771,7 +803,7 @@ export class Huddle {
     if (this.state.status === 'running' || !this.state.concluding) return;
     this.state.concluding = false;
     this.state.ready = true;
-    this.note("The final write-up didn't get written. End the huddle again to retry, or keep talking.");
+    this.note("The final write-up didn't get written. Ask for it again, or keep talking.");
   }
 
   /** Shows a final plan or handoff written elsewhere (a led huddle's, in the lead's chat). */
@@ -903,11 +935,11 @@ export class Huddle {
             'stopped',
             left.length
               ? this.failed.size
-                ? `Only ${memberName(left[0]!)} is left, so the huddle ended.`
-                : `Only ${memberName(left[0]!)} has usage left, so the huddle ended.`
+                ? `Only ${memberName(left[0]!)} is left, so the talk ended.`
+                : `Only ${memberName(left[0]!)} has usage left, so the talk ended.`
               : this.failed.size
-                ? 'Nobody is left who can answer, so the huddle ended.'
-                : 'Every model is out of usage, so the huddle ended.',
+                ? 'Nobody is left who can answer, so the talk ended.'
+                : 'Every model is out of usage, so the talk ended.',
           ),
           this.state
         );
@@ -1011,7 +1043,7 @@ export class Huddle {
           this.state.entries.push({
             from: 'nightport',
             round,
-            text: `${memberName(m)} couldn't take its message: ${why.slice(0, 300)} The huddle goes on without it.`,
+            text: `${memberName(m)} couldn't take its message: ${why.slice(0, 300)} The talk goes on without it.`,
             at: this.now(),
           });
           continue;
@@ -1033,7 +1065,8 @@ export class Huddle {
       if (!mine()) return this.state;
       while (this.state.waitingOn.length) {
         for (const id of [...this.state.waitingOn])
-          if (!this.answering(id, sent.get(id)!)) {
+          // Not one I left out while another was asked again.
+          if (this.state.waitingOn.includes(id) && !this.answering(id, sent.get(id)!)) {
             const reply = this.d.replyAfter(id, sent.get(id)!) ?? '';
             const outOfUsage = reply ? null : (this.d.usageError?.(id, sent.get(id)!) ?? null);
             const broke = reply || outOfUsage ? null : (this.d.turnError?.(id, sent.get(id)!) ?? null);
@@ -1043,6 +1076,7 @@ export class Huddle {
               texts.delete(id);
               await this.sleep(RETRY_WAIT_MS);
               if (!mine()) return this.state;
+              if (!this.state.waitingOn.includes(id)) continue;
               try {
                 const at = this.d.send(id, again, []);
                 sent.set(id, at.id);
@@ -1085,7 +1119,7 @@ export class Huddle {
               this.state.entries.push({
                 from: 'nightport',
                 round,
-                text: `${this.nameOf(id)} is out of usage (${outOfUsage.slice(0, 160)}). The huddle goes on without it.`,
+                text: `${this.nameOf(id)} is out of usage (${outOfUsage.slice(0, 160)}). The talk goes on without it.`,
                 at: this.now(),
               });
             } else this.state.verdicts[id] = null;

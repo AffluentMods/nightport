@@ -104,6 +104,7 @@ if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 $setup = Join-Path $releaseDir "Nightport-$version-Setup-x64.exe"
 if (-not (Test-Path $setup)) { throw "ISCC made no $setup" }
 $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
-"$hash  $(Split-Path -Leaf $setup)" | Out-File -Encoding ascii "$setup.sha256"
+# A plain line feed, or `sha256sum -c` looks for a file name that ends in a carriage return.
+[IO.File]::WriteAllText("$setup.sha256", "$hash  $(Split-Path -Leaf $setup)`n")
 $mb = [math]::Round((Get-Item $setup).Length / 1MB, 1)
 Say "Done: $setup ($mb MB, sha256 $hash)"

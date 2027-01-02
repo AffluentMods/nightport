@@ -83,7 +83,7 @@ export function CopyBar({
             status.files.length > 0 &&
               `${status.files.length === 1 ? "1 file isn't" : `${status.files.length} files aren't`} committed yet, and only commits are merged. Changes has the box for it, and can write the message for you.`,
             hidden &&
-              `${HIDDEN_CHANGES} They aren't committed yet, and only commits are merged. Review them on the PC first.`,
+              `${HIDDEN_CHANGES} They aren't committed yet, and only commits are merged. Review them on your computer first.`,
           ]
             .filter(Boolean)
             .join(' '),
@@ -101,7 +101,7 @@ export function CopyBar({
       const changed = await unwrap(api.git.copyFiles({ chatId: chat.id }));
       const ok = await confirmDialog({
         title: `Discard everything this chat changed?`,
-        body: `Its files go back to how ${base} is now. A checkpoint is saved first, so you can put them back from Checkpoints until this chat is archived.`,
+        body: `Its files go back to how ${base} is now. A checkpoint is saved first, so you can put them back with Undo to an earlier point until this chat is archived.`,
         lists: [
           {
             label: count(changed.length, 'file'),

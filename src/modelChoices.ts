@@ -1,7 +1,7 @@
 // The models a new chat can run on, as the New Hivemind dialog and a team's "Add a builder" offer them: each
 // of my accounts, the local model and my saved profiles, with whether each is connected.
 import { useEffect, useMemo, useState } from 'react';
-import type { HivemindMemberSpec, ProviderId } from '../electron/shared/types';
+import { PROVIDER_NAMES, type HivemindMemberSpec, type ProviderId } from '../electron/shared/types';
 import type { TrioAccount } from '../electron/chat/trio';
 import { api, unwrap } from './api';
 import { useProviderAccounts } from './claudeAccounts';
@@ -19,10 +19,15 @@ export interface ModelChoice {
   icon?: string;
 }
 
+/** How long a window waits to hear which models are signed in. */
+const CHECK_MS = 10_000;
+
 export function useModelChoices(claudeAccounts: TrioAccount[]): {
   choices: ModelChoice[];
   /** Which models are signed in and running, by choice; a missing one is still being checked. */
   connected: Record<string, boolean>;
+  /** Still asking: one that is missing in `connected` may turn out not to be there. */
+  checking: boolean;
 } {
   const { profiles } = useProfilesStore();
   const codexAccounts = useProviderAccounts().filter((a) => a.provider === 'codex');
@@ -30,33 +35,41 @@ export function useModelChoices(claudeAccounts: TrioAccount[]): {
   const { redactor: rec, version: recVersion } = useRecording();
   const [ollamaReady, setOllamaReady] = useState(false);
   const [connected, setConnected] = useState<Record<string, boolean>>({});
+  const [checking, setChecking] = useState(true);
 
   useEffect(() => {
     let live = true;
     const add = (more: Record<string, boolean>) => {
       if (live) setConnected((cur) => ({ ...cur, ...more }));
     };
-    void unwrap(api.providers.status())
-      .then((list) =>
-        add(Object.fromEntries(list.filter((s) => s.id === 'gemini' || s.id === 'ollama').map((s) => [s.id, s.ok]))),
-      )
-      .catch(() => undefined);
-    void unwrap(api.accounts.list({ status: true }))
-      .then((list) =>
-        add(
-          Object.fromEntries(
-            list
-              .filter((a) => a.signedIn !== undefined)
-              .map((a) => [
-                a.provider === 'codex' && a.builtIn ? 'codex' : `${a.provider}:${a.builtIn ? 'default' : a.id}`,
-                a.signedIn!,
-              ]),
+    const asked = [
+      unwrap(api.providers.status())
+        .then((list) =>
+          add(Object.fromEntries(list.filter((s) => s.id === 'gemini' || s.id === 'ollama').map((s) => [s.id, s.ok]))),
+        )
+        .catch(() => undefined),
+      unwrap(api.accounts.list({ status: true }))
+        .then((list) =>
+          add(
+            Object.fromEntries(
+              list
+                .filter((a) => a.signedIn !== undefined)
+                .map((a) => [
+                  a.provider === 'codex' && a.builtIn ? 'codex' : `${a.provider}:${a.builtIn ? 'default' : a.id}`,
+                  a.signedIn!,
+                ]),
+            ),
           ),
-        ),
-      )
-      .catch(() => undefined);
+        )
+        .catch(() => undefined),
+    ];
+    const done = () => live && setChecking(false);
+    void Promise.all(asked).then(done);
+    // A program that never answers doesn't keep a team from being made.
+    const enough = setTimeout(done, CHECK_MS);
     return () => {
       live = false;
+      clearTimeout(enough);
     };
   }, []);
 
@@ -98,7 +111,7 @@ export function useModelChoices(claudeAccounts: TrioAccount[]): {
       codex.forEach((acc, i) => {
         out.push({
           key: acc.builtIn ? 'codex' : `codex:${acc.id}`,
-          label: codex.length > 1 ? `Codex (${rec.name(acc.name)})` : 'Codex',
+          label: codex.length > 1 ? `${PROVIDER_NAMES.codex} (${rec.name(acc.name)})` : PROVIDER_NAMES.codex,
           sub: acc.builtIn ? 'OpenAI Codex CLI' : `Codex CLI · ${rec.name(acc.name)}`,
           spec: acc.builtIn ? { provider: 'codex' } : { provider: 'codex', codexAccount: acc.id },
           defaultOn: i === 0,
@@ -130,5 +143,5 @@ export function useModelChoices(claudeAccounts: TrioAccount[]): {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [claudeAccounts, codexKey, profiles, ollamaReady, rec, recVersion]);
 
-  return { choices, connected };
+  return { choices, connected, checking };
 }

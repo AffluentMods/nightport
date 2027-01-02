@@ -1,12 +1,12 @@
-/* The full-page views that sit in a .settings frame outside the Settings dialog (Skills, Needs you,
+/* The full-page views that sit in a .settings frame outside Settings itself (Skills, Needs you,
    Reminders, Assets, Archived chats, Notes, Search...). The frame itself scrolls, so a long page
    always reaches its end with the scrollbar at the window's edge, and the page is centred up to
    1280px instead of hugging the left edge on a wide screen. Pages that ask for more width keep it. */
-.settings:not(.settings-dialog) {
+.settings:not(.sp) {
   overflow-y: auto;
   overflow-x: hidden;
 }
-.settings:not(.settings-dialog) > .page {
+.settings:not(.sp) > .page {
   width: 100%;
   max-width: 1280px;
   margin: 0 auto;
@@ -14,20 +14,11 @@
 }
 /* The page is as high as the frame, so a box on it would give way before the frame starts to scroll:
    the Usage table lost its rows in a low window. (Skills fills the frame and scrolls inside.) */
-.settings:not(.settings-dialog):not(.skills-frame) > .page > * {
+.settings:not(.sp):not(.skills-frame) > .page > * {
   flex-shrink: 0;
 }
-.settings > .page.usage-page {
-  gap: 12px;
-}
 /* Too narrow for the table: it scrolls sideways. */
-.usage-page > .panel {
-  overflow-x: auto;
-}
 /* A box never touches its heading, nor the words under it the box. */
-.usage-page > section > .panel {
-  margin: 8px 0;
-}
 
 /* Skills lay themselves out in skills.css: the list beside the skill being edited. */
 
@@ -190,23 +181,6 @@ select:focus-visible {
 .chat-rail-panel,
 .device-pane {
   background: var(--color-chrome);
-}
-
-/* Archived chats: a wider list, and under each title the start of its first message. */
-.settings > .page.archived-page {
-  max-width: 1040px;
-}
-.archived-title {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.archived-preview {
-  color: var(--color-text-3);
-  font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Setup another AI proposed: one card each, its changes listed, Approve or Deny (SetupProposals.tsx). */

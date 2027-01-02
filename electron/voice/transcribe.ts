@@ -19,6 +19,7 @@ export const BASE_WORDS = [
   'Nightport',
   'Claude',
   'Claude Code',
+  'ChatGPT',
   'Codex',
   'Gemini',
   'Opus',

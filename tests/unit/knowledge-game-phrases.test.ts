@@ -128,6 +128,27 @@ describe('questions the shift sent the wrong way', () => {
       'vr',
       'vr/comfort-locomotion/turning-teleport-and-vignette',
     ],
+    // Asked of two guides that are part of these now.
+    [
+      'dizzy turning with the stick and the head locked HUD jitters in vr',
+      'vr',
+      'vr/comfort-locomotion/turning-teleport-and-vignette',
+    ],
+    [
+      'thumbstick turning makes players sick and the hud shakes when I look around',
+      'vr',
+      'vr/comfort-locomotion/turning-teleport-and-vignette',
+    ],
+    [
+      'mobile game thermal step down from measured getThermalHeadroomThresholds instead of fixed limits',
+      'mobile-game',
+      'mobile-game/thermal-battery/step-down-before-throttling',
+    ],
+    [
+      'phone still overheats on some models with hardcoded thermal cutoffs',
+      'mobile-game',
+      'mobile-game/thermal-battery/step-down-before-throttling',
+    ],
     ['footsteps and voices are not directional', 'vr', 'vr/spatial-audio/sounds-with-a-place'],
     ['the rumble is a constant buzz', 'vr', 'vr/hands-interactions/short-pulses-that-mean-something'],
     ['reaching for the belt at my waist without bending', 'vr', 'vr/hands-interactions/holsters-that-follow-the-body'],

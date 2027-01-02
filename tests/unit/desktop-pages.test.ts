@@ -4,9 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/api', () => ({ api: {}, unwrap: async (p: Promise<unknown>) => p, isRemote: false }));
 
 import { focusEdge, rowAfterKey, tabAfterKey } from '../../src/components/focus-moves';
-import { homeAsking } from '../../src/components/HomePane';
+import type { Handoff, NoteItem, PendingCards } from '../../electron/shared/types';
+import { buildHomeNeeds } from '../../src/components/HomePane';
+import { needsLede } from '../../src/components/needs/words';
 import { needsYouTotal } from '../../src/components/needsYouLogic';
-import { linksMatching } from '../../src/components/SettingsPane';
 import { scanWords } from '../../src/gameStudio/model';
 
 const read = (file: string) => readFileSync(new URL(`../../src/components/${file}`, import.meta.url), 'utf8');
@@ -67,33 +68,40 @@ describe('the keyboard in lists and tabs', () => {
 });
 
 describe('how many things wait for me', () => {
-  it('is the same on Home as on Needs you, with the setup another AI proposed in it', () => {
-    const page = needsYouTotal({
-      goAheads: 3,
-      deliverablesWaiting: 2,
+  it('is the same number everywhere: the sidebar, Home, its See all, and what the lists show', () => {
+    // One handoff and one note used to say "1 thing needs your answer" above two cards.
+    const counts = {
+      goAheads: 2,
+      deliverablesWaiting: 0,
       handoffsWaiting: 1,
-      setupProposals: 2,
-      huddlesWaiting: 1,
+      setupProposals: 1,
+      huddlesWaiting: 0,
+      notesWaiting: 1,
+    };
+    const chat = { chatId: 1, chatTitle: 'Runner', projectId: 10, projectName: 'harbor', provider: 'claude' };
+    const ask = (requestId: string) => ({ requestId, tool: 'Bash', input: { command: 'npm test' } });
+    const home = buildHomeNeeds({
+      cards: [{ ...chat, pending: [ask('a'), ask('b')], askedAt: {} } as unknown as PendingCards],
+      deliverables: [],
+      handoffs: [
+        { id: 3, status: 'draft', projectId: 10, proposer: 'gemini', chatTitle: 'Runner', summary: 'x' } as Handoff,
+        { id: 4, status: 'sent', projectId: 10, proposer: 'gemini', chatTitle: 'Runner', summary: 'x' } as Handoff,
+      ],
+      notes: [{ id: 5, status: 'pending', projectId: null, projectName: null, text: 'Use pnpm' } as NoteItem],
+      setups: 1,
+      waitingChatIds: new Set([1]),
+      chatsById: new Map(),
+      projectName: () => 'harbor',
+      aiName: () => 'Claude',
+      maxItems: 99,
     });
-    // What Home lists (all but the setup), and its live counts.
-    expect(homeAsking({ listed: 7, requests: 3, handoffs: 1, huddles: 1, setups: 2 })).toBe(page);
-  });
-
-  it('goes by the live counts while the lists are still loading', () => {
-    expect(homeAsking({ listed: 0, requests: 2, handoffs: 1, huddles: 1, setups: 0 })).toBe(4);
-  });
-});
-
-describe('searching Settings', () => {
-  it('finds the pages that open on their own', () => {
-    expect(linksMatching('skills').map((l) => l.page)).toEqual(['skills']);
-    expect(linksMatching('usage LIMIT').map((l) => l.page)).toEqual(['orchestrator']);
-    expect(linksMatching('memory').map((l) => l.page)).toEqual(['notes']);
-  });
-
-  it('finds none without a search, or for one that fits none', () => {
-    expect(linksMatching('  ')).toEqual([]);
-    expect(linksMatching('zzqqxx')).toEqual([]);
+    expect(needsYouTotal(counts)).toBe(5);
+    expect(home.total).toBe(5);
+    expect(home.items).toHaveLength(5);
+    // Needs you says it in two parts that add up to it.
+    expect(needsLede(1, 5 - 2, 2)).toBe(
+      '2 questions from 1 chat wait for an answer, and 3 things wait for a look from you. The rest go on working.',
+    );
   });
 });
 
@@ -110,8 +118,9 @@ describe('workspace setup', () => {
 describe('kept as they were', () => {
   it('a request that takes the last one’s place still waits 450 ms before it can be pressed', () => {
     const pane = read('NeedsYouPane.tsx');
-    expect(pane).toContain('const SETTLE_MS = 450;');
-    expect(pane).toMatch(/<fieldset disabled=\{arriving\} key=\{current\.key\}>/);
+    expect(read('useCardGuard.ts')).toContain('const SETTLE_MS = 450;');
+    expect(pane).toContain('useCardGuard(');
+    expect(pane).toMatch(/<fieldset[^>]*disabled=\{/);
   });
 
   it('the switch over the list has both names, and the list stays when the window is low', () => {

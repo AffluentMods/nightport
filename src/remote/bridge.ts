@@ -9,8 +9,11 @@ import { TOKEN_STORAGE_KEY, decodeWire, encodeWire } from '../../electron/remote
 
 type Listener = (payload: unknown) => void;
 
-/** True when the page runs in a phone's browser rather than in Nightport's window. */
-export const isRemote = typeof window !== 'undefined' && !(window as { switchboard?: unknown }).switchboard;
+/** True when the page runs in a phone's browser rather than in Nightport's window. Only a real page has a location. */
+export const isRemote =
+  typeof window !== 'undefined' &&
+  typeof location !== 'undefined' &&
+  !(window as { switchboard?: unknown }).switchboard;
 
 /** The pairing link carries the phone's key after #pair=; it is kept, and taken out of the address. */
 function takePairingKey(): void {
@@ -28,7 +31,7 @@ function unpaired(): void {
   window.dispatchEvent(new Event('nightport-unpaired'));
 }
 
-const UNREACHABLE = "Can't reach Nightport on the PC. Check that Tailscale is on and Nightport is open.";
+const UNREACHABLE = "Can't reach Nightport on your computer. Check that Tailscale is on and Nightport is open.";
 
 async function call(channel: string, input?: unknown): Promise<Result<unknown>> {
   const key = remoteKey();

@@ -1,4 +1,5 @@
 import type { ZestSshIpcHandlers } from '../zestssh/ipc';
+import type { Lines, NotKept, PlannedFile } from '../undo/types';
 type ZestSshApi = {
   [K in keyof ZestSshIpcHandlers as K extends `zestssh:${infer N}` ? N : never]: (
     ...args: Parameters<ZestSshIpcHandlers[K]>
@@ -36,7 +37,10 @@ import type { KnowledgeRead, KnowledgeSearch } from '../knowledge/retrieve';
 import type { ComputersStatus } from '../computers/service';
 import type { WorkspaceId } from './workspace';
 import type { Risk } from './risk';
+import type { AddKeyResult, AiReady, HelloInput, HelloResult, SignInAi, SignInStatus } from './sign-in';
+export type { SignInStatus } from './sign-in';
 export type { ProjectProfileId };
+import type { NewChatAi } from './new-chat-ai';
 import type {
   Connection,
   ConnectionInput,
@@ -45,6 +49,8 @@ import type {
   CrewSaveInput,
   Edition,
   ModelProfile,
+  AiVersion,
+  AiVersionInput,
   ModelProfileInput,
 } from './profiles';
 
@@ -59,10 +65,10 @@ export interface CatalogModel {
 export const PROVIDER_IDS = ['claude', 'codex', 'gemini', 'ollama', 'claude-api', 'api'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
-/** How each model is named to the user. */
+/** How each model is named to the user, on every screen. The program ChatGPT runs on is Codex: that name is only for it. */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
   claude: 'Claude',
-  codex: 'Codex',
+  codex: 'ChatGPT',
   gemini: 'Gemini',
   ollama: 'Ollama',
   'claude-api': 'Claude (API)',
@@ -231,8 +237,19 @@ export interface PendingCards {
   profileId: string | null;
   /** The folder its tools work in (worktree or project). */
   cwd: string;
+  /** What this chat's AI may do by itself: why a card came up at all. */
+  permissionMode: ChatPermissionMode;
+  /** When each of them was asked, in milliseconds, by its id. */
+  askedAt: Record<string, number>;
   pending: PermissionRequest[];
 }
+
+/**
+ * Whether Undo could take back a step that waits for a yes, by the copies the store really has.
+ * yes: all it changes or deletes. part: some of it. no: none of it. some files: a command, where only the project's
+ * files are sure. not files: it changes no files, so Undo has nothing to do with it. no copies: nothing is kept here.
+ */
+export type UndoVerdict = 'yes' | 'part' | 'no' | 'some files' | 'not files' | 'no copies';
 
 /** Which router rule placed a message (Phase 10.5). */
 export const ROUTE_RULES = ['mention', 'tier', 'route', 'classifier', 'fallback', 'override'] as const;
@@ -466,6 +483,18 @@ export interface Project {
   createdAt: string;
 }
 
+/** How a project's folder is, looked at when its page or the list opens. */
+export interface ProjectFolderState {
+  projectId: number;
+  /** 'unknown': the disk gave no answer in time, or wouldn't say. */
+  state: 'here' | 'gone' | 'unknown';
+  /** Git keeps a history of it, in the folder itself or one above it. */
+  git: boolean;
+  /** In OneDrive, Dropbox, iCloud or another cloud drive. */
+  cloud: boolean;
+  empty: boolean;
+}
+
 /** A folder of mine for projects, in the sidebar (Phase 11.1). */
 export interface ProjectFolder {
   id: number;
@@ -500,7 +529,7 @@ export const FOLDER_COLORS = [
 export const folderColorOf = (id: number, color?: string | null): string =>
   color && /^#[0-9a-f]{6}$/.test(color) ? color : FOLDER_COLORS[id % FOLDER_COLORS.length]!;
 
-/** Settings, Memory and vault: old working files (attachments and artifacts) moving to the vault's trash. */
+/** Settings, Storage and backup: old working files (attachments and artifacts) moving to the vault's trash. */
 export interface WorkingCleanupInfo {
   enabled: boolean;
   keepDays: number;
@@ -589,7 +618,7 @@ export interface PickedElement {
   text: string;
 }
 
-/** One of my Claude sign-ins (Settings, AIs and accounts). */
+/** One of my Claude sign-ins (Settings, Your AIs). */
 export interface ClaudeAccount {
   id: string;
   name: string;
@@ -602,7 +631,7 @@ export interface ClaudeAccount {
 /** The models whose CLIs keep one sign-in per folder, so I can keep several accounts. */
 export type AccountProvider = 'claude' | 'codex';
 
-/** One of my accounts on a model's own CLI, in Settings (AIs and accounts). */
+/** One of my accounts on a model's own CLI, in Settings (Your AIs). */
 export interface ProviderAccountInfo {
   id: string;
   provider: AccountProvider;
@@ -658,7 +687,7 @@ export interface ChatFileEntry {
   modifiedAt: string;
 }
 
-/** My browser through the Nightport extension (Settings, Browser). */
+/** My browser through the Nightport extension (Settings, Extra tools). */
 export interface BrowserStatus {
   /** Chats may use it (off by default). */
   enabled: boolean;
@@ -764,6 +793,10 @@ export interface PermissionRequest {
   input: unknown;
   title?: string;
   description?: string;
+  /** Who wrote `description`: 'app' for Nightport's own explanation (memory, browser, MCP, Android, whyAsks), 'provider' for the AI/CLI. */
+  descriptionSource?: 'app' | 'provider';
+  /** Exact plain-word scope of what "Allow for this chat" (`remember: true`) will allow in this session. */
+  rememberSummary?: string;
   /** Whether "allow for this chat" can be offered (the provider suggested a rule). */
   canRemember: boolean;
   /** Set by the provider: no permission mode answers this one, only the person. */
@@ -949,6 +982,123 @@ export interface ChatEventEnvelope {
   seq?: number;
 }
 
+/** A folder's first copy for undo, while it is made. */
+export interface FirstCopy {
+  id: number;
+  projectId: number;
+  /** The chat whose own copy of the project this is, or null for the project's folder. */
+  chatId: number | null;
+  done: number;
+  /** Null while the folder is still being read. */
+  all: number | null;
+  /** The chats whose message waits for it. */
+  waiting: number[];
+}
+
+/**
+ * What may be said about undo in a folder. ready: its first copy is done. big: too big to copy whole, so only what an
+ * AI opens to change is copied. not yet: nothing is promised.
+ */
+export type FolderPromise = 'ready' | 'big' | 'not yet';
+
+/** The room the saved copies take, and how long and how much is kept. */
+export interface SavedCopies {
+  bytes: number;
+  days: number;
+  gb: number;
+  /** False: what the folders hold now is over the limit already. */
+  fits: boolean;
+  /** Big files that were deleted since, and still hold their room on the drive. */
+  big: { files: number; bytes: number };
+  projects: SavedCopiesOf[];
+}
+
+export interface SavedCopiesOf {
+  /** Null: folders that belong to no project in the list. */
+  projectId: number | null;
+  name: string;
+  files: number;
+  /** Messages that changed files and can still be undone. */
+  messages: number;
+}
+
+/** A message whose AI changed files. */
+export interface MessageChanges {
+  turn: number;
+  messageId: number;
+  /** Its first words, or null when it was taken out of the chat since. */
+  words: string | null;
+  at: number;
+  /** The AI is still at it: the list grows. */
+  running: boolean;
+  files: number;
+  undone: boolean;
+}
+
+export interface ChangedFile {
+  /** Below the chat's folder, with slashes. `outside`: its full path. */
+  file: string;
+  outside: boolean;
+  kind: 'made' | 'changed' | 'deleted';
+  /** A file tool of this chat did it. Otherwise a command did, or somebody else meanwhile. */
+  sure: boolean;
+}
+
+/** What the last answer changed, where there is no Git: from the saved copies. */
+export interface AnswerChanges {
+  /** no copies: nothing was saved before it. running: its list isn't done yet. */
+  state: 'ready' | 'running' | 'no copies';
+  /** Its newest turn. */
+  turn: number | null;
+  /** What still stands of it. None after an undo, or when it changed nothing. */
+  files: AnswerFile[];
+}
+
+export interface AnswerFile {
+  /** Its full path. */
+  file: string;
+  /** To show: below the chat's folder with slashes, or the full path outside of it. */
+  name: string;
+  kind: 'made' | 'changed' | 'deleted';
+  /** Why undo can't take it back, or null when it can. */
+  stays: NotKept | null;
+  /** Other chats that were at work meanwhile: it may be theirs. */
+  chats: string[];
+}
+
+/** A message of a chat as a point to go back to, or an undo (`undoes`). The newest first. */
+export interface UndoPoint {
+  turn: number;
+  /** The message, or for an undo the one it went back to. */
+  messageId: number;
+  /** What I asked: its first words, or '' when the message was taken out of the chat since. */
+  label: string;
+  at: number;
+  /** Null while it runs. */
+  ended: number | null;
+  files: number;
+  /** The turn this one is the undo of, or the first of those. */
+  undoes: number | null;
+  /** All its files were put back, and that was not taken back. Those that had no copy don't count. */
+  undone: boolean;
+  /** An undo that was cut off in the middle: `finish` or `bringBack` it. */
+  halfway: boolean;
+}
+
+/** What undo knows of one file. `file` is its full path: it goes back in `also` and `only` as it is. */
+export type UndoFile = Omit<PlannedFile, 'chats'> & {
+  /** To show: below the chat's folder with slashes, or the full path outside of it. */
+  name: string;
+  /** The names of the other chats that changed it too. */
+  chats: string[];
+};
+
+export interface UndoResult {
+  /** This undo is a turn too: `bringBack` takes it back. */
+  turn: number;
+  files: (UndoFile & { done: boolean })[];
+}
+
 export interface ModelOption {
   value: string;
   displayName: string;
@@ -979,6 +1129,61 @@ export interface RewindPreview {
   deletions: number;
 }
 
+/** Something that can be shown beside a chat: an address on this computer, or a page in the chat's folder. */
+export type PreviewPlace =
+  | {
+      kind: 'address';
+      url: string;
+      /** Something listens there now. */
+      answers: boolean;
+    }
+  | {
+      kind: 'page';
+      file: string;
+      /** Its source: it only works once its program runs. */
+      needsProgram: boolean;
+    };
+
+export type PreviewSize = 'phone' | 'computer';
+
+/** Where the page goes, in the window's own points. */
+export interface PreviewBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+}
+
+export interface PreviewState {
+  chatId: number;
+  status: 'loading' | 'ready' | 'failed';
+  /** With failed: nothing listens there, the page's program stopped, or something else. */
+  why?: 'no-answer' | 'stopped' | 'other';
+  /** The address as it stands now, or the page's file in the project. */
+  address: string;
+  title: string;
+  /** Something to say beside it: an error the page answered with, or a place it may not go to. */
+  note: string | null;
+  /** Goes up when F6 brought the keyboard back out of the page. */
+  left?: number;
+}
+
+/** A part of the page I pointed at, in the page's own words (cut, on one line). */
+export interface PreviewPick {
+  tag: string;
+  role: string;
+  type: string;
+  text: string;
+  /** The heading above it. */
+  heading: string;
+  place: string;
+  page: string;
+  width: number;
+  height: number;
+  shownAs: PreviewSize;
+}
+
 export interface GitFile {
   path: string;
   /** Porcelain status letters: index and worktree columns. */
@@ -1007,6 +1212,8 @@ export interface GitStatus {
   commits: GitCommit[];
   isWorktree: boolean;
   installHint: string | null;
+  /** The project's own filters that weren't started for this look (electron/git-look.ts); left out when there are none. */
+  filtersOff?: string[];
   /** Only for a phone: whether files changed that `files` leaves out, because they may hold a key or a sign-in. */
   hiddenChanges?: boolean;
 }
@@ -1031,6 +1238,67 @@ export interface PhoneChanges {
   /** With the ones past the end of the list. */
   total: number;
   hiddenCount: number;
+  /** As in GitStatus. */
+  filtersOff?: string[];
+  /** Says which state of these files this is: another one once any of them is written again. */
+  seen: string;
+}
+
+/** One file of an undo, as a phone may see it: never a path of the PC. */
+export interface PhoneUndoFile {
+  /** Its place in the plan, to say yes to it. */
+  id: string;
+  name: string;
+  /** Not in the chat's folder: only its own name is told. */
+  outside: boolean;
+  what: 'back' | 'ask' | 'cannot';
+  does: 'write' | 'delete';
+  why: string;
+  /** Why it can't go back, to say after "because". */
+  because: string | null;
+  chats: string[];
+}
+
+export interface PhoneUndoList {
+  /** Points to go back to, the newest first. */
+  points: { turn: number; label: string; at: number; files: number }[];
+  /** The last undo, as long as nothing came after it: it can be taken back. */
+  recent: { turn: number; label: string; at: number } | null;
+  /** An undo that was cut off in the middle. */
+  halfway: number | null;
+  /** Of an undo that could be finished or brought back, only files outside the folder are left: not from a phone. */
+  onComputer: boolean;
+  notKept: { name: string; outside: boolean; because: string }[];
+  notKeptMore: number;
+  /** Files without a copy that are not named on a phone. */
+  hiddenCount: number;
+  seen: string;
+}
+
+export interface PhoneUndoPlan {
+  turn: number;
+  /** So many go back by themselves, the ones that aren't named with them. */
+  back: number;
+  files: PhoneUndoFile[];
+  /** More files than are named. */
+  more: number;
+  hiddenBack: number;
+  /** Not named, and they stay as they are: they need a look on the PC. */
+  hiddenStays: number;
+  beyond: string[];
+  seen: string;
+}
+
+export interface PhoneUndoDone {
+  how: 'undoTo' | 'bringBack' | 'finish';
+  turn: number;
+  moved: number;
+  /** What stayed as it is. */
+  left: PhoneUndoFile[];
+  more: number;
+  hiddenLeft: number;
+  /** How it stands now. */
+  list: PhoneUndoList;
 }
 
 /** How a chat's copy was at a moment, to put back. */
@@ -1106,7 +1374,12 @@ export type TurnActivity =
   | { kind: 'thinking' }
   | { kind: 'writing' }
   | { kind: 'tool'; tool: string }
-  | { kind: 'waiting'; tool: string };
+  | { kind: 'waiting'; tool: string }
+  /**
+   * No sign of life for long (electron/chat/silence.ts): since when, and what it was on then. `again`: my message can
+   * be sent once more, as the turn is for one.
+   */
+  | { kind: 'quiet'; since: number; was: 'starting' | 'thinking' | 'writing' | 'tool'; tool?: string; again: boolean };
 
 /** How a turn or a task ended. */
 export type TaskOutcome = 'done' | 'stopped' | 'error';
@@ -1120,6 +1393,8 @@ export interface RunningTurn {
   activitySince: number;
   /** How many tools it has used so far. */
   toolUses: number;
+  /** Where it is in the steps it wrote down for this message, when it did and one is under way. */
+  step?: { at: number; of: number; text: string } | null;
 }
 
 /** Claude Code's own work beside a turn: a shell command or a subagent, from the Agent SDK's task events. */
@@ -1190,6 +1465,8 @@ export interface ChatPlan {
   steps: PlanStep[];
   /** How many more steps exist beyond those kept. */
   left: number;
+  /** Map from toolUseId to the plan step index that was in_progress when that tool began. */
+  toolSteps?: Record<string, number>;
 }
 
 /** One chat's part of the board: its turn, its tasks running now, and those over since its last turn began. */
@@ -1641,13 +1918,15 @@ export interface ImportSummary {
 /** Who makes an image: Gemini through its API (paid), or ComfyUI on this PC (free). */
 export type ImageMaker = 'gemini' | 'local';
 
-/** Settings, Images and local AI. The Gemini key itself never reaches the page: only whether it's set. */
+/** Settings, Extra tools. The Gemini key itself never reaches the page: only whether it's set. */
 export interface ImageSettings {
   geminiKey: boolean;
   geminiModel: string;
   /** Gemini images allowed a day, by anyone; and how many were made today. */
   geminiDailyLimit: number;
   geminiToday: number;
+  /** What Google asks for one picture of the chosen model, in USD: its published price. */
+  geminiPriceUsd: number;
   /** The portable ComfyUI folder (found or chosen), or null. */
   comfyFolder: string | null;
   comfyRunning: boolean;
@@ -1685,7 +1964,7 @@ export interface ProviderStatus {
   path?: string | null;
 }
 
-/** Settings, Voice and Quick Ask: speech to text in the message box. */
+/** Settings, Extra tools: speech to text in the message box. */
 /** Why speech to text can't work now, and the Settings part (its id) that fixes it. */
 export interface VoiceProblem {
   message: string;
@@ -1724,6 +2003,15 @@ export interface VoiceSettings {
   connections: { id: string; label: string; kind: string; hasKey: boolean }[];
 }
 
+/**
+ * A folder closed to AIs. closed: Nightport's search passes it by, and the AIs that take read rules have one for it.
+ * search-only: its name or the Nightport folder's can't be put in a rule. outside and missing: it does nothing.
+ */
+export interface ClosedFolder {
+  folder: string;
+  state: 'closed' | 'search-only' | 'missing' | 'outside';
+}
+
 export interface AppSettings {
   denyRules: string[];
   defaultDenyRules: string[];
@@ -1731,6 +2019,8 @@ export interface AppSettings {
   fixedDenyRules: string[];
   /** Vault folders models never search or read (Journal and Private by default). */
   vaultExcluded: string[];
+  /** The same folders, with what each one does now. */
+  closedFolders: ClosedFolder[];
   /** Which API keys are saved. The keys themselves never come back to the page. */
   apiKeys: { tier2: boolean; router: boolean; lab: boolean; gemini: boolean };
   /** The monthly cap on Tier 2 API spend, and this month's spend so far (exact, from the API's usage). */
@@ -1744,6 +2034,20 @@ export interface AppSettings {
   alwaysAllowedFiles: string[];
   /** Optional workspace profile per project id (mobile, game, web). */
   projectProfiles?: Record<string, ProjectProfileId>;
+  /** 2.0 Simple view: true on fresh installs, false on upgrades from 1.8, always user-toggleable. */
+  simpleView?: boolean;
+  /** What new Claude, ChatGPT and Gemini chats start on. Chats that are there already don't change. */
+  newChatMode?: AppInfo['newChatMode'];
+  /** Which notices this computer shows while Nightport isn't in front. */
+  notices?: Notices;
+  /** What "Tell me when" turns on again after it was off. */
+  noticesBefore?: Notices;
+}
+
+/** "Tell me when", on this computer: an AI waits for me, and an AI is finished or stopped. */
+export interface Notices {
+  needsMe: boolean;
+  finished: boolean;
 }
 
 /** One chat's own copy of its project (Settings, Storage and backup). */
@@ -1760,11 +2064,137 @@ export interface StorageCopy {
   lastAt: string;
 }
 
+/** What a backup holds, in numbers and names: shown before it is put back. */
+export interface BackupContents {
+  /** Says which one to put back. */
+  id: string;
+  name: string;
+  bytes: number;
+  /** `database`: a copy of the database alone, as "Back up" made it before 2.0. It has no notes in it. */
+  kind: 'backup' | 'database';
+  made: string | null;
+  /** The version of Nightport that made it; null when the file doesn't say. */
+  app: string | null;
+  chats: number;
+  archivedChats: number;
+  messages: number;
+  lastMessageAt: string | null;
+  projects: string[];
+  settings: number;
+  /** Whether it has what the window keeps too: colors, text size, shortcuts. An older one has not. */
+  look: boolean;
+  notes: number;
+  /** What the AIs remember: the names of those notes. */
+  memory: string[];
+}
+
+/** What could not go in, beyond what never does (keys, sign-ins, paired phones, files of chats). */
+export interface BackupLeftOut {
+  /** Notes with something in them that looks like a key, or named like a file with keys. */
+  notesWithKeys: string[];
+  largeNotes: string[];
+  /** Folders left out whole, for their name: made for keys or sign-ins. */
+  keyFolders: string[];
+  /** Notes another program had open, or went on writing to, all the time the backup waited for them. */
+  busyNotes: string[];
+  /** Messages that waited for their turn. */
+  waitingMessages: number;
+}
+
+export interface BackupMade {
+  file: string;
+  bytes: number;
+  holds: Omit<BackupContents, 'id' | 'name' | 'bytes'>;
+  leftOut: BackupLeftOut;
+}
+
+/** What is off after putting one back, until I say yes to it again. */
+export interface BackupOff {
+  schedules: string[];
+  toolServers: string[];
+  skills: string[];
+  /** In the archive: adding the folder again brings them back. */
+  networkProjects: string[];
+  teams: number;
+  reminders: number;
+  /** Chats that were on Full auto, and are on Auto now. */
+  fullAuto: number;
+  /** Chats whose own copy of the project isn't on this computer: they work in the project itself. */
+  copiesGone: number;
+  /** Connections that need their key entered again. */
+  connections: number;
+  notesSkipped: number;
+}
+
+export interface BackupPutBack {
+  /** False: everything is as it was. */
+  ok: boolean;
+  /** Why not. With `ok`: why what was here before could not be kept. */
+  reason: string | null;
+  name: string;
+  made: string | null;
+  at: string;
+  /** The folder with what was here before; null when there is none. */
+  kept: string | null;
+  off: BackupOff | null;
+}
+
+export interface BackupStatus {
+  last: { at: string; file: string; bytes: number } | null;
+  busy: 'making' | 'looking' | 'preparing' | null;
+  /** How putting one back went, until `seen`. */
+  putBack: BackupPutBack | null;
+}
+
 export interface StorageReport {
   copies: StorageCopy[];
   databaseBytes: number;
   /** The copies of the database Nightport made before an update changed it. */
   updateCopies: { count: number; bytes: number };
+  /** Working files of chats untouched for a month, which a clean-up moves to the trash. */
+  oldFiles?: { bytes: number; whole: boolean };
+}
+
+export type FirstStartStep =
+  | 'welcome'
+  | 'practice'
+  | 'ai'
+  | 'signing'
+  | 'download'
+  | 'failed'
+  | 'signin'
+  | 'safety'
+  | 'ready';
+
+export type FirstStartAi = 'claude' | 'codex' | 'gemini' | 'free' | 'key';
+
+export interface FirstStartFailure {
+  title: string;
+  text: string;
+  button: string;
+  step: string;
+  cause?: string;
+}
+
+export interface FirstStartState {
+  done: boolean;
+  step: FirstStartStep;
+  ai?: FirstStartAi;
+  mode?: ChatPermissionMode;
+  goal?: string;
+  profileId?: string;
+  helloAnswer?: string | null;
+  helloUntested?: boolean;
+  alreadySignedIn?: boolean;
+  practiceStage?: number;
+  failure?: FirstStartFailure | null;
+}
+
+export interface PracticeState {
+  dir: string;
+  filePath: string;
+  applied: boolean;
+  diff: string;
 }
 
 export interface AppInfo {
@@ -1774,6 +2204,10 @@ export interface AppInfo {
   officialBuild: boolean;
   /** Last app version the user has acknowledged in "What's new" (null if never recorded). */
   lastSeenVersion: string | null;
+  /** What new Claude, Codex and Gemini chats start on here: Ask first (or what was chosen in setup), or Auto before 2.0. */
+  newChatMode: 'default' | 'acceptEdits' | 'plan' | 'auto';
+  /** Persistent 2.0 first-start state; done: true for anyone upgrading from 1.8. */
+  firstStart?: FirstStartState;
   /** Set until the person has seen it: this data came over from the private build, and a backup made first is here. */
   movedFromPrivate?: { backup: string } | null;
   userData: string;
@@ -1815,6 +2249,7 @@ import type {
   AssetFormat,
   StagedAssetResult,
 } from '../assets/types';
+import type { FreeAiSize, FreeAiStatus } from './free-ai';
 import type { VaultFacets } from '../assets/vault';
 import type { CatalogAdded, CatalogFormat, CatalogItem, CatalogSearch } from '../assets/catalog';
 import type { CreateJobRecord, CreateProviderStatus, CreateSpendCap, RequestCreateJobInput } from '../create/types';
@@ -1906,6 +2341,17 @@ export interface NightportApi {
     general(): Promise<Result<Project>>;
     pickFolder(): Promise<Result<string | null>>;
     add(input: { path: string }): Promise<Result<Project>>;
+    /** Where new, empty projects and ones from GitHub go. */
+    place(): Promise<Result<string>>;
+    /** Opens a folder picker for that place; the answer is the place from now on. */
+    pickPlace(): Promise<Result<string>>;
+    /** A new, empty folder there, as a project. */
+    create(input: { name: string }): Promise<Result<Project>>;
+    /** Gets a project from GitHub into a folder there. Takes as long as the download does. */
+    clone(input: { address: string }): Promise<Result<Project>>;
+    stopClone(): Promise<Result<null>>;
+    /** How each project's folder is. */
+    folders(): Promise<Result<ProjectFolderState[]>>;
     remove(input: { id: number }): Promise<Result<null>>;
     /** Into a folder (or out, with null), just before another project there, or last. */
     move(input: { id: number; folderId: number | null; beforeId: number | null }): Promise<Result<Project>>;
@@ -2101,6 +2547,8 @@ export interface NightportApi {
     /** Reorders queued messages in a chat. */
     queueReorder(input: { chatId: number; ids: number[] }): Promise<Result<QueuedMessage[]>>;
     interrupt(input: { chatId: number }): Promise<Result<null>>;
+    /** Ends a turn that fell silent; with `again` its message goes once more. */
+    silent(input: { chatId: number; again: boolean }): Promise<Result<null>>;
     answerPermission(input: {
       chatId: number;
       requestId: string;
@@ -2184,6 +2632,11 @@ export interface NightportApi {
       claudeAccount?: string | null;
       projectId: number;
       folderId: number | null;
+      /**
+       * What its chat may do by itself, for this schedule only: as new chats start when left out. Plan
+       * only is for Claude: no other AI can be held to reading.
+       */
+      mode?: 'default' | 'auto' | 'plan';
       cadence: ScheduleCadence;
     }): Promise<Result<Schedule>>;
     update(input: {
@@ -2219,6 +2672,8 @@ export interface NightportApi {
       rounds?: 1 | 3;
       /** The last member disagrees on purpose. */
       critic?: boolean;
+      /** When they all agree, one of them writes the answer without waiting for me. Never for a plan: that starts work. */
+      answer?: boolean;
     }): Promise<Result<HuddleState>>;
     /**
      * A huddle on one chat (its right-click Huddle): the chat takes part as itself, and a fresh chat
@@ -2238,6 +2693,8 @@ export interface NightportApi {
       rounds?: 1 | 3;
       /** The first one that joins disagrees on purpose: the chat itself keeps its own view. */
       critic?: boolean;
+      /** When they all agree, the chat writes the answer without waiting for me. Never for a plan: that starts work. */
+      answer?: boolean;
     }): Promise<Result<HuddleState>>;
     /** One more member, from the next round on: another chat of the folder, or a fresh one on another model. */
     add(input: {
@@ -2268,8 +2725,8 @@ export interface NightportApi {
      * every member's chat get it, and a plan they all agreed on goes out to work.
      */
     finish(input: { id: number }): Promise<Result<HuddleState>>;
-    /** Stops the rounds; it then waits for me like any other whose rounds are over. */
-    stop(input: { id: number }): Promise<Result<null>>;
+    /** Stops the rounds; it then waits for me like any other whose rounds are over, or with sumUp is written up. */
+    stop(input: { id: number; sumUp?: boolean }): Promise<Result<null>>;
     /** Removes it from the list for good (a running one is stopped first). */
     delete(input: { id: number }): Promise<Result<null>>;
     /** Holds it before the next round, clock stopped; resume carries on. */
@@ -2279,6 +2736,8 @@ export interface NightportApi {
     extend(input: { id: number }): Promise<Result<HuddleState>>;
     /** Stops one member's turn (it's stuck); the huddle goes on. */
     stopMember(input: { id: number; chatId: number }): Promise<Result<null>>;
+    /** Leaves one out from now on: no more rounds, no vote. The others go on. */
+    leaveOut(input: { id: number; chatId: number }): Promise<Result<HuddleState>>;
     /** A huddle by its id, or the folder's one going now; null when there's none. */
     get(input: { folderId?: number; chatId?: number; id?: number }): Promise<Result<HuddleState | null>>;
     /** Every huddle this session, oldest first (kept until Nightport closes). */
@@ -2473,6 +2932,8 @@ export interface NightportApi {
   };
   git: {
     status(input: { chatId: number }): Promise<Result<GitStatus>>;
+    /** Makes the chat's folder a repository with a first commit. Only after a click that said so. */
+    startHistory(input: { chatId: number }): Promise<Result<null>>;
     /** The chat's change size: against its base for a worktree chat, otherwise uncommitted. Null outside git. */
     diffStat(input: { chatId: number }): Promise<Result<DiffStat | null>>;
     /** A project folder's uncommitted change size. Null outside git. */
@@ -2483,7 +2944,8 @@ export interface NightportApi {
     phoneDiff(input: { chatId: number; path: string }): Promise<Result<FileDiff>>;
     stage(input: { chatId: number; paths: string[]; stage: boolean }): Promise<Result<null>>;
     discard(input: { chatId: number; path: string }): Promise<Result<null>>;
-    commit(input: { chatId: number; message: string; all: boolean }): Promise<Result<GitCommit>>;
+    /** `paths`: only these files, whatever else is staged (that stays staged). */
+    commit(input: { chatId: number; message: string; all: boolean; paths?: string[] }): Promise<Result<GitCommit>>;
     draftMessage(input: { chatId: number }): Promise<Result<string>>;
     mergeBack(input: { chatId: number }): Promise<Result<GitCommit[]>>;
     /** Every file a chat's own copy changed since it left its base, committed or not. */
@@ -2525,6 +2987,12 @@ export interface NightportApi {
     unsent(input: { chatId: number; ids: number[] }): Promise<Result<AttachmentInfo[]>>;
     /** Opens a file dialog and attaches what I pick. */
     pick(input: { chatId: number }): Promise<Result<AttachmentInfo[]>>;
+    /** On Windows: opens ms-screenclip: and waits for one new clipboard image, or returns null when cancelled. */
+    snipScreen(input: { chatId: number; token: string }): Promise<Result<AttachmentInfo | null>>;
+    /** Stops waiting only for the caller's own screen snip token so clipboard polling ends at once. */
+    cancelSnip(input: { token: string }): Promise<Result<null>>;
+    /** True only where the OS screen-snip flow (Windows ms-screenclip:) is available. */
+    canSnipScreen: boolean;
     /** Removes an attachment that hasn't been sent yet. */
     remove(input: { id: number }): Promise<Result<null>>;
   };
@@ -2550,6 +3018,38 @@ export interface NightportApi {
     cancelDownload(): Promise<Result<VoiceSettings>>;
     /** Deletes the voice model from this computer. */
     removeModel(): Promise<Result<VoiceSettings>>;
+  };
+  /** The free AI on this computer (shared/free-ai.ts). Every call answers with how it stands now. */
+  freeAi: {
+    /** Looks at the computer, its free space and Ollama. Changes nothing. */
+    look(): Promise<Result<FreeAiStatus>>;
+    /** I pressed this size: starts downloading it, or goes on with it. */
+    get(input: { size: FreeAiSize }): Promise<Result<FreeAiStatus>>;
+    pause(): Promise<Result<FreeAiStatus>>;
+    /** Goes on after a pause or a problem, or tries again now while it waits for the internet. */
+    resume(): Promise<Result<FreeAiStatus>>;
+    /** Stops, and deletes what was downloaded. */
+    cancel(): Promise<Result<FreeAiStatus>>;
+    /** Deletes a model that is ready. */
+    remove(input: { size: FreeAiSize }): Promise<Result<FreeAiStatus>>;
+    /** Asks the maker whether there is a newer version of the copy Nightport got. */
+    checkNewer(): Promise<Result<FreeAiStatus>>;
+    update(): Promise<Result<FreeAiStatus>>;
+    /** The maker's download page, in the browser. */
+    openPage(): Promise<Result<null>>;
+    onChanged(listener: (status: FreeAiStatus) => void): () => void;
+  };
+  /** Persistent 2.0 first-start state (closing at any step returns to that step; upgrades skip it). */
+  firstStart: {
+    get(): Promise<Result<FirstStartState>>;
+    save(input: Partial<FirstStartState>): Promise<Result<FirstStartState>>;
+  };
+  /** Real temporary folder sandbox for the one-minute practice change and undo (d-practice). */
+  practice: {
+    prepare(): Promise<Result<PracticeState>>;
+    apply(): Promise<Result<PracticeState>>;
+    undo(): Promise<Result<PracticeState>>;
+    cleanup(): Promise<Result<null>>;
   };
   preview: {
     /** A page to show with its own scripts on: its nppreview: URL, for a sandboxed frame (network off). */
@@ -2661,11 +3161,26 @@ export interface NightportApi {
   };
   data: {
     exportChat(input: { chatId: number }): Promise<Result<string | null>>;
-    backup(): Promise<Result<string | null>>;
     /** What Nightport keeps here and how much room it takes. */
     storage(): Promise<Result<StorageReport>>;
     /** Archives a chat whose own copy is finished, which removes the copy. */
     cleanCopy(input: { chatId: number }): Promise<Result<null>>;
+  };
+  /** One file with my chats, settings, projects list, notes and what the AIs remember (electron/backup). */
+  backup: {
+    status(): Promise<Result<BackupStatus>>;
+    /** Asks where to, and makes it. Null: I closed the question. */
+    make(): Promise<Result<BackupMade | null>>;
+    /** Asks for a file, checks it and says what is in it. Null: I closed the question. */
+    choose(): Promise<Result<BackupContents | null>>;
+    /** Puts the chosen one back and restarts. Refused while something works, unless `stopWork`. */
+    putBack(input: { id: string; stopWork?: boolean }): Promise<Result<null>>;
+    /** What a restart would stop now, in words; null: nothing. */
+    work(): Promise<Result<string | null>>;
+    /** I chose not to use it. */
+    forget(): Promise<Result<null>>;
+    /** I read how it went. */
+    seen(): Promise<Result<null>>;
   };
   /** My accounts on every model whose CLI keeps one sign-in per folder (Claude and Codex). */
   accounts: {
@@ -2675,8 +3190,6 @@ export interface NightportApi {
     rename(input: { provider: AccountProvider; id: string; name: string }): Promise<Result<null>>;
     /** Removes it and its sign-in folder here (it signs out of Nightport, not out of the account). */
     remove(input: { provider: AccountProvider; id: string }): Promise<Result<null>>;
-    /** Opens the CLI's own sign-in for it, in a console window (I finish it there). */
-    signIn(input: { provider: AccountProvider; id: string }): Promise<Result<null>>;
     /** New chats on this model start on it. */
     setForNewChats(input: { provider: AccountProvider; id: string }): Promise<Result<null>>;
     /** Shows its sign-in folder in Explorer. */
@@ -2687,8 +3200,6 @@ export interface NightportApi {
     list(input: { status: boolean }): Promise<Result<ClaudeAccountStatus[]>>;
     add(input: { name: string }): Promise<Result<ClaudeAccount>>;
     remove(input: { id: string }): Promise<Result<null>>;
-    /** Opens a terminal that signs this account in to Claude (I finish it there). */
-    signIn(input: { id: string }): Promise<Result<null>>;
     /** The account /helper uses. */
     setHelper(input: { id: string }): Promise<Result<null>>;
   };
@@ -2699,7 +3210,7 @@ export interface NightportApi {
     choosePicture(): Promise<Result<Profile>>;
     removePicture(): Promise<Result<Profile>>;
   };
-  /** Settings, Images and local AI. The Gemini key goes through settings.setApiKey. */
+  /** Settings, Extra tools. The Gemini key goes through settings.setApiKey. */
   images: {
     settings(): Promise<Result<ImageSettings>>;
     /** The image models the saved Gemini key can use. */
@@ -2731,16 +3242,23 @@ export interface NightportApi {
       effort: EffortLevel | null;
     }): Promise<Result<null>>;
     /** What a chat does when its plan is used up. */
+    /** For new chats only. */
+    setNewChatMode(input: { mode: AppInfo['newChatMode'] }): Promise<Result<null>>;
+    setNotices(input: Notices): Promise<Result<Notices>>;
     setWhenPlanEmpty(input: { value: 'ask' | 'wait' }): Promise<Result<null>>;
     setToolEventLog(input: { enabled: boolean }): Promise<Result<null>>;
     /** Saves an API key with Windows safeStorage, or removes it with null. */
     setApiKey(input: { name: 'tier2' | 'router' | 'lab' | 'gemini'; key: string | null }): Promise<Result<null>>;
     setTier2Cap(input: { usd: number | null }): Promise<Result<null>>;
-    setVaultExcluded(input: { folders: string[] }): Promise<Result<string[]>>;
+    /** The closed folders, replaced. A new one has to be a folder in the Nightport folder. */
+    setVaultExcluded(input: { folders: string[] }): Promise<Result<ClosedFolder[]>>;
+    /** Asks for a folder, starting in the Nightport folder, and closes it. null when none was picked. */
+    chooseVaultExcluded(): Promise<Result<ClosedFolder[] | null>>;
     setProjectProfile(input: {
       projectId: number;
       profileId: ProjectProfileId | null;
     }): Promise<Result<Record<string, ProjectProfileId>>>;
+    setSimpleView(input: { enabled: boolean }): Promise<Result<{ simpleView: boolean }>>;
   };
   /** The MCP servers I added for Claude chats, and the lab's place among them. */
   mcp: {
@@ -2822,8 +3340,15 @@ export interface NightportApi {
     setEnabled(input: { enabled: boolean }): Promise<Result<LinkStatus>>;
     /** One of the PC's addresses, 'all', or null for its first LAN address. */
     setListen(input: { listen: string | null }): Promise<Result<LinkStatus>>;
+    /** Another port when the one of before is taken. Paired phones have to be paired again. */
+    usePort(): Promise<Result<LinkStatus>>;
     /** A one-time pairing code, good for 10 minutes. */
     pair(): Promise<Result<LinkPairing>>;
+    /** My answer about a phone that typed the code. False when it is no longer asked. */
+    answerTyped(input: { id: string; yes: boolean }): Promise<Result<boolean>>;
+    /** The short code goes off the screen and stops working. */
+    hideTyped(): Promise<Result<null>>;
+    onTyped(listener: (view: TypedPairingView) => void): () => void;
     revoke(input: { id: string }): Promise<Result<LinkStatus>>;
     /** Whether one paired phone may approve from outside my network. */
     setApproveRemote(input: { id: string; on: boolean }): Promise<Result<LinkStatus>>;
@@ -2877,29 +3402,128 @@ export interface NightportApi {
     onChanged(listener: (status: UpdateStatus) => void): () => void;
   };
   /** Ways to reach models: a provider and its key (the key never comes back to the page). */
+  /**
+   * Signing in to Claude, ChatGPT and Gemini, the hello that proves an AI answers, and adding a key. The same for the
+   * first start and for Settings. A sign-in goes on when its page is left: `status` and `onChanged` tell how it stands.
+   */
+  aiSignIn: {
+    ready(input?: { again?: boolean }): Promise<Result<Record<SignInAi, AiReady>>>;
+    /** Opens the browser through the AI's own program. `again`: also when somebody is signed in already. */
+    start(input: { ai: SignInAi; account?: string | null; again?: boolean }): Promise<Result<SignInStatus>>;
+    status(input: { ai: SignInAi }): Promise<Result<SignInStatus>>;
+    openAgain(input: { ai: SignInAi }): Promise<Result<SignInStatus>>;
+    /** Puts the sign-in link on the clipboard (only while `hasLink`). */
+    copyLink(input: { ai: SignInAi }): Promise<Result<SignInStatus>>;
+    /** The code the page showed (only while `wantsCode`). */
+    giveCode(input: { ai: SignInAi; code: string }): Promise<Result<SignInStatus>>;
+    /** "I am signed in": looks now. Still `waiting` when it isn't so. */
+    check(input: { ai: SignInAi }): Promise<Result<SignInStatus>>;
+    cancel(input: { ai: SignInAi }): Promise<Result<SignInStatus>>;
+    /** The maker's page for the AI's program, for `get-program` and `update-program`. */
+    openPage(input: { ai: SignInAi }): Promise<Result<null>>;
+    hello(input: HelloInput): Promise<Result<HelloResult>>;
+    /** Finds out whose key it is, tests it and keeps it encrypted. It never comes back. */
+    addKey(input: {
+      key: string;
+      kind?: 'anthropic' | 'openai' | 'gemini' | 'openai-compatible';
+      baseUrl?: string | null;
+      label?: string;
+      untested?: boolean;
+      /** The connection whose key this takes the place of, once it is tested. */
+      replaces?: string;
+    }): Promise<Result<AddKeyResult>>;
+    onChanged(listener: (status: SignInStatus) => void): () => void;
+  };
   connections: {
     list(): Promise<Result<Connection[]>>;
     add(input: ConnectionInput): Promise<Result<Connection>>;
     /** key: undefined keeps the stored key, null removes it. */
     update(input: Partial<ConnectionInput> & { id: string }): Promise<Result<Connection>>;
-    /** Refused while a profile uses it. */
-    remove(input: { id: string }): Promise<Result<null>>;
+    /** `profiles`: the versions on it that go with it. Refused while another one uses it. */
+    remove(input: { id: string; profiles?: string[] }): Promise<Result<null>>;
     /** A tiny real call to the provider; the result is kept on the connection. */
     check(input: { id: string }): Promise<Result<Connection>>;
     models(input: { id: string }): Promise<Result<CatalogModel[]>>;
   };
   profiles: {
     list(): Promise<Result<ModelProfile[]>>;
+    /** The version I chose for new chats (null: none), and what a new chat would start on now. */
+    forNewChats(): Promise<Result<{ chosen: string | null; ai: NewChatAi }>>;
+    /** One of my own versions, on a key or not. null: Nightport picks, and never a key while another AI is ready. */
+    setForNewChats(input: { id: string | null }): Promise<Result<null>>;
     add(input: ModelProfileInput): Promise<Result<ModelProfile>>;
     update(input: ModelProfileInput & { id: string }): Promise<Result<ModelProfile>>;
     remove(input: { id: string }): Promise<Result<null>>;
     reorder(input: { ids: string[] }): Promise<Result<ModelProfile[]>>;
+  };
+  /** My own versions of the AIs I am signed in to. */
+  versions: {
+    list(): Promise<Result<AiVersion[]>>;
+    add(input: AiVersionInput): Promise<Result<AiVersion>>;
+    /** On another AI or account, the chats it has stay where they are and leave it. */
+    update(input: AiVersionInput & { id: string }): Promise<Result<AiVersion>>;
+    remove(input: { id: string }): Promise<Result<null>>;
+    reorder(input: { ids: string[] }): Promise<Result<AiVersion[]>>;
   };
   crews: {
     list(): Promise<Result<Crew[]>>;
     /** Without an id, a new crew. */
     save(input: CrewSaveInput): Promise<Result<Crew>>;
     remove(input: { id: string }): Promise<Result<null>>;
+  };
+  /** The saved copies behind undo: a folder's first copy, and what each message changed (electron/undo). */
+  undo: {
+    copying(): Promise<Result<FirstCopy[]>>;
+    onCopying(listener: (now: FirstCopy[]) => void): () => void;
+    /** The messages that wait for this first copy go out now, and can't be undone. It goes on behind them. */
+    startWithout(input: { id: number }): Promise<Result<null>>;
+    /** A chat's messages that changed files, the newest first. */
+    messages(input: { chatId: number }): Promise<Result<MessageChanges[]>>;
+    files(input: { chatId: number; turn: number }): Promise<Result<ChangedFile[]>>;
+    /** What the answer to a message changed and still stands. */
+    answer(input: { chatId: number; messageId: number }): Promise<Result<AnswerChanges>>;
+    /** One file of it before and after, as text. */
+    lines(input: { chatId: number; messageId: number; file: string }): Promise<Result<Lines>>;
+    /** A chat's messages and undos, the newest first. */
+    turns(input: { chatId: number; limit?: number }): Promise<Result<UndoPoint[]>>;
+    /** What undoing one message would do. Changes nothing. */
+    plan(input: { chatId: number; turn: number }): Promise<Result<UndoFile[]>>;
+    /** What going back to before a message would do: it and every later one of this chat, a line for each file. */
+    planTo(input: { chatId: number; turn: number }): Promise<Result<UndoFile[]>>;
+    /** What no undo can take back of what this chat did from a message on, in sentences. */
+    beyond(input: { chatId: number; turn: number }): Promise<Result<string[]>>;
+    /** Undoes one message. `also`: files that ask and got a yes. `only`: these files and no others. */
+    undo(input: { chatId: number; turn: number; also?: string[]; only?: string[] }): Promise<Result<UndoResult>>;
+    /** Back to before a message, as one undo. */
+    undoTo(input: { chatId: number; turn: number; also?: string[] }): Promise<Result<UndoResult>>;
+    bringBack(input: { chatId: number; undo: number; also?: string[] }): Promise<Result<UndoResult>>;
+    /** Does the rest of an undo that was cut off. */
+    finish(input: { chatId: number; undo: number; also?: string[] }): Promise<Result<UndoResult>>;
+    /** The same for a phone: without paths, and with secret files only counted (electron/link/phone-undo.ts). */
+    phoneList(input: { chatId: number }): Promise<Result<PhoneUndoList>>;
+    phonePlan(input: { chatId: number; turn: number }): Promise<Result<PhoneUndoPlan>>;
+    /** Null: the files or the chat changed since, and nothing was done. */
+    phoneUndo(input: {
+      chatId: number;
+      how: PhoneUndoDone['how'];
+      turn: number;
+      seen: string;
+      also: string[];
+    }): Promise<Result<PhoneUndoDone | null>>;
+    /** What may be said about undo in this chat's folder. */
+    promise(input: { chatId: number }): Promise<Result<FolderPromise>>;
+    space(): Promise<Result<SavedCopies>>;
+    setLimits(input: { days: number; gb: number }): Promise<Result<SavedCopies>>;
+    /** Deletes the saved copies of a project, of the folders without one (null), or of everything. */
+    forget(input: { projectId: number | null | 'all' }): Promise<Result<SavedCopies>>;
+    /** Lets go of the big files that were deleted from their folder since. */
+    freeBig(): Promise<Result<SavedCopies>>;
+    /** Whether a step that waits for my yes could be taken back with Undo. */
+    canUndo(input: { chatId: number; requestId: string }): Promise<Result<UndoVerdict>>;
+    /** Files of this chat's folder that have no copy, those that matter most first. */
+    notKept(input: { chatId: number }): Promise<Result<{ file: string; name: string; why: NotKept }[]>>;
+    /** The list of what a message changed is ready, or an undo moved files. */
+    onChanged(listener: (message: { chatId: number; messageId: number }) => void): () => void;
   };
   /** Named singleton resource locks (e.g. "studio"): renderer observes and owner may force-release, never grant. */
   locks: {
@@ -2992,7 +3616,7 @@ export interface NightportApi {
     /** Downloads one file into the project's assets/catalog folder, checked, with its licence logged. */
     add(input: { itemId: string; format: CatalogFormat; projectId: number }): Promise<Result<CatalogAdded>>;
   };
-  /** Create Studio (Meshy, Tripo3D, ElevenLabs, local ComfyUI) with spend caps & main-process approval confirmation. */
+  /** Making pictures, 3D models and sounds (Gemini, ComfyUI, Meshy, Tripo3D, ElevenLabs) with spend caps & main-process approval confirmation. */
   createStudio: {
     providers(): Promise<Result<CreateProviderStatus[]>>;
     setProviderKey(input: {
@@ -3005,6 +3629,33 @@ export interface NightportApi {
     requestJob(input: RequestCreateJobInput): Promise<Result<CreateJobRecord>>;
     approveJob(input: { jobId: string }): Promise<Result<CreateJobRecord>>;
     denyJob(input: { jobId: string }): Promise<Result<CreateJobRecord>>;
+    /** Starts one picture for a project. Its job says when it is in the project's assets folder. */
+    makePicture(input: { projectId: number; prompt: string; maker: ImageMaker }): Promise<Result<CreateJobRecord>>;
+  };
+  /** The page or app beside a chat (desktop only). The page is not trusted and can't call any of this. */
+  running: {
+    /** What could be shown: `said` are addresses the chat's answers named. */
+    find(input: { chatId: number; said: string[] }): Promise<Result<PreviewPlace[]>>;
+    show(input: {
+      chatId: number;
+      what: { url: string } | { file: string };
+      size: PreviewSize;
+    }): Promise<Result<PreviewState>>;
+    /** Where it goes; null while there is no room for it. */
+    place(input: { chatId: number; size: PreviewSize; bounds: PreviewBounds | null }): Promise<Result<null>>;
+    /** Hides the page under a menu or a dialog; the picture of it stands there meanwhile. */
+    cover(input: { chatId: number; covered: boolean }): Promise<Result<string | null>>;
+    again(input: { chatId: number }): Promise<Result<null>>;
+    /** Puts the keyboard into the page; F6 comes back. */
+    enter(input: { chatId: number }): Promise<Result<null>>;
+    /** I point at a part: what it is and where, or null when I stopped. */
+    pick(input: { chatId: number }): Promise<Result<PreviewPick | null>>;
+    stopPick(input: { chatId: number }): Promise<Result<null>>;
+    /** A picture of the page, saved in the chat's files. */
+    picture(input: { chatId: number }): Promise<Result<AttachmentInfo>>;
+    openOutside(input: { chatId: number; url: string }): Promise<Result<null>>;
+    close(input: { chatId: number }): Promise<Result<null>>;
+    onState(listener: (state: PreviewState) => void): () => void;
   };
   /** Embedded Android emulator and USB device bridge (desktop only). */
   android: {
@@ -3297,10 +3948,26 @@ export interface LinkStatus {
   hosts: string[];
   addresses: { address: string; name: string; tailscale: boolean }[];
   listen: string | null;
-  fingerprint: string;
+  /** Null before the phone link was first used: looking makes no key. */
+  fingerprint: string | null;
   /** `approveRemote`: whether that phone may approve from outside my network. */
-  devices: { id: string; name: string; created: number; lastSeen: number | null; approveRemote: boolean }[];
+  devices: {
+    id: string;
+    name: string;
+    created: number;
+    lastSeen: number | null;
+    approveRemote: boolean;
+    /** Paired again, in its old place: `approveRemote` went off with that, and I haven't set it since. */
+    again?: true;
+    /** Older entries of the same name that may be the same phone: I am asked. */
+    older?: string[];
+  }[];
   problem: string | null;
+  /**
+   * Another program has the port, so nothing listens: which one, if Windows tells it. `relay`: phones away from home
+   * go on, as they don't use the port.
+   */
+  portTaken?: { port: number; by: string | null; relay: boolean };
 }
 
 /** A pairing code for one phone: the QR (a PNG data URL) and the same values as text. */
@@ -3312,6 +3979,38 @@ export interface LinkPairing {
   fingerprint: string;
   code: string;
   expiresAt: number;
+  /** The short code to type, where this build has it (electron/link/typed-pairing.ts). */
+  typed?: TypedPairingView;
+}
+
+/** Pairing by a typed code, as Settings, Your phone shows it. */
+export interface TypedPairingView {
+  /** Eight letters in two groups; null when there is none to type. */
+  code: string | null;
+  /** What the phone asks for when the code alone doesn't find this PC. */
+  address: string | null;
+  /** False: this PC is on no home network now, so the phone needs the address as well. */
+  home: boolean;
+  expiresAt: number | null;
+  /** Why there is none: its time is up, five tries were used, typing rests a while, or ten phones are paired. */
+  over: 'time' | 'tries' | 'paused' | 'full' | 'off' | null;
+  /** A phone that typed the right code. Nothing is given to it before a yes here and one there. */
+  ask: {
+    id: string;
+    number: string;
+    /** What the phone calls itself. */
+    name: string;
+    platform: 'android' | 'ios';
+    address: string;
+    /** I said yes here; the phone hasn't yet. */
+    yes: boolean;
+  } | null;
+  ended: {
+    how: 'connected' | 'no' | 'phone-no' | 'no-answer' | 'gone' | 'full';
+    name: string;
+    /** The phone that was let in. */
+    deviceId?: string;
+  } | null;
 }
 
 export interface RemotePairing {
@@ -3519,6 +4218,8 @@ export interface HuddleState {
   /** The chats taking part. */
   members: number[];
   startedAt: number;
+  /** When its rounds began, the last time: the start, or when I kept talking after the end. */
+  runAt?: number;
   /** It stops by then (30 minutes, or 30 more if I extend it), whatever happens. */
   endsAt: number;
   round: number;
@@ -3541,6 +4242,8 @@ export interface HuddleState {
   runIn: Record<number, number>;
   /** Members that ran out of usage, with what their tool said: no more rounds, no vote. */
   out?: Record<number, string>;
+  /** The ones of those I left out myself: they stay out when I keep talking. */
+  left?: number[];
   /** Talk it through, or plan only and then each member works on its part (absent: talk). */
   mode?: HuddleMode;
   /** A team's lead opened it by itself for ideas (teams.ts): short, its guests only read, and it ends by itself. */

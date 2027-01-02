@@ -1,191 +1,135 @@
-/* Needs you: the list of what waits beside the one that is open. */
-.needs-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  margin-top: 16px;
-  gap: 24px;
-}
-
-/* What to show, and in a narrow window how to go through it: always over what is open. */
-.needs-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  margin-top: 12px;
-}
-
-.needs-pager {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.needs-pager-at {
-  min-width: 46px;
-  color: var(--color-text-2);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.needs-pager [aria-disabled='true'] {
-  opacity: 0.45;
-}
-
-.needs-side {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
+/* Needs you: one card under the other in the reading column. */
+.needs-cards {
   min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
-.needs-tabs {
-  align-self: flex-start;
-}
-
-.needs-tabs .muted {
-  margin-left: 4px;
-  font-variant-numeric: tabular-nums;
-}
-
-.needs-rows {
+.needs-cards > ul,
+.needs-past {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.needs-row {
+.needs-cards > ul {
+  gap: 22px;
+}
+
+.needs-from {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.needs-from > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.needs-from > .ui-btn {
+  flex: none;
+}
+
+.needs-what {
+  display: block;
+  font-size: var(--text-base);
+}
+
+.needs-say {
+  max-width: 68ch;
+  margin: 4px 0 12px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.needs-note-text {
+  max-width: 68ch;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.needs-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.needs-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.needs-past-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 3px 12px;
+  gap: 2px 12px;
   width: 100%;
-  min-height: 60px;
-  padding: 10px 14px;
+  min-height: 52px;
+  padding: 8px 10px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0;
   background: transparent;
   color: var(--color-text);
   font-weight: 400;
   text-align: left;
+  white-space: normal;
 }
 
-.needs-row:hover {
+.needs-past-row:hover {
   background: var(--color-hover);
 }
 
-/* The open one: the same mark as the sidebar's current page. */
-.needs-row[aria-current='true'] {
-  background: var(--color-brand-soft);
-  box-shadow: inset 2px 0 0 var(--color-brand);
+.needs-past-what,
+.needs-past-who {
+  grid-column: 1;
+  overflow-wrap: anywhere;
 }
 
-.needs-row:focus-visible {
-  outline: 2px solid var(--color-brand);
-  outline-offset: -2px;
+.needs-past-what {
+  font-size: var(--text-sm);
 }
 
-.needs-row-title {
-  overflow: hidden;
-  font-size: var(--text-base);
-  font-weight: 550;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.needs-row-title.mono {
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.needs-row-sub {
-  display: flex;
-  grid-row: 2;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+.needs-past-who {
   color: var(--color-text-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
-.needs-row-sub > .model-tag {
-  flex: none;
-}
-
-.needs-row-who {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.needs-row > .badge {
+.needs-past-row > .ui-tag {
   grid-row: 1 / span 2;
   grid-column: 2;
 }
 
-.needs-open-item {
-  min-width: 0;
-  border-radius: var(--radius-md);
-  outline: none;
-  scroll-margin-top: 16px;
-}
-
-/* The keyboard comes here once a request is answered, or picked in one column. */
-.needs-open-item:focus-visible {
-  outline: 2px solid var(--color-brand);
-  outline-offset: 6px;
-}
-
-.needs-open-item > fieldset {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.needs-open-item h2:first-child {
-  margin-top: 0;
-}
-
-.needs-ask-open {
+.needs-past-open {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 4px 10px 14px;
 }
 
-.needs-ask-open > p {
-  margin: 0;
-}
-
-.needs-verdict {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-/* A long command or file scrolls in its own box: the answers under it stay in reach. */
-.needs-open-item .tool-io,
-.needs-open-item .permission-card .diff {
+.needs-past-open > .tool-io,
+.needs-past-open > pre {
+  width: 100%;
   max-height: 46vh;
   overflow: auto;
 }
 
-.needs-split.is-wide {
-  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
-  gap: 32px;
-  align-items: start;
-}
-
-.needs-split.is-wide > .needs-side {
-  position: sticky;
-  top: 0;
-  max-height: calc(100vh - 120px);
-  overflow-y: auto;
+@container (max-width: 480px) {
+  .needs-past-row > .ui-tag {
+    grid-row: auto;
+    grid-column: 1;
+    justify-self: start;
+  }
 }

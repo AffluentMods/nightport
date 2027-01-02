@@ -8,7 +8,8 @@ import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { ServerCommand } from '../memory/service';
-import { firstThere } from '../providers/find';
+import { appFamily } from '../process-tree';
+import { firstThere, foldersOnPath } from '../providers/find';
 import { KeptRun } from '../store/kept-run';
 import type {
   SetupClientId,
@@ -78,12 +79,7 @@ function quoteArg(value: string): string {
 }
 
 function defaultSearchDirs(homeDir: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
-  const dirs: string[] = [];
-  const rawPath = env.PATH ?? env.Path ?? '';
-  for (const seg of rawPath.split(platform === 'win32' ? ';' : ':')) {
-    const t = seg.trim();
-    if (t) dirs.push(t);
-  }
+  const dirs = foldersOnPath(env.PATH ?? env.Path ?? '', platform === 'win32');
   if (platform === 'win32') {
     const appData = env.APPDATA ?? path.join(homeDir, 'AppData', 'Roaming');
     const localAppData = env.LOCALAPPDATA ?? path.join(homeDir, 'AppData', 'Local');
@@ -133,7 +129,7 @@ function runSubprocess(
     // cmd.exe /d /s /c strips the outermost pair of quotes when multiple quoted tokens exist.
     const innerCmd = [quoteArg(cmd.executable), ...cmd.args.map(quoteArg)].join(' ');
     const execArgs = isWinCmd ? ['/d', '/s', '/c', `"${innerCmd}"`] : cmd.args;
-    execFile(
+    const child = execFile(
       execTarget,
       execArgs,
       {
@@ -154,6 +150,7 @@ function runSubprocess(
         resolve({ ok: true, stdout: stdout ? String(stdout).trim() : '', stderr: stderr ? String(stderr).trim() : '' });
       },
     );
+    appFamily.add(child);
   });
 }
 
@@ -261,7 +258,7 @@ export class SetupService {
           ? 'Installed and Nightport tools linked'
           : bin
             ? 'Found on this computer'
-            : 'Not detected on PATH',
+            : 'Not on this computer',
       };
     };
     return Promise.all(CLIENTS.map(look));
@@ -272,7 +269,7 @@ export class SetupService {
     if (!srv) {
       return {
         command: '',
-        prompt: 'Node.js was not found on PATH. Install Node.js first so external AIs can launch Nightport tools.',
+        prompt: 'This needs Node.js, which is not on this computer. Install it from nodejs.org first.',
       };
     }
     const argLine = [quoteArg(srv.command), ...srv.args.map(quoteArg)].join(' ');

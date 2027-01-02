@@ -4,6 +4,9 @@ node_modules/
 build/
 .wrangler/
 
+# The live demo: made by scripts/build-demo.mjs before every build.
+/static/demo/
+
 # Local copies of installers and latest.json live here; the real ones are in R2.
 /downloads/
 *.exe

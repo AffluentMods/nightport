@@ -1,0 +1,188 @@
+/* What the Library's pages share: chips, lists of rows, small lines of text. The theme's own tokens only. */
+
+.lib-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lib-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-border-control);
+  border-radius: 9px;
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 550;
+  text-align: left;
+  white-space: normal;
+}
+
+.lib-chip:hover {
+  background: var(--color-hover);
+}
+
+.lib-chip[aria-pressed='true'] {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+}
+
+.lib-chip-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lib-chip-count {
+  color: var(--color-text-2);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lib-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.lib-row:first-child {
+  border-top: 0;
+}
+
+.lib-row-open {
+  display: flex;
+  align-items: center;
+  flex: 1 1 260px;
+  gap: 14px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 12px 18px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+
+.lib-row-open:hover {
+  background: var(--color-hover);
+}
+
+.lib-row-open:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The tile and the words stay on one line; the words wrap within theirs. */
+.lib-row-open .ui-row-text {
+  flex: 1 1 0;
+}
+
+.lib-row-go {
+  flex: none;
+  color: var(--color-text-2);
+}
+
+.lib-row-ctl {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-left: auto;
+  padding: 8px 18px 8px 8px;
+}
+
+.lib-row.is-dim .ui-row-title,
+.lib-row.is-dim .ui-row-sub {
+  color: var(--color-text-3);
+}
+
+.lib-line {
+  margin: 0;
+  max-width: 74ch;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.lib-empty {
+  margin: 0;
+  color: var(--color-text-2);
+}
+
+.lib-label {
+  margin: 0 0 -10px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+/* A dialog's buttons: one that leads elsewhere on the left, the others on the right. */
+.lib-foot-left {
+  margin-right: auto;
+}
+
+@media (max-width: 720px) {
+  .lib-row-ctl {
+    padding-left: 18px;
+  }
+}
+
+.lib-warn {
+  color: var(--color-warn);
+}
+
+.lib-newer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-warn);
+  border-radius: 10px;
+  background: var(--color-warn-soft);
+}
+
+.lib-newer p {
+  margin: 0;
+}
+
+.lib-newer > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lib-draft {
+  max-height: 44vh;
+  overflow-y: auto;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  background: var(--color-page);
+}
+
+.lib-writing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.lib-row-ctl button.icon-only {
+  min-width: 32px;
+  min-height: 32px;
+}

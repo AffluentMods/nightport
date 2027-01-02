@@ -455,6 +455,19 @@ describe('Desktop link phone gaps (#3, #6, #9, #10, #14)', () => {
     expect(data.hiddenCount).toBe(3);
     expect(changes.data).toMatchObject({ total: 2, truncated: false });
 
+    // Nothing said about filters where none were off. Their names are the project's: few, short and cleaned.
+    expect(changes.data).not.toHaveProperty('filtersOff');
+    const plain = handlers['git:phoneChanges']!;
+    const names = ['lfs', 'key sk-test-12345678901234567890', 'x'.repeat(90), 'd', 'e', 'f'];
+    handlers['git:phoneChanges'] = (i) => ({ ...(plain(i) as object), filtersOff: names });
+    const { filtersOff } = (await request('GET', port, key, '/api/v1/chats/7/changes')).data as {
+      filtersOff: string[];
+    };
+    expect(filtersOff).toHaveLength(5);
+    expect(filtersOff[0]).toBe('lfs');
+    expect(filtersOff[1]).not.toContain('sk-test-');
+    expect(filtersOff[2]!.length).toBeLessThanOrEqual(41);
+
     // Secret file diff must be refused with 403 without even invoking git:phoneDiff.
     calls.length = 0;
     const secretDiff = await request('GET', port, key, '/api/v1/chats/7/changes/diff?path=.env');

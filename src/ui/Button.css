@@ -1,0 +1,91 @@
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 16px;
+  border-radius: 9px;
+  border: 1px solid var(--color-border-control);
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.ui-btn:hover:not(:disabled) {
+  background: var(--color-overlay);
+  border-color: var(--color-border-control);
+}
+
+.ui-btn.kind-main {
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  border-color: transparent;
+}
+
+.ui-btn.kind-main:hover:not(:disabled) {
+  background: var(--color-brand-hover);
+  border-color: transparent;
+}
+
+.ui-btn.kind-quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-brand-text);
+}
+
+.ui-btn.kind-quiet:hover:not(:disabled) {
+  background: var(--color-brand-soft);
+  border-color: transparent;
+}
+
+.ui-btn.kind-danger {
+  background: var(--color-raised);
+  color: var(--color-danger);
+  border-color: color-mix(in oklch, var(--color-danger) 42%, var(--color-border-button));
+}
+
+.ui-btn.kind-danger:hover:not(:disabled) {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger);
+}
+
+.ui-btn.size-sm {
+  min-height: 34px;
+  padding: 4px 12px;
+  font-size: var(--text-sm);
+}
+
+.ui-btn.size-lg {
+  min-height: 48px;
+  padding: 8px 22px;
+  font-size: var(--text-md);
+  border-radius: 11px;
+}
+
+.ui-btn.is-full {
+  width: 100%;
+}
+
+.ui-btn:disabled,
+.ui-btn:disabled:hover {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ui-btn.kind-main:disabled,
+.ui-btn.kind-main:disabled:hover {
+  opacity: 1;
+  background: var(--color-control);
+  color: var(--color-text-3);
+  border-color: var(--color-border-subtle);
+}

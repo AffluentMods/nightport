@@ -1,12 +1,21 @@
 // Help: the guide (electron/shared/guide.ts), searchable. Every topic says what it is for, the steps with
 // the labels as the screen has them, and a button that goes there with the steps still showing (GuideCard).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { GUIDE, GUIDE_TOPICS, type GuideTopic, SHORTCUTS, searchGuide } from '../../electron/shared/guide';
+import { wordAsked } from '../../electron/shared/words';
 import { Icon } from '../components/Icon';
 import { asBound, useKeybindings } from '../keybindings';
+import { QUICK_KEYS, quickKeyList } from '../quickKeys';
 import { isRemote } from '../remote/bridge';
+import { useMedia } from '../remote/useNarrow';
 import { GuideWords } from './GuideWords';
+import { WordMeaning } from './WordMeaning';
 import './help.css';
+
+/** The list of all topics, with none of them picked. */
+export const ALL_TOPICS = 'all';
+/** One at a time below this: the list, or the topic in its place (help.css has the same number). */
+const ONE_AT_A_TIME = '(max-width: 900px)';
 
 function Steps({ steps }: { steps: string[] }) {
   return (
@@ -35,11 +44,10 @@ function Shortcuts() {
               <div key={k.keys}>
                 <dt>{k.does}</dt>
                 <dd>
-                  {asBound(k.keys, bound)
-                    .split('+')
-                    .map((key) => (
-                      <kbd key={key}>{key}</kbd>
-                    ))}
+                  {/* The app's own keys take Ctrl on every system; this one is the system's to give. */}
+                  {(k.keys === QUICK_KEYS ? quickKeyList() : asBound(k.keys, bound).split('+')).map((key) => (
+                    <kbd key={key}>{key}</kbd>
+                  ))}
                 </dd>
               </div>
             ))}
@@ -53,6 +61,7 @@ function Shortcuts() {
 export function HelpPane({
   topicId,
   onTopic,
+  onHome,
   onGo,
   onTour,
   onSetup,
@@ -60,6 +69,8 @@ export function HelpPane({
 }: {
   topicId: string | null;
   onTopic(id: string): void;
+  /** The page with the one box and what people often want. */
+  onHome(): void;
   onGo(topic: GuideTopic): void;
   onTour(): void;
   /** Get started again: which AIs, which folder, what I build. */
@@ -71,8 +82,11 @@ export function HelpPane({
   const [query, setQuery] = useState('');
   const box = useRef<HTMLInputElement>(null);
   const article = useRef<HTMLElement>(null);
-  useEffect(() => box.current?.focus(), [keysTab]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const pane = useRef<HTMLElement>(null);
+  const small = useMedia(ONE_AT_A_TIME);
   const found = useMemo(() => (query.trim() ? searchGuide(query, 40) : null), [query]);
+  const word = useMemo(() => wordAsked(query), [query]);
   const asked = GUIDE_TOPICS.find((t) => t.id === topicId) ?? null;
   // While searching, the best match shows without a click, until I pick another.
   const topic = found?.length && !(asked && found.includes(asked)) ? found[0]! : (asked ?? GUIDE_TOPICS[0]!);
@@ -81,12 +95,26 @@ export function HelpPane({
     void article.current?.scrollTo({ top: 0 });
   }, [topic.id]);
 
+  // In a small window the topic takes the place of the list, and the keyboard's place goes with it.
+  const reading = small && asked !== null;
+  const before = useRef<string | null>(null);
+  useEffect(() => {
+    if (keysTab) return;
+    const last = before.current;
+    before.current = small ? (asked?.id ?? null) : null;
+    if (reading) {
+      void pane.current?.scrollTo({ top: 0 });
+      heading.current?.focus({ preventScroll: true });
+    } else if (small && last) pane.current?.querySelector<HTMLElement>(`[data-testid="help-topic-${last}"]`)?.focus();
+    else if (!pane.current?.contains(document.activeElement)) box.current?.focus();
+  }, [reading, keysTab, asked?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const row = (t: GuideTopic) => (
     <li key={t.id}>
       <button
         type="button"
-        className={`help-link${t === topic ? ' active' : ''}`}
-        aria-current={t === topic ? 'page' : undefined}
+        className={`help-link${t === topic && !small ? ' active' : ''}`}
+        aria-current={t === topic && !small ? 'page' : undefined}
         onClick={() => onTopic(t.id)}
         data-testid={`help-topic-${t.id}`}
       >
@@ -96,15 +124,19 @@ export function HelpPane({
   );
 
   return (
-    <section className="help-pane" aria-label="Help" data-testid="help-pane">
+    <section ref={pane} className="help-pane" aria-label="Help" data-testid="help-pane">
       <header className="help-head">
         <div className="help-head-row">
           <h1>Help</h1>
+          <button type="button" className="ghost" onClick={() => onHome()} data-testid="help-home">
+            <Icon name="chevronLeft" size={14} />
+            Start of Help
+          </button>
           <div className="segmented" role="group" aria-label="Help">
             <button
               type="button"
               aria-pressed={!keysTab}
-              onClick={() => keysTab && onTopic(GUIDE_TOPICS[0]!.id)}
+              onClick={() => keysTab && onTopic(ALL_TOPICS)}
               data-testid="help-tab-guides"
             >
               Guides
@@ -127,7 +159,7 @@ export function HelpPane({
             Take the one minute tour
           </button>
         </div>
-        {!keysTab && (
+        {!keysTab && !reading && (
           <label className="help-search">
             <Icon name="search" size={16} />
             <span className="visually-hidden">Search the guide</span>
@@ -154,7 +186,8 @@ export function HelpPane({
         <Shortcuts />
       ) : (
         <div className="help-split">
-          <nav className="help-list" aria-label="Topics">
+          <nav className="help-list" aria-label="Topics" hidden={reading}>
+            {word && <WordMeaning word={word} />}
             {found === null ? (
               GUIDE.map((g) => (
                 <section key={g.id}>
@@ -179,8 +212,16 @@ export function HelpPane({
             )}
           </nav>
 
-          <article ref={article} className="help-topic" data-testid="help-topic">
-            <h2>{topic.title}</h2>
+          <article ref={article} className="help-topic" hidden={small && !reading} data-testid="help-topic">
+            {reading && (
+              <button type="button" className="ghost" onClick={() => onTopic(ALL_TOPICS)} data-testid="help-back">
+                <Icon name="chevronLeft" size={14} />
+                Back to the topics
+              </button>
+            )}
+            <h2 ref={heading} tabIndex={-1}>
+              {topic.title}
+            </h2>
             <p className="help-what">
               <GuideWords text={topic.what} />
             </p>
@@ -217,12 +258,29 @@ export function HelpPane({
   );
 }
 
-/** The steps of the topic I came from, kept beside the page they are about until I put them away. */
+/**
+ * The steps of the topic I came from, kept beside the page they are about until I put them away. The page moves over
+ * for them (help.css); where there is no room for both, they lie over its foot and fold down to their title.
+ */
 export function GuideCard({ topic, onBack, onClose }: { topic: GuideTopic; onBack(): void; onClose(): void }) {
+  const [open, setOpen] = useState(true);
+  const steps = useId();
   return (
     <aside className="guide-card" aria-label={`Steps: ${topic.title}`} data-testid="guide-card">
       <header>
         <strong>{topic.title}</strong>
+        <button
+          type="button"
+          className="ghost icon-only guide-card-fold"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-controls={steps}
+          aria-label={open ? 'Fold these steps' : 'Show these steps'}
+          title={open ? 'Fold these steps' : 'Show these steps'}
+          data-testid="guide-card-fold"
+        >
+          <Icon name={open ? 'chevronDown' : 'chevronUp'} size={15} />
+        </button>
         <button
           type="button"
           className="ghost icon-only"
@@ -234,10 +292,12 @@ export function GuideCard({ topic, onBack, onClose }: { topic: GuideTopic; onBac
           <Icon name="x" size={15} />
         </button>
       </header>
-      <Steps steps={topic.steps} />
-      <button type="button" className="link-button" onClick={onBack} data-testid="guide-card-back">
-        Back to Help
-      </button>
+      <div id={steps} hidden={!open}>
+        <Steps steps={topic.steps} />
+        <button type="button" className="link-button" onClick={onBack} data-testid="guide-card-back">
+          Back to Help
+        </button>
+      </div>
     </aside>
   );
 }

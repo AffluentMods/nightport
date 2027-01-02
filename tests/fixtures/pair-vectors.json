@@ -1,0 +1,229 @@
+{
+  "note": "Pairing by a typed code, docs/PAIRING.md. \"draft\" is from draft-irtf-cfrg-cpace-21, appendix B.1. The rest was written by electron/link/pair-math.ts and is read by both apps. Nothing here is a real key.",
+  "draft": {
+    "prs": "50617373776f7264",
+    "ci": "0b415f696e69746961746f720b425f726573706f6e646572",
+    "sid": "7e4b4791d6a8ef019b936c79fb7f2c57",
+    "a": "21b4f4bd9e64ed355c3eb676a28ebedaf6d8f17bdc365995b319097153044080",
+    "b": "848b0779ff415f0af4ea14df9dd1d3c29ac41d836c7808896c4eba19c51ac40a",
+    "point": "d04bf6d41f6a289632a2e929fa29bebd51092512a7829fdde7d314b62f05a73f",
+    "ya": "1d13c89278cdadd826f6d8d7f887701430f8380ddc17611cdd6dc989ce0c9f32",
+    "yb": "248cccf6d5cdc3646f0ad593f9e6cef4e69d4945f8372e623512ecea32185623",
+    "shared": "5b067effbdc0b2a0e1d907b21ebb25cfedb96a852179a847c37e43ee71322c6b",
+    "ada": "414461",
+    "adb": "414462",
+    "key": "6e19b875f7a561d6b3ca3dbb9ef42ac55de3e717881018204b8922b4d5e53bb2aa82c300bea7b65d2b671da71922ddf6472301b79bc270adfa8bf413285f2263"
+  },
+  "low": [
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+    "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
+  ],
+  "codes": [
+    {
+      "octet": 0,
+      "secret": 0,
+      "code": "22222222"
+    },
+    {
+      "octet": 1,
+      "secret": 1,
+      "code": "23222223"
+    },
+    {
+      "octet": 20,
+      "secret": 123456789,
+      "code": "AX6BQ524"
+    },
+    {
+      "octet": 42,
+      "secret": 887503680,
+      "code": "3DZZZZZZ"
+    },
+    {
+      "octet": 255,
+      "secret": 28629151,
+      "code": "JH322222"
+    },
+    {
+      "octet": 110,
+      "secret": 400000000,
+      "code": "DUFZ5W4U"
+    }
+  ],
+  "points": [
+    {
+      "code": "22222222",
+      "sid": "5813439d881b83222bd4d7361c032618",
+      "point": "749f07b265f2b4a2406260a5f8f0b69d607a8c1b64dac72f64e9eec8046af730"
+    },
+    {
+      "code": "23222A9G",
+      "sid": "c4072d85d90e2c8d7f33e68172477b33",
+      "point": "c0a761b87ad69e48f25611cc44ae7ad87daa4a74ce3400277323460371c9a62a"
+    },
+    {
+      "code": "AC222JGX",
+      "sid": "c69d64b8eedb3ba935debfe2c8e1a1cf",
+      "point": "4bfd008f0127eba9bd252febf328724ac89adac20382ea8dc4850fcfac5f2315"
+    },
+    {
+      "code": "AD222TRD",
+      "sid": "195b872b35b4dc8f0136b576a120a3ba",
+      "point": "0c44a905fb991fecb0d813cd4c7cc0e8774ea48545233442df8dcc3d29cd3307"
+    },
+    {
+      "code": "AE2233YU",
+      "sid": "fb79dbdb658d362aa5e512827e362ba8",
+      "point": "f695aa7821d5ebf095b2b1599059cda17c24b88fad545535b51dec53f3cdc925"
+    },
+    {
+      "code": "JQ223C8A",
+      "sid": "8e9238fadc627a3d8621ad30c9db0413",
+      "point": "b3d611d67a82d1ac78cae7afcb778f46c870f879a9a6a485a969aeb3ee9a4460"
+    },
+    {
+      "code": "AG223MFR",
+      "sid": "dcd6df5c849cab1b44ceb6eba845644d",
+      "point": "398acd6a635a5b79a3aab1846f8c62eca4084dd1f316512a969297fe0a3fd461"
+    },
+    {
+      "code": "JS223VQ7",
+      "sid": "fc8d8ef3e3925da7e087304c7735425e",
+      "point": "7630ab480c0e6d9f8badec83e7589efd09e903fc8a5c53b6576c6719999c5d12"
+    },
+    {
+      "code": "AJ2245XN",
+      "sid": "7fc0eb1b4b01d4021659c47ba72b1c4b",
+      "point": "c2df98783f6f8a045855c0adb424832b9f051cd6919add4ea20a713c94210446"
+    },
+    {
+      "code": "2B224E74",
+      "sid": "b9886ec67063d64c7b30231c70b0c8d1",
+      "point": "a700cbc6d6650ee13c8548399d591077286258c77f8e9ef31bf59bd91eca8a7f"
+    },
+    {
+      "code": "AM224PEJ",
+      "sid": "62237c36b3528d6c43baf34152d19537",
+      "point": "966eaaf125711cbc08dd1e463caa8a8dd026d1fb6082917b60d144354ae2cc2a"
+    },
+    {
+      "code": "2D224XNZ",
+      "sid": "5f902f454c64111ae1283f1f6d6fbd5a",
+      "point": "f1b60b7dbd98ca0371a7d1a683ad2ca9396a70d2164cb1cfcac2e4e03590a05d"
+    },
+    {
+      "code": "JX2257WF",
+      "sid": "dddb3b497d934ea62b9fddfe4260921b",
+      "point": "6aae4a28e2167e244aa615de722ab6ebe978ae9e84299b7eb5bd7a9932710a26"
+    },
+    {
+      "code": "JY225G5W",
+      "sid": "2a58bc27781c6ea85daccae4f8815211",
+      "point": "d9e7de2593e6c17a02de83b408bad3843e1d77174784ed491d27eda25c699707"
+    },
+    {
+      "code": "JZ225RDC",
+      "sid": "7f7fd21494e358d66b5047719d1a39cc",
+      "point": "1d52856fe19ed7f545e51d3f39a8455a555d0918d4a07241c73f9ddbe6dd366b"
+    },
+    {
+      "code": "2H225ZMT",
+      "sid": "a3cff1c4cef722c7e6e177eded11d90b",
+      "point": "e2db0d8e64d3467e48a5561d0dfed64c487dba19b37db1e60944b45cc742f817"
+    },
+    {
+      "code": "AT2269V9",
+      "sid": "dc04d0f67982e7fe7a4967b24096ac70",
+      "point": "ded846e406355fa4b39bb87f6e9c7c783f57363ee4bf6704f58d3fd0be75441d"
+    },
+    {
+      "code": "2K226J4Q",
+      "sid": "21b34b910ba0725cbd3ac2364775f234",
+      "point": "1a712c31a4420f00ff25e05baff6efc5cc2e01e5d05c716d14b47975aa0d0b7d"
+    },
+    {
+      "code": "2M226TC6",
+      "sid": "069abe84fb23a5023990855822958a22",
+      "point": "4055cfafeaa3d38d8248df1ab7ea48e6bed617c78444e0a5968bfea660fbe469"
+    },
+    {
+      "code": "2N2273KM",
+      "sid": "a9572477490ae161e14d0309bd019bb3",
+      "point": "d1a8a3f4742c78bc918dced3a224b1185ab4cab8ce60ae84d0aa93642b76697f"
+    },
+    {
+      "code": "AX227BU3",
+      "sid": "334d0696f813151f02324ea3e348c2ee",
+      "point": "44bb3795c4e0ba66c5fed7db119b277024845705de97638a652cdbc193de012e"
+    },
+    {
+      "code": "AY227M3H",
+      "sid": "5e5f814a38a90817346d3e2d16006bf0",
+      "point": "1a9abcb9aeb66a90503a1c7e8e3d945fb1a1ef3919313acd7a050810368ed349"
+    },
+    {
+      "code": "2R227VAY",
+      "sid": "bdcab8c0042ddfe8b988214fa42daa43",
+      "point": "c78200fd7b5e1d596ca8d75074cac4fbd8a2137767a82f99cea81bd99a3da919"
+    },
+    {
+      "code": "B22285JE",
+      "sid": "77230f9c062d70455b1f02f0d4bafca9",
+      "point": "9b4816345ddd97d55e37e584e970bf2d313e6b48c6d11d7f6822189fec88487c"
+    }
+  ],
+  "context": "106e69676874706f72742d706169722f310570686f6e65027063203fb5bafb8aa1fbfff3a8887f81e72254cbcb9dc30bc01a0abccfc5cb589bbc6b",
+  "runs": [
+    {
+      "code": "AX6BQ524",
+      "fingerprint": "3fb5bafb8aa1fbfff3a8887f81e72254cbcb9dc30bc01a0abccfc5cb589bbc6b",
+      "sid": "8073d38b42a8fce9e9decc60777000cb",
+      "phoneSecret": "ed085010a74e784db78667e6439d0e834df1df9db0a96dd7d65e2b39e4bd02ff",
+      "pcSecret": "f6c67a81fc4dad2890cf5291527c7db014c6ba4ae4d6ab7efc00db9fa651c34c",
+      "phoneRandom": "285eb52db3cb3434b4f4353e64774353",
+      "pcRandom": "b68392795b682543657ee65d949ce4c0",
+      "name": "Pixel 9",
+      "platform": "android",
+      "pcName": "Living room PC",
+      "identityKey": "8Lz9gavvzfmuXl3ljRqGgxdQPqdkIjCbwhLR7yWh5nc",
+      "point": "187bf1b910a298c681732767a8282a9cde22cf6f5ef41b682acf9ecb44d97a71",
+      "phoneY": "3b12d0ddacbe54ca7faf4fc309690f2187b1c6ad1f87ba44d63ba325444ec014",
+      "pcY": "d0efa4f2711f2b8ff3333a2fac1dd4082d40bae1236a0903989a4caf935f2f0c",
+      "says": "07506978656c203907616e64726f6964209bb7d958f3b2d3dc6cfcb128371c8cfbc36d981f89957629e2ee407ee95253d4",
+      "key": "9b53640f249514a1f02be579e500f67777b3db7823fcc9378b2a4b6aefa9babf0a7a479b94f9fd40ece1a1e80b1b404806ae7dbed4398492a5790a3d4748e756",
+      "phoneSeal": "2b079f7fa178a05c21a56554dc92a139391a73ac1851db1cf325f9e1622d16bbea5f49d6a4faa1a358a284a22d8061b30d743d2eb07e507ddb7fd142c4fdcf53",
+      "pcSeal": "0e7a69462808a0151982bd8729afbca647ac9d4ff78bb5f5e9bf90f81fe182f2d32505303c8f1a5517df82b1a5923c1df7606db8fff5112c1058459d5e3933bf",
+      "finishYes": "54b4d696a8194668065cd2b2bf58c2292a16f3e9759aa12e3746ef63474c124c351c6406a3de8545716cb80213d9377d1a19d3f5697489d87b5b4e165b723736",
+      "finishNo": "67b5f2aaac51cb5fa5f514fda099cb4dad29184c087069f76e96d856cef631a8c4bff134cabb4c22d81e23c052621dd129b7611c6dc378f2c581ffb3a83f1832",
+      "number": "185315"
+    },
+    {
+      "code": "TR222229",
+      "fingerprint": "3fb5bafb8aa1fbfff3a8887f81e72254cbcb9dc30bc01a0abccfc5cb589bbc6b",
+      "sid": "fc92c48a87d77404dcbd5d162eeaf210",
+      "phoneSecret": "1113d7dc66f57fb1d1f207ec009e5659b7121f46648bb795909be646f199607c",
+      "pcSecret": "71df64858f9e94dcb5604de2f293af9c578469efe93c54bb225d44903912fae5",
+      "phoneRandom": "5cb1407420cdb5abd03560a5efbe13c4",
+      "pcRandom": "be7fc3dc3b26418379345f5e5da8de5b",
+      "name": "Anna’s iPhone 🌻",
+      "platform": "ios",
+      "pcName": "Küche 你好",
+      "identityKey": "8Lz9gavvzfmuXl3ljRqGgxdQPqdkIjCbwhLR7yWh5nc",
+      "point": "a38a0268067f6fbc76adfead51b569167a86eb94d2ef985958d2f8b9ae543219",
+      "phoneY": "1dbca50af7e7a25ef056bcfde54f24fc2a202e50997c95ce80377379ffee6373",
+      "pcY": "af7e13ec0161e16aae64c069790e36516fa209c8d0fb1a76fae045a723cfc33d",
+      "says": "14416e6e61e2809973206950686f6e6520f09f8cbb03696f7320af3a355c268797ecd20868ae7d6256dd04b3a1aadc98cb58d478acb62edebe33",
+      "key": "424182b1064fa7fc85b61f86d641039357d62c627c3cfc6b4778b808dd5aa92726b155437f238391ebcc79e7c921ff4b4b22e9c15fae4aaf208681cad937fb4e",
+      "phoneSeal": "4eecfaf0ebc84322143fb327b43f9004e9cb59510de31090c841ce0705497e3352818f875f180445b376d5a67ade4ac617c3e1463746c36e649f50fcf8786670",
+      "pcSeal": "2c58c49683210031e09210d64521b165d337c155e6e8da5f891f11a2da3218a7f6dc7c0dbbb268f2e2ac0aa1ad9b13a42df5defb9320a423b961a44667399c0c",
+      "finishYes": "b6666698ca48f7608d7d07c2fd6f6f4835f48d25518631746b15a098fdb071b2a0f36a51b035b9328d1519b3d97510b8c749dc0e81c0fb7c90500227b902ed77",
+      "finishNo": "877ea8ca6e1153f73c00d9c3b2fbf0bdb77c8a47ee9f730567d995b54481de37004c3794d45ff454f57f71fbc0b219ad8f040cdd75e1f48b04a444aa852e8c4b",
+      "number": "780938"
+    }
+  ]
+}

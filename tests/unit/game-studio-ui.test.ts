@@ -257,7 +257,7 @@ describe('Game Studio contract parity and labels', () => {
   it('computes accurate menu labels, upgrade flags and engine names', () => {
     const ready = fakeStatus({ state: 'ready', engine: 'unreal', engineVersion: '5.9' });
     expect(hasPendingUpgrade(ready)).toBe(false);
-    expect(menuLabelForProject(ready)).toEqual({ label: 'Set up workspace', hint: 'Unreal Engine' });
+    expect(menuLabelForProject(ready)).toEqual({ label: 'Set up this project', hint: 'Unreal Engine' });
     expect(engineLabel(ready)).toBe('Unreal Engine 5.9');
 
     const upgrade = fakeStatus({
@@ -271,7 +271,7 @@ describe('Game Studio contract parity and labels', () => {
       ],
     });
     expect(hasPendingUpgrade(upgrade)).toBe(true);
-    expect(menuLabelForProject(upgrade)).toEqual({ label: 'Upgrade workspace', hint: 'Update available' });
+    expect(menuLabelForProject(upgrade)).toEqual({ label: 'Update the setup', hint: 'Update available' });
     expect(formatStudioVersion(1, 2)).toBe('Studio v1 -> v2');
 
     const current = fakeStatus({
@@ -283,7 +283,7 @@ describe('Game Studio contract parity and labels', () => {
       packs: [],
     });
     expect(hasPendingUpgrade(current)).toBe(false);
-    expect(menuLabelForProject(current)).toEqual({ label: 'Workspace setup', hint: 'Websites + Backend' });
+    expect(menuLabelForProject(current)).toEqual({ label: 'The setup of this project', hint: 'Websites + Backend' });
     expect(formatStudioVersion(2, 2)).toBe('Studio v2 (current)');
   });
 
@@ -830,7 +830,7 @@ describe('Game Studio runtime client fail-closed behavior and dialog markup', ()
       expect(setupHtml).toContain('data-testid="gs-mode-studio_pro"');
       expect(setupHtml).toContain('data-testid="gs-step-next"');
       expect(setupHtml).toContain('Continue to team');
-      expect(setupHtml).toContain('Set up workspace: Demo Harbor Game');
+      expect(setupHtml).toContain('Set up this project: Demo Harbor Game');
 
       const upgradeHtml = renderToStaticMarkup(
         createElement(
@@ -845,7 +845,7 @@ describe('Game Studio runtime client fail-closed behavior and dialog markup', ()
         ),
       );
 
-      expect(upgradeHtml).toContain('Upgrade workspace: Demo Harbor Game');
+      expect(upgradeHtml).toContain('Update the setup: Demo Harbor Game');
       expect(upgradeHtml).toContain('data-testid="gs-step-review"');
       expect(upgradeHtml).toContain('data-testid="gs-apply"');
       expect(upgradeHtml).toContain('data-testid="gs-step-back"');

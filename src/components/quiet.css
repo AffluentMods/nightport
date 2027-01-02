@@ -1,0 +1,51 @@
+/* A chat that gives no sign of life any more: the mark in lists, and the card with the way out. */
+.chat-state-glyph.is-quiet {
+  width: auto;
+  gap: 4px;
+  color: var(--color-warn);
+}
+
+.chat-state-glyph.is-quiet .icon {
+  color: inherit;
+}
+
+.quiet-time {
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.quiet-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-warn);
+  border-radius: 12px;
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.quiet-card > svg {
+  flex: none;
+  color: var(--color-warn);
+}
+
+.quiet-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: min(180px, 100%);
+}
+
+.quiet-text > span {
+  color: var(--color-text-2);
+}
+
+.quiet-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

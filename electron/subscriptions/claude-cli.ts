@@ -16,6 +16,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import { runGit } from '../git';
+import { endTree } from '../process-tree';
 import type {
   AccountInfo,
   CallToolResult,
@@ -59,17 +60,14 @@ function serverForCli(config: McpServerConfig): Json {
   return config as Json;
 }
 
-/** Windows refuses a command line over 32,767 characters, and the other arguments need their share. */
-const APPEND_ARG_MAX = 16_000;
-/** A long addition to the system prompt (my memory grows) goes with the first message over the pipe instead. */
-const appendInMessage = (options: Options): string | null => {
+/**
+ * What is added to the system prompt goes with the first message over the pipe, never on the command line: every
+ * program on this PC can read that, and it holds my about-me, my rules and the chat's go-ahead code. (Windows would
+ * also refuse a long one.)
+ */
+const appended = (options: Options): string | null => {
   const sp = options.systemPrompt;
-  return typeof sp === 'object' &&
-    !Array.isArray(sp) &&
-    sp.type === 'preset' &&
-    (sp.append?.length ?? 0) > APPEND_ARG_MAX
-    ? sp.append!
-    : null;
+  return typeof sp === 'object' && sp.type === 'preset' ? (sp.append ?? null) : null;
 };
 
 /** The arguments Claude Code is started with for these options (after the program itself). */
@@ -78,8 +76,6 @@ export function buildArgs(options: Options): string[] {
   const sp = options.systemPrompt;
   if (sp === undefined) args.push(flag('--system-prompt', ''));
   else if (typeof sp === 'string') args.push(flag('--system-prompt', sp));
-  else if (sp.type === 'preset' && sp.append !== undefined && !appendInMessage(options))
-    args.push(flag('--append-system-prompt', sp.append));
   if (options.allowedTools?.length) args.push(flag('--allowedTools', options.allowedTools.join(',')));
   if (options.maxTurns) args.push(flag('--max-turns', String(options.maxTurns)));
   if (options.disallowedTools?.length) args.push(flag('--disallowedTools', options.disallowedTools.join(',')));
@@ -446,7 +442,7 @@ class CliQuery implements Query {
         };
       });
     }
-    const append = appendInMessage(this.options);
+    const append = appended(this.options);
     return this.send(
       {
         subtype: 'initialize',
@@ -468,7 +464,7 @@ class CliQuery implements Query {
         this.finish(new Error("Claude Code didn't answer when it started."));
         this.closed = true;
         this.stdinOpen = false;
-        this.child?.kill();
+        if (this.child) endTree(this.child);
       }
       return;
     }

@@ -1,0 +1,40 @@
+.ui-fold {
+  min-width: 0;
+}
+
+.ui-fold-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 2px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--color-text-2);
+  font-size: var(--text-base);
+  font-weight: 550;
+  border-radius: 7px;
+  user-select: none;
+}
+
+.ui-fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ui-fold-summary:hover {
+  color: var(--color-text);
+}
+
+.ui-fold-chevron {
+  flex: none;
+  color: var(--color-text-3);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.ui-fold[open] > .ui-fold-summary .ui-fold-chevron {
+  transform: rotate(90deg);
+}
+
+.ui-fold-body {
+  padding-top: 10px;
+}

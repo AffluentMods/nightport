@@ -40,7 +40,7 @@ describe('messages read together, in the transcript', () => {
     expect(got).toMatchObject([
       {
         title: 'Plans "v2" (chat 9)',
-        model: 'Codex',
+        model: 'ChatGPT',
         chatId: 7,
         priority: 'now',
         goAhead: true,
@@ -66,7 +66,7 @@ describe('messages read together, in the transcript', () => {
     const codex = { id: 7, title: 'Plans', provider: 'codex' } as const;
     for (const goes of ['none', 'back', 'waiting'] as const)
       expect(relayedMessages(relayText(codex, `${block}\n\nLook at it.`, goes))).toMatchObject([
-        { title: 'Plans', model: 'Codex', at: null, goAhead: true, text: 'Look at it.' },
+        { title: 'Plans', model: 'ChatGPT', at: null, goAhead: true, text: 'Look at it.' },
       ]);
   });
 

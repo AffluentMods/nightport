@@ -31,18 +31,6 @@
   max-width: 420px;
 }
 
-.pp-catalog-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--color-ok);
-  background: var(--color-ok-soft);
-  border: 1px solid var(--color-border-subtle);
-}
-
 .pp-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -150,8 +138,7 @@ button.pp-card.active {
   gap: 8px;
 }
 
-.pp-server-row,
-.pp-meta-row {
+.pp-server-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -170,8 +157,7 @@ button.pp-card.active {
   min-width: 0;
 }
 
-.pp-server-meta,
-.pp-meta-label {
+.pp-server-meta {
   font-size: var(--text-xs);
   color: var(--color-text-2);
 }

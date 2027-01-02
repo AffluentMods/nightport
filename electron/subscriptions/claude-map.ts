@@ -11,7 +11,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 
 export const CLAUDE_ERRORS: Record<string, string> = {
   authentication_failed:
-    "Claude Code isn't signed in on this PC. Open a terminal, run `claude`, type `/login` and finish the sign-in, then send your message again.",
+    "Claude Code isn't signed in on this computer. Open a terminal, run `claude`, type `/login` and finish the sign-in, then send your message again.",
   oauth_org_not_allowed: "This Claude account's organization doesn't allow this sign-in method.",
   account_on_hold: 'Your Claude account is on hold. Check claude.ai for details.',
   verification_required: 'Claude needs you to verify your account. Check claude.ai.',

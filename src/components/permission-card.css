@@ -1,0 +1,142 @@
+/* A question of an AI: what it wants, whether it can be undone, why it asks, the command, and the answers. */
+.permission-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 14px;
+  background: var(--color-raised);
+  font-size: var(--text-base);
+}
+
+/* Warm only for what deserves a second look. */
+.permission-card.has-risk {
+  border-color: color-mix(in oklab, var(--color-warn) 50%, var(--color-border-subtle));
+  background: color-mix(in oklab, var(--color-warn-soft) 45%, var(--color-raised));
+}
+
+.permission-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: var(--text-base);
+  font-weight: 620;
+  line-height: 1.45;
+}
+
+.permission-title > :first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.permission-risk {
+  flex: none;
+}
+
+.permission-facts:empty {
+  display: none;
+}
+
+.permission-fact {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.permission-fact > strong {
+  color: var(--color-text);
+  font-weight: 620;
+}
+
+.permission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* What a permission card is about, in one box of its own (useCommandInSight.ts sets its height). */
+.permission-what {
+  position: relative;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--color-code-bg);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.permission-card .permission-what pre {
+  max-height: none;
+  margin: 0;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 0;
+}
+
+/* Lines wrap: what stands far to the right is part of the command too. */
+.permission-card .permission-what pre,
+.permission-all pre {
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.permission-card:focus-visible,
+.permission-what:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.permission-more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+
+.permission-actions.is-hidden-command > [data-yes],
+.permission-actions > [data-yes][aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+.permission-actions > [data-yes][aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+/* Around cards that can take each other's place (useCardGuard.ts). */
+.card-guard {
+  display: contents;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.permission-unseen {
+  flex-basis: 100%;
+  order: 1;
+  color: var(--color-warn);
+  font-size: var(--text-xs);
+}
+
+.permission-all-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 90dvh;
+  overflow: auto;
+}
+
+.permission-all-text {
+  /* Two lines of it, whatever else there is. */
+  min-height: 62px;
+  overflow: auto;
+}

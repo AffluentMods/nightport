@@ -119,20 +119,6 @@ export function validateQuickAskShortcut(raw: string): { ok: true; value: string
   return { ok: true, value: normalized };
 }
 
-/** Formats an Electron accelerator for display in UI labels. */
-export function formatShortcutLabel(accelerator: string, isMac = false): string {
-  if (!accelerator) return 'Off';
-  return accelerator
-    .split('+')
-    .map((part) => {
-      if (part === 'CommandOrControl') return isMac ? 'Cmd' : 'Ctrl';
-      if (part === 'Alt') return isMac ? 'Option' : 'Alt';
-      if (part === 'Super') return isMac ? 'Cmd' : 'Win';
-      return part;
-    })
-    .join('+');
-}
-
 export function getQuickAskSettings(store: SettingStore): QuickAskSettings {
   const saved = store.getSetting<Partial<Record<string, unknown>>>(QUICK_ASK_KEY, {});
   const shortcut =

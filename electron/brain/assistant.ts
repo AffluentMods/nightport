@@ -67,7 +67,7 @@ export function assistantClient(apiKey: string): AssistantClient {
 }
 
 const SYSTEM = [
-  "You are the Brain, the assistant built into Nightport, the desktop app where Claude, Codex, Gemini and local models work on the user's projects side by side.",
+  "You are the Brain, the assistant built into Nightport, the desktop app where Claude, ChatGPT, Gemini and local models work on the user's projects side by side.",
   'You answer questions about what is going on: who is working on what, what is waiting for them, how each project is doing, what changed lately, what to look at next.',
   'Answer from the status in the latest message only; if it does not say, say you can not see that from here. Never invent chats, projects or progress.',
   'Your answer is read aloud: one to four short sentences, plain words, no markdown, no lists, no headings, no emoji. Name chats and projects as they are named. Times as "5 minutes ago", not timestamps.',
@@ -199,7 +199,7 @@ export async function ask(o: {
   if (!o.key) throw new AssistantError('Add your Claude API key to use the Brain.');
   if (o.budget.cap !== null && o.budget.spent >= o.budget.cap)
     throw new AssistantError(
-      `This month's Claude API cap ($${o.budget.cap.toFixed(2)}) is used up. Raise it in Nightport on your PC, on the Usage page (Ctrl+K, "Usage: tokens and cost by model"), to keep asking.`,
+      `This month's Claude API cap ($${o.budget.cap.toFixed(2)}) is used up. Raise it in Nightport on your computer, on the Usage page (Ctrl+K, "Usage: tokens and cost by model"), to keep asking.`,
     );
   const model = ASSISTANT_MODELS[o.model];
   const status = statusSnapshot(o.db, o.live);

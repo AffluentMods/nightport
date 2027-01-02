@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { parseInput } from '../../electron/ipc/contract';
 import { bundledKnowledge } from '../../electron/knowledge/catalog';
 import { DESKTOP_ONLY, PHONE_CHANNELS } from '../../electron/remote/wire';
-import { evidenceMark, freshnessMark, guides, sourceOf, topicTitle } from '../../src/brain/knowledge-words';
+import { WORKSPACE_IDS } from '../../electron/shared/workspace';
+import {
+  SUBJECT_ORDER,
+  evidenceMark,
+  freshnessMark,
+  guides,
+  sourceOf,
+  subjectTitle,
+  topicTitle,
+  trustWords,
+} from '../../src/brain/knowledge-words';
 
 const CHANNELS = ['knowledge:map', 'knowledge:topics', 'knowledge:search', 'knowledge:read'] as const;
 
@@ -60,12 +70,21 @@ describe('the Knowledge page: its words', () => {
   it('warns about what was not checked or was checked long ago', () => {
     expect(evidenceMark('draft').careful).toBe(true);
     expect(evidenceMark('source')).toEqual({ text: 'From its sources, not run', careful: false });
-    expect(evidenceMark('tested')).toEqual({ text: 'Tested', careful: false });
-    expect(freshnessMark('current', '2026-03-01')).toEqual({ text: 'Reviewed 1 Mar 2026', careful: false });
-    expect(freshnessMark('aging', '2026-03-01')).toEqual({ text: 'Reviewed 1 Mar 2026, getting old', careful: true });
-    expect(freshnessMark('stale', '2024-12-31').text).toBe('Reviewed 31 Dec 2024, over a year ago');
+    expect(evidenceMark('tested')).toEqual({ text: 'Example was run', careful: false });
+    expect(freshnessMark('current', '2026-03-01')).toEqual({ text: 'Checked March 2026', careful: false });
+    expect(freshnessMark('aging', '2026-03-01')).toEqual({ text: 'Checked March 2026, getting old', careful: true });
+    expect(freshnessMark('stale', '2024-12-31').text).toBe('Checked December 2024, over a year ago');
     // A day that is still to come counts as none.
-    expect(freshnessMark('unreviewed', '2099-01-01')).toEqual({ text: 'No review date', careful: true });
+    expect(freshnessMark('unreviewed', '2099-01-01')).toEqual({ text: 'No check date', careful: true });
+  });
+
+  it('has a plain name and a place for every kind of work', () => {
+    expect([...SUBJECT_ORDER].sort()).toEqual([...WORKSPACE_IDS].sort());
+    expect(subjectTitle('backend')).toBe('Online services');
+    expect(trustWords({ evidence: 'tested', freshness: 'current', reviewed: '2026-12-31' })).toEqual({
+      text: 'Example was run. Checked December 2026',
+      careful: false,
+    });
   });
 
   it('finds the address in a source, with or without words around it', () => {

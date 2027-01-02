@@ -3,12 +3,14 @@
 // through a shell (the ground rules), and nothing runs inside Nightport.
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { cmdProgram } from './providers/find';
+import { AS_IT_WAS } from './lying-programs';
 
 type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
 function launch(spawn: Spawn, command: string, args: string[], options: SpawnOptions): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: false, ...options });
+    const env = { ...process.env, ...AS_IT_WAS };
+    const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: false, env, ...options });
     child.once('error', reject);
     child.once('spawn', () => {
       child.unref();

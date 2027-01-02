@@ -36,7 +36,7 @@ describe('Codex accounts', () => {
 
   it('keeps names unique and ids distinct', () => {
     accounts.add('Work');
-    expect(() => accounts.add('work')).toThrow(/already a Codex account called work/);
+    expect(() => accounts.add('work')).toThrow(/already a ChatGPT account called work/);
     const second = accounts.add('Work!');
     expect(second.id).toBe('codex-work-2');
     expect(() => accounts.add('   ')).toThrow(/Give the account a name/);
@@ -46,7 +46,7 @@ describe('Codex accounts', () => {
     const a = accounts.add('Work');
     expect(accounts.rename(a.id, 'Job').name).toBe('Job');
     expect(accounts.rename(CODEX_DEFAULT_ID, 'Personal').name).toBe('Personal');
-    expect(() => accounts.rename(a.id, 'personal')).toThrow(/already a Codex account/);
+    expect(() => accounts.rename(a.id, 'personal')).toThrow(/already a ChatGPT account/);
     expect(accounts.list().map((x) => x.name)).toEqual(['Personal', 'Job']);
   });
 

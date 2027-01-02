@@ -11,6 +11,7 @@ import { UserError } from './store/repo';
 // from the page, and never sent anywhere).
 // account: the Nightport account's tokens (electron/account/account.ts; never settable or readable
 // from the page).
+// undo: what the saved copies of files are encrypted with (electron/undo; never settable or readable from the page).
 export const SECRET_NAMES = [
   'tier2',
   'router',
@@ -23,6 +24,7 @@ export const SECRET_NAMES = [
   'meshy',
   'tripo3d',
   'elevenlabs',
+  'undo',
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
@@ -51,6 +53,7 @@ export class Secrets {
   constructor(
     private readonly dir: string,
     private readonly cipher: Cipher,
+    private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 
   /** The file's text, or null when there is none. A failed read or decrypt throws and is asked again. */
@@ -105,6 +108,24 @@ export class Secrets {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * A key Nightport makes for itself, the first time it is asked for. Throws when there is no safe place for it, and
+   * when there is one that can't be read right now: what is encrypted with it would be lost under a new one.
+   */
+  getOrMake(name: SecretName, make: () => string): string {
+    const had = this.read(this.file(name));
+    if (had) return had;
+    // On Linux without a keyring Chromium has a password everybody can look up; what it sealed begins with v10
+    // (tests/qa/linux-keyring). The calls in use refuse there. The ones of the next Electron don't.
+    const open =
+      this.cipher.available() &&
+      !(this.platform === 'linux' && this.cipher.encrypt('made up').subarray(0, 3).toString('latin1') === 'v10');
+    if (!open) throw new UserError(UNAVAILABLE);
+    const made = make();
+    this.write(this.file(name), made);
+    return made;
   }
 
   has(name: SecretName): boolean {
@@ -164,8 +185,7 @@ export class Secrets {
       this.drop(file);
       return;
     }
-    if (!this.cipher.available())
-      throw new UserError("Windows can't encrypt the server's keys for this account, so Nightport won't store them.");
+    if (!this.cipher.available()) throw new UserError(UNAVAILABLE);
     this.write(file, JSON.stringify(values));
   }
 
@@ -196,8 +216,7 @@ export class Secrets {
       this.drop(file);
       return;
     }
-    if (!this.cipher.available())
-      throw new UserError("Windows can't encrypt the sign-in for this account, so Nightport won't store it.");
+    if (!this.cipher.available()) throw new UserError(UNAVAILABLE);
     this.write(file, JSON.stringify(value));
   }
 

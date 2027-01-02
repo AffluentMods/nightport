@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { UpdateStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
@@ -21,8 +21,11 @@ export function UpdateDialog({ status, onClose }: { status: UpdateStatus; onClos
   const restarts = way === 'restart';
   const installing = pressed || status.state === 'installing';
 
-  useEffect(() => {
-    ref.current?.showModal();
+  useLayoutEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    // Closed before it leaves the page: that is what gives the focus back.
+    return () => d?.close();
   }, []);
 
   // Chats finish and start while this is up.

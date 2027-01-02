@@ -34,6 +34,7 @@ import { KnowledgePanel } from '../roblox/KnowledgePanel';
 import { GameProofs } from './GameProofs';
 import { Icon, type IconName } from './Icon';
 import './studio.css';
+import './project-overview.css';
 import './checks.css';
 
 const when = (ms: number) => formatWhen(new Date(ms).toISOString().slice(0, 19)).replace(/^Just/, 'just');

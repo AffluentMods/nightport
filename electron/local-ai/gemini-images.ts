@@ -50,7 +50,7 @@ export class GeminiImages {
 
   private async call(route: string, init: RequestInit = {}): Promise<Response> {
     const key = this.deps.key();
-    if (!key) throw new UserError('There is no Gemini API key. Add one in Settings, Images and local AI.');
+    if (!key) throw new UserError('There is no Gemini API key. Add one in Settings, Extra tools.');
     return (this.deps.fetch ?? fetch)(`${GEMINI_API}${route}`, {
       ...init,
       redirect: 'error',
@@ -126,7 +126,7 @@ async function refusal(r: Response, key: string | null): Promise<UserError> {
     // not JSON
   }
   if (r.status === 400 && /api key/i.test(detail))
-    return new UserError('Gemini refused the API key. Check it in Settings, Images and local AI.');
+    return new UserError('Gemini refused the API key. Check it in Settings, Extra tools.');
   if (r.status === 401 || r.status === 403)
     return new UserError(`Gemini refused the request (${r.status}). ${detail}`.trim());
   if (r.status === 429)

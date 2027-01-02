@@ -1380,7 +1380,12 @@ export class AndroidService {
     const t = this.now();
     const idx = this.armed.findIndex((a) => a.key === key && t - a.at < ARMED_MS);
     if (idx < 0)
-      return `Nightport has no approved card for this exact ${name} call, so nothing ran. Ask again: every acting Android step, and every step on a phone, needs its own OK.`;
+      return (
+        `Nightport holds no approval for this exact ${name} call, so nothing ran. This is not a no from the user: ` +
+        'the question never reached Nightport, or its yes was used up already or is older than 10 minutes. Every ' +
+        'acting Android step, and every step on a phone, needs its own. Try the same step once more. If you read ' +
+        "this again, stop trying and tell the user that this chat's Android steps run without asking Nightport first."
+      );
     const armed = this.armed.splice(idx, 1)[0]!;
     if (!this.d.locks.isLeaseValid(ANDROID_LOCK, armed.chatId, armed.generation))
       return 'The Android device lock changed while the card was open. Nothing ran; ask again.';

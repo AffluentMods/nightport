@@ -10,6 +10,11 @@ export const REDACTION_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
   ['aws', /AKIA[0-9A-Z]{16}/g],
   ['slack', /xox[abposr]-[A-Za-z0-9-]{10,}/g],
   ['private_key', /-----BEGIN [A-Z ]*?PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*?PRIVATE KEY-----/g],
+  // A sign-in in a request's header. With a digit in it, or long: `Bearer YOUR_TOKEN` survives.
+  ['bearer', /\bBearer\s+(?:(?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{16,}|[A-Za-z0-9._~+/=-]{40,})/gi],
+  // Nightport's own: a chat's key on its pipe (as a variable, or as name and value), and the browser's pairing code.
+  ['crew_key', /NIGHTPORT_CREW_KEY[\\"']*(?:\s*,\s*[\\"']*value[\\"']*)?\s*[:=]\s*[\\"']*[0-9a-f]{24,}/gi],
+  ['browser_pairing', /nightport-browser:\d{1,5}:[A-Za-z0-9_-]{16,}/g],
   // Only values that look like secrets: 16+ key characters with at least one letter and one digit,
   // so code such as `token = getToken()` or `password: str` survives.
   [

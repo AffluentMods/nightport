@@ -290,6 +290,23 @@ describe('local AI and images', () => {
     await expect(ai.makeImage({ chatId, prompt: 'three', maker: 'local', by: 'claude' })).resolves.toBeTruthy();
   });
 
+  it('counts the pictures made for projects too', async () => {
+    const ai = make();
+    ai.setGeminiDailyLimit(2);
+    await ai.makeImage({ chatId, prompt: 'one', by: 'affluent' });
+    const row = db.prepare(
+      "INSERT INTO create_jobs (id, game_id, provider, asset_kind, prompt, poly_tier, status, created_at, updated_at) VALUES (?, '1', ?, 'picture', 'x', 'low_poly', ?, ?, 0)",
+    );
+    row.run('failed', 'gemini', 'failed', now.getTime());
+    row.run('free', 'local', 'completed', now.getTime());
+    row.run('yesterday', 'gemini', 'completed', now.getTime() - 86_400_000);
+    expect(ai.geminiToday()).toBe(1);
+    row.run('going', 'gemini', 'running', now.getTime());
+    expect(ai.geminiToday()).toBe(2);
+    expect(() => ai.checkPicture('three', 'gemini')).toThrow(/2 Gemini images allowed today/);
+    expect(ai.checkPicture('three', 'local')).toBe('local');
+  });
+
   it('refuses an empty or very long description, and says how to set a maker up', async () => {
     const ai = make();
     await expect(ai.makeImage({ chatId, prompt: '  ', by: 'claude' })).rejects.toThrow(UserError);
@@ -341,7 +358,7 @@ describe('local AI and images', () => {
     const link = card.sections[0]!.rows[0]!.link;
     expect(link).toMatchObject({ kind: 'chatFile' });
     expect(link && 'path' in link && link.path).toMatch(/^artifacts\/2026-11-19 153005 a tall lighthouse\.png$/);
-    expect(card.sections[0]!.rows[1]!.text).toBe('Made by ComfyUI on this PC, free.');
+    expect(card.sections[0]!.rows[1]!.text).toBe('Made by ComfyUI on this computer, free.');
     expect((await operator.run('image', '', chat)).title).toBe('What should the image show?');
     // My description went to the image maker, not into a message.
     expect((db.prepare('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n).toBe(0);

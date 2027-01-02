@@ -1,23 +1,29 @@
-// The Usage limits page as it runs: a finished turn reads the numbers again, never who is signed in.
+// The page with a limit for each project as it runs: what is read when, and that the plans on it are those of Plans and
+// usage.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('react', async (real) => ({ ...(await real<object>()), ...(await import('../fakes/page-hooks')).hooks }));
 const calls = vi.hoisted(() => ({
-  tiers: vi.fn(),
-  status: vi.fn(),
+  state: vi.fn(),
   recheck: vi.fn(),
+  check: vi.fn(),
   tell: (_e: { event: { kind: string; busy: boolean } }): void => undefined,
+}));
+const claude = { key: 'claude', provider: 'claude', id: null, name: 'Claude' };
+const codex = { key: 'codex', provider: 'codex', id: null, name: 'ChatGPT' };
+const gemini = { key: 'gemini', provider: 'gemini', id: null, name: 'Gemini' };
+const plans = { claude: { available: true }, codex: null, gemini: null };
+vi.mock('../../src/settings/plans', async (real) => ({
+  ...(await real<object>()),
+  usePlans: () => ({ accounts: [claude, codex, gemini], plans, checking: false, check: calls.check }),
 }));
 vi.mock('../../src/api', () => {
   const ok = (data: unknown) => Promise.resolve({ ok: true, data });
   return {
     api: {
-      usage: { plan: () => ok({ plan: null }) },
-      budgets: { tiers: calls.tiers, recheck: calls.recheck },
-      orchestrator: { state: () => ok({ connected: ['codex'], games: [] }) },
-      settings: { get: () => ok({ apiKeys: {} }) },
-      connections: { list: () => ok([]) },
-      providers: { status: calls.status },
+      usage: { report: () => ok({ periods: [{ key: 'month', rows: [{ provider: 'codex' }] }] }) },
+      budgets: { recheck: calls.recheck },
+      orchestrator: { state: calls.state },
       chats: {
         onEvent: (listener: typeof calls.tell) => {
           calls.tell = listener;
@@ -34,18 +40,41 @@ vi.mock('../../src/components/loadingPhase', () => ({ useLoadingPhase: (l: boole
 import { UsageLimitsPane } from '../../src/components/OrchestratorPane';
 import { draw } from '../fakes/page-hooks';
 
-const signedIn = (ok: boolean) => ({ ok: true, data: [{ id: 'codex', ok, detail: '', signIn: '' }] });
+const state = (used: number) => ({
+  ok: true,
+  data: {
+    connected: [],
+    games: [
+      {
+        gameId: '7',
+        gameName: 'Harbor Notes',
+        status: 'idle',
+        usage: { globalPercent: used },
+        budget: {
+          windowKind: 'weekly',
+          globalMaxPercent: null,
+          perProvider: {},
+          onLimitReached: 'pause',
+          paused: false,
+        },
+      },
+    ],
+  },
+});
+const onBack = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
-  const plans = { ok: true, data: [{ provider: 'codex', tierId: 'tier_20', calibrated: true }] };
-  calls.tiers.mockReset().mockResolvedValue(plans);
-  calls.recheck.mockReset().mockResolvedValue(plans);
-  calls.status.mockReset().mockResolvedValue(signedIn(false));
+  onBack.mockReset();
+  calls.check.mockReset();
+  calls.recheck.mockReset().mockResolvedValue({ ok: true, data: [] });
+  calls.state.mockReset().mockResolvedValue(state(3));
 });
 afterEach(() => vi.useRealTimers());
 
 const open = async () => {
-  const page = draw(UsageLimitsPane, { onError: (m) => expect.fail(m) } as Parameters<typeof UsageLimitsPane>[0]);
+  const page = draw(UsageLimitsPane, { onBack, onError: (m: string) => expect.fail(m) } as Parameters<
+    typeof UsageLimitsPane
+  >[0]);
   await page.settle();
   return {
     ...page,
@@ -57,71 +86,50 @@ const open = async () => {
   };
 };
 
-it('reads who is signed in when it opens, when asked to check again and when Settings closes over it', async () => {
+it('has the plans of Plans and usage, and the way back there', async () => {
   const page = await open();
-  expect(calls.status).toHaveBeenCalledTimes(1);
-  expect(page.find('limits-no-plans')).not.toBeNull();
+  // The ones that say how much is left, and the ones that answered this month: the same rule as on that page.
+  expect(page.find((e) => 'accounts' in e)).toMatchObject({ accounts: [claude, codex], plans });
+  (page.find('limits-back') as unknown as { onClick(): void }).onClick();
+  expect(onBack).toHaveBeenCalledTimes(1);
+});
 
+it('reads the shares again after turns, once for several that end together', async () => {
+  const page = await open();
+  expect(calls.state).toHaveBeenCalledTimes(1);
   await page.turnsEnd(10);
   await page.turnsEnd(1);
-  expect(calls.tiers).toHaveBeenCalledTimes(3);
-  expect(calls.status).toHaveBeenCalledTimes(1);
-  // What it read about sign-ins still holds.
-  expect(page.find('limits-no-plans')).not.toBeNull();
+  expect(calls.state).toHaveBeenCalledTimes(3);
+  // No AI is asked about its plan for that.
+  expect(calls.check).not.toHaveBeenCalled();
+});
 
-  // Signed in from Settings, which opened over the page.
+it('looks again when Settings closes over it, and when asked to', async () => {
+  const page = await open();
   page.props({ settingsOpen: true });
   await page.settle();
-  expect(calls.status).toHaveBeenCalledTimes(1);
-  calls.status.mockResolvedValue(signedIn(true));
+  expect(calls.check).not.toHaveBeenCalled();
   page.props({ settingsOpen: false });
   await page.settle();
-  expect(calls.status).toHaveBeenCalledTimes(2);
-  expect(page.find('limits-no-plans')).toBeNull();
+  expect(calls.check).toHaveBeenCalledWith(false);
 
-  const plans = page.find((e) => e.testId === 'limits-plans-group') as {
+  const group = page.find((e) => e.testId === 'limits-plans-group') as {
     actions: { props: { onClick(): void } };
   } | null;
-  plans!.actions.props.onClick();
+  group!.actions.props.onClick();
   await page.settle();
+  expect(calls.check).toHaveBeenLastCalledWith(true);
   expect(calls.recheck).toHaveBeenCalledTimes(1);
-  expect(calls.status).toHaveBeenCalledTimes(3);
 });
 
-it('shows the newest numbers, however long the sign-ins took', async () => {
-  const plan = (dollarCap: number) => ({
-    ok: true,
-    data: [{ provider: 'codex', tierId: 'tier_20', calibrated: true, dollarCap }],
-  });
-  calls.status.mockResolvedValue(signedIn(true));
-  calls.tiers.mockResolvedValue(plan(1));
-  const page = await open();
-  const shown = () => (page.find((e) => 'plan' in e)?.plan as { dollarCap: number }).dollarCap;
-  expect(shown()).toBe(1);
-
-  // Settings closes over the page: the sign-ins are asked for, and a turn ends before they answer.
+it('waits for the first reading even when a turn ends meanwhile', async () => {
   let answer: (v: unknown) => void = () => undefined;
-  calls.status.mockReturnValue(new Promise((done) => (answer = done)));
-  page.props({ settingsOpen: true });
-  await page.settle();
-  page.props({ settingsOpen: false });
-  await page.settle();
-  calls.tiers.mockResolvedValue(plan(2));
-  await page.turnsEnd(1);
-  expect(shown()).toBe(2);
-  answer(signedIn(true));
-  await page.settle();
-  expect(shown()).toBe(2);
-});
-
-it('waits for the first reading even when a turn ends meanwhile, so no plan shows that then goes away', async () => {
-  let answer: (v: unknown) => void = () => undefined;
-  calls.status.mockReturnValue(new Promise((done) => (answer = done)));
+  calls.state.mockReturnValueOnce(new Promise((done) => (answer = done)));
   const page = await open();
   await page.turnsEnd(1);
   expect(page.find('usage-limits-loading')).not.toBeNull();
-  answer(signedIn(false));
+  answer(state(3));
   await page.settle();
   expect(page.find('usage-limits-loading')).toBeNull();
-  expect(page.find('limits-no-plans')).not.toBeNull();
+  expect(page.find('limit-project-7')).not.toBeNull();
 });

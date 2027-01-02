@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { UpdateStatus } from '../electron/shared/types';
 import { api, unwrap } from './api';
+import { isRemote } from './remote/bridge';
 import { hasDesktopBridge } from './public-ui/profilesStore';
 
 // How the updater stands (electron/update/updater.ts), told by the main process: one copy for the
@@ -17,7 +18,7 @@ export function setUpdateStatus(next: UpdateStatus): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  if (!stop && hasDesktopBridge()) {
+  if (!stop && hasDesktopBridge() && !isRemote) {
     let told = false;
     stop = api.update.onChanged((s) => {
       told = true;

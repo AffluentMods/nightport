@@ -3,8 +3,11 @@
 //   "run"    asks permission for a Bash command, then reports the result
 //   ".env"   tries to read .env and is stopped by the deny rules
 //   "slow"   streams for a long time (for interrupt tests)
+//   "delete by command: a.txt, b.txt" has a command take those away in its folder, without asking
+//     ("delete by command slowly: a.txt": and works on for a while after)
 //   "secret" replies with a fake API key (for redaction tests)
 //   "make an artifact" writes notes.md and mockup.html into the chat's artifacts folder
+//   "birthday card page" writes index.html into its folder, and says nothing of an address
 //   "what do you know about me" replies with what it was told at the start (memory, skills)
 //   "background job" starts a background shell task that keeps going until it's stopped
 //   "subagent" runs a foreground subagent task that ends with the turn
@@ -350,6 +353,12 @@ export class FakeSession implements ProviderSession {
           mkdirSync(path.dirname(file), { recursive: true });
           writeFileSync(file, String(input.content));
           said = `Wrote ${String(input.file_path)}.`;
+        } else if (name === 'Read') {
+          said = `Read ${String(input.file_path ?? 'file')}.`;
+        } else if (name === 'Edit') {
+          said = `Edited ${String(input.file_path ?? 'file')}.`;
+        } else if (name === 'TodoWrite') {
+          said = 'Updated to-do list.';
         } else said = await this.crewStep(name!, input);
       } catch (e) {
         ok = false;
@@ -359,6 +368,16 @@ export class FakeSession implements ProviderSession {
     }
     await this.reply(`${lead}${said}`);
     return true;
+  }
+
+  /** What a command of the model's own does to the files, with nothing else said about it: the looks around a message must find what it did by themselves. */
+  private async deleteByCommand(files: string[], slowly: boolean): Promise<void> {
+    const toolUseId = `toolu_${randomUUID()}`;
+    const command = process.platform === 'win32' ? `del ${files.join(' ')}` : `rm ${files.join(' ')}`;
+    this.emit({ kind: 'tool-start', toolUseId, tool: 'Bash', input: { command } });
+    for (const f of files) rmSync(path.join(this.opts.cwd, f));
+    this.emit({ kind: 'tool-end', toolUseId, ok: true, output: '' });
+    await this.reply(slowly ? 'Deleted them, and now I read the rest. '.repeat(12) : 'Deleted them.', slowly ? 4 : 6);
   }
 
   private async crewStep(name: string, input: Record<string, unknown>): Promise<string> {
@@ -456,6 +475,8 @@ export class FakeSession implements ProviderSession {
 
   private async script(lower: string, original: string): Promise<void> {
     await sleep(10);
+    const gone = /delete by command( slowly)?: ([\w.-]+(?:, [\w.-]+)*)/i.exec(original);
+    if (gone) return this.deleteByCommand(gone[2]!.split(', '), gone[1] !== undefined);
     // As Nightport's assistant: each "do: {json}" line is one nightport_do call, then a short answer.
     if (original.includes("You are Nightport's assistant")) {
       // Like a model that follows its brief: it passes on what it read and what it couldn't do, and
@@ -533,8 +554,9 @@ export class FakeSession implements ProviderSession {
       await this.reply(handoff ? `The handoff says: ${handoff[1]}` : 'Nobody told me.');
       return;
     }
-    // A huddle on a "quick plan" topic: a view in round 1, AGREE after, and the plan when asked.
-    if (original.includes('From Nightport (management)')) {
+    // A huddle on a "quick plan" topic: a view in round 1, AGREE after, and the plan when asked. Not a message
+    // of mine that brings the answer of one along.
+    if (original.includes('From Nightport (management)') && !original.includes('<huddle_handoff>')) {
       const begins =
         original.includes('the user started a huddle with you') || original.includes("words, not the user's:");
       if (lower.includes('quick plan') && begins) this.quickHuddle = true;
@@ -555,7 +577,11 @@ export class FakeSession implements ProviderSession {
         return;
       }
       if (this.quickHuddle) {
-        if (original.includes('You write it up for everyone') || original.includes('Now write the final plan'))
+        if (
+          original.includes('You write it up for everyone') ||
+          original.includes('Now write the final plan') ||
+          original.includes('Now write the user the final')
+        )
           await this.reply('Retries for the uploader.\n\n## Claude\nThe parser.\n\n## Codex\nThe tests.');
         else if (begins)
           await this.reply(`Split it: ${this.providerId === 'claude' ? 'Claude the parser' : 'Codex the tests'}.`);
@@ -852,7 +878,15 @@ export class FakeSession implements ProviderSession {
         this.answers.set(requestId, resolve);
         this.emit({
           kind: 'permission',
-          request: { requestId, toolUseId, tool: 'Bash', input, description: 'Run a shell command', canRemember: true },
+          request: {
+            requestId,
+            toolUseId,
+            tool: 'Bash',
+            input,
+            description: 'Run a shell command',
+            descriptionSource: 'provider',
+            canRemember: true,
+          },
         });
       });
       this.emit({ kind: 'permission-resolved', requestId, toolUseId, allowed: answer.allow });
@@ -936,6 +970,16 @@ export class FakeSession implements ProviderSession {
         this.emit({ kind: 'tool-end', toolUseId: id, ok, output: ok ? '12 passed' : '11 passed, 1 failed' });
       }
       await this.reply(`Changed the code: wrote ${file}.`);
+      return;
+    }
+    if (lower.includes('birthday card page') && !this.opts.readOnly) {
+      const toolUseId = `toolu_${randomUUID()}`;
+      const content =
+        '<!doctype html>\n<title>For Ada</title>\n<body style="background:#ffc46b;text-align:center">\n<h1>Happy birthday</h1>\n<p>Cake at four.</p>\n';
+      this.emit({ kind: 'tool-start', toolUseId, tool: 'Write', input: { file_path: 'index.html', content } });
+      writeFileSync(path.join(this.opts.cwd, 'index.html'), content);
+      this.emit({ kind: 'tool-end', toolUseId, ok: true, output: 'Wrote index.html' });
+      await this.reply('Your page is ready. It is one file, and it opens in any browser.');
       return;
     }
     if (lower.includes('make an artifact') && this.opts.chatFolder) {
@@ -1097,6 +1141,8 @@ export class FakeSession implements ProviderSession {
 
   async interrupt(): Promise<void> {
     this.interrupted = true;
+    // As the real ones do: a stop answers the question that is open with No.
+    for (const id of [...this.answers.keys()]) this.answerPermission(id, { allow: false });
   }
 
   private readonly tasks = new Map<string, string>();

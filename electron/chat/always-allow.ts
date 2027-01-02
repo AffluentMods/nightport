@@ -1,6 +1,6 @@
 // Files I said "Always allow" for on a permission card: a model asking to read or change one of
 // them again, in any chat, gets yes without a card. Kept in the settings table on this PC; removed
-// from Settings, Recording and privacy. Nightport's deny rules still win: a file no model may read never asks.
+// from Settings, Privacy. Nightport's deny rules still win: a file no model may read never asks.
 import path from 'node:path';
 import type { Store } from '../store/repo';
 

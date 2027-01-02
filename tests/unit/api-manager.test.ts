@@ -136,6 +136,6 @@ describe('model-profile chats', () => {
   it('says plainly when the chat has no profile', () => {
     const project = store.addProject(dir, 'demo');
     const chat = store.createChat(project.id, 'Nobody', 'api');
-    expect(() => manager.send(chat.id, 'hello')).toThrow(/no model profile/);
+    expect(() => manager.send(chat.id, 'hello')).toThrow(/was removed.*Choose another one/);
   });
 });

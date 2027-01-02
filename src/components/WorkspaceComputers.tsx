@@ -1,6 +1,6 @@
 // My other PCs on the Workspace page: what each one showed when it was last read, and the dialog where I
 // let one see this PC, ask to see another, and take either back. How they talk is electron/computers.
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import type { ComputersStatus, SourceView } from '../../electron/computers/service';
 import { api, unwrap } from '../api';
 import { useRecording } from '../recording';
@@ -37,7 +37,7 @@ export function useComputers() {
 export function sourceLine(s: Pick<SourceView, 'state' | 'problem' | 'readAt'>, now: number): string {
   if (s.state === 'online') return 'Online';
   if (s.state === 'waiting') return `Waiting for a yes there${s.problem ? `. ${s.problem}` : ''}`;
-  if (s.state === 'removed') return s.problem ?? "That PC doesn't let this one see its workspace.";
+  if (s.state === 'removed') return s.problem ?? "That computer doesn't let this one see its workspace.";
   const last = s.readAt === null ? 'Offline, nothing recent to show' : `Offline, last read ${homeAgo(s.readAt, now)}`;
   return s.problem ? `${last}. ${s.problem}` : last;
 }
@@ -66,7 +66,7 @@ export function OtherPcsDialog({
   const [news, setNews] = useState('');
   const [invite, setInvite] = useState<{ link: string; expiresAt: number } | null>(null);
   const [line, setLine] = useState('');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
     return () => {
@@ -102,15 +102,15 @@ export function OtherPcsDialog({
       onChanged();
     }
   };
-  const nameOf = (name: string, i: number, hide = recording.on) => (hide ? `Other PC ${i + 1}` : name);
+  const nameOf = (name: string, i: number, hide = recording.on) => (hide ? `Other computer ${i + 1}` : name);
   const setSharing = (on: boolean) => {
     if (!on) setInvite(null);
     void act(() => unwrap(api.computers.setSharing({ on })));
   };
   const removeReader = async (reader: string, name: string) => {
     const yes = await confirmDialog({
-      title: `Stop ${name} from seeing this PC?`,
-      body: 'It gets nothing new from now on. What it read before is deleted there when it next reaches this PC.',
+      title: `Stop ${name} from seeing this computer?`,
+      body: 'It gets nothing new from now on. What it read before is deleted there when it next reaches this computer.',
       confirm: 'Remove',
       danger: true,
     });
@@ -119,7 +119,7 @@ export function OtherPcsDialog({
   const unfollow = async (source: string, name: string) => {
     const yes = await confirmDialog({
       title: `Remove ${name} from this page?`,
-      body: 'What this PC read of it is deleted here. Nothing changes on that PC.',
+      body: 'What this computer read of it is deleted here. Nothing changes on that computer.',
       confirm: 'Remove',
       danger: true,
     });
@@ -142,11 +142,11 @@ export function OtherPcsDialog({
         <div className="modal-head">
           <div>
             <h2 id={`${id}-title`} ref={title} tabIndex={-1}>
-              Other PCs
+              Other computers
             </h2>
             <p className="muted">
-              See the teams and chats of all your PCs here, over your own network. It only shows them: nothing on
-              another PC can be opened or changed.
+              See the teams and chats of all your computers here, over your own network. It only shows them: nothing on
+              another computer can be opened or changed.
             </p>
           </div>
           <button type="button" className="ghost icon-only" aria-label="Close" onClick={onClose}>
@@ -162,7 +162,7 @@ export function OtherPcsDialog({
               {problem}
             </p>
           )}
-          {!status && <p className="muted">{failed ? "Your other PCs couldn't be read." : 'Reading...'}</p>}
+          {!status && <p className="muted">{failed ? "Your other computers couldn't be read." : 'Reading...'}</p>}
           {status && (
             <>
               {asking > 0 && (
@@ -170,7 +170,7 @@ export function OtherPcsDialog({
                   {status.asking.map((a, i) => (
                     <SettingRow
                       key={a.id}
-                      label={`${nameOf(a.name, i)} asks to see this PC`}
+                      label={`${nameOf(a.name, i)} asks to see this computer`}
                       hint={
                         <>
                           Let it in only if its screen shows <strong className="wm-code">{a.code}</strong> too.
@@ -197,7 +197,7 @@ export function OtherPcsDialog({
                         onClick={() =>
                           void act(
                             () => unwrap(api.computers.approve({ id: a.id })),
-                            `${nameOf(a.name, i)} can see this PC now.`,
+                            `${nameOf(a.name, i)} can see this computer now.`,
                           )
                         }
                         data-testid="wm-pcs-approve"
@@ -209,7 +209,7 @@ export function OtherPcsDialog({
                 </SettingsGroup>
               )}
 
-              <SettingsGroup title="PCs you see here" testId="wm-pcs-sources">
+              <SettingsGroup title="Computers you see here" testId="wm-pcs-sources">
                 {status.sources.map((s, i) => {
                   const name = nameOf(s.name, i, recording.on || s.snapshot?.recording === true);
                   return (
@@ -241,8 +241,8 @@ export function OtherPcsDialog({
                 })}
                 <SettingRow
                   stack
-                  label="Add a PC"
-                  hint="On the other PC, open Workspace, then Other PCs. Turn on that it can be seen, make an invitation and paste its line here."
+                  label="Add a computer"
+                  hint="On the other computer, open Workspace, then Other computers. Turn on that it can be seen, make an invitation and paste its line here."
                   htmlFor={`${id}-line`}
                 >
                   <form
@@ -275,11 +275,11 @@ export function OtherPcsDialog({
               </SettingsGroup>
 
               <SettingsGroup
-                title="PCs that see this one"
+                title="Computers that see this one"
                 description="They get the names of your projects, teams and chats, and who is working. Never a message, a file, a path or a key."
                 testId="wm-pcs-readers"
               >
-                <SettingRow label="Let my other PCs see this one" htmlFor={`${id}-share`}>
+                <SettingRow label="Let my other computers see this one" htmlFor={`${id}-share`}>
                   <input
                     id={`${id}-share`}
                     type="checkbox"
@@ -318,7 +318,7 @@ export function OtherPcsDialog({
                   <SettingRow
                     stack
                     label="Your invitation"
-                    hint="Paste this line on the other PC within 10 minutes. It works once, and you still say yes here."
+                    hint="Paste this line on the other computer within 10 minutes. It works once, and you still say yes here."
                     htmlFor={`${id}-invite`}
                   >
                     <div className="wm-pcs-form">
@@ -349,9 +349,11 @@ export function OtherPcsDialog({
                 )}
                 {status.sharing && (!invite || old) && (
                   <SettingRow
-                    label="Invite a PC"
+                    label="Invite a computer"
                     hint={
-                      old ? 'That invitation is too old now. Make a new one.' : 'Makes a line to paste on the other PC.'
+                      old
+                        ? 'That invitation is too old now. Make a new one.'
+                        : 'Makes a line to paste on the other computer.'
                     }
                   >
                     <button

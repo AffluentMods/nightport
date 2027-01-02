@@ -5,7 +5,7 @@
 export interface Relayed {
   /** "Main flow", or null for a chat that was closed. */
   title: string | null;
-  /** The model's name as it was written: "Claude", "Codex". */
+  /** The model's name as it was written: "Claude", "ChatGPT" ("Codex" before 2.0). */
   model: string | null;
   chatId: number;
   /** "Dec 22, 10:42 AM", when it was sent (or last changed); null for one that went straight through. */

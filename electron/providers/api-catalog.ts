@@ -1,6 +1,7 @@
 // What a connection can reach: its models, and whether it works at all (a list call is the
 // cheapest real check: it proves the address and the key without spending tokens). Plain fetch,
 // no SDKs, so it is tested with a fake fetch. No Electron imports.
+import { KEY_REFUSED, NOT_REACHED, NO_ANSWER } from '../shared/check-reasons';
 import type { Connection } from '../shared/profiles';
 import { TransportError, discard, providerFetch, readCapped, type Fetch, type Lookup } from './http-guard';
 
@@ -67,13 +68,16 @@ export function parseCatalog(kind: Connection['kind'], body: unknown): CatalogMo
  */
 export function failureText(status: number): string {
   return status === 401 || status === 403
-    ? 'the key was refused'
+    ? KEY_REFUSED
     : status === 404
       ? 'nothing at that address'
       : status === 429
         ? 'too many requests (rate limit or out of credit)'
         : `error ${status}`;
 }
+
+/** OpenRouter gives its models to anyone, so the list proves nothing about the key: it has an address for that. */
+const listsWithoutKey = (url: string) => new URL(url).hostname === 'openrouter.ai';
 
 export async function listModels(
   conn: Pick<Connection, 'kind' | 'baseUrl'>,
@@ -90,7 +94,8 @@ export async function listModels(
     const res = await providerFetch(fetchImpl, req.url, { headers: req.headers, signal: ctrl.signal }, lookup);
     if (!res.ok) {
       discard(res);
-      throw new CatalogError(failureText(res.status));
+      // Google answers 400, not 401, to a key it doesn't know; this call has nothing else to be wrong about.
+      throw new CatalogError(conn.kind === 'gemini' && res.status === 400 ? KEY_REFUSED : failureText(res.status));
     }
     let body: unknown;
     try {
@@ -100,13 +105,23 @@ export async function listModels(
         e instanceof TransportError ? 'the model list was too large' : "the reply wasn't a model list",
       );
     }
+    if (key && listsWithoutKey(req.url)) {
+      const own = await providerFetch(
+        fetchImpl,
+        new URL('key', req.url).href,
+        { headers: req.headers, signal: ctrl.signal },
+        lookup,
+      );
+      discard(own);
+      if (own.status === 401 || own.status === 403) throw new CatalogError(KEY_REFUSED);
+    }
     return parseCatalog(conn.kind, body).sort((a, b) => a.id.localeCompare(b.id));
   } catch (e) {
-    if (ctrl.signal.aborted) throw new CatalogError('no answer within 15 seconds');
+    if (ctrl.signal.aborted) throw new CatalogError(NO_ANSWER);
     if (e instanceof CatalogError) throw e;
     if (e instanceof TransportError) throw new CatalogError(e.message.replace(/\.$/, ''));
     // The network's own message can carry addresses or more: a plain reason instead.
-    throw new CatalogError("couldn't reach it");
+    throw new CatalogError(NOT_REACHED);
   } finally {
     clearTimeout(timer);
   }

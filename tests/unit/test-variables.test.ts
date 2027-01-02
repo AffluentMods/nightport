@@ -18,12 +18,12 @@ function files(dir: string): string[] {
 const rel = (p: string) => path.relative(ELECTRON, p).replaceAll('\\', '/');
 
 describe('the variables a test run is steered by', () => {
-  it('are read in main.ts and paths.ts, by the stand-ins, and by the memory server for its own key', () => {
+  it('are read in main.ts and paths.ts, by the stand-ins (the free AI has its own), and by the memory server for its own key', () => {
     const readers = files(ELECTRON)
       .filter((f) => READS.test(readFileSync(f, 'utf8')))
       .map(rel)
       .sort();
-    expect(readers).toEqual(['main.ts', 'memory/stdio-server.ts', 'paths.ts', 'providers/fake.ts']);
+    expect(readers).toEqual(['ipc/free-ai.ts', 'main.ts', 'memory/stdio-server.ts', 'paths.ts', 'providers/fake.ts']);
   });
 
   it('count for nothing in an installed app', () => {
@@ -37,5 +37,13 @@ describe('the variables a test run is steered by', () => {
       });
       expect(loose).toEqual([]);
     }
+  });
+
+  it('the pretend free AI is made only in a test run', () => {
+    const text = readFileSync(path.join(ELECTRON, 'ipc', 'free-ai.ts'), 'utf8');
+    const makes = text.split(/\r?\n/).filter((l) => l.includes('forTests(') && !l.startsWith('function forTests('));
+    expect(makes.map((l) => l.trim())).toEqual(['...(o.testRun ? forTests(root) : {}),']);
+    const main = readFileSync(path.join(ELECTRON, 'main.ts'), 'utf8');
+    expect(main.match(/\btestRun: .*/g)).toEqual(['testRun: fakeProviders,']);
   });
 });

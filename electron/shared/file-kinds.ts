@@ -68,6 +68,8 @@ export const MEDIA_MIME: Readonly<Record<string, string>> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+  // Not trusted: only ever the src of an <img>, where a picture runs no script and loads nothing from outside.
+  '.svg': 'image/svg+xml',
   '.wav': 'audio/wav',
   '.mp3': 'audio/mpeg',
   '.ogg': 'audio/ogg',

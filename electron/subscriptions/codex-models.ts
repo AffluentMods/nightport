@@ -3,6 +3,7 @@
 // signs in and talks to OpenAI itself, and Nightport never touches the Codex credential.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { appFamily, endTree } from '../process-tree';
 import { EFFORT_LEVELS, type EffortLevel, type ModelOption, type PlanUsage, type PlanWindow } from '../shared/types';
 
 export interface CodexModel {
@@ -56,6 +57,7 @@ export function codexAppServer<T>(
       windowsHide: true,
       ...(o.env ? { env: o.env } : {}),
     });
+    appFamily.add(child);
     const waiting = new Map<number, { ok(v: unknown): void; fail(e: Error): void }>();
     let next = 1;
     let done = false;
@@ -64,16 +66,16 @@ export function codexAppServer<T>(
       if (done) return;
       done = true;
       clearTimeout(timer);
-      child.kill();
-      for (const w of waiting.values()) w.fail(err ?? new Error('Codex stopped.'));
+      endTree(child);
+      for (const w of waiting.values()) w.fail(err ?? new Error('ChatGPT stopped.'));
       if (err) reject(err);
       else resolve(value as T);
     };
-    const timer = setTimeout(() => finish(new NoAnswerError("Codex didn't answer in time.")), o.timeoutMs ?? 20_000);
+    const timer = setTimeout(() => finish(new NoAnswerError("ChatGPT didn't answer in time.")), o.timeoutMs ?? 20_000);
     const send = (m: object) => child.stdin!.write(`${JSON.stringify(m)}\n`);
     const ask: Ask = (method, params = {}) =>
       new Promise((ok, fail) => {
-        if (done) return fail(new Error('Codex stopped.'));
+        if (done) return fail(new Error('ChatGPT stopped.'));
         const id = next++;
         waiting.set(id, { ok, fail });
         send({ id, method, params });
@@ -81,7 +83,7 @@ export function codexAppServer<T>(
 
     child.on('error', (e) => finish(e));
     child.on('exit', (code) =>
-      finish(new Error(`Codex stopped before answering (exit code ${code}). ${stderr.trim().slice(-300)}`.trim())),
+      finish(new Error(`ChatGPT stopped before answering (exit code ${code}). ${stderr.trim().slice(-300)}`.trim())),
     );
     child.stderr!.setEncoding('utf8');
     child.stderr!.on('data', (d: string) => {
@@ -99,7 +101,7 @@ export function codexAppServer<T>(
       const w = waiting.get(m.id);
       if (!w) return;
       waiting.delete(m.id);
-      if (m.error) w.fail(new Error(`Codex: ${m.error.message ?? 'error'}`));
+      if (m.error) w.fail(new Error(`ChatGPT: ${m.error.message ?? 'error'}`));
       else w.ok(m.result);
     });
     ask('initialize', { clientInfo: { name: 'nightport', title: 'Nightport', version: '0.1.0' } })
@@ -182,7 +184,7 @@ export function codexPlanUsage(r: CodexRateLimits, now = Date.now()): PlanUsage 
     available: windows.length > 0,
     plan: r.rateLimits?.planType ?? null,
     windows,
-    note: windows.length ? null : "Codex didn't report its plan's limits.",
+    note: windows.length ? null : "ChatGPT didn't report its plan's limits.",
     checkedAt: now,
   };
 }

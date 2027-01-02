@@ -66,10 +66,27 @@ describe('the changes a phone may see', () => {
     expect((await phoneChangeDiff(deps, 'src/a.ts')).diff).toContain('-one');
   });
 
+  it("says which of the project's own filters were off", async () => {
+    put('src/a.ts', 'two\n');
+    expect(await phoneChanges(deps)).not.toHaveProperty('filtersOff');
+    git('config', 'filter.caps.clean', 'tr a-z A-Z');
+    expect((await phoneChanges(deps)).filtersOff).toEqual(['caps']);
+  });
+
+  it('its mark stays while nothing is written, and is another one once a file is, with the same number of lines too', async () => {
+    put('src/a.ts', 'two\n');
+    const { seen } = await phoneChanges(deps);
+    expect((await phoneChanges(deps)).seen).toBe(seen);
+    put('src/a.ts', 'three\n');
+    const r = await phoneChanges(deps);
+    expect(r.files).toMatchObject([{ path: 'src/a.ts', added: 1, removed: 1 }]);
+    expect(r.seen).not.toBe(seen);
+  });
+
   it('a file of secrets that got another name stays on the PC', async () => {
     git('mv', '.env', 'settings.txt');
     expect(await phoneChanges(deps)).toMatchObject({ files: [], total: 0, hiddenCount: 1 });
-    await expect(phoneChangeDiff(deps, 'settings.txt')).rejects.toThrow('stay on the PC');
+    await expect(phoneChangeDiff(deps, 'settings.txt')).rejects.toThrow('stay on your computer');
   });
 
   it('shows no file git does not list as changed: an ignored one, an unchanged one', async () => {
@@ -93,7 +110,7 @@ describe('the changes a phone may see', () => {
     put('src/a.ts', 'two\n');
     const closed = { ...deps, refused: async () => 'no' };
     expect(await phoneChanges(closed)).toMatchObject({ files: [], hiddenCount: 1 });
-    await expect(phoneChangeDiff(closed, 'src/a.ts')).rejects.toThrow('stay on the PC');
+    await expect(phoneChangeDiff(closed, 'src/a.ts')).rejects.toThrow('stay on your computer');
   });
 
   it('a file the app keeps closed stays closed under another name', async () => {
@@ -104,7 +121,7 @@ describe('the changes a phone may see', () => {
     };
     expect((await phoneChanges(deps)).files).toMatchObject([{ path: 'src/b.ts', origPath: 'src/a.ts' }]);
     expect(await phoneChanges(closed)).toMatchObject({ files: [], hiddenCount: 1 });
-    await expect(phoneChangeDiff(closed, 'src/b.ts')).rejects.toThrow('stay on the PC');
+    await expect(phoneChangeDiff(closed, 'src/b.ts')).rejects.toThrow('stay on your computer');
   });
 
   it('a diff holds the one file that was picked, whatever signs are in its name', async () => {

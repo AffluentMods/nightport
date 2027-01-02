@@ -246,10 +246,11 @@ describe('the relay as a front for the link core', () => {
     core.publish('7', { kind: 'busy', busy: false });
     phone.send({ since: after });
     // It came once as it happened, and once more as the replay from `since`; no `reset` this time.
-    await until(() => phone.events().length === 4);
+    await until(() => phone.events().length === 5);
     expect(phone.events().slice(2)).toEqual([
       { seq: after + 1, chatId: '7', event: { kind: 'busy', busy: false } },
       { seq: after + 1, chatId: '7', event: { kind: 'busy', busy: false } },
+      { chatId: null, event: { kind: 'rights', mayApproveAway: true } },
     ]);
     expect(core.watching).toBe(1);
   });

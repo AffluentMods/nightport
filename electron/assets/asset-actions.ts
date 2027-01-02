@@ -21,8 +21,7 @@ const inside = (root: string, abs: string) => fold(abs).startsWith(fold(root) + 
 export function assetFile(root: string, relPath: string): string {
   const gone = new UserError("That file isn't in the project's assets folder anymore.");
   const ext = path.extname(relPath).toLowerCase();
-  // A card draws no .svg, but it is listed, so it can be copied and shown in its folder like the rest.
-  if (!MEDIA_MIME[extOf(relPath)] && ext !== '.svg' && !VIDEOS.has(ext) && !MODELS.includes(ext)) throw gone;
+  if (!MEDIA_MIME[extOf(relPath)] && !VIDEOS.has(ext) && !MODELS.includes(ext)) throw gone;
   try {
     const assets = realpathSync(path.join(root, 'assets'));
     const abs = realpathSync(path.resolve(root, relPath));
@@ -123,7 +122,7 @@ export async function copyAssetTo(
   const src = assetFile(from.path, relPath);
   if (denied(src) || denied(path.resolve(from.path, relPath)))
     throw new UserError('Your read rules keep that file from your chats, so it was not copied.');
-  if (!existsSync(to.path)) throw new UserError('That project folder is not on this PC anymore.');
+  if (!existsSync(to.path)) throw new UserError('That project folder is not on this computer anymore.');
   const root = realpathSync(to.path);
   const rel = path.relative(realpathSync(from.path), src);
   // An assets folder that is itself a link has its files outside the project: they go straight into assets.

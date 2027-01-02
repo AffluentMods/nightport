@@ -6,7 +6,9 @@ import { isRemote } from '../remote/bridge';
 import { confirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
 import { LoadFailed } from './LoadFailed';
-import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
+import { SettingNote, SettingRow } from './SettingsKit';
+import { Switch } from '../ui/Switch';
+import { FoldingRow, Setting } from '../settings/parts';
 
 /** The extensions page of the common browsers: an app can't open these, so they're copied. */
 const EXTENSION_PAGES = [
@@ -14,6 +16,8 @@ const EXTENSION_PAGES = [
   { name: 'Edge', address: 'edge://extensions' },
   { name: 'Brave', address: 'brave://extensions' },
 ] as const;
+
+const ROW = { title: 'Your browser', subtitle: 'Read and use pages in its own group of tabs' };
 
 const ago = (t: number) => {
   const s = Math.round((Date.now() - t) / 1000);
@@ -84,11 +88,14 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
 
   if (isRemote) return null;
   if (!status)
-    return failed ? (
-      <SettingsGroup title="Browser" id="browser-settings">
-        <LoadFailed what="the browser link" onRetry={() => setAgain((n) => n + 1)} />
-      </SettingsGroup>
-    ) : null;
+    return (
+      <Setting
+        id="browser-settings"
+        icon="external"
+        title={ROW.title}
+        subtitle={failed ? <LoadFailed what="the browser link" onRetry={() => setAgain((n) => n + 1)} /> : ROW.subtitle}
+      />
+    );
 
   const setEnabled = (enabled: boolean) =>
     void unwrap(api.browser.setEnabled({ enabled }))
@@ -125,39 +132,42 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
       .catch(report);
 
   return (
-    <div data-testid="browser-settings">
-      <SettingsGroup
-        title="Browser"
-        id="browser-settings"
-        description="Lets your chats and huddles use your browser through the Nightport extension, only in its own tab group in your existing browser window. Reading and scrolling work in the background without asking. Select the tab yourself for screenshots or element picking. Screenshots need no further approval. Opening a site, clicking, typing and keys ask on a card first, unless the site is on your list. Sending a file asks there too. A chat on Auto asks once: after your yes it uses the browser without asking, on any page, until that chat closes. Close the Nightport tab group to stop it."
-      >
-        <SettingRow
-          label="Let chats use my browser"
-          htmlFor="browser-enabled"
-          hint={
-            status.enabled ? (
-              <span className="set-status" data-testid="browser-status">
-                <span className={`status-dot ${status.connected ? 'ok' : 'off'}`} aria-hidden="true" />
-                {status.connected
-                  ? `Extension connected${status.agent ? ` (${status.agent})` : ''}, last seen ${ago(status.lastSeen)}.`
-                  : 'Waiting for the extension: follow the steps below.'}
-              </span>
-            ) : (
-              'Off by default.'
-            )
-          }
-        >
-          <input
-            id="browser-enabled"
-            type="checkbox"
-            role="switch"
-            className="switch"
-            checked={status.enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
-            data-testid="browser-enabled"
-          />
-        </SettingRow>
-
+    <FoldingRow
+      id="browser-settings"
+      testId="browser-settings"
+      icon="external"
+      title={ROW.title}
+      subtitle={
+        status.enabled ? (
+          <span data-testid="browser-status">
+            {status.connected
+              ? `Connected${status.agent ? ` to ${status.agent}` : ''}, last seen ${ago(status.lastSeen)}`
+              : 'On. Your browser still needs the extension: the steps are under Set up'}
+          </span>
+        ) : (
+          ROW.subtitle
+        )
+      }
+      button={status.enabled && status.connected ? 'More' : 'Set up'}
+      trailing={
+        <Switch
+          id="browser-enabled"
+          checked={status.enabled}
+          onChange={setEnabled}
+          label="Let chats use your browser"
+          testId="browser-enabled"
+        />
+      }
+    >
+      <>
+        <SettingNote>
+          Chats use pages in a group of tabs of their own, in the browser you have. They read and scroll without asking.
+          Opening a site, clicking, typing and sending a file ask you first, unless the site is on your list below. A
+          chat on Auto asks once, and after your yes it uses the browser without asking, on any page, until that chat
+          closes. For a picture of a page, or to point at something on it, go to that tab yourself. Close the group of
+          tabs to stop it all.
+        </SettingNote>
+        {!status.enabled && <SettingNote>Turn the switch on, and three steps show here.</SettingNote>}
         {status.enabled && (
           <>
             <SettingRow
@@ -287,7 +297,7 @@ export function BrowserSettings({ onError }: { onError(message: string): void })
             </SettingRow>
           </>
         )}
-      </SettingsGroup>
-    </div>
+      </>
+    </FoldingRow>
   );
 }

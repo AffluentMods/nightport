@@ -1,4 +1,4 @@
-// Settings, Voice and Quick Ask: what transcribes (this computer, or a connection and its model), and
+// Settings, Extra tools: what transcribes (this computer, or a connection and its model), and
 // my own words to listen for.
 // No Electron imports.
 import type { Connection } from '../shared/profiles';

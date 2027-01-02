@@ -428,7 +428,7 @@ export function ArtworkVaultPane({
       <div className="assets-page vault-page">
         <div className="assets-head">
           <div>
-            <h2>Packs on this PC</h2>
+            <h2>Packs on this computer</h2>
             <p className="page-intro">
               Install a pack of models, materials or sounds once, then copy what you need into any project. Each copy
               brings its licence line along.

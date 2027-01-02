@@ -1,0 +1,491 @@
+/* Talk it over: the setup, the talk while it goes, its answer, and everything they said. */
+.talk-setup,
+.talk-live {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.talk-under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.talk-under .ui-btn {
+  margin-left: -12px;
+}
+
+.talk-who {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: 12px;
+}
+
+/* Three in a row, as narrow as that is: the face stays beside the name. */
+.talk-who .ui-choice {
+  flex-wrap: nowrap;
+}
+
+.talk-who .ui-choice-text {
+  flex-basis: 0;
+}
+
+.talk-more-ais {
+  margin-top: 12px;
+}
+
+.talk-who .tu-lead {
+  border-color: var(--color-brand);
+  background: color-mix(in oklch, var(--color-brand-soft) 55%, var(--color-raised));
+}
+
+.talk-who .tu-out .ui-choice-title {
+  color: var(--color-text-2);
+}
+
+.tu-choice .ui-row-trail {
+  max-width: 100%;
+}
+
+.tu-choice select,
+.seat-field select {
+  /* Of the window, not of the row: a long name in it must not make the row wider first. */
+  max-width: min(320px, 60vw);
+}
+
+.talk-crews {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---- While they talk ---- */
+.talk-open h2,
+.talk-answer h2 {
+  margin: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.talk-open {
+  display: grid;
+  gap: 12px;
+}
+
+.talk-open h2 {
+  font-size: var(--text-md);
+  font-weight: 650;
+}
+
+.talk-point {
+  display: grid;
+  gap: 10px;
+}
+
+.talk-point p,
+.talk-ending-words,
+.talk-writing p {
+  margin: 0;
+  max-width: 68ch;
+  font-size: var(--text-nav);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.talk-ending-words {
+  margin-bottom: 14px;
+}
+
+.talk-writing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.talk-answer {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+.talk-answer h2 {
+  font-size: var(--text-xl);
+  font-weight: 650;
+  line-height: 1.3;
+  max-width: 40ch;
+}
+
+.talk-answer-body {
+  width: 100%;
+  max-width: 72ch;
+  min-width: 0;
+  font-size: var(--text-nav);
+  line-height: 1.6;
+  color: var(--color-text-2);
+}
+
+.talk-answer-body.cut {
+  max-height: 320px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 56px), transparent);
+}
+
+/* One of them. */
+.talk-member {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.ui-card > .talk-member:first-child {
+  border-top: 0;
+}
+
+.talk-member-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 60px;
+  padding: 10px 18px;
+}
+
+.talk-member-main {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 40px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+
+/* Plain words that can be pressed: never the color of a main button under the pointer. */
+.talk-member-main:hover:not(:disabled),
+.talk-log-toggle:hover:not(:disabled),
+.talk-log-line button:hover:not(:disabled) {
+  background: transparent;
+}
+
+.talk-member-main:hover .talk-member-name {
+  text-decoration: underline;
+}
+
+.talk-member-name {
+  font-size: var(--text-nav);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.talk-member-words {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.talk-member-side {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--color-text-2);
+}
+
+.talk-member-more {
+  display: grid;
+  gap: 12px;
+  padding: 0 18px 16px 66px;
+}
+
+.talk-member-more .seat-panel {
+  padding: 0;
+}
+
+.talk-steps {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.talk-step-bad {
+  color: var(--color-danger);
+}
+
+.talk-draft {
+  margin: 0;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-2);
+}
+
+.talk-add {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 8px 18px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.talk-add > .ui-btn {
+  margin-left: -6px;
+}
+
+.talk-add-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 6px;
+}
+
+.talk-add-list button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 14px 4px 5px;
+  border: 1px solid var(--color-border-control);
+  border-radius: 11px;
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.talk-add-list button:hover:not(:disabled) {
+  background: var(--color-overlay);
+}
+
+/* My own box. */
+.talk-say {
+  display: grid;
+  gap: 8px;
+}
+
+.talk-say .tu-h {
+  margin: 0;
+}
+
+.talk-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--color-border-control);
+  border-radius: 14px;
+  background: var(--color-control);
+}
+
+.talk-box:focus-within {
+  border-color: var(--color-brand);
+  outline: 1px solid var(--color-brand);
+}
+
+.talk-box textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 9px 4px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-nav);
+  line-height: 1.45;
+}
+
+.talk-box textarea::placeholder {
+  color: var(--color-text-3);
+  opacity: 1;
+}
+
+.talk-box button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text-2);
+}
+
+.talk-box button:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.talk-box .talk-send {
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+}
+
+.talk-box .talk-send:hover:not(:disabled) {
+  background: var(--color-brand-hover);
+  color: var(--color-on-brand);
+}
+
+.talk-box .talk-send:disabled {
+  background: var(--color-selected);
+  color: var(--color-text-3);
+}
+
+/* ---- Everything they said ---- */
+.talk-log-part {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  position: relative;
+  min-width: 0;
+}
+
+.talk-log-toggle {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+}
+
+.talk-log-toggle .ui-fold-chevron.open {
+  rotate: 90deg;
+}
+
+.talk-log {
+  width: 100%;
+  min-width: 0;
+  max-height: min(64vh, 720px);
+  overflow-y: auto;
+  padding: 18px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 14px;
+  background: var(--color-raised);
+}
+
+.talk-log[hidden] {
+  display: none;
+}
+
+.talk-log-line {
+  margin: 14px 0;
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.talk-log-line:first-child {
+  margin-top: 0;
+}
+
+.talk-log-line button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+
+.talk-log-line button:hover {
+  color: var(--color-text);
+}
+
+.talk-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.talk-msg-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.talk-msg.mine .talk-msg-main {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--color-selected);
+}
+
+.talk-msg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin-bottom: 4px;
+  font-size: var(--text-nav);
+}
+
+.talk-msg-head time,
+.talk-msg-head > span {
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.talk-line {
+  max-width: 72ch;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.talk-line + .talk-line {
+  margin-top: 12px;
+}
+
+.talk-line .room-plain {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.talk-line-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.talk-log-answer {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid color-mix(in oklch, var(--color-ok) 40%, var(--color-border-subtle));
+  border-radius: 12px;
+}
+
+@media (max-width: 680px) {
+  .talk-member-more {
+    padding-left: 18px;
+  }
+
+  .talk-log {
+    padding: 14px;
+  }
+
+  .tu-go-why {
+    text-align: left;
+  }
+}

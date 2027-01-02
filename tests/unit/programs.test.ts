@@ -58,6 +58,21 @@ describe('the thread that starts short programs', () => {
     expect(said).toEqual([]);
   });
 
+  it('gives a program its input, more than a command line holds, from the thread and from here', async () => {
+    const back = ['-e', 'process.stdin.pipe(process.stdout)'];
+    const long = `a\0${'é'.repeat(200_000)}`;
+    const ends = ['-e', 'process.stdin.destroy(); process.exitCode = 4'];
+    for (const alone of [false, true]) {
+      if (alone) programs.end();
+      expect((await programs.run(node, back, { input: long })).stdout === long).toBe(true);
+      expect(await programs.run(node, back, { input: '' })).toEqual({ error: null, stdout: '', stderr: '' });
+      // One that doesn't read it, and one that isn't there: an answer, as without it.
+      expect((await programs.run(node, ends, { input: long })).error).toMatchObject({ code: 4 });
+      expect((await programs.run('no-such-program-here', [], { input: long })).error).toMatchObject({ code: 'ENOENT' });
+    }
+    expect(said).toEqual([]);
+  });
+
   it('gives bytes as they are, and the environment as it is now or as asked for', async () => {
     const all = await programs.bytes(node, ['-e', 'process.stdout.write(Buffer.from([0, 137, 255, 10, 13]))']);
     expect(all.stdout).toEqual(Buffer.from([0, 137, 255, 10, 13]));

@@ -79,7 +79,7 @@ describe('whether Add Trio applies (the menu greys it, main refuses it)', () => 
       ok: false,
       why: 'full',
       hint: 'All four are here',
-      message: 'This folder already has Gemini, Codex and Claude on each account for Skylark.',
+      message: 'This folder already has Gemini, ChatGPT and Claude on each account for Skylark.',
     });
     // With one Claude account, three make the set.
     expect(checkTrio([chat(3, 'gemini'), chat(3, 'codex'), chat(3, 'claude')], name, [accounts[0]!])).toMatchObject({

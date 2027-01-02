@@ -68,27 +68,19 @@
 
 <style>
 	.docs-top {
-		position: relative;
-		isolation: isolate;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: 16px;
-		padding: clamp(40px, 6vw, 72px) 0 28px;
+		padding: clamp(28px, 3vw, 40px) 0 24px;
 		border-bottom: 1px solid var(--color-border-subtle);
 	}
-	.docs-top::before {
-		content: '';
-		position: absolute;
-		inset: -40px 0 auto;
-		height: 300px;
-		z-index: -1;
-		background: radial-gradient(45% 60% at 20% 30%, rgb(123 131 255 / 0.12), transparent 70%);
-		pointer-events: none;
-	}
-	.docs-top .docs-label {
+	.docs-label {
 		margin: 0;
+		font-size: 1.25rem;
+		font-weight: 600;
+		letter-spacing: -0.03em;
 	}
 	.search {
 		box-sizing: border-box;
@@ -104,8 +96,11 @@
 		background: var(--color-chrome);
 		color: var(--color-text-3);
 	}
-	.search:focus-within {
+	/* The ring of every other control, round the whole field: the input itself has no edge. */
+	.search:has(input:focus-visible) {
 		border-color: var(--color-brand);
+		outline: 2px solid var(--color-brand);
+		outline-offset: 2px;
 	}
 	.search input {
 		flex: 1;
@@ -128,6 +123,8 @@
 	.toc nav {
 		position: sticky;
 		top: 88px;
+		max-height: calc(100vh - 104px);
+		overflow-y: auto;
 	}
 	.fold {
 		display: none;
@@ -168,10 +165,8 @@
 	.group-title {
 		margin: 18px 0 6px 10px;
 		color: var(--color-text-3);
-		font-size: 12.5px;
-		font-weight: 600;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
+		font-size: 0.9375rem;
+		font-weight: 550;
 	}
 	.side .group-title:first-child,
 	.toc .group-title {
@@ -199,8 +194,7 @@
 	}
 	.side a[aria-current='page'] {
 		color: var(--color-text);
-		background: var(--color-brand-soft);
-		box-shadow: inset 2px 0 0 var(--color-brand);
+		background: var(--color-raised);
 		font-weight: 550;
 	}
 	.toc ul {
@@ -222,10 +216,15 @@
 
 	/* The reading column: periwinkle links and small pills for code and keys. */
 	.body :global(h1.title) {
-		font-size: clamp(2.2rem, 1.6rem + 2.4vw, 3.25rem);
-		letter-spacing: -0.04em;
-		line-height: 1.05;
-		margin-bottom: 14px;
+		max-width: 14em;
+		margin-bottom: 18px;
+		font-size: clamp(2.1rem, 1.5rem + 2vw, 2.9rem);
+		line-height: 1.08;
+		letter-spacing: -0.045em;
+	}
+	.body :global(.lead) {
+		margin-bottom: 24px;
+		font-size: 1.125rem;
 	}
 	.body :global(h2) {
 		scroll-margin-top: 88px;
@@ -269,6 +268,7 @@
 		}
 		.fold nav {
 			position: static;
+			max-height: none;
 		}
 		.side a {
 			padding: 11px 10px;
@@ -277,10 +277,4 @@
 			flex-basis: 100%;
 		}
 	}
-
-	.docs-label { font-size:1.25rem; font-weight:600; letter-spacing:-.03em }
-	.search { background:#080e2188; border-color:#627398 }
-	.search button { background:#283c6d; color:#f4f7ff }
-	.search button:hover { background:#354e87 }
-	.docs :global(.title) { letter-spacing:-.04em; line-height:1.1 }
 </style>

@@ -1,6 +1,7 @@
 // Reaching the MCP servers I added: the settings a Claude chat gets for each, and a test connection
 // that lists a server's tools. The values (keys in environment variables or headers) go to that
 // server only, and never into the log. No Electron imports.
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -8,9 +9,11 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { Family, inFamily } from '../process-tree';
+import { AS_IT_WAS } from '../lying-programs';
 import { Program } from '../providers/find';
 import type { Secrets } from '../secrets';
-import { type McpProbeResult, toolTokens } from '../shared/mcp';
+import { type McpProbeResult, type McpProbeTrouble, toolTokens } from '../shared/mcp';
 import { readStoredOAuth, safeOAuthFetch, storedOAuthProvider } from './oauth';
 import type { ResolvedMcpServer } from './servers';
 
@@ -146,7 +149,7 @@ function transportFor(
       command: s.command ?? '',
       args: s.args,
       // Minimal launcher environment plus only the server's explicitly approved env vars.
-      env: { ...minimalStdioEnv(process.env), ...s.env },
+      env: { ...minimalStdioEnv(process.env), ...s.env, ...AS_IT_WAS },
       stderr: 'pipe',
     });
     t.stderr?.on('data', (d: Buffer) => stderr(d.toString('utf8')));
@@ -182,6 +185,46 @@ function isAuthError(e: unknown): boolean {
   return status === 401 || /\b401\b|unauthori[sz]ed/i.test(msg);
 }
 
+/**
+ * Whether Windows has such a program now. It starts one that isn't there through its command line, which says so in
+ * the language of the computer and stops, like any program that stops.
+ */
+export function notOnWindows(command: string, look?: CommandLookup): boolean {
+  if ((look?.platform ?? process.platform) !== 'win32' || !command) return false;
+  const exists = look?.exists ?? existsSync;
+  const envPath = look?.envPath ?? process.env.PATH ?? '';
+  const dirs = /[\\/]/.test(command) ? [] : envPath.split(';').filter(Boolean);
+  const named = dirs.length ? dirs.map((d) => path.win32.join(d, command)) : [command];
+  return ![...commandPlaces(command, envPath), ...named].some((f) => exists(f));
+}
+
+/** Every code on the way down: fetch says "fetch failed" and keeps the reason under it. */
+function codes(e: unknown): string {
+  const out: string[] = [];
+  for (let at = e, n = 0; at && typeof at === 'object' && n < 5; at = (at as { cause?: unknown }).cause, n++) {
+    const { code, message } = at as { code?: unknown; message?: unknown };
+    out.push(String(code ?? ''), String(message ?? ''));
+  }
+  return out.join(' ');
+}
+
+/** Which kind of failure it was. */
+function troubleOf(s: ResolvedMcpServer, e: unknown): McpProbeTrouble {
+  const said = codes(e);
+  if (s.transport === 'stdio') {
+    if (/ENOENT/.test(said) || notOnWindows(s.command ?? '')) return 'missing';
+    if (/timed out/i.test(said)) return 'late';
+    return /closed/i.test(said) ? 'stopped' : 'other';
+  }
+  if (isAuthError(e) || /\b403\b|forbidden/i.test(said)) return 'refused';
+  if (/timed out|ETIMEDOUT|CONNECT_TIMEOUT/i.test(said)) return 'late';
+  return /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|fetch failed|other side closed/i.test(
+    said,
+  )
+    ? 'nobody'
+    : 'other';
+}
+
 /** An error in words. Never logged: a server's own output can echo what it was given. */
 function reason(s: ResolvedMcpServer, e: unknown, stderr: string): string {
   const msg = e instanceof Error ? e.message : String(e);
@@ -189,7 +232,7 @@ function reason(s: ResolvedMcpServer, e: unknown, stderr: string): string {
   const status = typeof (e as { code?: unknown })?.code === 'number' ? (e as { code: number }).code : null;
   const tail = stderr.trim().split(/\r?\n/).slice(-6).join('\n').slice(-800);
   if (/ENOENT/.test(msg))
-    return `Couldn't start ${s.command}: Windows didn't find it. Check the command, or install what it needs (npx and npm come with Node.js, uvx with uv).`;
+    return `Couldn't start ${s.command}: this computer didn't find it. Check the command, or install what it needs (npx and npm come with Node.js, uvx with uv).`;
   if (/timed out/i.test(msg)) return `It didn't answer in time.${tail ? `\n\n${tail}` : ''}`;
   if (/closed/i.test(msg) && s.transport === 'stdio')
     return `It stopped before answering.${tail ? `\n\n${tail}` : ' It printed nothing to say why.'}`;
@@ -230,6 +273,17 @@ export function toolResultText(content: unknown): string {
     .join('\n');
 }
 
+/**
+ * Leaves a server, and stops it if Nightport started it: with npx or cmd in between, the server is a program of
+ * theirs, which ending only them would leave running.
+ */
+async function disconnect(client: Client, family: Family): Promise<void> {
+  const ended = family.end();
+  await family.noting;
+  await client.close().catch(() => undefined);
+  await ended;
+}
+
 /** Connects to a server and stays connected. Its errors are given in words, never logged. */
 export async function connectMcp(
   s: ResolvedMcpServer,
@@ -244,6 +298,7 @@ export async function connectMcp(
 ): Promise<McpLive> {
   let stderr = '';
   const client = new Client({ name: 'nightport', version: o.version });
+  const family = new Family(true);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('timed out')), o.timeoutMs ?? 90_000);
@@ -258,9 +313,9 @@ export async function connectMcp(
       o.onTokenUpdated,
       o.renew,
     );
-    await Promise.race([client.connect(transport), timeout]);
+    await Promise.race([inFamily(family, () => client.connect(transport)), timeout]);
   } catch (e) {
-    await client.close().catch(() => undefined);
+    await disconnect(client, family);
     throw new Error(reason(s, e, stderr));
   } finally {
     clearTimeout(timer);
@@ -290,7 +345,7 @@ export async function connectMcp(
       const r = await client.callTool({ name, arguments: args }, undefined, { timeout: timeoutMs });
       return { ok: r.isError !== true, text: toolResultText(r.content) };
     },
-    close: () => client.close().catch(() => undefined),
+    close: () => disconnect(client, family),
   };
 }
 
@@ -304,6 +359,7 @@ export async function probeMcp(
 ): Promise<McpProbeResult> {
   let stderr = '';
   const client = new Client({ name: 'nightport', version: o.version });
+  const family = new Family(true);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('timed out')), o.timeoutMs ?? 90_000);
@@ -317,7 +373,7 @@ export async function probeMcp(
       o.secrets,
       o.onTokenUpdated,
     );
-    await Promise.race([client.connect(transport), timeout]);
+    await Promise.race([inFamily(family, () => client.connect(transport)), timeout]);
     const tools: McpProbeResult['tools'] = [];
     let tokens = 0;
     let cursor: string | undefined;
@@ -340,10 +396,11 @@ export async function probeMcp(
       ok: false,
       tools: [],
       error: reason(s, e, stderr),
+      why: troubleOf(s, e),
       ...(s.transport !== 'stdio' && isAuthError(e) ? { needsAuth: true } : {}),
     };
   } finally {
     clearTimeout(timer);
-    await client.close().catch(() => undefined);
+    await disconnect(client, family);
   }
 }

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import https from 'node:https';
+import net, { type AddressInfo } from 'node:net';
 import type { Result } from '../../electron/shared/types';
-import { LinkService, LINK_DEVICES_KEY, PHONE_NODES } from '../../electron/link/service';
+import { LinkService, LINK_DEVICES_KEY, type LinkServiceDeps, PHONE_NODES } from '../../electron/link/service';
 
 const otherSecrets = new Map<string, string | null>();
 
@@ -41,7 +42,7 @@ const notes: string[] = [];
 
 const ok = (data: unknown): Result<unknown> => ({ ok: true, data });
 
-function make() {
+function make(more: Partial<LinkServiceDeps> = {}) {
   return new LinkService({
     settings: {
       getSetting: <T>(k: string, f: T) => (settings.has(k) ? (structuredClone(settings.get(k)) as T) : f),
@@ -68,6 +69,7 @@ function make() {
     edition: 'public',
     hostOverride: '127.0.0.1',
     port: 0,
+    ...more,
   });
 }
 
@@ -175,7 +177,10 @@ describe('Desktop link service', () => {
   it('is off until turned on, keeps its certificate across runs, and pairs', async () => {
     expect(service.status()).toMatchObject({ enabled: false, listening: false });
     await expect(service.pair()).rejects.toThrow('Turn on Let the Nightport phone app connect first');
-    const { key } = await paired();
+    const { port, key } = await paired();
+    // Said as the phone uses its key, which the app does at once.
+    expect(notes).toEqual([]);
+    for (let i = 0; i < 2; i++) await get(port, key, '/api/v1/hello');
     expect(notes).toEqual(['A phone paired with Nightport']);
     const fp = service.status().fingerprint;
     expect(secret).toContain('PRIVATE KEY');
@@ -242,8 +247,12 @@ describe('Desktop link service', () => {
       more: boolean;
     };
     expect(older).toMatchObject({ messages: [expect.objectContaining({ id: '1', name: 'You' })], more: false });
-    // Only that page was asked for.
-    expect(calls.filter((c) => c.channel === 'chats:messagePage').map((c) => c.input)).toEqual([
+    // Only that page was asked for (and, for the list, how each chat ended: its last message).
+    expect(
+      calls
+        .filter((c) => c.channel === 'chats:messagePage' && (c.input as { limit: number }).limit !== 1)
+        .map((c) => c.input),
+    ).toEqual([
       { chatId: 7, before: null, limit: 2 },
       { chatId: 7, before: 2, limit: 50 },
     ]);
@@ -284,7 +293,7 @@ describe('Desktop link service', () => {
     };
     expect(await post(port, '/api/v1/chats/7/send', { text: 'hi' }, key)).toEqual({
       ok: false,
-      error: "The PC couldn't do that.",
+      error: "Your computer couldn't do that.",
       code: 'invalid',
     });
     handlers['connections:list'] = () => [
@@ -352,7 +361,7 @@ describe('Desktop link service', () => {
       if (++started === 1) throw new Error('This chat already has a huddle going.');
       return { id: 5, topic: 'x', members: [7], runIn: {}, round: 1, startedAt: 1, status: 'running' };
     };
-    handlers['huddle:get'] = () => ({ id: 5, status: 'running' });
+    handlers['huddle:get'] = () => ({ id: 5, members: [7], runIn: {}, status: 'running' });
     handlers['huddle:say'] = () => null;
     handlers['broadcast:start'] = (i) => ({
       dispatchId: 'd',
@@ -393,7 +402,7 @@ describe('Desktop link service', () => {
     expect((await post(port, '/api/v1/chats/7/send', { text: 'x', attachmentIds: [9] }, key)).code).toBe('invalid');
     expect(await post(port, '/api/v1/chats/7/send', { text: 'boom' }, key)).toEqual({
       ok: false,
-      error: 'Something went wrong on the PC.',
+      error: 'Something went wrong on your computer.',
       code: 'failed',
     });
     const h = await post(port, '/api/v1/chats/7/huddle', { topic: 'x', profileIds: [PROFILE] }, key);
@@ -560,5 +569,87 @@ describe('Desktop link service', () => {
     // Its last event number is kept, so the next run's are all higher.
     expect(settings.get('desktopLinkSeq')).toBeGreaterThan(Date.now() * 1000 - 60_000_000);
     expect(() => service.revoke(id)).toThrow('no longer paired');
+  });
+});
+
+describe('when another program has the port', () => {
+  let other: net.Server;
+  let port: number;
+  const asked: number[] = [];
+  const portHolder = (p: number) => {
+    asked.push(p);
+    return Promise.resolve('Harbor Sync');
+  };
+  const free = () => new Promise<void>((r) => (other.listening ? other.close(() => r()) : r()));
+  const pairOne = async () => {
+    const p = await service.pair();
+    const body = { token: p.code, deviceName: 'Phone', platform: 'ios' };
+    await post(service.status().port, '/api/v1/pair', body);
+    expect(service.status().devices).toHaveLength(1);
+  };
+  beforeEach(async () => {
+    asked.length = 0;
+    other = net.createServer();
+    await new Promise<void>((r) => other.listen(0, '127.0.0.1', r));
+    port = (other.address() as AddressInfo).port;
+  });
+  afterEach(free);
+
+  it('takes a free one by itself while no phone knows the old one, and the code carries it', async () => {
+    service = make({ port, portHolder });
+    const s = await service.setEnabled(true);
+    expect(s).toMatchObject({ listening: true, problem: null });
+    expect(s.portTaken).toBeUndefined();
+    expect(s.port).not.toBe(port);
+    expect((await service.pair()).url).toContain(String(s.port));
+    await pairOne();
+    await service.close();
+    // The phone knows that one now: it is kept, also when the first one is free again.
+    await free();
+    service = make({ port, portHolder });
+    await service.apply();
+    expect(service.status()).toMatchObject({ listening: true, port: s.port });
+  });
+
+  it('changes nothing behind a paired phone: says who has it, and takes another only when told to', async () => {
+    await free();
+    service = make({ port, portHolder });
+    await service.setEnabled(true);
+    await pairOne();
+    await service.close();
+    other = net.createServer();
+    await new Promise<void>((r) => other.listen(port, '127.0.0.1', r));
+
+    service = make({ port, portHolder });
+    await service.apply();
+    const s = service.status();
+    expect(s).toMatchObject({ enabled: true, listening: false, portTaken: { port, by: 'Harbor Sync', relay: false } });
+    expect(s.problem).toBe(
+      'Another program, Harbor Sync, uses the connection your phone needs. Close it and press Try again.',
+    );
+    // Try again asks Windows again.
+    await service.setEnabled(true);
+    expect(asked).toEqual([port, port]);
+
+    const moved = await service.usePort();
+    expect(moved).toMatchObject({ listening: true, problem: null });
+    expect(moved.port).not.toBe(port);
+    expect(moved.devices).toHaveLength(1);
+  });
+
+  it('listens on the old one again once the other program is closed', async () => {
+    await free();
+    service = make({ port, portHolder });
+    await service.setEnabled(true);
+    await pairOne();
+    await service.close();
+    other = net.createServer();
+    await new Promise<void>((r) => other.listen(port, '127.0.0.1', r));
+    service = make({ port, portHolder });
+    await service.apply();
+    expect(service.status().listening).toBe(false);
+    await free();
+    expect(await service.setEnabled(true)).toMatchObject({ listening: true, port, problem: null });
+    expect(service.status().portTaken).toBeUndefined();
   });
 });

@@ -63,7 +63,7 @@
 		<h2 id="voice-model">The voice model for dictation</h2>
 		<p>
 			From version 1.6.0, Nightport on Windows and Linux can turn your voice into text on your own computer.
-			That needs one download, about 200 MB, made only when you press Download voice model in Settings:
+			That needs one download, about 200 MB, made only when you press <strong>Download</strong> beside <strong>Speak instead of typing</strong> in Settings, Extra tools:
 		</p>
 		<ul>
 			<li><strong>GitHub</strong> (GitHub, Inc.) has the speech program, whisper.cpp.</li>

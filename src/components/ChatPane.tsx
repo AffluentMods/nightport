@@ -1,6 +1,5 @@
 import {
   type CSSProperties,
-  type ReactNode,
   lazy,
   Suspense,
   useCallback,
@@ -12,23 +11,23 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { activityWords } from '../../electron/shared/activity-words';
 import type { ChatCandidate } from '../../electron/shared/chat-resolver';
 import { currentModel } from '../../electron/shared/models';
 import type {
   CardLink,
   Chat,
   ChatPermissionMode,
-  ChatUsage,
+  ChatWork,
   DiffStat,
   EffortLevel,
   HelperInfo,
   HuddleSummary,
-  ModelOption,
   OperatorCard,
   PlanUsage,
   Project,
+  ProviderId,
   RunningTask,
-  SavePoint,
   Schedule,
   SessionInfo,
   Tier,
@@ -36,6 +35,7 @@ import type {
 import { EDITOR_PROVIDERS, EFFORT_LEVELS } from '../../electron/shared/types';
 import { accountName, useClaudeAccounts } from '../claudeAccounts';
 import { api, unwrap } from '../api';
+import { besideChat } from '../chat-side';
 import { useRecording, useRedactor } from '../recording';
 import { Rested } from '../rested';
 import { useFind } from '../chat/find';
@@ -43,13 +43,20 @@ import { hasKeys } from '../chat/page';
 import { keybindings, matchesShortcut, useKeybindings } from '../keybindings';
 import { useChat } from '../chat/useChat';
 import { type StepFiles, StepFilesContext } from './ToolCard';
+import { CardGuard } from './CardGuard';
 import { PermissionCard } from './PermissionCard';
+import { leadState } from '../teams';
 import { Composer } from './Composer';
-import { ContextRing } from './ContextRing';
-import { EFFORT_WORDS, ModelPicker, type UltraChoice } from './ModelMenu';
-import { NewChatSetup, StarterSkills } from './NewChatSetup';
+import { askFirstWords } from '../askFirst';
+import { EFFORT_WORDS, type UltraChoice } from './ModelMenu';
 import { ChangesPane } from './ChangesPane';
+import { PreviewPane } from './changes/PreviewPane';
+import { useAnswerCopies } from './changes/answerCopies';
+import { UndoDialog } from './changes/UndoDialog';
+import { lastRun } from '../nextSteps';
+import { isNoHistory } from './NoHistory';
 import { CopyBar } from './CopyBar';
+import { FirstCopyLine } from './FirstCopyLine';
 import './studio.css';
 import './chat-workspace.css';
 import './chat-pane-redesign.css';
@@ -58,12 +65,12 @@ import { useSettled } from './useSettled';
 import { DevicePane } from './DevicePane';
 import { SideResizer, useSideShare } from './SideResizer';
 import { isRemote } from '../remote/bridge';
-import { isAnswering, switchQuestion, useAnswerers, type Answerer } from '../answerers';
+import { isAnswering, isVersion, sameAi, switchQuestion, useAnswerers, type Answerer } from '../answerers';
 import { AskPanel } from './AskPanel';
 import { ResearchPanel } from './ResearchPanel';
-import { Icon, MODEL_MAKERS, MODEL_NAMES, ModelDot, ModelIcon, ModelTag, isModelId, type ModelId } from './Icon';
+import { Icon, MODEL_NAMES, ModelDot, ModelIcon, isModelId, type ModelId } from './Icon';
 import { ChatMark } from './ChatMark';
-import { ProfileChip, ProfileGlyph } from './ProfileGlyph';
+import { ProfileGlyph } from './ProfileGlyph';
 import { useProfilesStore } from '../public-ui/profilesStore';
 import { confirmDialog } from './ConfirmDialog';
 import { WorkspaceAccessButton } from './WorkspaceAccess';
@@ -76,12 +83,13 @@ import { useContextMenu } from './ContextMenu';
 import { TextViewer } from './TextViewer';
 import { HandoffBanner, SecondOpinionReview } from './Handoffs';
 import { OperatorCardView } from './Router';
-import { Menu, type MenuItem } from './Menu';
+import { Menu } from './Menu';
 import { HuddleEnding } from './HuddleEnding';
+import { huddlePromptOf } from './HuddleFold';
 import { QueueList } from './QueueList';
-import { TeamStrip } from './TeamBoard';
+import { TeamStrip } from './TeamStrip';
 import { progressWords } from './TasksPane';
-import { formatWhen } from '../format';
+
 import { formatDuration, toolWords } from '../words';
 import { REATTACH_GAP, useSmartScroll } from './useSmartScroll';
 import {
@@ -107,8 +115,32 @@ import {
   shouldMarkNewOnRestore,
   stepReadingRestore,
 } from './chatReadingPosition';
+import { isPlanUsedUp } from '../../electron/shared/trouble';
+import { HERE } from '../systemWords';
 import { RetryButton, SettledTranscript, StreamingDraft } from './ChatTranscript';
 import { Select } from './Select';
+import {
+  DeleteChatDialog,
+  ExactLevelsDialog,
+  MemoryRingPopover,
+  RenameChatDialog,
+  SeparateCopyDialog,
+  WhatMayItDoPopover,
+  WhoAnswersPopover,
+} from './chat20/ChatPopups';
+import { NewChatStart } from './chat20/NewChatStart';
+import { LiveStepsContext, StepsCard, buildStepsModel, type ToolItem } from './chat20/StepsCard';
+import { QuietCard } from './Quiet';
+import { WorkingBanner } from './chat20/WorkingBanner';
+import { activePermissionOption, aiDisplayName, answererDisplayName } from './chat20/aiPermissions';
+import {
+  INITIAL_MODEL_LIST_STATE,
+  createModelListController,
+  providerHasModelList,
+  type ModelListController,
+  type ModelListState,
+} from './chat20/modelListLoader';
+import './chat20/chat20.css';
 
 interface Props {
   chatId: number;
@@ -127,6 +159,14 @@ interface Props {
   onArchive(chat: Chat): void;
   /** Deletes it for good, after asking. */
   onDelete(chat: Chat): void;
+  /** Deletes it immediately after the 2.0 DeleteChatDialog confirmed. */
+  onDeleteConfirmed?(chat: Chat): void;
+  /** Opens a new worktree copy chat in this project. */
+  onOpenWorktreeCopy?(projectId: number, provider: ProviderId): void;
+  /** Simple view preference from the 2.0 frame. */
+  simpleView?: boolean;
+  /** Opens this chat beside another chat in split view. */
+  onOpenSplit?(): void;
   /** The chat's options changed (model, effort, permissions). */
   onChanged(chat: Chat): void;
   /** A vault note (research that came back, a library copy), by its path in the vault. */
@@ -139,6 +179,8 @@ interface Props {
   onOpenProject?(): void;
   /** Another chat (the router sent a message there, or a card links to it). */
   onOpenChat(projectId: number, chatId: number, messageId?: number): void;
+  /** Chats that give no sign of life any more, since when: for the team's list. */
+  silentChats?: ReadonlyMap<number, number>;
   /** A huddle this chat leads whose rounds are over: it waits for me to end it or keep talking. */
   huddle?: HuddleSummary | null;
   onOpenHuddle?(h: HuddleSummary): void;
@@ -147,6 +189,8 @@ interface Props {
   tasks?: RunningTask[];
   /** Account & Usage, on a Claude account (null: the default). */
   onOpenUsage?(accountId: string | null): void;
+  /** Opens setup, where I connect an AI. Not on the phone: that is done on the PC. */
+  onConnectAi?(): void;
   /** Search, with the words in the find bar. */
   onSearchAll?(): void;
   onOpenTasks?(): void;
@@ -166,8 +210,6 @@ interface Props {
   onError(message: string): void;
 }
 
-const PROVIDER_NAMES: Record<Chat['provider'], string> = MODEL_NAMES;
-
 /** How often the strip of helpers is read, at most. */
 const HELPERS_MS = 5000;
 
@@ -186,7 +228,7 @@ export interface PermissionSummary {
 }
 
 /** Plain-language meaning and calm visual tone for each chat permission mode. */
-export function permissionSummary(mode: ChatPermissionMode): PermissionSummary {
+export function permissionSummary(mode: ChatPermissionMode, provider?: ProviderId): PermissionSummary {
   switch (mode) {
     case 'acceptEdits':
       return {
@@ -215,52 +257,10 @@ export function permissionSummary(mode: ChatPermissionMode): PermissionSummary {
     default:
       return {
         label: 'Ask first',
-        detail: 'Asks before editing files or running commands.',
+        detail: (provider && askFirstWords(provider)) ?? 'Asks before editing files or running commands.',
         tone: 'calm',
       };
   }
-}
-
-/**
- * Grouped composer control clusters: AI + model in one calm capsule, permissions/access in a quiet
- * secondary group. Keeps all interactive elements directly reachable for keyboard and existing flows.
- */
-export function ComposerControlBar({
-  who,
-  modelControl,
-  hasModelControl = true,
-  safetyControls,
-  safetyTone = 'calm',
-}: {
-  who: ReactNode;
-  modelControl: ReactNode;
-  hasModelControl?: boolean;
-  safetyControls?: ReactNode;
-  safetyTone?: PermissionSummary['tone'];
-}) {
-  return (
-    <>
-      <span className="cpr-group cpr-model-group" role="group" aria-label="AI and model" data-testid="cpr-model-group">
-        {who}
-        {hasModelControl && <span className="cpr-model-divider" aria-hidden="true" />}
-        {modelControl}
-      </span>
-      {safetyControls && (
-        <span
-          className="cpr-group cpr-mode-group"
-          role="group"
-          aria-label="Permissions and access"
-          data-tone={safetyTone}
-          data-testid="cpr-mode-group"
-        >
-          <span className="cpr-mode-icon" aria-hidden="true">
-            <Icon name="shield" size={12} />
-          </span>
-          {safetyControls}
-        </span>
-      )}
-    </>
-  );
 }
 
 export interface ShortcutHint {
@@ -381,9 +381,6 @@ export function credentialLabel(credential: string | null): string {
       return credential;
   }
 }
-
-/** "5 minutes ago", from a time in milliseconds. */
-const whenWas = (ms: number) => formatWhen(new Date(ms).toISOString().slice(0, 19)).replace('Just now', 'just now');
 
 function SessionBadge({ session, account }: { session: SessionInfo; account: string | null }) {
   const label = credentialLabel(session.credential);
@@ -549,7 +546,7 @@ function cadenceText(s: Schedule): string {
 /** How many transcript steps a chat mounts at first, and how many more each "Show earlier" adds. */
 const TRANSCRIPT_PAGE = 60;
 
-type SidePanel = 'changes' | 'files' | 'device';
+type SidePanel = 'changes' | 'files' | 'preview' | 'device';
 /** The side panel each chat has open, while the app runs. */
 const openSide = new Map<number, SidePanel>();
 /** The chats whose terminal is open. */
@@ -558,10 +555,6 @@ const openTerminals = new Set<number>();
 /** What Sum up asks a model that has no compacting of its own. */
 const SUM_UP =
   'Sum up this chat so I can go on in a new one: where we are, what was decided, the files that changed, and what is left to do.';
-/** From this part of its context full, a chat offers to be made shorter. */
-const FULL_ENOUGH = 0.3;
-const roomToSave = (usage: ChatUsage | undefined) =>
-  Boolean(usage?.contextUsed && usage.contextMax && usage.contextUsed / usage.contextMax >= FULL_ENOUGH);
 // With the first terminal: most chats never open one.
 const TerminalPanel = lazy(() => import('./TerminalPanel'));
 
@@ -569,6 +562,7 @@ const NO_CHATS: ReadonlyMap<number, Chat> = new Map();
 
 export function ChatPane({
   chatId,
+  silentChats,
   schedule,
   onEditSchedule,
   onSchedulesChanged,
@@ -579,6 +573,10 @@ export function ChatPane({
   onStarred,
   onArchive,
   onDelete,
+  onDeleteConfirmed,
+  onOpenWorktreeCopy,
+  simpleView = false,
+  onOpenSplit,
   onChanged,
   onOpenNote,
   onOpenHandoff,
@@ -593,6 +591,7 @@ export function ChatPane({
   tasks,
   onOpenTasks,
   onOpenUsage,
+  onConnectAi,
   onSearchAll,
   allChats = [],
   chatsById = NO_CHATS,
@@ -664,12 +663,14 @@ export function ChatPane({
     };
   }, [chatId, cards.length]);
   const [title, setTitle] = useState('');
-  const [modelAttempt, retryModels] = useState(0);
-  const [loadingModels, setLoadingModels] = useState(true);
-  const [models, setModels] = useState<ModelOption[]>([]);
+  const [modelList, setModelList] = useState<ModelListState>(INITIAL_MODEL_LIST_STATE);
+  const models = modelList.models;
+  const modelLoaderRef = useRef<ModelListController | null>(null);
   // One side panel at a time: git changes, this chat's files, or the embedded Android device.
   // Each chat's own stays open while I look at another chat.
-  const [side, setSide] = useState<SidePanel | null>(() => openSide.get(chatId) ?? null);
+  const [side, setSide] = useState<SidePanel | null>(
+    () => besideChat(chatId, project.id) ?? openSide.get(chatId) ?? null,
+  );
   useEffect(() => {
     if (side) openSide.set(chatId, side);
     else openSide.delete(chatId);
@@ -704,11 +705,15 @@ export function ChatPane({
     return () => window.removeEventListener('keydown', onKey);
   }, [showTerminal]);
   const [fileFocus, setFileFocus] = useState<{ path: string; n: number } | null>(null);
-  // The side panel's share of the width: Files starts at half (previews need room), Changes and Device a bit less.
+  // The side panel's share of the width, each its own: Files starts at half (previews need room), the others a bit less.
   const splitRef = useRef<HTMLDivElement>(null);
-  const [filesShare, setFilesShare] = useSideShare('files', 0.5);
-  const [changesShare, setChangesShare] = useSideShare('changes', 0.4);
-  const [deviceShare, setDeviceShare] = useSideShare('device', 0.36);
+  const shares = {
+    files: useSideShare('files', 0.5),
+    changes: useSideShare('changes', 0.4),
+    preview: useSideShare('preview', 0.4),
+    device: useSideShare('device', 0.36),
+  };
+  const [sideShare, setSideShare, sideFallback] = shares[side ?? 'changes'];
   const openFile = useCallback((path: string) => {
     setFileFocus((cur) => ({ path, n: (cur?.n ?? 0) + 1 }));
     setSide('files');
@@ -805,51 +810,19 @@ export function ChatPane({
     },
     [chatId, openFile, report],
   );
-  const rewind = useCallback(
-    async (messageId: number) => {
-      try {
-        const preview = await unwrap(api.chats.rewind({ chatId, messageId, dryRun: true }));
-        if (!preview.canRewind) {
-          onError(preview.error ?? "There's nothing to rewind for that message.");
-          return;
-        }
-        if (
-          !(await confirmDialog({
-            title: 'Restore files to before that message?',
-            body: `${preview.filesChanged.length === 1 ? '1 file goes' : `${preview.filesChanged.length} files go`} back to how they were: ${preview.insertions} lines added and ${preview.deletions} removed since then are undone. The chat itself stays as it is.`,
-            lists: [{ label: 'Files', items: preview.filesChanged }],
-            confirm: 'Restore files',
-            danger: true,
-          }))
-        )
-          return;
-        await unwrap(api.chats.rewind({ chatId, messageId, dryRun: false }));
-      } catch (e) {
-        report(e);
-      }
-    },
-    [chatId, onError, report],
-  );
-  /** Goes up when the copy was merged, discarded or put back: its files are counted again. */
+  /** Goes up when the copy was merged, discarded or put back, or files were rewound: its files are counted again. */
   const [copyMoves, setCopyMoves] = useState(0);
+  /** Undo to an earlier point: open, or open at the point before a message. */
+  const [undoOpen, setUndoOpen] = useState<boolean | number>(false);
+  useEffect(() => {
+    // The box at the top (Ctrl K) opens it by name.
+    const open = (e: Event) => {
+      if ((e as CustomEvent<number>).detail === chatId) setUndoOpen(true);
+    };
+    window.addEventListener('nightport:undo-point', open);
+    return () => window.removeEventListener('nightport:undo-point', open);
+  }, [chatId]);
   const copyMoved = useCallback(() => setCopyMoves((n) => n + 1), []);
-  const goBackTo = useCallback(
-    async (point: SavePoint) => {
-      const ok = await confirmDialog({
-        title: 'Put the files back from this checkpoint?',
-        body: `They go back to how they were ${whenWas(point.id)}. How they are now is saved as a checkpoint first.`,
-        confirm: 'Put the files back',
-      });
-      if (!ok) return;
-      try {
-        await unwrap(api.git.restorePoint({ chatId, id: point.id }));
-      } catch (e) {
-        report(e);
-      }
-      copyMoved();
-    },
-    [chatId, copyMoved, report],
-  );
   const retry = useCallback(() => void unwrap(api.chats.retry({ chatId })).catch(report), [chatId, report]);
   const openReviewOpinion = useCallback((op: { reviewer: ModelId; text: string }) => setOpinion(op), []);
 
@@ -873,20 +846,26 @@ export function ChatPane({
   }, []);
 
   useEffect(() => {
-    if (!chat) return;
-    let active = true;
-    setLoadingModels(true);
-    unwrap(api.providers.models({ provider: chat.provider }))
-      .catch(() => [] as ModelOption[])
-      .then((list) => {
-        if (!active) return;
-        setModels(list);
-        setLoadingModels(false);
-      });
+    const controller = createModelListController(
+      (provider) => unwrap(api.providers.models({ provider })),
+      (next) => setModelList(next),
+    );
+    modelLoaderRef.current = controller;
     return () => {
-      active = false;
+      controller.dispose();
+      if (modelLoaderRef.current === controller) modelLoaderRef.current = null;
     };
-  }, [chat?.provider, snap?.session.model, modelAttempt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!chat) return;
+    void modelLoaderRef.current?.load(`${chat.id}:${chat.provider}`, chat.provider);
+  }, [chat?.id, chat?.provider, snap?.session.model]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const retryModels = useCallback(() => {
+    if (!chat) return;
+    void modelLoaderRef.current?.load(`${chat.id}:${chat.provider}`, chat.provider);
+  }, [chat?.id, chat?.provider]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // That AI's plan limits, beside the context ring: asked when the chat opens (working or not) and
   // again after each answer.
@@ -915,6 +894,8 @@ export function ChatPane({
     return () => clearTimeout(t);
   }, [exported]);
   const [diff, setDiff] = useState<DiffStat | null>(null);
+  /** The chat whose folder has no Git: what its answers changed comes from the saved copies. */
+  const [noGitIn, setNoGitIn] = useState<number | null>(null);
   const busy = snap?.busy ?? false;
   // The panels beside the chat read the disk again as it works, but not at every step.
   const panelKey = useSettled(`${snap?.items.length ?? 0}:${busy}`, busy);
@@ -927,19 +908,40 @@ export function ChatPane({
     // Shown even when the next turn has begun meanwhile (a queued message): that one counts again when it ends.
     const same = () => chatNow.current === chatId;
     unwrap(api.git.diffStat({ chatId }))
-      .then((d) => same() && setDiff(d))
+      .then(async (d) => {
+        if (same()) setDiff(d);
+        const without = d === null && !isRemote ? await api.git.status({ chatId }) : null;
+        if (same()) setNoGitIn(without && !without.ok && isNoHistory(without.code) ? chatId : null);
+      })
       .catch(() => same() && setDiff(null));
   }, [chatId, busy, changesOpen, copyMoves]);
   const ownCopy = Boolean(snap?.chat.worktreePath && snap.chat.branch && snap.chat.baseBranch);
-  const [saves, setSaves] = useState<SavePoint[]>([]);
-  useEffect(() => setSaves([]), [chatId, ownCopy]);
+  // Live turn info (real startedAt timestamp, current activity, and AI plan steps) from TaskBoard.
+  const [chatWork, setChatWork] = useState<ChatWork | null>(null);
   useEffect(() => {
-    if (!ownCopy) return;
-    const same = () => chatNow.current === chatId;
-    unwrap(api.git.checkpoints({ chatId }))
-      .then((l) => same() && setSaves(l))
-      .catch(() => undefined);
-  }, [chatId, ownCopy, copyMoves, busy]);
+    let alive = true;
+    const load = () =>
+      unwrap(api.tasks.chat({ chatId }))
+        .then((w) => {
+          if (alive && chatNow.current === chatId) setChatWork(w);
+        })
+        .catch(() => undefined);
+    void load();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = api.chats.onEvent(({ chatId: id, event }) => {
+      if (id !== chatId) return;
+      if (event.kind !== 'tasks' && event.kind !== 'busy' && event.kind !== 'item') return;
+      timer ??= setTimeout(() => {
+        timer = null;
+        void load();
+      }, 60);
+    });
+    return () => {
+      alive = false;
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [chatId, busy]);
   const focused = useRef<number | null>(null);
   const pendingRestoreRef = useRef<ChatReadingPosition | null>(initialSaved);
   const restoreLoadsRef = useRef(0);
@@ -995,6 +997,7 @@ export function ChatPane({
   // Following the chat (Discord-style): stays at the bottom while you're near the bottom, keeps your
   // reading position once you scroll up a decent amount, and shows a "New messages" pill on replies.
   const scroll = useSmartScroll({
+    empty: Boolean(snap && snap.items.length === 0 && !snap.busy && !snap.draft),
     initialFollowing: initialSaved === null,
     onCatchUp,
     onDetach,
@@ -1307,9 +1310,8 @@ export function ChatPane({
 
   const chatProvider = chat?.provider ?? 'claude';
   const chatClaudeAccount = chat?.claudeAccount ?? null;
-  const chatProfile =
-    chat && chat.provider === 'api' && chat.profileId ? (profileById.get(chat.profileId) ?? null) : null;
-  const providerName = chatProfile ? chatProfile.name : PROVIDER_NAMES[chatProvider];
+  const chatProfile = chat && chat.profileId ? (profileById.get(chat.profileId) ?? null) : null;
+  const providerName = chatProfile ? chatProfile.name : aiDisplayName(chatProvider);
   const claude = chatProvider === 'claude';
 
   const switchProfile = useCallback(
@@ -1327,14 +1329,20 @@ export function ChatPane({
   // about how much that takes, unless nothing has been said yet.
   const answerers = useAnswerers();
   const others = useMemo(
-    () => (isRemote || !chat ? [] : answerers.filter((a) => !isAnswering(a, chat))),
-    [answerers, chat],
+    () =>
+      isRemote || !chat
+        ? []
+        : answerers.filter((a) => !isAnswering(a, { ...chat, profileId: chatProfile?.id ?? null })),
+    [answerers, chat, chatProfile],
   );
+  // When it can't go on: another plan than the one it is on, and never a version (they are of these same AIs).
+  const waysOn = useMemo(() => others.filter((a) => !isVersion(a) && !(chat && sameAi(a, chat))), [others, chat]);
   const hasMessages = (snap?.items.length ?? 0) > 0;
   const switchTo = useCallback(
     async (to: Answerer): Promise<boolean> => {
       try {
-        if (hasMessages) {
+        // To or from my own version of the AI that answers already: it knows the chat, so nothing is read again.
+        if (hasMessages && !(chat && sameAi(to, chat))) {
           const cost = await unwrap(api.chats.switchCost({ chatId, provider: to.provider }));
           if (!(await confirmDialog({ ...switchQuestion(to.name, cost), confirm: `Switch to ${to.name}` })))
             return false;
@@ -1349,7 +1357,7 @@ export function ChatPane({
         return false;
       }
     },
-    [chatId, hasMessages, onChanged, replaceChat, report],
+    [chat, chatId, hasMessages, onChanged, replaceChat, report],
   );
 
   const setOptions = useCallback(
@@ -1498,184 +1506,145 @@ export function ChatPane({
     [chatProvider, chatUltra, model],
   );
 
-  // Who answers, once in the whole chat: its mark beside the model. The rest of it is in the tooltip
-  // and for screen readers; the account shows only when there are several to mix up.
-  const answersOn = chatProfile?.model ?? chatModel ?? snap?.session.model ?? null;
-  const signIn = credentialLabel(snap?.session.credential ?? null);
+  const answersOn = (chatProfile?.on ? null : chatProfile?.model) ?? chatModel ?? snap?.session.model ?? null;
   const claudeName = chatProvider === 'claude' ? accountName(accounts, chatClaudeAccount) : null;
-  const who = useMemo(() => {
-    const current = chat && answerers.find((a) => a.provider === 'codex' && isAnswering(a, chat));
-    const name = claudeName ? rec.name(claudeName) : current?.name.match(/^Codex \((.*)\)$/)?.[1];
-    const title = `${providerName}${name ? ` (${name})` : ''}${answersOn ? `, ${answersOn}` : ''}. ${signIn}.`;
-    const testId = secondary ? undefined : 'chat-who';
-    const badge = (
-      <>
-        {chatProfile ? (
-          <ProfileGlyph icon={chatProfile.icon} color={chatProfile.color} size={15} />
-        ) : (
-          <ModelIcon provider={chatProvider} account={chatClaudeAccount} size={15} />
-        )}
-        <span className="visually-hidden">{providerName} (</span>
-        <span
-          className={name && (chatProvider === 'codex' || accounts.length > 1) ? 'chat-who-account' : 'visually-hidden'}
-        >
-          {chatProfile ? chatProfile.model : name || MODEL_MAKERS[chatProvider]}
-        </span>
-        <span className="visually-hidden">)</span>
-      </>
-    );
-    if (!others.length)
-      return (
-        <span className="chat-who" title={title} data-testid={testId}>
-          {badge}
-        </span>
-      );
-    const items = [
-      ...others.filter((o) => o.provider === chatProvider),
-      ...others.filter((o) => o.provider !== chatProvider),
-    ];
-    return (
-      <Menu
-        key={chatId}
-        className="chat-who"
-        align="start"
-        testId={testId}
-        label={`Switch account or AI. ${title}`}
-        items={items.map((o, i) => ({
-          id: o.key,
-          label: o.name,
-          testId: `account-to-${o.key}`,
-          separatorBefore: i > 0 && items[i - 1]?.provider === chatProvider && o.provider !== chatProvider,
-          run: () => void switchTo(o),
-        }))}
-      >
-        {badge}
-        <Icon name="chevronDown" size={12} />
-        <span className="visually-hidden"> Switch account or AI</span>
-      </Menu>
-    );
-  }, [
-    chat,
-    chatId,
-    answerers,
-    accounts,
-    answersOn,
-    chatClaudeAccount,
-    chatProfile,
-    chatProvider,
-    claudeName,
-    providerName,
-    rec,
-    recordingVersion,
-    secondary,
-    signIn,
-    others,
-    switchTo,
-  ]);
 
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [aiPopOpen, setAiPopOpen] = useState(false);
+  const [modePopOpen, setModePopOpen] = useState(false);
+  const [ringPopOpen, setRingPopOpen] = useState(false);
+  const [exactLevelsOpen, setExactLevelsOpen] = useState(false);
+  const [copyDialogOpen, setCopyDialogOpen] = useState(false);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const aiBtnRef = useRef<HTMLButtonElement>(null);
+  const modeBtnRef = useRef<HTMLButtonElement>(null);
+  const ringBtnRef = useRef<HTMLButtonElement>(null);
   const detailsId = useId();
   const detailsToggleRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     setDetailsOpen(false);
+    setAiPopOpen(false);
+    setModePopOpen(false);
+    setRingPopOpen(false);
   }, [chatId]);
 
-  const permInfo = permissionSummary(chatPermissionMode);
-  const hasModelControl = chatProvider !== 'api' || profiles.length > 0;
-  const hasSafetyControls = chatProvider === 'api' || modes.length > 0;
+  const permInfo = useMemo(
+    () => permissionSummary(chatPermissionMode, chatProvider),
+    [chatPermissionMode, chatProvider],
+  );
+  const activePerm = useMemo(
+    () => activePermissionOption(chatProvider, chatPermissionMode),
+    [chatProvider, chatPermissionMode],
+  );
+  // With several accounts of one AI, the name says which one answers.
+  const answering = chat && !chatProfile ? answerers.find((a) => isAnswering(a, chat)) : undefined;
+  const chatDisplayName = chatProfile
+    ? rec.name(chatProfile.name)
+    : answering && chatProvider !== 'api'
+      ? answererDisplayName(answering)
+      : aiDisplayName(chatProvider);
 
   const controls = useMemo(
     () => (
-      <ComposerControlBar
-        who={who}
-        hasModelControl={hasModelControl}
-        modelControl={
-          chatProvider === 'api' ? (
-            profiles.length > 0 && (
-              <label className="control chat-profile-picker" title="Switch model profile for this chat">
-                <Select
-                  aria-label="Model profile"
-                  value={chatProfileId ?? ''}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    const other = others.find((o) => `to:${o.key}` === v);
-                    if (other) void switchTo(other);
-                    else if (v) void switchProfile(v);
-                  }}
-                  data-testid="chat-profile-select"
-                >
-                  {!chatProfile && <option value="">Choose a profile...</option>}
-                  {profiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.model})
-                    </option>
-                  ))}
-                  {others.length > 0 && (
-                    <optgroup label="Switch to another AI">
-                      {others.map((o) => (
-                        <option key={o.key} value={`to:${o.key}`}>
-                          {o.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </Select>
-              </label>
-            )
-          ) : (
-            <ModelPicker
-              providerName={providerName}
+      <>
+        <span className="chat20-chip-wrap">
+          <button
+            ref={aiBtnRef}
+            type="button"
+            className="chat20-chip"
+            aria-haspopup="dialog"
+            aria-expanded={aiPopOpen}
+            title={`Who answers: ${chatDisplayName}`}
+            onClick={() => setAiPopOpen((v) => !v)}
+            data-testid="model-button"
+          >
+            {chatProfile ? (
+              <span className="model-dot" style={{ background: chatProfile.color }} aria-hidden="true" />
+            ) : (
+              <ModelDot provider={chatProvider} account={chatClaudeAccount} />
+            )}
+            <span className="chat20-chip-label">{chatDisplayName}</span>
+            <Icon name="chevronDown" size={14} />
+          </button>
+          {aiPopOpen && (
+            <WhoAnswersPopover
+              anchor={aiBtnRef.current}
+              provider={chatProvider}
+              profileId={chatProfileId}
+              profileMissing={profilesLoaded && chatProvider === 'api' && !chatProfile}
+              name={chatDisplayName}
+              limits={limits}
               models={models}
-              loadingModels={loadingModels}
-              onRetry={() => retryModels((n) => n + 1)}
-              chosen={chatModel}
-              sessionModel={sessionModel}
+              canPickModels={providerHasModelList(chatProvider)}
+              loadingModels={modelList.loading}
+              modelsFailed={modelList.failed}
+              onRetryModels={retryModels}
+              chosenModel={chatModel}
               effort={chatEffort}
               efforts={efforts}
               ultra={ultra}
-              // Ultra goes along to a model that has it too.
-              onModel={(v) =>
+              others={others}
+              onSelectProvider={(to) => {
+                if (chatProvider === 'api' && to.provider === 'api' && to.profileId) {
+                  void switchProfile(to.profileId);
+                } else {
+                  void switchTo(to);
+                }
+              }}
+              onSelectModel={(v) =>
                 void setOptions({
                   model: v,
                   ...(ultra?.on && models.find((m) => m.value === v)?.ultra ? { ultra: true } : {}),
                 })
               }
-              onEffort={(level) => void setOptions({ effort: level })}
-              onUltra={(on) => void setOptions({ ultra: on })}
-              others={others}
-              onSwitch={(to) => void switchTo(to)}
+              onSelectEffort={(level) => void setOptions({ effort: level })}
+              onSelectUltra={(on) => void setOptions({ ultra: on })}
+              onClose={(giveBack) => {
+                setAiPopOpen(false);
+                if (giveBack) aiBtnRef.current?.focus();
+              }}
             />
-          )
-        }
-        safetyTone={modes.length > 0 ? permInfo.tone : 'calm'}
-        safetyControls={
-          hasSafetyControls ? (
-            <>
-              {chatProvider === 'api' && (
-                <WorkspaceAccessButton chatId={chatId} profileId={chatProfileId} onError={report} />
-              )}
-              {modes.length > 0 && (
-                <label className="control" title="Permissions: what the model may do without asking">
-                  <Select
-                    aria-label="Permissions"
-                    value={chatPermissionMode}
-                    onChange={(e) => void setOptions({ permissionMode: e.target.value as ChatPermissionMode })}
-                    data-testid="mode-select"
-                  >
-                    {modes.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-              )}
-            </>
-          ) : undefined
-        }
-      />
+          )}
+        </span>
+        <span className="chat20-chip-wrap">
+          <button
+            ref={modeBtnRef}
+            type="button"
+            className="chat20-chip"
+            aria-haspopup="dialog"
+            aria-expanded={modePopOpen}
+            title={`${activePerm.label}: ${activePerm.detail}`}
+            onClick={() => setModePopOpen((v) => !v)}
+            data-testid="mode-select"
+          >
+            <Icon name={activePerm.icon} size={14} />
+            <span className="chat20-chip-label">{activePerm.label}</span>
+            <Icon name="chevronDown" size={14} />
+          </button>
+          {modePopOpen && (
+            <WhatMayItDoPopover
+              anchor={modeBtnRef.current}
+              provider={chatProvider}
+              mode={chatPermissionMode}
+              simpleView={simpleView}
+              onSelectMode={(m) => void setOptions({ permissionMode: m })}
+              onOpenExactLevels={() => setExactLevelsOpen(true)}
+              onClose={(giveBack) => {
+                setModePopOpen(false);
+                if (giveBack) modeBtnRef.current?.focus();
+              }}
+            />
+          )}
+        </span>
+        {chatProvider === 'api' && <WorkspaceAccessButton chatId={chatId} profileId={chatProfileId} onError={report} />}
+      </>
     ),
     [
+      activePerm,
+      aiPopOpen,
+      chatClaudeAccount,
+      chatDisplayName,
       chatEffort,
       chatId,
       chatModel,
@@ -1684,86 +1653,155 @@ export function ChatPane({
       chatProfileId,
       chatProvider,
       efforts,
-      hasModelControl,
-      hasSafetyControls,
+      limits,
+      modePopOpen,
+      modelList.failed,
+      modelList.loading,
       models,
-      loadingModels,
-      modes,
       others,
-      permInfo.tone,
-      profiles,
-      providerName,
+      profilesLoaded,
       report,
-      sessionModel,
+      retryModels,
       setOptions,
+      simpleView,
       switchProfile,
       switchTo,
       ultra,
-      who,
     ],
   );
 
   const [drawerTab, setDrawerTab] = useState<'terminal' | 'tasks'>('terminal');
   const openChatUsage = useMemo(
-    () => (chatProvider === 'claude' && onOpenUsage ? () => onOpenUsage(chatClaudeAccount) : undefined),
-    [chatClaudeAccount, chatProvider, onOpenUsage],
+    () => (onOpenUsage ? () => onOpenUsage(chatClaudeAccount) : undefined),
+    [chatClaudeAccount, onOpenUsage],
   );
   const snapUsage = snap?.usage;
-  const snapCredential = snap?.session.credential ?? null;
-  const shrink = roomToSave(snapUsage) && !snap?.busy;
+  const knownMemory = Boolean(snapUsage?.contextUsed && snapUsage?.contextMax);
+  const memPct = knownMemory ? Math.min(100, Math.round((snapUsage!.contextUsed! / snapUsage!.contextMax!) * 100)) : 0;
+  const showMemoryChip = Boolean(snapUsage && (!simpleView || knownMemory));
   const meter = useMemo(
     () => (
       <span className="cpr-meta-group">
-        {snapUsage && (
-          <span className="composer-meter-group">
-            <ContextRing
-              provider={chatProvider}
-              usage={snapUsage}
-              credential={snapCredential}
-              limits={limits}
-              onOpenUsage={openChatUsage}
-            />
-            {shrink &&
-              (chatProvider === 'claude' ? (
-                <button
-                  type="button"
-                  className="ghost small compact-btn"
-                  title="Claude sums up this chat so far and goes on from the summary, with room again. Uses some of your plan."
-                  onClick={() => void send('/compact')}
-                  data-testid="composer-compact"
-                >
-                  Compact
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="ghost small compact-btn"
-                  title="Puts a request for a short summary in the message box. Take the answer into a new chat to go on with room again."
-                  onClick={() => setFill((f) => ({ text: SUM_UP, n: (f?.n ?? 0) + 1 }))}
-                  data-testid="composer-sum-up"
-                >
-                  Sum up
-                </button>
-              ))}
+        {showMemoryChip && snapUsage && (
+          <span className="chat20-chip-wrap">
+            <button
+              ref={ringBtnRef}
+              type="button"
+              className="chat20-chip"
+              aria-haspopup="dialog"
+              aria-expanded={ringPopOpen}
+              aria-label={knownMemory ? `Memory ${memPct}% full` : 'Chat memory and plan'}
+              onClick={() => setRingPopOpen((v) => !v)}
+              data-testid="context-ring"
+            >
+              <span className="chat20-chip-label">{knownMemory ? `Memory ${memPct}% full` : 'Memory'}</span>
+            </button>
+            {ringPopOpen && (
+              <MemoryRingPopover
+                anchor={ringBtnRef.current}
+                provider={chatProvider}
+                usage={snapUsage}
+                limits={limits}
+                busy={Boolean(snap?.busy)}
+                onShorten={() => {
+                  if (chatProvider === 'claude') void send('/compact');
+                  else setFill((f) => ({ text: SUM_UP, n: (f?.n ?? 0) + 1 }));
+                }}
+                onOpenUsage={openChatUsage}
+                onClose={(giveBack) => {
+                  setRingPopOpen(false);
+                  if (giveBack) ringBtnRef.current?.focus();
+                }}
+              />
+            )}
           </span>
         )}
-        <button
-          ref={detailsToggleRef}
-          type="button"
-          className="ghost small cpr-details-toggle"
-          aria-expanded={detailsOpen}
-          aria-controls={detailsId}
-          title={detailsOpen ? 'Hide chat details and shortcuts' : 'Show chat details and shortcuts'}
-          onClick={() => setDetailsOpen((o) => !o)}
-          data-testid="composer-details-toggle"
-        >
-          <Icon name={detailsOpen ? 'chevronDown' : 'info'} size={13} />
-          <span className="cpr-details-word">Details</span>
-        </button>
+        {!simpleView && (
+          <button
+            ref={detailsToggleRef}
+            type="button"
+            className="ghost small cpr-details-toggle"
+            aria-expanded={detailsOpen}
+            aria-controls={detailsId}
+            title={detailsOpen ? 'Hide chat details and shortcuts' : 'Show chat details and shortcuts'}
+            onClick={() => setDetailsOpen((o) => !o)}
+            data-testid="composer-details-toggle"
+          >
+            <Icon name={detailsOpen ? 'chevronDown' : 'info'} size={13} />
+            <span className="cpr-details-word">Details</span>
+          </button>
+        )}
       </span>
     ),
-    [chatProvider, detailsId, detailsOpen, limits, openChatUsage, send, shrink, snapCredential, snapUsage],
+    [
+      chatProvider,
+      detailsId,
+      detailsOpen,
+      knownMemory,
+      limits,
+      memPct,
+      openChatUsage,
+      ringPopOpen,
+      send,
+      showMemoryChip,
+      simpleView,
+      snap?.busy,
+      snapUsage,
+    ],
   );
+
+  // The next steps under the last answer. The same object while nothing in it changed: the transcript is memoized.
+  const snapItems = snap?.items;
+  const chatPaused = Boolean(chat?.pausedAt);
+  const changedFiles = diff?.files ?? 0;
+  const did = useMemo(() => (snapItems ? lastRun(snapItems) : null), [snapItems]);
+  const answerCopies = useAnswerCopies(
+    chatId,
+    did?.changes ? did.messageId : null,
+    noGitIn === chatId && !busy,
+    `${panelKey}:${copyMoves}`,
+  );
+  const undoAnswer = useCallback(() => setUndoOpen(answerCopies?.messageId ?? true), [answerCopies]);
+  /** The button that was pressed went with its line: the keyboard goes on in the message box. */
+  const focusIfLost = useCallback(
+    () =>
+      setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        chatRef.current?.querySelector<HTMLElement>('[data-testid="composer"]')?.focus();
+      }, 50),
+    [],
+  );
+  const shownCopies = useMemo(
+    () =>
+      answerCopies && (!answerCopies.none || did?.wrote)
+        ? {
+            ...answerCopies,
+            keep: () => {
+              answerCopies.keep();
+              focusIfLost();
+            },
+          }
+        : null,
+    [answerCopies, did, focusIfLost],
+  );
+  const answerNext = useMemo(() => {
+    if (!did || chatPaused) return undefined;
+    const readOnlyAi = chatProvider === 'ollama' || chatProvider === 'api' || chatProvider === 'claude-api';
+    return {
+      onSend: (text: string) => void send(text),
+      onAskOther: () => setPanel('ask'),
+      changed: did.changes ? changedFiles : 0,
+      onShowChanges: () => setSide('changes'),
+      copies: shownCopies,
+      onUndo: undoAnswer,
+      onSeeLarge: isRemote ? undefined : () => setSide('preview'),
+      onPreview: did.page && !isRemote ? () => setSide('preview') : undefined,
+      readOnly: readOnlyAi,
+      onSwitchEditor: readOnlyAi
+        ? () => chatRef.current?.querySelector<HTMLButtonElement>('[data-testid="model-button"]')?.click()
+        : undefined,
+    };
+  }, [did, chatPaused, changedFiles, send, chatProvider, shownCopies, undoAnswer]);
 
   if (!snap || !chat)
     return (
@@ -1779,29 +1817,65 @@ export function ChatPane({
   // Claude, Gemini and Codex change files; the others (Ollama, Claude through the API) only answer.
   const readOnly = !(EDITOR_PROVIDERS as readonly string[]).includes(chat.provider);
   const cwd = chat.worktreePath ?? project.path;
-  // What the files can go back to, the newest first: before one of my messages (Claude keeps
-  // those itself, Nightport does for the others in a copy), or before something replaced this chat's copy.
-  const checkpoints: MenuItem[] = [
-    ...saves.map((p) => ({
-      at: p.id,
-      item: { id: `save-${p.id}`, label: rec.text(p.label), detail: whenWas(p.id), run: () => void goBackTo(p) },
-    })),
-    ...(claude ? snap.items : []).flatMap((i) => {
-      if (i.type !== 'message' || i.author !== 'affluent' || !i.providerMessageId) return [];
-      const words = rec.text(i.text).replace(/\s+/g, ' ').trim();
-      const label = `Before "${words.length > 48 ? `${words.slice(0, 48)}...` : words}"`;
-      return [
-        {
-          at: Date.parse(`${i.createdAt.replace(' ', 'T')}Z`) || 0,
-          item: { id: `msg-${i.id}`, label, detail: formatWhen(i.createdAt), run: () => void rewind(i.id) },
-        },
-      ];
-    }),
-  ]
-    .sort((a, b) => b.at - a.at)
-    // The list scrolls: all that Nightport keeps of a copy, and as many of Claude's own.
-    .slice(0, 30)
-    .map(({ item }) => ({ ...item, disabled: snap.busy, testId: `checkpoint-${item.id}` }));
+  // Changes and Preview: at the top right as in every chat, or in the rail where there is no header of its own (the
+  // second of two chats, a phone).
+  const inHeader = !secondary && !isRemote && Boolean(actionsSlot);
+  // A new, empty chat has nothing to show in them: their room is kept, so the bar stays still when they come.
+  const nothingYet = snap.items.length === 0 && !snap.draft && !snap.busy && !diff?.files && side === null;
+  const waiting = nothingYet ? ' not-yet' : '';
+  const panelButtons = (top: boolean) => [
+    <button
+      key="changes"
+      type="button"
+      className={
+        top
+          ? `ghost small head-panel ${side === 'changes' ? 'active' : ''}${waiting}`
+          : `rail-btn ${side === 'changes' ? 'active' : ''}${waiting}`
+      }
+      onClick={() => setSide(side === 'changes' ? null : 'changes')}
+      aria-pressed={side === 'changes'}
+      title={
+        diff && (diff.added || diff.removed)
+          ? `Changes: ${diff.files} file${diff.files === 1 ? '' : 's'} changed, ${diff.added} lines added, ${diff.removed} removed${chat.worktreePath ? ` since ${chat.baseBranch ?? 'its base'}` : ', not committed yet'}`
+          : 'Changes: what changed in your files, and how to keep or undo it'
+      }
+      aria-label="Changes"
+      data-testid="toggle-changes"
+    >
+      <Icon name={top ? 'pencil' : 'panel'} size={top ? 14 : 17} />
+      <span className={top ? 'btn-label' : 'rail-word'}>Changes</span>
+      {top && diff !== null && diff.files > 0 && (
+        <span className="head-count" data-testid="changes-count">
+          {diff.files}
+        </span>
+      )}
+      {!top && diff && (diff.added > 0 || diff.removed > 0) && (
+        <span className="diffstat rail-diffstat" data-testid="chat-diffstat">
+          <span className="added">+{diff.added}</span>
+          <span className="removed">−{diff.removed}</span>
+        </span>
+      )}
+    </button>,
+    !isRemote && (
+      <button
+        key="preview"
+        type="button"
+        className={
+          top
+            ? `ghost small head-panel ${side === 'preview' ? 'active' : ''}${waiting}`
+            : `rail-btn ${side === 'preview' ? 'active' : ''}${waiting}`
+        }
+        onClick={() => setSide(side === 'preview' ? null : 'preview')}
+        aria-pressed={side === 'preview'}
+        title="See it running: the page or app you are making, beside this chat"
+        aria-label="Preview"
+        data-testid="toggle-preview"
+      >
+        <Icon name="eye" size={top ? 14 : 17} />
+        <span className={top ? 'btn-label' : 'rail-word'}>Preview</span>
+      </button>
+    ),
+  ];
 
   const togglePause = () =>
     void unwrap(api.chats.setPaused({ chatId, paused: !chat.pausedAt }))
@@ -1846,7 +1920,9 @@ export function ChatPane({
   const retryInFooter = canRetry && lastItem?.type === 'message' && isModelId(lastItem.author);
   /** The error the last turn ended on: the card under it has the ways on. */
   const failedItem =
-    lastItem?.type === 'message' && lastItem.author === 'app' && lastItem.kind === 'error' ? lastItem.id : null;
+    lastItem?.type === 'message' && lastItem.author === 'app' && lastItem.kind === 'error' ? lastItem : null;
+  /** A used-up plan is said once: by that card, which has the ways on, and not by a red line above it as well. */
+  const planUsedUp = failedItem !== null && isPlanUsedUp(chat.provider, failedItem.text);
   const showAll = focusMessageId !== undefined && focusMessageId !== null;
 
   return (
@@ -1899,7 +1975,7 @@ export function ChatPane({
                 className="ghost small chat-crew"
                 data-testid="chat-open-crew"
                 onClick={onOpenProject}
-                aria-label={`${rec.name(project.name)}: open its chats and crew`}
+                aria-label={`${rec.name(project.name)}: open the project`}
                 title={`Open ${rec.name(project.name)}: its chats and what they are doing\n${rec.path(project.path, true)}`}
               >
                 <Icon name="users" size={14} />
@@ -1957,7 +2033,7 @@ export function ChatPane({
             {roomMates.length > 1 && (
               <span className="room-faces chat-room-faces" role="group" aria-label="This work on other models">
                 {roomMates.map((c) => {
-                  const profile = c.provider === 'api' && c.profileId ? (profileById.get(c.profileId) ?? null) : null;
+                  const profile = c.profileId ? (profileById.get(c.profileId) ?? null) : null;
                   const name = profile ? profile.name : MODEL_NAMES[c.provider];
                   return (
                     <button
@@ -2018,72 +2094,168 @@ export function ChatPane({
         actionsSlot &&
         createPortal(
           <div className="chat-actions">
-            {checkpoints.length > 0 && (
-              <Menu
-                label="Checkpoints: put the files back"
-                testId="checkpoints"
-                className="ghost small"
-                items={checkpoints}
+            {snap.busy && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={interrupt}
+                title="Stop working (Esc)"
+                data-testid="header-stop"
               >
-                <Icon name="undo" size={14} />
-                <span className="btn-label">Checkpoints</span>
-              </Menu>
+                <Icon name="stop" size={13} />
+                <span className="btn-label">Stop</span>
+              </button>
             )}
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => void unwrap(api.chatFiles.reveal({ chatId })).catch(report)}
-              title="Open this chat's folder in Explorer: its transcript, your notes, attachments and what the model made"
-              aria-label="Open folder"
-              data-testid="open-chat-folder"
-            >
-              <Icon name="folder" size={14} />
-              <span className="btn-label">Open folder</span>
-            </button>
-            <button
-              type="button"
-              className={`ghost icon-only star-toggle ${chat.starred ? 'is-starred' : ''}`}
-              aria-pressed={chat.starred}
-              aria-label={chat.starred ? 'Starred: remove from Favorites' : 'Star: add to Favorites'}
-              title={
-                chat.starred ? 'Starred. Click to remove it from Favorites' : 'Star this chat to keep it in Favorites'
-              }
-              onClick={() =>
-                void unwrap(api.chats.setStarred({ id: chat.id, starred: !chat.starred }))
-                  .then((c) => {
-                    replaceChat(c);
-                    onStarred(c);
-                  })
-                  .catch(report)
-              }
-              data-testid="star-chat"
-            >
-              <Icon name="star" size={15} />
-            </button>
+            {inHeader && panelButtons(true)}
+            {/* Both are in the menu beside them too, so the simple view has only that. */}
+            {!simpleView && (
+              <>
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => void unwrap(api.chatFiles.reveal({ chatId })).catch(report)}
+                  title={`Open this chat's folder in ${HERE.files}: its transcript, your notes, attachments and what the model made`}
+                  aria-label="Open folder"
+                  data-testid="open-chat-folder"
+                >
+                  <Icon name="folder" size={14} />
+                  <span className="btn-label">Open folder</span>
+                </button>
+                <button
+                  type="button"
+                  className={`ghost icon-only star-toggle ${chat.starred ? 'is-starred' : ''}`}
+                  aria-pressed={chat.starred}
+                  aria-label={chat.starred ? 'Starred: remove from Favorites' : 'Star: add to Favorites'}
+                  title={
+                    chat.starred
+                      ? 'Starred. Click to remove it from Favorites'
+                      : 'Star this chat to keep it in Favorites'
+                  }
+                  onClick={() =>
+                    void unwrap(api.chats.setStarred({ id: chat.id, starred: !chat.starred }))
+                      .then((c) => {
+                        replaceChat(c);
+                        onStarred(c);
+                      })
+                      .catch(report)
+                  }
+                  data-testid="star-chat"
+                >
+                  <Icon name="star" size={15} />
+                </button>
+              </>
+            )}
             <Menu
               label="More for this chat"
               testId="chat-more"
               items={[
                 {
-                  id: 'find',
-                  label: 'Find in this chat',
-                  icon: 'search',
-                  hint: 'Ctrl+F',
-                  testId: 'find-in-chat',
-                  run: find.start,
+                  id: 'rename',
+                  label: 'Rename',
+                  icon: 'pencil',
+                  disabled: rec.on,
+                  testId: 'chatmenu-rename',
+                  run: () => setRenameDialogOpen(true),
+                },
+                {
+                  id: 'pin',
+                  label: chat.starred ? 'Unpin from top' : 'Keep at the top',
+                  icon: 'pin',
+                  testId: 'chatmenu-pin',
+                  run: () =>
+                    void unwrap(api.chats.setStarred({ id: chat.id, starred: !chat.starred }))
+                      .then((c) => {
+                        replaceChat(c);
+                        onStarred(c);
+                      })
+                      .catch(report),
                 },
                 {
                   id: 'ask',
-                  separatorBefore: true,
-                  label: showAsk ? 'Close the second opinion' : 'Second opinion',
-                  icon: 'opinion',
+                  label: showAsk ? 'Close the second opinion' : 'Ask other AIs about this',
+                  icon: 'users',
                   testId: 'toggle-ask',
                   run: () => togglePanel('ask'),
                 },
                 {
+                  id: 'checkpoints',
+                  label: 'Undo to an earlier point',
+                  icon: 'undo',
+                  testId: 'checkpoints',
+                  run: () => setUndoOpen(true),
+                },
+                {
+                  id: 'archive',
+                  separatorBefore: true,
+                  label: 'Archive',
+                  detail: 'Out of the list, still searchable',
+                  icon: 'archive',
+                  testId: 'archive-chat',
+                  run: () => onArchive(chat),
+                },
+                {
+                  id: 'delete',
+                  label: 'Delete',
+                  icon: 'trash',
+                  danger: true,
+                  testId: 'delete-chat',
+                  run: () => setDeleteDialogOpen(true),
+                },
+                // Additional 1.8 chat tools live cleanly under More actions so nothing is lost.
+                {
+                  id: 'find',
+                  label: 'Find in this chat',
+                  icon: 'search',
+                  hint: 'Ctrl+F',
+                  secondary: true,
+                  testId: 'find-in-chat',
+                  run: find.start,
+                },
+                ...(onOpenSplit
+                  ? [
+                      {
+                        id: 'open-split',
+                        label: 'Open beside another chat',
+                        icon: 'compare' as const,
+                        secondary: true,
+                        testId: 'chatmenu-split',
+                        run: onOpenSplit,
+                      },
+                    ]
+                  : []),
+                ...(!isRemote && !project.general && !chat.worktreePath && onOpenWorktreeCopy
+                  ? [
+                      {
+                        id: 'separate-copy',
+                        label: 'Work in a separate copy',
+                        icon: 'branch' as const,
+                        secondary: true,
+                        testId: 'chatmenu-copy',
+                        run: () => setCopyDialogOpen(true),
+                      },
+                    ]
+                  : []),
+                ...(!isRemote
+                  ? [
+                      {
+                        id: 'dock-terminal',
+                        label: 'Terminal',
+                        detail: 'Type commands yourself',
+                        icon: 'terminal' as const,
+                        secondary: true,
+                        testId: 'chatmenu-terminal',
+                        run: () => {
+                          setDrawerTab('terminal');
+                          showTerminal(!terminal);
+                        },
+                      },
+                    ]
+                  : []),
+                {
                   id: 'research',
                   label: panel === 'research' ? 'Close research' : 'Research in Claude',
                   icon: 'search',
+                  secondary: true,
                   testId: 'toggle-research',
                   run: () => togglePanel('research'),
                 },
@@ -2094,6 +2266,7 @@ export function ChatPane({
                         label: 'Pick element from browser',
                         hint: 'Selector & styles',
                         icon: 'eye' as const,
+                        secondary: true,
                         testId: 'pick-browser-element',
                         run: () =>
                           void unwrap(api.browser.pickElement())
@@ -2107,16 +2280,24 @@ export function ChatPane({
                   : []),
                 {
                   id: 'working',
-                  separatorBefore: true,
-                  label: chat.worktreePath ? 'Open the worktree in Explorer' : 'Open the project in Explorer',
+                  label: `Open the ${chat.worktreePath ? 'worktree' : 'project'} in ${HERE.files}`,
                   icon: 'folder',
+                  secondary: true,
                   testId: 'open-working-folder',
                   run: () => void unwrap(api.chats.openIn({ chatId, where: 'explorer' })).catch(report),
+                },
+                {
+                  id: 'open-chat-dir',
+                  label: `Open chat folder in ${HERE.files}`,
+                  icon: 'folder',
+                  secondary: true,
+                  run: () => void unwrap(api.chatFiles.reveal({ chatId })).catch(report),
                 },
                 {
                   id: 'terminal',
                   label: 'Open a terminal window here',
                   icon: 'terminal',
+                  secondary: true,
                   testId: 'open-terminal',
                   run: () => void unwrap(api.chats.openIn({ chatId, where: 'terminal' })).catch(report),
                 },
@@ -2124,27 +2305,12 @@ export function ChatPane({
                   id: 'export',
                   label: 'Export as Markdown',
                   icon: 'exportIcon',
-                  separatorBefore: true,
+                  secondary: true,
                   testId: 'export-chat',
                   run: () =>
                     void unwrap(api.data.exportChat({ chatId }))
                       .then((file) => setExported(file))
                       .catch(report),
-                },
-                {
-                  id: 'archive',
-                  label: 'Archive chat',
-                  icon: 'archive',
-                  testId: 'archive-chat',
-                  run: () => onArchive(chat),
-                },
-                {
-                  id: 'delete',
-                  label: 'Delete chat',
-                  icon: 'trash',
-                  danger: true,
-                  testId: 'delete-chat',
-                  run: () => onDelete(chat),
                 },
               ]}
             />
@@ -2202,7 +2368,7 @@ export function ChatPane({
         style={
           side
             ? ({
-                '--side-w': `${(side === 'files' ? filesShare : side === 'device' ? deviceShare : changesShare) * 100}%`,
+                '--side-w': `${sideShare * 100}%`,
               } as CSSProperties)
             : undefined
         }
@@ -2236,164 +2402,250 @@ export function ChatPane({
                     <HandoffBanner chatId={chatId} onOpen={onOpenHandoff} />
                     {profilesLoaded && chat.provider === 'api' && !chatProfile && (
                       <div className="hint-box" role="status" data-testid="missing-profile-banner">
-                        <span>This chat's model profile was removed. Pick another profile to keep chatting.</span>
-                        {profiles.length > 0 && (
+                        <span>
+                          The AI this chat ran on was removed. Everything in the chat stays. To go on, choose another AI
+                          {others.length ? ' here or under the message box' : ''}.
+                        </span>
+                        {(others.length > 0 || profiles.length > 0) && (
                           <Select
-                            aria-label="Choose a replacement profile"
+                            aria-label="Choose another AI for this chat"
                             value=""
                             onChange={(e) => {
-                              if (e.target.value) void switchProfile(e.target.value);
+                              const to = others.find((a) => a.key === e.target.value);
+                              if (to?.provider === 'api' && to.profileId) void switchProfile(to.profileId);
+                              else if (to) void switchTo(to);
+                              else if (e.target.value) void switchProfile(e.target.value);
                             }}
                           >
-                            <option value="">Choose a profile...</option>
-                            {profiles.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name} ({p.model})
-                              </option>
-                            ))}
+                            <option value="">Choose an AI</option>
+                            {others.length
+                              ? others.map((a) => (
+                                  <option key={a.key} value={a.key}>
+                                    {answererDisplayName(a)}
+                                  </option>
+                                ))
+                              : profiles.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
                           </Select>
                         )}
                       </div>
                     )}
                     {snap.items.length === 0 && !snap.draft && (
                       <div className="transcript-empty">
-                        {chat.worktreePath ? (
-                          <>
-                            {chatProfile ? (
-                              <ProfileChip profile={chatProfile} />
-                            ) : (
-                              <ModelTag
-                                provider={chat.provider}
-                                account={chat.claudeAccount}
-                                model={chat.model ?? snap.session.model}
-                              />
-                            )}
-                            <p>
-                              Works in <span className="mono">{rec.path(cwd, true)}</span>
-                            </p>
-                          </>
-                        ) : (
-                          <NewChatSetup
-                            chat={chat}
-                            cwd={cwd}
-                            onChanged={(c) => {
-                              replaceChat(c);
-                              onChanged(c);
-                            }}
-                            onOpenChat={onOpenChat}
-                            onError={onError}
-                          />
-                        )}
-                        <StarterSkills chatId={chat.id} />
+                        <NewChatStart
+                          chat={chat}
+                          project={project}
+                          cwd={cwd}
+                          simpleView={simpleView}
+                          permissionMode={chatPermissionMode}
+                          onChanged={(c) => {
+                            replaceChat(c);
+                            onChanged(c);
+                          }}
+                          onOpenChat={onOpenChat}
+                          onError={onError}
+                        />
                       </div>
                     )}
-                    <SettledTranscript
-                      items={snap.items}
-                      busy={snap.busy}
-                      hasDraft={Boolean(snap.draft)}
-                      hasEarlier={Boolean(snap.hasEarlier)}
-                      paused={Boolean(chat.pausedAt)}
-                      claude={claude}
-                      providerName={providerName}
-                      chatProfile={chatProfile}
-                      retryInFooter={retryInFooter}
-                      shown={shown}
-                      showAll={showAll}
-                      earlierRef={earlierRef}
-                      onShowEarlier={showEarlier}
-                      onRetry={retry}
-                      onEditMessage={editMessage}
-                      onRewindMessage={rewind}
-                      onOpenFile={openFile}
-                      onChangeRoute={changeRoute}
-                      onReviewOpinion={openReviewOpinion}
-                    />
-                    <StreamingDraft text={snap.draft} />
-                    {snap.pending.map((p) => (
-                      <PermissionCard
-                        key={p.requestId}
-                        request={p}
-                        providerName={providerName}
-                        cwd={cwd}
-                        onAnswer={(a) =>
-                          void unwrap(api.chats.answerPermission({ chatId, requestId: p.requestId, ...a })).catch(
-                            report,
-                          )
+                    {(() => {
+                      const lastUserIdx = snap.items.findLastIndex(
+                        (i) => i.type === 'message' && i.author === 'affluent',
+                      );
+                      const turnItems = lastUserIdx >= 0 ? snap.items.slice(lastUserIdx + 1) : snap.items;
+                      const turnTools = turnItems.filter((i): i is ToolItem => i.type === 'tool');
+                      const isTurnLive = snap.busy || snap.pending.length > 0;
+                      const stepsModel = isTurnLive
+                        ? buildStepsModel({
+                            turnTools,
+                            plan: chatWork?.plan ?? null,
+                            busy: snap.busy,
+                            pendingCount: snap.pending.length,
+                          })
+                        : null;
+                      const showLiveSteps = Boolean(stepsModel && stepsModel.rows.length > 0);
+                      const liveToolIds = showLiveSteps ? new Set(turnTools.map((t) => t.id)) : null;
+                      const lastUserItem = lastUserIdx >= 0 ? snap.items[lastUserIdx] : null;
+                      const parseTs = (v: unknown): number | null => {
+                        if (typeof v === 'number' && Number.isFinite(v)) return v;
+                        if (typeof v === 'string') {
+                          const ms = Date.parse(v);
+                          if (Number.isFinite(ms)) return ms;
                         }
-                      />
-                    ))}
-                    {cards.map((card, i) => (
-                      <OperatorCardView
-                        key={i}
-                        card={card}
-                        onLink={openLink}
-                        onClose={() => setCards((cur) => cur.filter((c) => c !== card))}
-                      />
-                    ))}
-                    {snap.notice && (
-                      <div className="notice-line" role="status" data-testid="notice">
-                        <Icon name="alert" size={13} />
-                        {snap.notice}
-                      </div>
-                    )}
-                    {chat.pausedAt ? (
-                      <div className="hint-box paused" role="status" data-testid="paused-banner">
-                        <span>Paused. {providerName} won't answer until you resume. What you write here is kept.</span>
-                        <button type="button" className="secondary small" onClick={togglePause}>
-                          <Icon name="play" size={13} />
-                          Resume
-                        </button>
-                      </div>
-                    ) : (
-                      held > 0 &&
-                      !snap.busy && (
-                        <div className="hint-box paused" role="status" data-testid="held-banner">
-                          <span>
-                            {held === 1 ? 'One message' : `${held} messages`} you wrote while paused{' '}
-                            {held === 1 ? "hasn't" : "haven't"} been sent.
-                          </span>
-                          <button
-                            type="button"
-                            className="secondary small"
-                            onClick={() => void unwrap(api.chats.sendHeld({ chatId })).catch(report)}
-                            data-testid="send-held"
-                          >
-                            <Icon name="send" size={13} />
-                            Send to {providerName}
-                          </button>
-                        </div>
-                      )
-                    )}
-                    {canRetry && failedItem !== null && (
-                      <TroubleCard
-                        chatId={chatId}
-                        lastId={failedItem}
-                        providerName={providerName}
-                        others={others}
-                        onRetry={retry}
-                        onGoOnWith={(to) => void switchTo(to).then((ok) => ok && retry())}
-                        onError={report}
-                      />
-                    )}
-                    {canRetry && !retryInFooter && failedItem === null && (
-                      <div className="retry-row">
-                        <RetryButton providerName={providerName} onRetry={retry} />
-                      </div>
-                    )}
-                    {snap.busy && snap.pending.length === 0 && !snap.draft && (
-                      <div className="working" data-testid="working">
-                        {chatProfile ? (
-                          <span
-                            className="model-dot pulse"
-                            style={{ background: chatProfile.color }}
-                            aria-hidden="true"
+                        return null;
+                      };
+                      const turnStartedAt =
+                        chatWork?.turn?.startedAt ??
+                        parseTs(lastUserItem?.createdAt) ??
+                        parseTs(turnItems[0]?.createdAt) ??
+                        Date.now();
+                      const quiet =
+                        snap.busy && chatWork?.turn?.activity.kind === 'quiet' ? chatWork.turn.activity : null;
+                      const activePlanStep = chatWork?.plan?.steps.find((s) => s.status === 'in_progress');
+                      const workingStepText =
+                        activePlanStep?.doing ||
+                        activePlanStep?.text ||
+                        (chatWork?.turn ? activityWords(chatWork.turn.activity) : null);
+                      const lookAtQuestion = () => {
+                        const card = chatRef.current?.querySelector<HTMLElement>('[data-testid="permission-card"]');
+                        if (!card) return;
+                        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        card.focus();
+                      };
+
+                      return (
+                        <>
+                          <LiveStepsContext.Provider value={liveToolIds}>
+                            <SettledTranscript
+                              items={snap.items}
+                              busy={snap.busy}
+                              hasDraft={Boolean(snap.draft)}
+                              hasEarlier={Boolean(snap.hasEarlier)}
+                              saidBelow={planUsedUp && (canRetry || snap.busy) ? failedItem!.id : null}
+                              paused={Boolean(chat.pausedAt)}
+                              canRewind={isRemote ? claude : !readOnly}
+                              providerName={providerName}
+                              chatProvider={chat.provider}
+                              chatProfile={chatProfile}
+                              retryInFooter={retryInFooter}
+                              shown={shown}
+                              showAll={showAll}
+                              earlierRef={earlierRef}
+                              onShowEarlier={showEarlier}
+                              onRetry={retry}
+                              onEditMessage={editMessage}
+                              onRewindMessage={setUndoOpen}
+                              onOpenFile={openFile}
+                              onChangeRoute={changeRoute}
+                              onReviewOpinion={openReviewOpinion}
+                              answerNext={answerNext}
+                            />
+                          </LiveStepsContext.Provider>
+                          <StreamingDraft
+                            text={snap.draft}
+                            huddle={Boolean(
+                              (() => {
+                                const last = snap.items.findLast(
+                                  (i) => i.type === 'message' && i.author === 'affluent',
+                                );
+                                return last && huddlePromptOf(last) === 'round';
+                              })(),
+                            )}
                           />
-                        ) : (
-                          <ModelDot provider={chat.provider} account={chat.claudeAccount} pulse />
-                        )}
-                        {providerName} is working
-                      </div>
-                    )}
+                          {showLiveSteps && stepsModel && (
+                            <StepsCard
+                              model={stepsModel}
+                              onOpenChanges={() => setSide('changes')}
+                              onLookAtQuestion={lookAtQuestion}
+                            />
+                          )}
+                          <CardGuard keys={snap.pending.map((p) => p.requestId)} label="What waits for your answer">
+                            {snap.pending.map((p) => (
+                              <PermissionCard
+                                key={p.requestId}
+                                request={p}
+                                providerName={providerName}
+                                provider={chat.provider}
+                                chatId={chatId}
+                                mode={chat.permissionMode}
+                                cwd={cwd}
+                                onAnswer={(a) =>
+                                  unwrap(api.chats.answerPermission({ chatId, requestId: p.requestId, ...a })).catch(
+                                    report,
+                                  )
+                                }
+                              />
+                            ))}
+                          </CardGuard>
+                          {cards.map((card, i) => (
+                            <OperatorCardView
+                              key={i}
+                              card={card}
+                              onLink={openLink}
+                              onClose={() => setCards((cur) => cur.filter((c) => c !== card))}
+                            />
+                          ))}
+                          {snap.notice && (
+                            <div className="notice-line" role="status" data-testid="notice">
+                              <Icon name="alert" size={13} />
+                              {snap.notice}
+                            </div>
+                          )}
+                          {chat.pausedAt ? (
+                            <div className="hint-box paused" role="status" data-testid="paused-banner">
+                              <span>
+                                Paused. {providerName} won't answer until you resume. What you write here is kept.
+                              </span>
+                              <button type="button" className="secondary small" onClick={togglePause}>
+                                <Icon name="play" size={13} />
+                                Resume
+                              </button>
+                            </div>
+                          ) : (
+                            held > 0 &&
+                            !snap.busy && (
+                              <div className="hint-box paused" role="status" data-testid="held-banner">
+                                <span>
+                                  {held === 1 ? 'One message' : `${held} messages`} you wrote while paused{' '}
+                                  {held === 1 ? "hasn't" : "haven't"} been sent.
+                                </span>
+                                <button
+                                  type="button"
+                                  className="secondary small"
+                                  onClick={() => void unwrap(api.chats.sendHeld({ chatId })).catch(report)}
+                                  data-testid="send-held"
+                                >
+                                  <Icon name="send" size={13} />
+                                  Send to {providerName}
+                                </button>
+                              </div>
+                            )
+                          )}
+                          {canRetry && failedItem !== null && (
+                            <TroubleCard
+                              chatId={chatId}
+                              lastId={failedItem.id}
+                              failure={failedItem.text}
+                              planUsedUp={planUsedUp}
+                              who={chat}
+                              providerName={providerName}
+                              others={waysOn}
+                              onRetry={retry}
+                              onConnect={onConnectAi}
+                              onGoOnWith={(to) => void switchTo(to).then((ok) => ok && retry())}
+                              onError={report}
+                            />
+                          )}
+                          {canRetry && !retryInFooter && failedItem === null && (
+                            <div className="retry-row">
+                              <RetryButton providerName={providerName} onRetry={retry} />
+                            </div>
+                          )}
+                          {quiet && (
+                            <QuietCard
+                              chatId={chatId}
+                              since={quiet.since}
+                              again={quiet.again}
+                              name={chatDisplayName}
+                              onError={report}
+                            />
+                          )}
+                          {snap.busy && !quiet && snap.pending.length === 0 && !snap.draft && (
+                            <WorkingBanner
+                              provider={chat.provider}
+                              providerName={chatDisplayName}
+                              claudeAccount={chat.claudeAccount}
+                              profileColor={chatProfile?.color ?? null}
+                              startedAt={turnStartedAt}
+                              stepText={workingStepText}
+                              onStop={interrupt}
+                            />
+                          )}
+                        </>
+                      );
+                    })()}
                     <div ref={scroll.bottomRef} />
                     {!scroll.isFollowing && (
                       <button
@@ -2424,8 +2676,8 @@ export function ChatPane({
                 id={huddle.id}
                 mode={huddle.mode}
                 status={huddle.status}
-                words={`The huddle on "${rec.name(huddle.topic.trim().split(/\r?\n/)[0]!.slice(0, 80))}" waits for you.`}
-                hint="End it, or open it and keep talking."
+                words={`The talk on "${rec.name(huddle.topic.trim().split(/\r?\n/)[0]!.slice(0, 80))}" waits for you.`}
+                hint="Get it written up, or open it and keep talking."
                 onOpen={onOpenHuddle && (() => onOpenHuddle(huddle))}
                 onEnded={onHuddleEnded}
                 onError={(e) => onError(e instanceof Error ? e.message : String(e))}
@@ -2434,9 +2686,10 @@ export function ChatPane({
           )}
 
           <TeamStrip
-            busy={snap.busy}
+            lead={leadState(snap)}
             chatId={chatId}
             chats={chatsById}
+            silent={silentChats}
             onOpenChat={(id) => onOpenChat(chat.projectId, id)}
             onError={onError}
           />
@@ -2473,6 +2726,8 @@ export function ChatPane({
             </div>
           )}
 
+          <FirstCopyLine chat={chat} />
+
           {/* Right on top of the message box: what I wrote and what goes out next, in one place. */}
           <QueueList
             chatId={chatId}
@@ -2495,7 +2750,7 @@ export function ChatPane({
               busy={snap.busy}
               aiLabel={claudeName ? `${providerName} (${rec.name(claudeName)})` : providerName}
               modelLabel={
-                chatProfile
+                chatProfile && !chatProfile.on
                   ? `${rec.name(chatProfile.name)} (${chatProfile.model})`
                   : `${model?.displayName ?? answersOn ?? 'Default model'}${
                       ultra?.on ? ` · ${ultra.name}` : chatEffort ? ` · ${EFFORT_WORDS[chatEffort]} effort` : ''
@@ -2522,6 +2777,7 @@ export function ChatPane({
             busy={snap.busy}
             paused={Boolean(chat.pausedAt)}
             started={snap.items.length > 0}
+            looking={side === 'preview'}
             providerName={providerName}
             chatCandidates={allChats}
             currentFolderId={chat.listFolderId}
@@ -2540,19 +2796,37 @@ export function ChatPane({
         </div>
         {side && (
           <SideResizer
-            share={side === 'files' ? filesShare : side === 'device' ? deviceShare : changesShare}
-            fallback={side === 'files' ? 0.5 : side === 'device' ? 0.36 : 0.4}
-            label={side === 'files' ? 'Files' : side === 'device' ? 'Device' : 'Changes'}
+            share={sideShare}
+            fallback={sideFallback}
+            label={
+              side === 'files' ? 'Files' : side === 'device' ? 'Device' : side === 'preview' ? 'Preview' : 'Changes'
+            }
             container={splitRef}
-            onShare={side === 'files' ? setFilesShare : side === 'device' ? setDeviceShare : setChangesShare}
+            onShare={setSideShare}
           />
         )}
         {side === 'changes' && (
           <ChangesPane
             chat={chat}
-            refreshKey={panelKey}
+            refreshKey={`${panelKey}:${copyMoves}`}
             busy={snap.busy}
             onAskChat={(text) => send(text)}
+            onError={onError}
+            items={snap.items}
+            projectName={project.name}
+            onClose={() => setSide(null)}
+            onUndo={() => setUndoOpen(true)}
+            copies={shownCopies}
+            onUndoAnswer={undoAnswer}
+          />
+        )}
+        {side === 'preview' && (
+          <PreviewPane
+            key={chatId}
+            chatId={chatId}
+            items={snap.items}
+            onClose={() => setSide(null)}
+            onDevices={() => setSide('device')}
             onError={onError}
           />
         )}
@@ -2572,28 +2846,7 @@ export function ChatPane({
         {side === 'device' && <DevicePane chatId={chatId} onError={onError} onClose={() => setSide(null)} />}
         {/* The rail: this chat's panels, one click each, beside the chat. Tasks lives once, in the header. */}
         <nav className="activity-rail" aria-label="Panels" data-testid="activity-rail">
-          <button
-            type="button"
-            className={`rail-btn ${side === 'changes' ? 'active' : ''}`}
-            onClick={() => setSide(side === 'changes' ? null : 'changes')}
-            aria-pressed={side === 'changes'}
-            title={
-              diff && (diff.added || diff.removed)
-                ? `Changes: ${diff.files} file${diff.files === 1 ? '' : 's'} changed, ${diff.added} lines added, ${diff.removed} removed${chat.worktreePath ? ` since ${chat.baseBranch ?? 'its base'}` : ', not committed yet'}`
-                : 'Changes: changed files, diffs, commit and merge'
-            }
-            aria-label="Changes"
-            data-testid="toggle-changes"
-          >
-            <Icon name="panel" size={17} />
-            <span className="rail-word">Changes</span>
-            {diff && (diff.added > 0 || diff.removed > 0) && (
-              <span className="diffstat rail-diffstat" data-testid="chat-diffstat">
-                <span className="added">+{diff.added}</span>
-                <span className="removed">−{diff.removed}</span>
-              </span>
-            )}
-          </button>
+          {!inHeader && panelButtons(false)[0]}
           <button
             type="button"
             className={`rail-btn ${side === 'files' ? 'active' : ''}`}
@@ -2606,6 +2859,7 @@ export function ChatPane({
             <Icon name="file" size={17} />
             <span className="rail-word">Files</span>
           </button>
+          {!inHeader && panelButtons(false)[1]}
           {!isRemote && (
             <button
               type="button"
@@ -2636,6 +2890,19 @@ export function ChatPane({
           )}
         </nav>
       </div>
+      {undoOpen !== false && (
+        <UndoDialog
+          chat={chat}
+          items={snap.items}
+          busy={snap.busy}
+          before={typeof undoOpen === 'number' ? undoOpen : null}
+          onClose={() => {
+            setUndoOpen(false);
+            focusIfLost();
+          }}
+          onDone={copyMoved}
+        />
+      )}
       {terminal && (
         <Suspense fallback={null}>
           <SideResizer
@@ -2691,6 +2958,43 @@ export function ChatPane({
             )}
           </div>
         </Suspense>
+      )}
+      {exactLevelsOpen && (
+        <ExactLevelsDialog
+          provider={chatProvider}
+          mode={chatPermissionMode}
+          supportedModes={modes.map((m) => m.value)}
+          onSelectMode={(m) => void setOptions({ permissionMode: m })}
+          onClose={() => setExactLevelsOpen(false)}
+        />
+      )}
+      {copyDialogOpen && onOpenWorktreeCopy && (
+        <SeparateCopyDialog
+          projectName={rec.name(project.name)}
+          onConfirm={() => onOpenWorktreeCopy(project.id, chatProvider)}
+          onClose={() => setCopyDialogOpen(false)}
+        />
+      )}
+      {renameDialogOpen && (
+        <RenameChatDialog
+          currentTitle={chat.title}
+          onSave={(next) => {
+            setTitle(next);
+            onRename(chat, next);
+          }}
+          onClose={() => setRenameDialogOpen(false)}
+        />
+      )}
+      {deleteDialogOpen && (
+        <DeleteChatDialog
+          chat={chat}
+          onArchive={() => onArchive(chat)}
+          onDelete={() => {
+            if (onDeleteConfirmed) onDeleteConfirmed(chat);
+            else onDelete(chat);
+          }}
+          onClose={() => setDeleteDialogOpen(false)}
+        />
       )}
     </section>
   );

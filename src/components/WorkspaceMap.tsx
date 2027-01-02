@@ -700,7 +700,7 @@ export default function WorkspaceMap({
             <p className="wm-lead" data-testid="wm-summary">
               {/* With more than one PC each says for itself what goes on there. */}
               {named
-                ? `This PC and ${others.length === 1 ? `1 other, ${online ? '' : 'not '}online` : `${others.length} others, ${online} online`}`
+                ? `This computer and ${others.length === 1 ? `1 other, ${online ? '' : 'not '}online` : `${others.length} others, ${online} online`}`
                 : goingOnIn([...inView]) || 'Nothing is running right now.'}
             </p>
           </div>
@@ -710,7 +710,7 @@ export default function WorkspaceMap({
             </button>
           ) : (
             <button type="button" className="secondary small" onClick={() => setManaging(true)} data-testid="wm-pcs">
-              Other PCs
+              Other computers
             </button>
           )}
         </header>
@@ -720,7 +720,7 @@ export default function WorkspaceMap({
             {named && (
               <PcHead
                 id="this"
-                name="This PC"
+                name="This computer"
                 about={goingOnIn([...nodes.keys()]) || 'Nothing running'}
                 open={!closed.has('pc-this')}
                 onToggle={() => toggle('pc-this')}
@@ -768,7 +768,7 @@ export default function WorkspaceMap({
           </div>
 
           <section className="wm-feed" aria-labelledby="wm-feed-title" data-testid="wm-feed">
-            <h2 id="wm-feed-title">{named ? 'Between chats on this PC' : 'Between chats'}</h2>
+            <h2 id="wm-feed-title">{named ? 'Between chats on this computer' : 'Between chats'}</h2>
             {failed > 0 && (
               <p className="wm-note" role="alert">
                 {failed === 1 ? "One chat's messages" : `The messages of ${failed} chats`} couldn't be read.{' '}
@@ -855,8 +855,8 @@ function Asking({
         <div className="wm-asks" data-testid="wm-asks">
           <span>
             {asking.length > 1
-              ? `${asking.length} PCs ask to see this workspace.`
-              : `${masked ? 'Another PC' : asking[0]!.name} asks to see this workspace.`}
+              ? `${asking.length} computers ask to see this workspace.`
+              : `${masked ? 'Another computer' : asking[0]!.name} asks to see this workspace.`}
           </span>
           <button type="button" className="secondary small" onClick={onAnswer}>
             Answer
@@ -920,7 +920,7 @@ function OtherPc({
   const hide = masked || snapshot?.recording === true;
   const there = useMemo(() => snapshot && computerThere(snapshot, hide), [snapshot, hide]);
   const online = state === 'online';
-  const name = hide ? `Other PC ${n}` : source.name;
+  const name = hide ? `Other computer ${n}` : source.name;
   const key = `pc-${source.id}`;
   const stateIn = (id: number) => there?.states.get(id) ?? 'idle';
   // Of a PC that is off nothing goes on: there is only how it was.
@@ -977,7 +977,7 @@ function OtherPc({
         )}
         {(state === 'waiting' || state === 'removed') && (
           <button type="button" className="ghost small wm-only" onClick={onManage}>
-            {state === 'waiting' && source.code ? 'Show the code' : 'Open Other PCs'}
+            {state === 'waiting' && source.code ? 'Show the code' : 'Open Other computers'}
           </button>
         )}
       </PcHead>

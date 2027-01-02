@@ -482,6 +482,17 @@ export class History {
     return had.steps.filter((s) => s.step.createdAt >= (since ?? '')).map((s) => s.step);
   }
 
+  /** The steps a chat really took from a moment on, for what an undo can't reach. */
+  stepsFrom(chatId: number, at: number): { tool: string; input: unknown; ok: boolean | null }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT tool, input, ok FROM tool_events WHERE chat_id = ? AND created_at >= datetime(?, 'unixepoch')
+         AND decision NOT IN ('denied', 'rule_denied')`,
+      )
+      .all(chatId, Math.floor(at / 1000)) as { tool: string; input: string; ok: number | null }[];
+    return rows.map((r) => ({ tool: r.tool, input: parseJson(r.input), ok: r.ok === null ? null : r.ok === 1 }));
+  }
+
   /** What these steps were given, by step. It never changes once a step is stored. */
   stepInputs(ids: readonly number[]): Map<number, unknown> {
     if (!ids.length) return new Map();

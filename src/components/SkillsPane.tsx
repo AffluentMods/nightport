@@ -1,8 +1,8 @@
-// Skills: every skill a chat can use, all at a glance (SkillsOverview.tsx), and a place to write them.
+// Skills: every skill a chat can use, all at a glance (pages/SkillsPage.tsx), and a place to write them.
 // The one I pick opens on its own: to read, or, when it is mine, with its description and its
 // instructions to edit, and a model to draft a change or a whole new skill. A model's draft is
 // shown against the skill as it is, line by line, and nothing is saved until I keep it.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useRedactor } from '../recording';
 import { isRemote } from '../remote/bridge';
 import type {
@@ -17,145 +17,30 @@ import { api, unwrap } from '../api';
 import { formatWhen } from '../format';
 import { checkedWords } from '../words';
 import { diffCounts, lineDiff, parseSkill, serializeSkill, type SkillDoc } from '../skills/skillDoc';
-import { confirmDiscard } from './ConfirmDialog';
 import { Icon } from './Icon';
 import { LoadFailed } from './LoadFailed';
 import { Markdown } from './Markdown';
-import { ModeSelect, SkillsOverview } from './SkillsOverview';
 import { LinkFromContext } from './snippetContext';
+import { SkillsPage } from '../pages/SkillsPage';
+import { MakeSkillDialog } from '../pages/library/MakeSkillDialog';
+import { ModeSelect } from '../pages/library/ModeSelect';
+import { freshStarted } from '../pages/library/freshSkill';
+import { useSkillDraft, useWriterName, type Draft } from '../pages/library/skillDraft';
+import { Page } from '../ui';
 import './skills.css';
 
-/** How often a running draft is asked how it's going. */
-const DRAFT_POLL_MS = 700;
+/** What I've changed and not saved, by skill, kept while I look at another page. */
+const kept: { edits: Record<string, SkillDoc> } = { edits: {} };
 
-const slugOf = (name: string) =>
-  name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-
-/** What I've written and not saved, kept while I look at another page: edits by skill, and a new skill. */
-const kept: { edits: Record<string, SkillDoc>; fresh: { name: string; description: string } } = {
-  edits: {},
-  fresh: { name: '', description: '' },
-};
-const freshStarted = () => Boolean(kept.fresh.name.trim() || kept.fresh.description.trim());
-
-type Pick = { kind: 'skill'; name: string } | { kind: 'claude'; name: string } | { kind: 'new' };
+type Pick = { kind: 'skill'; name: string } | { kind: 'claude'; name: string };
 
 interface Props {
   projects: Project[];
+  /** The skill to open first, from the Library's search. */
+  open?: string;
   onOpenNote(path: string): void;
   onOpenChat(chatId: number): void;
   onError(message: string): void;
-}
-
-// ---------- A model drafting a skill ----------
-
-type Draft =
-  | { state: 'idle' }
-  | { state: 'writing'; chatId: number; modelName: string }
-  | { state: 'done'; text: string; modelName: string }
-  | { state: 'failed'; message: string };
-
-/** Asks a model for a draft and follows it until it is written; a draft left running is thrown away. */
-function useSkillDraft(onError: (m: string) => void) {
-  const [draft, setDraft] = useState<Draft>({ state: 'idle' });
-  const chatRef = useRef<number | null>(null);
-  // Bumped by every stop, discard, new ask or leaving the page: a draft whose chat is made after
-  // that is ended at once instead of running on unseen.
-  const gen = useRef(0);
-  const end = useCallback(() => {
-    gen.current++;
-    const id = chatRef.current;
-    chatRef.current = null;
-    if (id !== null) void unwrap(api.skills.draftEnd({ chatId: id })).catch(() => undefined);
-  }, []);
-  useEffect(() => end, [end]);
-
-  useEffect(() => {
-    // -1: asked, and its chat not made yet.
-    if (draft.state !== 'writing' || draft.chatId < 0) return;
-    const { chatId, modelName } = draft;
-    let live = true;
-    const tick = () => {
-      // Nothing to show while Nightport is out of sight: ask again when it's back.
-      if (document.hidden) {
-        timer = window.setTimeout(tick, DRAFT_POLL_MS);
-        return;
-      }
-      void unwrap(api.skills.draftStatus({ chatId }))
-        .then((s) => {
-          if (!live || chatRef.current !== chatId) return;
-          if (s.busy) {
-            timer = window.setTimeout(tick, DRAFT_POLL_MS);
-            return;
-          }
-          end();
-          setDraft(
-            s.text
-              ? { state: 'done', text: s.text, modelName }
-              : { state: 'failed', message: s.failed ?? 'The model stopped without a draft.' },
-          );
-        })
-        .catch((e: unknown) => {
-          if (!live) return;
-          end();
-          setDraft({ state: 'failed', message: e instanceof Error ? e.message : String(e) });
-        });
-    };
-    let timer = window.setTimeout(tick, DRAFT_POLL_MS);
-    return () => {
-      live = false;
-      window.clearTimeout(timer);
-    };
-  }, [draft, end]);
-
-  const start = useCallback(
-    (input: { name: string | null; request: string; current: string | null }) => {
-      end();
-      const mine = gen.current;
-      setDraft({ state: 'writing', chatId: -1, modelName: '' });
-      unwrap(api.skills.draft(input))
-        .then((r) => {
-          if (gen.current !== mine) {
-            void unwrap(api.skills.draftEnd({ chatId: r.chatId })).catch(() => undefined);
-            return;
-          }
-          chatRef.current = r.chatId;
-          setDraft({ state: 'writing', chatId: r.chatId, modelName: r.modelName });
-        })
-        .catch((e: unknown) => {
-          if (gen.current !== mine) return;
-          setDraft({ state: 'idle' });
-          onError(e instanceof Error ? e.message : String(e));
-        });
-    },
-    [end, onError],
-  );
-  const reset = useCallback(() => {
-    end();
-    setDraft({ state: 'idle' });
-  }, [end]);
-  return { draft, start, reset };
-}
-
-/** The model that drafts, as Ask Nightport uses it. */
-function useWriterName(): string {
-  const [name, setName] = useState('');
-  useEffect(() => {
-    // A phone's page has no drafting, and the PC doesn't tell it this.
-    if (isRemote) return;
-    let live = true;
-    void unwrap(api.assistant.get())
-      .then((s) => live && setName(s.modelName))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
-  return name;
 }
 
 /** A draft against the skill as it is: what it adds and takes away, with unchanged runs folded. */
@@ -325,7 +210,7 @@ function DraftPanel({
           <p className="skill-ai-note" role="status">
             {draft.state === 'writing' ? (
               <>
-                <span className="skill-ai-pulse" aria-hidden="true" />
+                <span className="ui-state-ring" aria-hidden="true" />
                 {who} is writing the draft. You&apos;ll see it here before anything changes.
                 <button type="button" className="link-button inline" onClick={onDiscard}>
                   Stop
@@ -351,12 +236,15 @@ function DraftPanel({
 // ---------- The page ----------
 
 /** Every skill a chat can use (11.5): the vault's own, and what Claude Code loaded. */
-export function SkillsPane({ projects, onOpenChat, onError }: Props) {
+export function SkillsPane({ projects, open, onOpenChat, onError }: Props) {
   const rec = useRedactor();
   const [report, setReport] = useState<SkillsReport | null>(null);
-  const [query, setQuery] = useState('');
   const [checking, setChecking] = useState(false);
-  const [pick, setPick] = useState<Pick | null>(() => (freshStarted() ? { kind: 'new' } : null));
+  const [pick, setPick] = useState<Pick | null>(open ? { kind: 'skill', name: open } : null);
+  /** The popup to make one; open again where I left off. */
+  const [making, setMaking] = useState(freshStarted);
+  /** The one I come back from. */
+  const [from, setFrom] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [made, setMade] = useState<string | null>(null);
   /** Edits not saved yet, per skill folder: switching skills or pages keeps them. */
@@ -420,9 +308,9 @@ export function SkillsPane({ projects, onOpenChat, onError }: Props) {
 
   if (!report)
     return (
-      <section className="settings" data-testid="skills-pane">
+      <Page title="Skills" testId="skills-pane">
         {failed && <LoadFailed what="your skills" onRetry={() => void load()} />}
-      </section>
+      </Page>
     );
   const catalog = report.claude;
   const projectName = catalog?.projectId ? projects.find((p) => p.id === catalog.projectId)?.name : undefined;
@@ -430,93 +318,92 @@ export function SkillsPane({ projects, onOpenChat, onError }: Props) {
   const mine = card?.source === 'yours' ? report.vault.find((s) => s.folder === card.folder) : undefined;
   const claudeSkill = pick?.kind === 'claude' ? catalog?.skills.find((s) => s.name === pick.name) : undefined;
   const back = () => {
+    setFrom(pick?.kind === 'skill' ? pick.name : null);
     setMade(null);
     setPick(null);
   };
 
-  return (
-    <section className="settings skills-frame" data-testid="skills-pane">
-      <div className="page skills-page">
-        {pick?.kind === 'new' && isRemote ? (
-          <NewSkillOnPc onBack={back} />
-        ) : pick?.kind === 'new' ? (
-          <NewSkill
+  if (!card && !claudeSkill)
+    return (
+      <>
+        <SkillsPage
+          cards={report.cards}
+          claudeOnly={claudeOnly}
+          claudeSource={
+            catalog
+              ? `Plugins and commands as Claude Code reported them${projectName ? ` in ${rec.name(projectName)}` : ''}, ${checkedWords(catalog.checkedAt)}.`
+              : 'Claude Code reports these when a Claude chat starts. Check now asks it directly.'
+          }
+          checking={checking}
+          listTokens={report.listTokens}
+          from={from}
+          unsaved={(c) => Boolean(c.folder && unsaved[c.folder])}
+          onPick={(c) => setPick({ kind: 'skill', name: c.name })}
+          onPickClaude={(s) => setPick({ kind: 'claude', name: s.name })}
+          onMode={setMode}
+          onNew={() => setMaking(true)}
+          onOpenFolder={() => void unwrap(api.vault.openSkillsFolder()).catch(fail)}
+          onCheck={check}
+        />
+        {making && (
+          <MakeSkillDialog
+            onClose={() => setMaking(false)}
             onMade={(path, folder) => {
+              setMaking(false);
               setMade(path);
               void load().then(() => setPick({ kind: 'skill', name: folder.split('/').pop()! }));
             }}
-            onCancel={back}
-            onError={onError}
-          />
-        ) : card || claudeSkill ? (
-          <div className="skills-detail">
-            <button type="button" className="ghost skills-back" onClick={back} data-testid="skills-back">
-              <Icon name="chevronLeft" size={14} />
-              All skills
-            </button>
-            {made && (
-              <p className="note-banner" role="status" data-testid="skill-made">
-                <Icon name="check" size={14} />
-                <span>
-                  Made <span className="mono">{made}</span>. New chats can use it.
-                </span>
-              </p>
-            )}
-            {card && mine ? (
-              <SkillWorkspace
-                key={mine.folder}
-                skill={mine}
-                mode={<ModeSelect skill={card} onMode={(m) => setMode(card, m)} />}
-                loaded={loadedNames.has(card.name) || loadedNames.has(mine.name)}
-                unsaved={unsaved[mine.folder] ?? null}
-                onUnsaved={(doc) => {
-                  const next = { ...kept.edits };
-                  if (doc) next[mine.folder] = doc;
-                  else delete next[mine.folder];
-                  setUnsaved(next);
-                }}
-                onSaved={() => void load()}
-                onOpenChat={onOpenChat}
-                onError={onError}
-              />
-            ) : card ? (
-              <SkillReader
-                key={card.name}
-                card={card}
-                onMode={(m) => setMode(card, m)}
-                onMakeMine={() => makeMine(card)}
-                onOpenChat={onOpenChat}
-                onError={onError}
-              />
-            ) : (
-              <ClaudeSkillDetail skill={claudeSkill!} />
-            )}
-          </div>
-        ) : (
-          <SkillsOverview
-            cards={report.cards}
-            claudeOnly={claudeOnly}
-            claudeSource={
-              catalog
-                ? `Plugins and commands as Claude Code reported them${projectName ? ` in ${rec.name(projectName)}` : ''}, ${checkedWords(catalog.checkedAt)}.`
-                : 'Claude Code reports these when a Claude chat starts. Check now asks it directly.'
-            }
-            checking={checking}
-            listTokens={report.listTokens}
-            query={query}
-            unsaved={(c) => Boolean(c.folder && unsaved[c.folder])}
-            onQuery={setQuery}
-            onPick={(c) => setPick({ kind: 'skill', name: c.name })}
-            onPickClaude={(s) => setPick({ kind: 'claude', name: s.name })}
-            onMode={setMode}
-            onNew={() => {
-              setMade(null);
-              setPick({ kind: 'new' });
-            }}
-            onOpenFolder={() => void unwrap(api.vault.openSkillsFolder()).catch(fail)}
-            onCheck={check}
           />
         )}
+      </>
+    );
+
+  return (
+    <section className="settings skills-frame" data-testid="skills-pane">
+      <div className="page skills-page">
+        <div className="skills-detail">
+          <button type="button" className="ghost skills-back" onClick={back} data-testid="skills-back">
+            <Icon name="chevronLeft" size={14} />
+            Skills
+          </button>
+          {made && (
+            <p className="note-banner" role="status" data-testid="skill-made">
+              <Icon name="check" size={14} />
+              <span>
+                Made <span className="mono">{made}</span>. New chats can use it.
+              </span>
+            </p>
+          )}
+          {card && mine ? (
+            <SkillWorkspace
+              key={mine.folder}
+              skill={mine}
+              mode={<ModeSelect skill={card} onMode={(m) => setMode(card, m)} />}
+              loaded={loadedNames.has(card.name) || loadedNames.has(mine.name)}
+              unsaved={unsaved[mine.folder] ?? null}
+              onUnsaved={(doc) => {
+                const next = { ...kept.edits };
+                if (doc) next[mine.folder] = doc;
+                else delete next[mine.folder];
+                setUnsaved(next);
+              }}
+              onSaved={() => void load()}
+              onOpenChat={onOpenChat}
+              onError={onError}
+            />
+          ) : card ? (
+            <SkillReader
+              key={card.name}
+              card={card}
+              onMode={(m) => setMode(card, m)}
+              onMakeMine={() => makeMine(card)}
+              onOpenChat={onOpenChat}
+              onError={onError}
+            />
+          ) : (
+            <ClaudeSkillDetail skill={claudeSkill!} />
+          )}
+        </div>
       </div>
     </section>
   );
@@ -587,7 +474,7 @@ function SkillReader({
       </header>
       {isRemote && card.source === 'nightport' && (
         <OnPcNote>
-          To change this skill, open Nightport on your PC. Here you can read it and choose when it runs.
+          To change this skill, open Nightport on your computer. Here you can read it and choose when it runs.
         </OnPcNote>
       )}
       <dl className="skill-facts">
@@ -627,29 +514,6 @@ function OnPcNote({ children }: { children: ReactNode }) {
     <p className="skills-source" role="note" data-testid="skill-on-pc">
       {children}
     </p>
-  );
-}
-
-/** In place of the New skill form: nothing is asked of the PC, so no half-made skill is left there. */
-function NewSkillOnPc({ onBack }: { onBack(): void }) {
-  return (
-    <div className="skills-detail">
-      <button type="button" className="ghost skills-back" onClick={onBack} data-testid="skills-back">
-        <Icon name="chevronLeft" size={14} />
-        All skills
-      </button>
-      <article className="skill-work" style={NO_SAVE_BAR} data-testid="new-skill-on-pc">
-        <header className="skill-work-head">
-          <div className="skill-work-title">
-            <h2>New skill</h2>
-          </div>
-        </header>
-        <OnPcNote>
-          Skills are made on the PC. Open Skills in Nightport there to write one or have a model draft it. This phone
-          can use it as soon as it is saved.
-        </OnPcNote>
-      </article>
-    </div>
   );
 }
 
@@ -778,7 +642,7 @@ function SkillWorkspace({
       </header>
       {isRemote && (
         <OnPcNote>
-          To change this skill, open Nightport on your PC. Here you can read it and choose when it runs.
+          To change this skill, open Nightport on your computer. Here you can read it and choose when it runs.
         </OnPcNote>
       )}
 
@@ -926,156 +790,8 @@ function ClaudeSkillDetail({ skill }: { skill: ClaudeSkill }) {
       <p className="skill-claude-desc">{skill.description || 'No description.'}</p>
       <p className="skills-source">
         Claude Code loads this one itself, so it is changed where it lives, not here. To have a skill every model uses,
-        make one of your own with New skill.
+        make one of your own with Make a skill.
       </p>
     </article>
-  );
-}
-
-// ---------- A new skill ----------
-
-function NewSkill({
-  onMade,
-  onCancel,
-  onError,
-}: {
-  onMade(path: string, folder: string): void;
-  onCancel(): void;
-  onError(message: string): void;
-}) {
-  const [name, setName] = useState(kept.fresh.name);
-  const [description, setDescription] = useState(kept.fresh.description);
-  useEffect(() => {
-    kept.fresh = { name, description };
-  }, [name, description]);
-  const cancel = async () => {
-    if ((freshStarted() || draft.state === 'done') && !(await confirmDiscard('this new skill'))) return;
-    kept.fresh = { name: '', description: '' };
-    onCancel();
-  };
-  const [saving, setSaving] = useState(false);
-  const writerName = useWriterName();
-  const { draft, start, reset } = useSkillDraft(onError);
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => first.current?.focus(), []);
-  const slug = slugOf(name);
-  const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
-
-  /** Makes the skill folder from the template, then writes the full file when there is one. */
-  const make = async (fullText: string | null) => {
-    const fromDraft = fullText ? parseSkill(fullText) : null;
-    const finalName = slug || slugOf(fromDraft?.name ?? '');
-    const finalDesc = description.trim() || fromDraft?.description.trim() || '';
-    if (!finalName || !finalDesc) {
-      onError('Give the skill a name and say when a model should use it.');
-      return;
-    }
-    setSaving(true);
-    try {
-      const r = await unwrap(api.skills.create({ name: finalName, description: finalDesc }));
-      if (fromDraft)
-        await unwrap(
-          api.vault.save({
-            path: r.path,
-            text: serializeSkill({ ...fromDraft, name: finalName, description: finalDesc }),
-          }),
-        );
-      kept.fresh = { name: '', description: '' };
-      onMade(r.path, r.path.replace(/\/SKILL\.md$/, ''));
-    } catch (e) {
-      fail(e);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <form
-      className="skill-work skill-new"
-      aria-labelledby="new-skill-title"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void make(null);
-      }}
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape' || draft.state === 'writing') return;
-        e.preventDefault();
-        void cancel();
-      }}
-      data-testid="new-skill-form"
-    >
-      <header className="skill-work-head">
-        <div className="skill-work-title">
-          <h2 id="new-skill-title">New skill</h2>
-          <p className="skill-work-meta">
-            Name it and say when to use it. Then describe what it should do and a model drafts it, or start with a blank
-            one.
-          </p>
-        </div>
-      </header>
-
-      <label className="skill-field">
-        <span className="skill-field-label">Name</span>
-        <input
-          ref={first}
-          className="text-input"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="weekly-report"
-          maxLength={64}
-          data-testid="new-skill-name"
-        />
-        {name && slug !== name.trim() && <span className="skill-field-hint">Saved as {slug || '(nothing yet)'}</span>}
-      </label>
-      <label className="skill-field">
-        <span className="skill-field-label">When should a model use it?</span>
-        <input
-          className="text-input"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="Writes my Friday report: wins, risks and next steps"
-          maxLength={500}
-          data-testid="new-skill-description"
-        />
-      </label>
-
-      <div className="skill-field">
-        <span className="skill-field-label">What should it do?</span>
-        <DraftPanel
-          draft={draft}
-          writerName={writerName}
-          before={null}
-          placeholder="Describe it in your own words: the steps, the rules, what good looks like"
-          askLabel="Draft with AI"
-          useLabel={saving ? 'Making it' : 'Make this skill'}
-          onAsk={(request) =>
-            start({
-              name: slug || null,
-              request: description.trim() ? `${request}\n\nWhen to use it: ${description.trim()}` : request,
-              current: null,
-            })
-          }
-          onUse={(text) => void make(text)}
-          onDiscard={reset}
-          testId="new-skill-ai"
-        />
-      </div>
-
-      <footer className="skill-save-bar">
-        <span className="skill-save-state">Nothing is saved until you make it.</span>
-        <span className="spacer" />
-        <button type="button" className="secondary" onClick={() => void cancel()}>
-          Cancel
-        </button>
-        <button
-          type="submit"
-          className="secondary"
-          disabled={saving || !slug || !description.trim() || draft.state === 'writing'}
-          data-testid="new-skill-save"
-        >
-          Start blank
-        </button>
-      </footer>
-    </form>
   );
 }

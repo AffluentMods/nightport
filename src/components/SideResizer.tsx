@@ -7,8 +7,8 @@ const MIN = 0.2;
 const MAX = 0.8;
 const clampShare = (f: number) => Math.min(MAX, Math.max(MIN, f));
 
-/** A side panel's share of the chat's width, kept across chats and restarts. */
-export function useSideShare(key: string, fallback: number): [number, (f: number) => void] {
+/** A side panel's share of the chat's width, kept across chats and restarts; and what it starts at. */
+export function useSideShare(key: string, fallback: number): [number, (f: number) => void, fallback: number] {
   const storageKey = `nightport:side-share:${key}`;
   const [share, setShare] = useState(() => {
     const saved = Number(localStorage.getItem(storageKey));
@@ -19,7 +19,7 @@ export function useSideShare(key: string, fallback: number): [number, (f: number
     setShare(v);
     localStorage.setItem(storageKey, String(v));
   };
-  return [share, set];
+  return [share, set, fallback];
 }
 
 export function SideResizer({
@@ -62,7 +62,9 @@ export function SideResizer({
       aria-valuenow={Math.round(share * 100)}
       tabIndex={0}
       title={
-        bottom ? 'Drag to resize; double-click for its usual height' : 'Drag to resize; double-click for half and half'
+        bottom
+          ? 'Drag to resize; double-click for its usual height'
+          : 'Drag to resize; double-click for its usual width'
       }
       className={`${bottom ? 'terminal-resizer' : 'side-resizer'}${dragging ? ' dragging' : ''}`}
       data-testid={bottom ? 'terminal-resizer' : 'side-resizer'}

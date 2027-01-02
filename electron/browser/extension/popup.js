@@ -27,7 +27,7 @@ function words(state) {
   if (state.startsWith("Can't reach"))
     return [
       "Can't reach Nightport",
-      'Open Nightport on this PC, with Settings, Browser turned on. It connects by itself.',
+      'Open Nightport on this computer, with Settings, Browser turned on. It connects by itself.',
     ];
   if (/turned the connection down/.test(state)) return ['Not connected', `${state} It tries again by itself.`];
   if (state.startsWith('Something other')) return ['Not connected', state];

@@ -1,13 +1,13 @@
-// What an agent is called in project mode: its role and its model ("Builder · Claude"), not the
+// What a chat is called on its project's page: its role and its model ("Builder · Claude"), not the
 // folder name a chat was made with ("Harbor Game 2"). The role comes from what the chat was told
-// to be (a crew role, or build and review), then from a name I gave it; a chat named after its
-// project or folder, or still "New chat", is just an Agent. No React.
+// to be (a team role, or build and review), then from a name I gave it; a chat named after its
+// project or folder, or still "New chat", is just a Chat. No React.
 import type { Chat, ProviderId } from '../electron/shared/types';
 
 const PROVIDER: Record<ProviderId, string> = {
   claude: 'Claude',
   'claude-api': 'Claude',
-  codex: 'Codex',
+  codex: 'ChatGPT',
   gemini: 'Gemini',
   ollama: 'Ollama',
   api: 'API',
@@ -54,7 +54,7 @@ export function agentLabel(
   const role =
     team ||
     (chat.role ? ROLE_NAMES[chat.role] : null) ||
-    (!chat.named && genericTitle(chat.title, names) ? 'Agent' : chat.title.trim());
+    (!chat.named && genericTitle(chat.title, names) ? 'Chat' : chat.title.trim());
   const model = profileName?.trim() || PROVIDER[chat.provider];
   return { role, model, text: `${role} · ${model}` };
 }
@@ -63,7 +63,7 @@ const ACCOUNT_NAMES: Record<string, string> = { personal: 'Personal', work: 'Wor
 
 /**
  * A chat's name on its own row in a folder of the full sidebar, where its one model icon already
- * says which model it is: a crew role, else a name I gave it, else build or review, else the model
+ * says which model it is: a team role, else a name I gave it, else build or review, else the model
  * and account ("Claude · Work") for a chat still named after its folder. Never the folder's own
  * name again ("Harbor Game" under the Harbor Game folder), unless I named it that myself.
  */

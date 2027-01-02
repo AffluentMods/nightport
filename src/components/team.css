@@ -1,62 +1,7 @@
 /* A team: setting one up, the strip in its chats, and its board on the Crew page. */
 
-/* ---- New team: one with a lead, or one chat per AI ---- */
-.hivemind-card {
-  max-height: min(94vh, 980px);
-}
-
-.hivemind-body {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  min-height: 0;
-  /* Room for the focus rings at its edges. */
-  margin: 0 -8px;
-  padding: 3px 8px;
-  overflow-y: auto;
-}
-
-.hivemind-kinds {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 8px;
-}
-
-.hivemind-kind {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 10px;
-  background: var(--color-raised);
-  cursor: pointer;
-}
-
-.hivemind-kind.on {
-  border-color: var(--color-brand);
-  background: var(--color-brand-soft);
-}
-
-.hivemind-kind input {
-  flex: none;
-  margin: 3px 0 0;
-  accent-color: var(--color-brand);
-}
-
-.hivemind-kind .hivemind-model-meta small {
-  white-space: normal;
-}
-
-.hivemind-section h3 {
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: 600;
-}
-
 /* One row each: what they do, who does it, and a line that says what that means. */
-.team-seats,
-.team-rules {
+.team-seats {
   display: flex;
   flex-direction: column;
   margin: 4px 0 0;
@@ -67,13 +12,11 @@
   list-style: none;
 }
 
-.team-seats li,
-.team-rules > label {
+.team-seats li {
   padding: 12px 14px;
 }
 
-.team-seats li + li,
-.team-rules > label + label {
+.team-seats li + li {
   border-top: 1px solid var(--color-border-subtle);
 }
 
@@ -84,28 +27,8 @@
   gap: 6px 12px;
 }
 
-.team-seats li > .team-seat-role {
-  min-width: 0;
-}
-
 .team-seats li > button {
   justify-self: end;
-}
-
-.team-seat-about {
-  grid-column: 1 / -1;
-  font-size: 13px;
-}
-
-.team-rules small {
-  font-size: 13px;
-}
-
-.hivemind-keep {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-right: auto;
 }
 
 .team-stop-at {
@@ -117,30 +40,6 @@
   .team-seats li {
     grid-template-columns: minmax(0, 1fr) 32px;
   }
-
-  .team-seats li > .team-seat-role {
-    grid-column: 1 / -1;
-  }
-}
-
-.team-seat {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.team-seat-icon {
-  display: inline-flex;
-  flex: none;
-  justify-content: center;
-  width: 18px;
-}
-
-.team-seat-select {
-  flex: 1;
-  min-width: 0;
 }
 
 .team-ideas {
@@ -334,99 +233,8 @@ button.team-task-who,
   font-size: var(--text-xs);
 }
 
-/* ---- On the Crew page ---- */
-.team-board {
-  max-width: 920px;
-  margin-bottom: 32px;
-}
-
-.team-board-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.team-board-head h2 {
-  margin: 0;
-  font-size: var(--text-lg);
-}
-
-.team-board-count {
-  flex: 1;
-  min-width: 160px;
-  margin-left: 4px;
-  color: var(--color-text-2);
-  font-size: var(--text-sm);
-}
-
-.team-board > .team-paused {
-  margin-bottom: 10px;
-  border-radius: 8px;
-}
-
-.team-adding {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 520px;
-  margin-bottom: 10px;
-}
-
-.team-people {
-  margin: 0 0 14px;
-  padding: 0 0 2px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-raised);
-  list-style: none;
-}
-
-.team-person {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 42px;
-  padding: 0 8px 0 14px;
-  font-size: var(--text-sm);
-}
-
-.team-person + .team-person {
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.team-person > .muted {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-button.team-person-name {
-  min-width: 96px;
-  max-width: 40%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-text);
-  font-weight: 600;
-  text-align: left;
-  justify-content: flex-start;
-}
-
-button.team-person-name:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 .team-no-lead {
   color: var(--color-warn);
-}
-
-.team-board > .team-tasks {
-  margin-bottom: 14px;
 }
 
 .team-requests {

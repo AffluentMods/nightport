@@ -7,7 +7,7 @@ import { readdir } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { isThere } from '../providers/find';
+import { foldersOnPath, isThere } from '../providers/find';
 import { runProgram, runProgramBytes, type ProgramError } from '../programs';
 import {
   SCRCPY_CODEC_H264,
@@ -64,8 +64,7 @@ type Exists = (p: string) => boolean | Promise<boolean>;
 type ReadDir = (p: string) => string[] | Promise<string[]>;
 
 async function searchPath(names: string[], env: NodeJS.ProcessEnv, exists: Exists): Promise<string | null> {
-  const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean);
-  for (const dir of dirs) {
+  for (const dir of foldersOnPath(env.PATH ?? env.Path ?? '')) {
     for (const name of names) {
       const full = path.join(dir, name);
       if (await exists(full)) return full;

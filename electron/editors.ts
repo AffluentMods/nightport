@@ -1,7 +1,14 @@
 // Who may change files and run commands, per AI: my choice in Settings (Who can edit), with a
 // button on a chat's notice when something was refused. Claude and Gemini edit by default; Codex
 // reviews and suggests. Ollama and Claude through the API only answer, always. No Electron imports.
-import { DEFAULT_EDITORS, EDITOR_PROVIDERS, type EditorProvider, type Editors, type ProviderId } from './shared/types';
+import {
+  DEFAULT_EDITORS,
+  EDITOR_PROVIDERS,
+  PROVIDER_NAMES,
+  type EditorProvider,
+  type Editors,
+  type ProviderId,
+} from './shared/types';
 
 export const EDITORS_KEY = 'editors';
 
@@ -34,13 +41,11 @@ export function canEdit(_store: SettingStore, provider: ProviderId): boolean {
   return isEditorProvider(provider);
 }
 
-const NAMES: Record<EditorProvider, string> = { claude: 'Claude', gemini: 'Gemini', codex: 'Codex' };
-
 /** What a model is told about its part, instead of a tier: it edits, or it reviews and suggests. */
 export function roleLine(provider: ProviderId, editor: boolean): string {
   if (!isEditorProvider(provider)) return '';
   const others = EDITOR_PROVIDERS.filter((p) => p !== provider)
-    .map((p) => NAMES[p])
+    .map((p) => PROVIDER_NAMES[p])
     .join(' and ');
   return editor
     ? `You can change files and run commands in this project. the user often works with ${others} on the same repo at the same time, so keep to the files your task needs and say which files you changed.`

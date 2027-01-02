@@ -8,6 +8,7 @@ import './cards.css';
 import { useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { Icon } from '../components/Icon';
+import { HERE } from '../systemWords';
 
 type Turn = { role: 'user' | 'assistant'; text: string };
 type Model = 'haiku' | 'sonnet';
@@ -216,19 +217,21 @@ export function Assistant({
               aria-label="Ask the Brain"
               data-testid="brain-input"
             />
-            <button
-              type="button"
-              className={`jv-icon ${micTip ? 'on' : ''}`}
-              title="Talk: press Win+H in the box (Windows voice typing)"
-              aria-label="Talk"
-              onClick={() => {
-                box.current?.focus();
-                setMicTip(true);
-                setTimeout(() => setMicTip(false), 4000);
-              }}
-            >
-              <Icon name="opinion" size={15} />
-            </button>
+            {HERE.voiceTyping && (
+              <button
+                type="button"
+                className={`jv-icon ${micTip ? 'on' : ''}`}
+                title={HERE.voiceTyping.title}
+                aria-label="Talk"
+                onClick={() => {
+                  box.current?.focus();
+                  setMicTip(true);
+                  setTimeout(() => setMicTip(false), 4000);
+                }}
+              >
+                <Icon name="opinion" size={15} />
+              </button>
+            )}
             <div className="jv-models" role="radiogroup" aria-label="Model">
               {MODELS.map((m, i) => (
                 <button
@@ -266,7 +269,7 @@ export function Assistant({
               <Icon name="send" size={15} />
             </button>
           </div>
-          {micTip && <p className="jv-tip">Press Win + H to talk; Windows types what you say into the box.</p>}
+          {micTip && HERE.voiceTyping && <p className="jv-tip">{HERE.voiceTyping.tip}</p>}
         </>
       )}
     </div>

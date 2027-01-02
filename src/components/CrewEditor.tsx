@@ -7,6 +7,7 @@ import {
 } from '../../electron/shared/profiles';
 import { shortKindLabel } from '../public-ui/catalog';
 import { reorderList, validateCrewDraft, type CrewDraft, type ProfilesStoreValue } from '../public-ui/profilesStore';
+import { useRedactor } from '../recording';
 import { useFormEscape } from './useFormEscape';
 import { Icon } from './Icon';
 import { ProfileChip, ProfileGlyph } from './ProfileGlyph';
@@ -36,6 +37,7 @@ function draftFromCrew(crew: Crew): CrewDraft {
 }
 
 export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValue; onGoToProfiles(): void }) {
+  const r = useRedactor();
   const { crews, profiles, profileById, connectionById, pauseFocusRefresh } = store;
 
   const [editingId, setEditingId] = useState<string | 'new' | null>(null);
@@ -136,10 +138,10 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
     const validIds = draft.profileIds.filter((id) => profileById.has(id));
     const cleanedRoles: Record<string, CrewMemberRole> = {};
     for (const pid of validIds) {
-      const r = draft.roles?.[pid];
-      if (!r) continue;
-      const name = r.name.trim();
-      const instruction = r.instruction.trim();
+      const role = draft.roles?.[pid];
+      if (!role) continue;
+      const name = role.name.trim();
+      const instruction = role.instruction.trim();
       if (name || instruction) cleanedRoles[pid] = { name, instruction };
     }
     const leadProfileId = draft.leadProfileId && validIds.includes(draft.leadProfileId) ? draft.leadProfileId : null;
@@ -164,7 +166,9 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
         ...(cleanedDraft.roles ? { roles: cleanedDraft.roles } : {}),
         leadProfileId,
       });
-      setNotice(editingId === 'new' ? `Created crew "${saved.name}".` : `Updated crew "${saved.name}".`);
+      setNotice(
+        editingId === 'new' ? `Created crew "${r.name(saved.name)}".` : `Updated crew "${r.name(saved.name)}".`,
+      );
       closeEditor();
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : String(ex));
@@ -177,7 +181,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
     try {
       await store.removeCrew(crew.id);
       setConfirmDeleteId(null);
-      setNotice(`Deleted crew "${crew.name}".`);
+      setNotice(`Deleted crew "${r.name(crew.name)}".`);
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : String(ex));
     }
@@ -200,8 +204,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
       <div className="pub-section-head">
         <div>
           <p className="muted">
-            Pick 1 to 8 unique model profiles, set their order for new folders and huddle turns, and reuse them
-            anywhere.
+            Pick 1 to 8 of your own versions, set their order for new folders and huddle turns, and reuse them anywhere.
           </p>
         </div>
         <div className="pub-head-actions">
@@ -220,11 +223,11 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
 
       {profiles.length === 0 && (
         <div className="panel pub-empty">
-          <p className="pub-empty-title">Create a model profile first</p>
-          <p className="muted">Crews are ordered lineups of your saved model profiles.</p>
+          <p className="pub-empty-title">Make a version of your own first</p>
+          <p className="muted">A group is some of your own versions of an AI, in an order.</p>
           <div className="row-actions">
             <button type="button" className="primary" onClick={onGoToProfiles}>
-              Go to Model Profiles
+              Go to Your own versions
             </button>
           </div>
         </div>
@@ -324,7 +327,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                           </span>
                           <ProfileGlyph icon={prof.icon} color={prof.color} size={14} framed />
                           <div className="pub-crew-member-info">
-                            <span className="pub-crew-member-name">{prof.name}</span>
+                            <span className="pub-crew-member-name">{r.name(prof.name)}</span>
                             <span className="pub-crew-member-model mono">{prof.model}</span>
                           </div>
                           <div className="pub-crew-member-controls">
@@ -341,7 +344,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                             <button
                               type="button"
                               className="icon-btn"
-                              aria-label={`Move ${prof.name} up`}
+                              aria-label={`Move ${r.name(prof.name)} up`}
                               disabled={index === 0}
                               onClick={() => moveMember(index, index - 1)}
                               data-testid={`crew-move-up-${index}`}
@@ -351,7 +354,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                             <button
                               type="button"
                               className="icon-btn"
-                              aria-label={`Move ${prof.name} down`}
+                              aria-label={`Move ${r.name(prof.name)} down`}
                               disabled={index === activeDraftIds.length - 1}
                               onClick={() => moveMember(index, index + 1)}
                               data-testid={`crew-move-down-${index}`}
@@ -361,7 +364,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                             <button
                               type="button"
                               className="icon-btn"
-                              aria-label={`Remove ${prof.name} from crew`}
+                              aria-label={`Remove ${r.name(prof.name)} from crew`}
                               onClick={() => removeMember(index)}
                               data-testid={`crew-remove-${index}`}
                             >
@@ -376,7 +379,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                             maxLength={CREW_ROLE_NAME_MAX}
                             value={draft.roles?.[pid]?.name ?? ''}
                             placeholder="Role (optional, e.g. Builder)"
-                            aria-label={`Role name for ${prof.name}`}
+                            aria-label={`Role name for ${r.name(prof.name)}`}
                             onChange={(e) => setMemberRole(pid, { name: e.target.value })}
                             data-testid={`crew-role-name-${index}`}
                           />
@@ -386,7 +389,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                             maxLength={CREW_ROLE_INSTRUCTION_MAX}
                             value={draft.roles?.[pid]?.instruction ?? ''}
                             placeholder="Job description sent on first turn (optional, max 600 chars; grants no extra permissions)"
-                            aria-label={`Role instruction for ${prof.name}`}
+                            aria-label={`Role instruction for ${r.name(prof.name)}`}
                             onChange={(e) => setMemberRole(pid, { instruction: e.target.value })}
                             data-testid={`crew-role-prompt-${index}`}
                           />
@@ -420,10 +423,10 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                     <div key={prof.id} className="pub-crew-picker-row">
                       <ProfileGlyph icon={prof.icon} color={prof.color} size={14} />
                       <div className="pub-crew-picker-info">
-                        <span className="pub-crew-member-name">{prof.name}</span>
+                        <span className="pub-crew-member-name">{r.name(prof.name)}</span>
                         <span className="pub-crew-member-model mono">
                           {prof.model}
-                          {conn ? ` · ${conn.label}` : ''}
+                          {conn ? ` · ${r.name(conn.label)}` : ''}
                         </span>
                       </div>
                       <button
@@ -495,7 +498,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
               <div key={crew.id} className="pub-row pub-crew-card" data-testid={`crew-row-${crew.id}`}>
                 <div className="pub-row-main">
                   <div className="pub-row-title-line">
-                    <span className="pub-row-title">{crew.name}</span>
+                    <span className="pub-row-title">{r.name(crew.name)}</span>
                     <span className="pub-badge">
                       {members.length} {members.length === 1 ? 'profile' : 'profiles'}
                     </span>
@@ -509,8 +512,8 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                           <span key={prof.id} className="pub-crew-chip-wrap">
                             <ProfileChip profile={prof} order={idx + 1} compact />
                             {role?.name && (
-                              <span className="pub-badge" title={role.instruction || role.name}>
-                                {role.name}
+                              <span className="pub-badge" title={r.text(role.instruction || role.name)}>
+                                {r.name(role.name)}
                               </span>
                             )}
                             {isLead && <span className="pub-badge pub-badge-lead">Lead</span>}
@@ -523,7 +526,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                   </div>
                   {confirming && (
                     <div className="pub-confirm-bar">
-                      <span>Delete "{crew.name}"? Existing chats in folders are not affected.</span>
+                      <span>Delete "{r.name(crew.name)}"? Existing chats in folders are not affected.</span>
                       <div className="pub-confirm-actions">
                         <button type="button" className="secondary" onClick={() => setConfirmDeleteId(null)}>
                           Cancel
@@ -547,7 +550,7 @@ export function CrewEditor({ store, onGoToProfiles }: { store: ProfilesStoreValu
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label={`Delete ${crew.name}`}
+                    aria-label={`Delete ${r.name(crew.name)}`}
                     onClick={() => setConfirmDeleteId(confirming ? null : crew.id)}
                   >
                     <Icon name="trash" size={14} />

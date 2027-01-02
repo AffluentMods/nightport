@@ -18,8 +18,8 @@
 	<link rel="canonical" href={`${SITE_URL}/support`} />
 </svelte:head>
 
-<div class="container doc">
-	<header class="intro">
+<div class="container">
+	<header class="page-head">
 		<h1>Support</h1>
 		<p class="lead">
 			Nightport is made by Affluent Labs, and every message is read by a person. Here is where to look
@@ -27,13 +27,13 @@
 		</p>
 	</header>
 
-	<ul class="ways">
-		<li class="ask">
+	<ul class="lines">
+		<li>
 			<h2>Ask on Discord</h2>
 			<p>Best for how-to questions, ideas and bugs you can describe in public. Leave out account details, keys and logs.</p>
 			<a class="btn btn-primary" href={DISCORD_URL} rel="noopener noreferrer">Join Discord</a>
 		</li>
-		<li class="ask">
+		<li>
 			<h2>Write to us</h2>
 			<p>Best for your account, billing, a log, or anything you'd rather not post in public.</p>
 			<span class="mail"><ContactEmail subject="Nightport support" /></span>
@@ -45,12 +45,12 @@
 		</li>
 		<li>
 			<h2>Your first ten minutes</h2>
-			<p>From install to your first huddle, step by step.</p>
+			<p>From install to two AIs that agree, step by step.</p>
 			<a href="/docs">Open the guide</a>
 		</li>
 		<li>
 			<h2>Questions and answers</h2>
-			<p>Keys, sign-ins, huddles, the phone and what it costs.</p>
+			<p>Keys, sign-ins, what an AI may do, the phone and what it costs.</p>
 			<a href="/faq">Read the answers</a>
 		</li>
 		<li>
@@ -60,12 +60,11 @@
 		</li>
 	</ul>
 
-
 	<article class="prose more">
 		<h2 id="before">Before you write</h2>
 		<ul>
-			<li>Say which version you have (Settings, About and updates) and which system it runs on.</li>
-			<li>Say what you did, what you expected, and what happened instead. A screenshot helps. Turn on <strong>Recording mode</strong> (Settings, Recording and privacy) first if it would show names or folders you'd rather keep to yourself.</li>
+			<li>Say which version you have (Settings, About) and which system it runs on.</li>
+			<li>Say what you did, what you expected, and what happened instead. A screenshot helps. Turn on <strong>Hide names while I share my screen</strong> (Settings, Privacy) first if it would show names or folders you'd rather keep to yourself.</li>
 			<li>Never send a password, an API key or a card number.</li>
 		</ul>
 
@@ -77,6 +76,7 @@
 		</p>
 		<ul>
 			<li><strong>Windows:</strong> <code>%APPDATA%\Nightport\logs</code></li>
+			<li><strong>macOS:</strong> <code>~/Library/Application Support/Nightport/logs</code></li>
 			<li><strong>Linux:</strong> <code>~/.config/Nightport/logs</code></li>
 		</ul>
 		<p>
@@ -91,7 +91,7 @@
 			<li><strong>Windows:</strong> 64-bit Windows 10 or 11, with the installer.</li>
 			<li><strong>macOS:</strong> 13 or later on Apple silicon or Intel.</li>
 			<li><strong>Linux:</strong> the AppImage on most distributions, or the <code>.deb</code> on Debian and Ubuntu. Saving a key needs a running keyring, such as GNOME Keyring or KWallet: without one, Nightport refuses to save keys rather than keep them in plain text.</li>
-			<li><strong>Models:</strong> an API key from at least one provider, Ollama on your own computer, or Claude Code, Codex or Antigravity installed and signed in.</li>
+			<li><strong>An AI:</strong> Claude Code, Codex or Antigravity installed and signed in, an API key, or the free AI that Nightport sets up on your computer. That one is a download of about 6 GB and needs 8 GB of memory.</li>
 			<li><strong>Phones:</strong> Get <a href="/download#phones">Nightport for Android</a> and pair over your home network or Tailscale. iOS is coming soon.</li>
 		</ul>
 
@@ -112,55 +112,34 @@
 </div>
 
 <style>
-	.intro {
-		max-width: var(--prose);
-		margin-bottom: 36px;
+	.lines li {
 		display: grid;
-		gap: 14px;
+		gap: 8px clamp(24px, 4vw, 56px);
+		align-items: center;
 	}
-	.ways {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 16px;
-		max-width: 920px;
+	.lines h2 {
+		font-size: 1.25rem;
 	}
-	@media (max-width: 720px) {
-		.ways {
-			grid-template-columns: 1fr;
-		}
+	.lines p {
+		max-width: 38em;
+		color: var(--color-text-2);
 	}
-	.ways li {
-		display: grid;
-		gap: 8px;
-		align-content: start;
-		padding: 22px 24px;
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-lg);
-		background: var(--color-chrome);
-	}
-	.ways .ask {
-		border-color: var(--color-brand-line);
-		background: var(--color-raised);
-	}
-	.ways a {
+	.lines a,
+	.mail {
 		justify-self: start;
 	}
-	.mail {
+	.lines a:not(.btn) {
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-	}
-	.ways h2 {
-		font-size: 1.1rem;
-	}
-	.ways p {
-		color: var(--color-text-2);
-		font-size: 15px;
+		font-weight: 550;
 	}
 	.more {
-		margin-top: 64px;
+		margin-top: clamp(56px, 7vw, 96px);
+	}
+	@media (min-width: 821px) {
+		.lines li {
+			grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) minmax(0, 3fr);
+		}
 	}
 </style>

@@ -1,0 +1,175 @@
+/* The bar under the app. The app's own colors and sizes (src/styles.css), one step up from its page. */
+body {
+  height: calc(100dvh - var(--demo-bar, 57px));
+  overflow: hidden;
+  /* Dialogs and menus of the app are placed in here, not over the bar. */
+  transform: translateZ(0);
+}
+/* A question of the app: inside its part of the page (dialogs.ts). The shade is the browser's for the ones that had it. */
+:where(dialog.in-demo[open]) {
+  position: fixed;
+  inset: 0;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  overflow: auto;
+}
+dialog.in-demo[open]:not(.palette-backdrop) {
+  box-shadow: 0 0 0 100vmax var(--color-scrim);
+}
+#demo-jump {
+  position: fixed;
+  inset: 8px auto auto 8px;
+  z-index: 2147483001;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border-button);
+  border-radius: var(--radius-md);
+  background: var(--color-overlay);
+  color: var(--color-text);
+  font: 14px/1.4 var(--font-ui);
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+#demo-jump:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+/* A browser draws no window buttons: the room the app keeps for them is used. */
+.window-bar {
+  padding-right: 12px;
+}
+#demo-bar {
+  position: fixed;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--color-border-button);
+  background: var(--color-overlay);
+  color: var(--color-text);
+  font: 14px/1.4 var(--font-ui);
+}
+.demo-line {
+  display: flex;
+  flex: 1 1 340px;
+  align-items: center;
+  /* Room for two lines always, so the app above doesn't change size with every sentence. */
+  min-height: 40px;
+  min-width: 0;
+  margin: 0;
+}
+.demo-tag {
+  margin-right: 8px;
+  color: var(--color-brand-text);
+}
+.demo-now,
+.demo-picks,
+.demo-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.demo-now:not(:has(> :not([hidden]))) {
+  display: none;
+}
+#demo-bar button,
+#demo-bar a {
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-button);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  line-height: 34px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#demo-bar [hidden] {
+  display: none;
+}
+#demo-bar button:hover,
+#demo-bar a:hover {
+  background: var(--color-hover);
+}
+#demo-bar:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -2px;
+}
+#demo-bar :focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+#demo-bar .demo-main {
+  border-color: var(--color-brand);
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+}
+#demo-bar .demo-main:hover {
+  background: var(--color-brand-hover);
+}
+#demo-bar [aria-pressed='true'] {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+}
+#demo-bar .demo-quiet {
+  border-color: transparent;
+  color: var(--color-text-2);
+}
+#demo-bar .demo-get {
+  color: var(--color-brand-text);
+}
+#demo-bar.is-note .demo-get {
+  border-color: var(--color-brand);
+}
+
+/* Two rows: what to do now over what else there is. */
+@media (max-width: 1240px) {
+  .demo-line {
+    flex-basis: 60%;
+  }
+  .demo-now {
+    margin-left: auto;
+  }
+  .demo-picks {
+    flex: 1;
+  }
+}
+@media (max-width: 620px) {
+  #demo-bar {
+    gap: 8px;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+  .demo-line,
+  .demo-picks {
+    flex: 1 0 100%;
+  }
+  .demo-picks button {
+    flex: 1;
+  }
+  #demo-bar button,
+  #demo-bar a {
+    padding: 0 8px;
+  }
+  .demo-now {
+    order: 1;
+    flex: 1;
+    margin: 0;
+  }
+  .demo-end {
+    order: 2;
+    margin-left: auto;
+  }
+}
+
+/* A line in red that only says "this needs the app" (install.ts): the bar says it instead. */
+.demo-calm {
+  display: none !important;
+}

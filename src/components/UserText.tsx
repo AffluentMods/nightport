@@ -3,12 +3,13 @@
 // handoff prompt doesn't spill raw asterisks and hashes. A long message shows its start with a
 // "Show all" to open the rest. Messages from other chats show as who said what and when.
 import { useContext, useMemo, useState } from 'react';
+import { providerCalled } from '../../electron/shared/ai-names';
 import { isMarkdown } from '../../electron/shared/find-text';
 import { useRevealed } from '../chat/find';
 import { useRedactor } from '../recording';
 import { type Relayed, relayedMessages } from '../relayed';
 import { InlineHotlinkText } from './ChatHotlink';
-import { MODEL_NAMES, ModelIcon, type ModelId } from './Icon';
+import { ModelIcon } from './Icon';
 import { Markdown } from './Markdown';
 import { ChatHotlinkContext } from './snippetContext';
 
@@ -19,9 +20,6 @@ const LONG_LINES = 18;
 const Words = ({ text }: { text: string }) =>
   // Chat links ([@Title](chat:id)) render as chips either way: Markdown knows them too.
   isMarkdown(text) ? <Markdown text={text} /> : <InlineHotlinkText text={text} />;
-
-const modelOf = (name: string | null) =>
-  (Object.keys(MODEL_NAMES) as ModelId[]).find((k) => MODEL_NAMES[k] === name) ?? null;
 
 /** The chat a message came from; a click goes there. */
 function Sender({ m }: { m: Relayed }) {
@@ -48,7 +46,7 @@ function RelayedText({ messages }: { messages: Relayed[] }) {
     <div className="relayed" data-testid="relayed">
       {messages.length > 1 && <span className="relayed-count">{messages.length} messages from other chats</span>}
       {messages.map((m, i) => {
-        const model = modelOf(m.model);
+        const model = providerCalled(m.model);
         return (
           <div key={i} className="relayed-one">
             <span className="queue-from">

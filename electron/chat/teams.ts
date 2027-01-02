@@ -27,6 +27,7 @@ import {
   teamReference,
 } from './team-words';
 
+import { howLong } from '../shared/activity-words';
 import { MAX_BUILDERS, MAX_ACTIVE_BUILDERS } from '../shared/team-limits';
 export { MAX_BUILDERS };
 /** Tasks not accepted or dropped yet. */
@@ -39,9 +40,7 @@ export const IDEAS_A_DAY = 5;
 export const STILL_MS = 5000;
 /** Times in a row the lead is told so with nothing coming of it, before the team waits for me. */
 export const MAX_NUDGES = 3;
-/** How long a turn may go without a new step (a tool, a reply) before it may have stalled. A step itself has no limit. */
-export const QUIET_MS = 20 * 60_000;
-/** The same for a task whose turn is over and brought no report: longer than answers.ts waits for a command. */
+/** How long a task may be out after its turn is over and brought no report: longer than answers.ts waits for a command. */
 export const LOST_MS = 5 * 60_000;
 /** Not looked for this long (the PC slept, the team was paused): what was timed before doesn't count. */
 export const LOOK_GAP_MS = 30_000;
@@ -311,6 +310,10 @@ export interface TeamDeps {
   signs?(chatId: number): TurnSigns | null;
   /** I stopped the chat's last turn, and it has done nothing since. */
   stopped(chatId: number): boolean;
+  /** Ends a turn that fell silent. False when it gives signs again: then nothing was done. */
+  endSilent?(chatId: number): boolean;
+  /** What a busy chat works on, and how long it has been silent, in words for its lead. */
+  busyWith?(chatId: number): string;
   /** Tells the lead something, in its queue; quiet leaves it there without starting a turn. */
   tellLead(lead: Chat, from: Chat, about: string, text: string, quiet: boolean): void;
   /** A message of Nightport's own to the lead, which starts a turn. */
@@ -640,9 +643,16 @@ export class Teams {
       return `Chat ${args.to} is your ${args.name} now. It hears of it with its next message.`;
     }
     const t = this.task(team, args.task);
-    // Its turn is over and nothing came of it: the lead decides about it as about any that is stuck.
-    if (t.state === 'doing') this.letGo(team, t);
+    // Its turn is over and nothing came of it, or it hangs: the lead decides about it as about any that is stuck.
+    const freed = t.state === 'doing' ? this.letGo(team, t) : '';
     const doing = t.state === 'doing';
+    /** What is done to the list ends no turn: the lead must know that the chat isn't free. */
+    const busy =
+      freed ||
+      (!doing && t.chatId !== null && this.d.turn(t.chatId).busy
+        ? ` Chat ${t.chatId} is still busy${this.busyWords(t.chatId)}. This doesn't stop it: it takes a new task only once ` +
+          'that turn is over, and the user can stop it there.'
+        : '');
     const how = doing ? healthWords(this.health(team, t)) : '';
     const proofs = this.d.proofs?.(team) ?? null;
     switch (args.action) {
@@ -650,7 +660,7 @@ export class Teams {
         if (doing || t.state === 'waiting')
           throw new UserError(`${cap(named(t))} isn't finished: it is ${doing ? `being built${how}` : 'waiting'}.`);
         this.store.setTask(team.id, t.n, { state: 'done', note: null });
-        return this.after(team, `Accepted ${named(t)}.`);
+        return this.after(team, `Accepted ${named(t)}.${busy}`);
       case 'send_back':
         if (doing)
           throw new UserError(
@@ -664,11 +674,12 @@ export class Teams {
         if (t.state === 'check' || t.state === 'done') proofs?.wentBack(team.id, t.n);
         if (t.chatId !== null) this.resting.delete(t.chatId);
         this.store.setTask(team.id, t.n, { state: 'waiting', note: args.note });
-        return this.after(team, `${cap(named(t))} goes back with your note.`);
+        return this.after(team, `${cap(named(t))} goes back with your note.${busy}`);
       case 'drop': {
         if (doing)
           throw new UserError(
-            `${cap(named(t))} is being built right now${how}: message_chat chat ${t.chatId} to stop it first.`,
+            `${cap(named(t))} is being built right now${how}, and dropping it wouldn't stop chat ${t.chatId}, which is busy` +
+              `${t.chatId === null ? '' : this.busyWords(t.chatId)}: message_chat it to stop first.`,
           );
         if (t.state === 'done') throw new UserError(`${cap(named(t))} is accepted already.`);
         const next = team.tasks.filter((o) => isOpen(o) && o.after.includes(t.n)).map((o) => o.n);
@@ -676,7 +687,7 @@ export class Teams {
         proofs?.dropped(team.id, t.n);
         return this.after(
           team,
-          `Dropped ${named(t)}.${next.length ? ` What came after it (${next.join(', ')}) no longer waits for it.` : ''}`,
+          `Dropped ${named(t)}.${busy}${next.length ? ` What came after it (${next.join(', ')}) no longer waits for it.` : ''}`,
         );
       }
       case 'change': {
@@ -692,9 +703,14 @@ export class Teams {
         this.store.setTask(team.id, t.n, { ...rest, ...(to ? { chatId: to } : {}), state: 'waiting' });
         proofs?.handedOut(team, t.n, rest.title ?? t.title, proof);
         if ((to && to !== t.chatId) || rest.brief) proofs?.startsOver(team.id, t.n);
-        return this.after(team, `Changed ${named({ n: t.n, title: rest.title ?? t.title })}.`);
+        return this.after(team, `Changed ${named({ n: t.n, title: rest.title ?? t.title })}.${busy}`);
       }
     }
+  }
+
+  private busyWords(chatId: number): string {
+    const on = this.d.busyWith?.(chatId);
+    return on ? ` with ${on}` : '';
   }
 
   private handOut(team: Team, tasks: TaskInput[]): string {
@@ -861,7 +877,8 @@ export class Teams {
 
   /**
    * How the builder of a task that is out stands. A card of mine, a pause, a long command, subagents and game checks
-   * are no stall, however long they take: only a turn without a new step, or one that is over and brought nothing.
+   * are no stall, however long they take: only a turn without any sign of life (silence.ts says when), or one that is
+   * over and brought nothing.
    */
   health(team: Team, t: TeamTask): BuilderHealth {
     const now = this.now();
@@ -870,19 +887,20 @@ export class Teams {
     const since = seen?.turn === turn && seen.works === works && now - seen.seen <= LOOK_GAP_MS ? seen.since : now;
     const id = t.chatId;
     if (id !== null) {
-      if (this.outOf(id)?.[1].parked) return { kind: 'checks' };
+      const out = this.outOf(id)?.[1];
+      // Parked, or its tool call waits for the result.
+      if (out?.parked || out?.checks?.some((c) => c.tool && c.text === null)) return { kind: 'checks' };
       const signs = this.d.turn(id).busy ? (this.d.signs?.(id) ?? null) : null;
       if (signs && (signs.cards > 0 || signs.activity.kind === 'waiting')) return { kind: 'card' };
       if (this.d.chat(id)?.pausedAt) return { kind: 'paused' };
+      if (signs?.activity.kind === 'quiet') {
+        const { was, tool } = signs.activity;
+        return { kind: 'quiet', was, ...(tool ? { tool } : {}), ms: Math.max(0, now - signs.activity.since) };
+      }
       if (this.d.helpers(id) || signs?.tasks) return { kind: 'helpers' };
       if (signs?.activity.kind === 'tool')
         return { kind: 'step', tool: signs.activity.tool, ms: Math.max(0, now - signs.since) };
-      if (this.d.turn(id).busy) {
-        const ms = signs ? now - Math.max(signs.since, since) : 0;
-        return signs && signs.activity.kind !== 'waiting' && ms >= QUIET_MS
-          ? { kind: 'quiet', doing: signs.activity.kind, ms }
-          : { kind: 'working' };
-      }
+      if (this.d.turn(id).busy) return { kind: 'working' };
       if (works) return { kind: 'elsewhere' };
     }
     const ms = now - since;
@@ -922,22 +940,33 @@ export class Teams {
   }
 
   /**
-   * The lead decides about a task whose turn is over without a report: it is stuck from here on, and a word that
-   * still comes of the old turn is no report any more. Anything that may still work keeps its task.
+   * The lead decides about a task whose turn is over without a report, or hangs: a turn that hangs is ended now. The
+   * task is stuck from here on, and a word that still comes of the old turn is no report any more. Anything that may
+   * still work keeps its task. What it did about the turn, in words for the lead.
    */
-  private letGo(team: Team, t: TeamTask): void {
+  private letGo(team: Team, t: TeamTask): string {
     const h = this.health(team, t);
-    if (h.kind !== 'lost') return;
+    if (!isStall(h)) return '';
+    if (h.kind === 'quiet' && !(t.chatId !== null && this.d.endSilent?.(t.chatId))) return '';
     for (const [item, s] of this.sent) if (s.team === team.id && s.n === t.n) this.sent.delete(item);
     if (t.chatId !== null) {
       this.unheard(team.id, t.chatId);
-      if (h.stopped) this.resting.set(t.chatId, 'its chat was stopped');
+      if (h.kind === 'lost' && h.stopped) this.resting.set(t.chatId, 'its chat was stopped');
     }
     this.watched.delete(`${team.id}:${t.n}`);
     t.state = 'stuck';
-    this.store.setTask(team.id, t.n, { state: 'stuck', report: 'Its turn ended and no report reached the list.' });
-    this.d.log('team_task_let_go', { id: team.id, task: t.n, chatId: t.chatId });
+    this.store.setTask(team.id, t.n, {
+      state: 'stuck',
+      report:
+        h.kind === 'quiet'
+          ? `Nothing new came from its chat for ${howLong(h.ms)}, so its turn was stopped.`
+          : 'Its turn ended and no report reached the list.',
+    });
+    this.d.log('team_task_let_go', { id: team.id, task: t.n, chatId: t.chatId, why: h.kind });
     this.tell(team.id);
+    return h.kind === 'quiet'
+      ? ` Chat ${t.chatId} had been silent for ${howLong(h.ms)}: that turn was stopped, and the chat is free.`
+      : '';
   }
 
   private start(): void {
@@ -1369,7 +1398,12 @@ export class Teams {
     this.store.setTask(team.id, t.n, {
       state: own ? 'done' : ok ? 'check' : 'stuck',
       note: null,
-      report: (a.text ?? a.error ?? '').slice(0, REPORT_KEPT) || null,
+      // What it said before it failed is no report: why it failed comes first.
+      report:
+        (a.end === 'error' && a.error && a.text
+          ? `${a.error} It last said: ${a.text}`
+          : (a.text ?? a.error ?? '')
+        ).slice(0, REPORT_KEPT) || null,
     });
     const n = (this.results.get(team.id) ?? 0) + 1;
     this.results.set(team.id, n);

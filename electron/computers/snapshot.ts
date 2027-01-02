@@ -159,7 +159,7 @@ export async function buildSnapshot(src: SnapshotSource): Promise<WorkspaceSnaps
     const known = (chatId: number | null) => (chatId !== null && there.has(chatId) ? chatId : null);
     const snapshot = SNAPSHOT.parse({
       v: 1,
-      pcName: label(src.pcName) ?? 'A PC',
+      pcName: label(src.pcName) ?? 'A computer',
       appVersion: src.appVersion,
       at: Date.now(),
       recording,

@@ -10,14 +10,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import { closeSync, existsSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type {
-  FileChange,
-  FilePreview,
-  GraphEdge,
-  GraphEdgeKind,
-  GraphNeighbor,
-  GraphNode,
-  GraphNodeDetail,
+import {
+  PROVIDER_NAMES,
+  type FileChange,
+  type FilePreview,
+  type GraphEdge,
+  type GraphEdgeKind,
+  type GraphNeighbor,
+  type GraphNode,
+  type GraphNodeDetail,
 } from '../shared/types';
 import { analyzeBridges, describeBridgeItems } from '../shared/bridges';
 import { type BuiltGraph, NODE_TYPES, editedPaths, graphOf, outlineOf, relInside } from './build';
@@ -264,7 +265,7 @@ export const DIFF_MAX = 4096;
 
 const PROVIDER_WORD: Record<string, string> = {
   claude: 'Claude',
-  codex: 'Codex',
+  codex: PROVIDER_NAMES.codex,
   gemini: 'Gemini',
   ollama: 'Ollama',
   'claude-api': 'Claude',

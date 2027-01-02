@@ -110,7 +110,7 @@ describe('questions in everyday words', () => {
 
   it('says that a find by everyday words alone may be about something else', () => {
     const r = ask('my phone burns in my hand after playing for a bit', 'mobile-game');
-    expect(r.hits.map((h) => h.id)).toContain('mobile-game/performance/thermal-budget');
+    expect(r.hits.map((h) => h.id)).toContain('mobile-game/thermal-battery/step-down-before-throttling');
     expect(r.gap?.level).toBe('weak');
     expect(r.gap?.message).toMatch(/may be about it|only touch on it/);
   });
@@ -151,12 +151,26 @@ describe('Roblox while it is off', () => {
   });
 });
 
+const MERGED = new Set([
+  'ai/local-inference/pick-for-your-hardware',
+  'game/accessibility/options-people-need-most',
+  'game/asset-pipeline/generated-models-worth-keeping',
+  'mobile-game/thermal-battery/step-down-before-throttling',
+  'roblox/art-direction/one-page-of-style',
+  'roblox/environment-design/landmarks-by-sightline',
+  'roblox/testing/what-a-round-leaves-behind',
+  'tools/cli-design/help-flags-and-exit-codes',
+  'vr/comfort-locomotion/turning-teleport-and-vignette',
+  'web/visual-quality/look-measure-fix',
+]);
+
 describe('the everyday words', () => {
   it('are there for every guide, enough of them and each once', () => {
     for (const id of catalog.entries.keys()) {
       const words = (ASKED[id] ?? '').split(' ');
       expect(words.length, `${id} needs its everyday words in electron/knowledge/asked.ts`).toBeGreaterThanOrEqual(40);
-      expect(words.length, id).toBeLessThanOrEqual(75);
+      // A guide that took another one in has the words of both.
+      expect(words.length, id).toBeLessThanOrEqual(MERGED.has(id) ? 100 : 75);
       expect(new Set(words).size, id).toBe(words.length);
     }
   });

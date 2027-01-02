@@ -97,7 +97,7 @@ export function AccountSettings({ onError }: { onError(message: string): void })
           </SettingRow>
         ) : (
           <>
-            <SettingRow label="Signed in" hint="Signing out stops the phone app away from home on this PC.">
+            <SettingRow label="Signed in" hint="Signing out stops the phone app away from home on this computer.">
               <button
                 type="button"
                 className="ghost"
@@ -120,7 +120,7 @@ export function AccountSettings({ onError }: { onError(message: string): void })
       {relay?.available && account.signedIn && (
         <SettingsGroup
           title="Phone app away from home"
-          description="Your phone reaches this PC through Nightport's relay when it isn't on your network. What goes through it is end-to-end encrypted: the relay can't read it."
+          description="Your phone reaches this computer through Nightport's relay when it isn't on your network. What goes through it is end-to-end encrypted: the relay can't read it."
           testId="relay-settings"
         >
           <SettingRow label="Use the relay" hint={`Status: ${RELAY_STATE[relay.state]}.`} htmlFor="relay-on">

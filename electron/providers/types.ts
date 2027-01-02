@@ -11,6 +11,7 @@ import type {
   PermissionRequest,
   ClaudeCatalog,
   AccountUsage,
+  PlanStep,
   PlanUsage,
   ProviderId,
   RewindPreview,
@@ -94,13 +95,15 @@ export type ChatEvent =
       agents?: ({ index: number } & Partial<WorkflowAgent>)[];
     }
   /** Every live background task now. Replaces the set, so a missed end can't leave one showing. */
-  | { kind: 'tasks-live'; tasks: { taskId: string; description: string; taskType?: string }[] };
+  | { kind: 'tasks-live'; tasks: { taskId: string; description: string; taskType?: string }[] }
+  /** The AI's own current-turn step list (Codex todo_list, ACP plan updates). */
+  | { kind: 'plan'; steps: PlanStep[]; left?: number };
 
 export interface PermissionAnswer {
   allow: boolean;
   message?: string;
   remember?: boolean;
-  /** Always allow the file this request is about, in every chat (Settings, Recording and privacy removes it). */
+  /** Always allow the file this request is about, in every chat (Settings, Privacy removes it). */
   always?: boolean;
   /** A tool server's card on Auto: open the server for this chat until the job is done, or for good. */
   server?: 'once' | 'always';
@@ -154,6 +157,8 @@ export interface StartOptions {
   knowledge?: SessionKnowledge;
   /** My about-me and rules, absolute: a change to one always asks, in every mode (memory-guard.ts). */
   memoryFiles?: string[];
+  /** The tool servers that don't ask once per chat on Auto, by name, as they are now (mcp-grants.ts). */
+  trustedServers?(): string[];
   /** The vault's chats folder, absolute: a step touching a chat folder's records asks (chat-folder-guard.ts). */
   chatsDir?: string;
   /** Tier 2 only: the three read-only tools, bound to this chat and this model. */
@@ -186,6 +191,8 @@ export interface StartOptions {
   /** Earlier turns, for providers that keep no history of their own (Ollama). */
   history?: { role: 'user' | 'assistant'; content: string }[];
   onEvent(event: ChatEvent): void;
+  /** Its program said anything at all, also what makes no event (a thought): it is alive (chat/silence.ts). */
+  onSign?(): void;
 }
 
 export interface ListFolderInfo {

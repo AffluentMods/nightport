@@ -20,6 +20,9 @@ const fake = {
     'MIIEpAIBAAKCAQEA' + 'x'.repeat(40),
     '-----END RSA PRIVATE KEY-----',
   ].join('\n'),
+  bearer: 'Authorization: Bearer ' + 'a1B2.'.repeat(8),
+  crew_key: 'NIGHTPORT_CREW_KEY=' + 'f272d7ae'.repeat(6),
+  browser_pairing: 'nightport-browser:' + '51234:' + 'AbC-dEf_'.repeat(4),
   assignment: 'api_key = "' + 'f00dBabe'.repeat(3) + '"',
 } as const;
 
@@ -51,10 +54,22 @@ describe('redaction', () => {
     'api_key=os.environ["X"]',
     'self.access_token_provider',
     'const secret = loadSecretFromVault(name);',
+    'Authorization: Bearer YOUR_ACCESS_TOKEN',
+    'headers.Authorization = `Bearer ${token}`',
+    "env_vars: ['NIGHTPORT_CREW_KEY']",
   ])('leaves code alone: %s', (code) => {
     const r = redactText(code);
     expect(r.redacted).toBe(false);
     expect(r.value).toBe(code);
+  });
+
+  it.each([
+    (k: string) => `{"name":"NIGHTPORT_CREW_KEY","value":"${k}"}`,
+    (k: string) => `mcp_servers.switchboard.env.NIGHTPORT_CREW_KEY="${k}"`,
+    (k: string) => JSON.stringify({ env: JSON.stringify({ NIGHTPORT_CREW_KEY: k }) }),
+  ])("a chat's key on the pipe goes, however it is written (%#)", (written) => {
+    const key = '0a1b2c3d'.repeat(6);
+    expect(redactText(written(key)).value).not.toContain(key);
   });
 
   it('redacts strings nested in JSON values and reports it', () => {

@@ -84,7 +84,9 @@ describe('the pack', () => {
       );
       if (checks.length < 3 || checks.some((c) => !/\d/.test(c))) say('a check without a number');
       // One read gives 12,000 characters at most.
-      if (e.body.length > 7000) say(`${e.body.length} characters`);
+      // The one on turning took a second guide in.
+      if (e.body.length > (e.id === 'vr/comfort-locomotion/turning-teleport-and-vignette' ? 9000 : 7000))
+        say(`${e.body.length} characters`);
       if (/[\u2013\u2014]/.test(JSON.stringify(e))) say('a long dash');
       const all = [e.title, e.summary, e.when, e.body, ...e.keywords, ...e.sources].join('\n');
       if (/[A-Z]:[\\/]|\/home\/|\/Users\/|@[a-z]+\.(com|dev)|localhost/.test(all)) say('a path or address');
@@ -1170,6 +1172,41 @@ describe('the examples on phones', () => {
     expect(steps(0.5, 6)).toEqual([...range(5).map(() => 'fair'), 'good']);
     expect(steps(0.5, 6).at(-1)).toBe('best'); // all the way up
     expect(steps(0.5, 20).every((name) => name === 'best')).toBe(true);
+  });
+
+  it('heat: the limits come from the phone, and the status counts when there is no number', async () => {
+    const { limitsFrom, makeGovernor, IOS } = await code('mobile-game/thermal-battery/step-down-before-throttling');
+    const near = (limits: Record<string, number>) =>
+      Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Math.round(v * 1000) / 1000]));
+    expect(near(limitsFrom())).toEqual({ warn: 0.85, hot: 0.95, severe: 1, cool: 0.7 });
+    expect(near(limitsFrom({ light: 0.72, moderate: 0.84, severe: 0.96 }))).toEqual({
+      warn: 0.72,
+      hot: 0.84,
+      severe: 0.96,
+      cool: 0.57,
+    });
+    // A maker may leave one out: light still comes before moderate.
+    expect(near(limitsFrom({ light: NaN, moderate: 0.78 }))).toMatchObject({ warn: 0.76, hot: 0.78 });
+    const levels = ['best', 'good', 'fair', 'low'];
+    const own = makeGovernor(levels, limitsFrom({ light: 0.72, moderate: 0.84, severe: 0.96 }));
+    expect(own.step(0.74, 10)).toBe('good');
+    expect(makeGovernor(levels).step(0.74, 10)).toBe('best');
+    expect(makeGovernor(levels).step(1, 10)).toBe('low');
+    // No number: the status decides, holds while it lasts, and lets go after a minute of calm.
+    const quiet = makeGovernor(levels);
+    expect(quiet.step(NaN, 10, 1)).toBe('good');
+    for (let n = 0; n < 30; n++) expect(quiet.step(NaN, 10, 1)).toBe('good');
+    expect(quiet.step(NaN, 10, 3)).toBe('low');
+    for (let n = 0; n < 5; n++) expect(quiet.step(NaN, 10, 0)).toBe('low');
+    expect(quiet.step(NaN, 10, 0)).toBe('fair');
+    for (let n = 0; n < 30; n++) expect(quiet.step(NaN, 10)).toBe('fair'); // nothing is known: nothing changes
+    // A cool number doesn't go above what the status asks for.
+    const both = makeGovernor(levels);
+    for (let n = 0; n < 30; n++) both.step(0.3, 10, 2);
+    expect(both.level).toBe('fair');
+    const phone = makeGovernor(levels);
+    expect(phone.step(NaN, 10, IOS.serious)).toBe('fair');
+    expect([IOS.nominal, IOS.fair, IOS.critical]).toEqual([0, 1, 3]);
   });
 
   it('quality levels: memory and speed both count, the player wins, a crash goes one down', async () => {

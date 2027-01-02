@@ -140,7 +140,7 @@ export function homeMarkdown(db: DatabaseSync, skills: SkillInfo[]): string {
     ...GENERATED('page'),
     '# Nightport',
     '',
-    "Every chat with Claude, Codex, Gemini and Ollama, with what you gave it and what it made. Your own notes go anywhere outside the generated files: a chat's `notes.md`, `library`, or new notes of your own.",
+    "Every chat with Claude, ChatGPT, Gemini and Ollama, with what you gave it and what it made. Your own notes go anywhere outside the generated files: a chat's `notes.md`, `library`, or new notes of your own.",
     '',
     '## Projects',
     '',

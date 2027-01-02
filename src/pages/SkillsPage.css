@@ -1,0 +1,63 @@
+.skl {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.skl-used {
+  display: block;
+  margin-top: 2px;
+}
+
+.skl-unsaved {
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.skl-hint {
+  color: var(--color-text-2);
+  font-weight: 400;
+}
+
+.skl-cut {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.skl-notice {
+  box-shadow: none;
+}
+
+.skl-none {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.skl-folds {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skl-try {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skl-try-said {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.skl-try-said > p {
+  flex: 0 0 100%;
+}

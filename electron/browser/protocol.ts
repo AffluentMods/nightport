@@ -8,6 +8,11 @@
 // Settings servers already use. Reading never asks; acting (click, type, keys) asks on a card unless
 // I allowed the site, and some sites never skip the card.
 
+// The bridge signs a whole base64 command before the extension sends pieces to the page.
+// Keep the total bounded even when several files are selected.
+export const UPLOAD_MIB = 96;
+export const UPLOAD_FILES = 10;
+
 /** The extension's fixed ID (its manifest carries the matching public key). Only it may connect. */
 export const EXTENSION_ID = 'lgdgfjpopikgpflajemkpginacanplpo';
 export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`;

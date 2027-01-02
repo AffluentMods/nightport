@@ -1,7 +1,7 @@
 // Runs a game's checks: one run at a time on the whole computer (an engine takes all of it), each check in turn with
 // the engine's own programs, below everything else's priority. What an engine wrote stays in a file for each
 // check, what was found in the database. No Electron imports.
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   appendFileSync,
@@ -30,6 +30,8 @@ import {
   runRobloxCheck,
   type StepEnded,
 } from '../roblox/checks';
+import { endTree } from '../process-tree';
+import { AS_IT_WAS } from '../lying-programs';
 import { MARKER_FILE } from '../roblox/project';
 import { UserError } from '../store/repo';
 import { terminalEnv } from '../terminal/terminals';
@@ -200,34 +202,6 @@ export function tail(file: string, bytes: number): string {
     return '';
   } finally {
     if (fd !== null) closeSync(fd);
-  }
-}
-
-/**
- * Ends a program and everything it started: an engine's build is a tree of them. `leaving`: Nightport closes, so it
- * waits for that. Windows would end the one who does it along with Nightport, and leave the rest of the tree running.
- */
-export function endTree(child: ChildProcess, leaving = false): void {
-  if (!child.pid || child.exitCode !== null) return;
-  if (process.platform === 'win32') {
-    const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
-    if (leaving) {
-      spawnSync(taskkill, ['/pid', String(child.pid), '/T', '/F'], {
-        windowsHide: true,
-        stdio: 'ignore',
-        timeout: 5000,
-      });
-      return;
-    }
-    spawn(taskkill, ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () =>
-      child.kill(),
-    );
-    return;
-  }
-  try {
-    process.kill(-child.pid, 'SIGKILL');
-  } catch {
-    child.kill('SIGKILL');
   }
 }
 
@@ -707,7 +681,7 @@ export class GameChecks {
       };
       file.on('error', full);
       second?.on('error', full);
-      const env = { ...terminalEnv(), ...cmd.env };
+      const env = { ...terminalEnv(), ...cmd.env, ...AS_IT_WAS };
       const child = spawn(cmd.file, cmd.args, {
         cwd: cmd.cwd,
         env,

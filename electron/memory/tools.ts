@@ -473,7 +473,7 @@ export const MEMORY_EDIT_TOOL_DEFS = [
   {
     name: 'save_skill',
     description:
-      "Make or rewrite one of the user's skills (skills/<name>/SKILL.md in their Nightport folder), which every model can use: Claude loads it, Codex and Gemini get it in their list. Only when the user asks for it. The version before is kept.",
+      "Make or rewrite one of the user's skills (skills/<name>/SKILL.md in their Nightport folder), which every model can use: Claude loads it, ChatGPT and Gemini get it in their list. Only when the user asks for it. The version before is kept.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -505,7 +505,7 @@ export function memoryEditTool(vaultRoot: string, name: string, args: Record<str
       if (own && !listSkills(vaultRoot).some((s) => s.folder.endsWith(`/${own.name}`)))
         return `Not saved: "${own.name}" came with Nightport. Give yours another name, or ask the user to open ${own.title} on the Skills page and press Change it first.`;
       const rel = saveSkill(vaultRoot, str('name'), str('description'), str('instructions'));
-      return `Saved the skill at ${rel}. New chats (Claude, Codex and Gemini) get it.`;
+      return `Saved the skill at ${rel}. New chats (Claude, ChatGPT and Gemini) get it.`;
     }
     return `Unknown tool: ${name}`;
   } catch (e) {

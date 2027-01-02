@@ -1,22 +1,35 @@
 // Git for the changes pane and worktree chats. Every call runs git directly (no shell) with settings
 // that stop a repository from making the app run code: no fsmonitor, no external diff or textconv
-// drivers, and no hooks on commits, merges and pushes the app makes. It pushes one branch, and only when I press
-// the button for it (electron/pull-requests.ts).
-import { mkdirSync } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readFile, readlink, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+// drivers, and no hooks on commits, merges and pushes the app makes. What only looks starts no program the project's
+// settings name either (git-look.ts); what I ask for (stage, commit, merge) works as git does. It pushes one branch,
+// and only when I press the button for it (electron/pull-requests.ts).
+import { existsSync, mkdirSync } from 'node:fs';
+import {
+  appendFile,
+  copyFile,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readlink,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
-import { runGit } from './git';
-import { isThere } from './providers/find';
+import { runGit, TOP_LEVEL_MESSAGES } from './git';
+import { isLook, lookAt, withoutHooks } from './git-look';
+import { gitProgram, isThere } from './providers/find';
 import { UserError } from './store/repo';
 import type { FileDiff, GitCommit, GitFile, GitStatus, SavePoint } from './shared/types';
 
 export type { FileDiff, GitCommit, GitFile, GitStatus };
 
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const MAX_DIFF = 2 * 1024 * 1024;
 /** Settings that name a program git starts for a push. */
 const RUNS_ON_PUSH =
-  '^(core\\.(sshcommand|askpass|gitproxy)|credential\\.(.*\\.)?helper|remote\\..*\\.(receivepack|vcs|proxy)|push\\.gpgsign|gpg\\..*program)$';
+  '^(core\\.(sshcommand|askpass|gitproxy)|credential\\.(.*\\.)?helper|remote\\..*\\.(receivepack|vcs|proxy)|push\\.gpgsign|gpg\\..*program|lfs\\.customtransfer\\..*\\.path)$';
 
 export class GitError extends Error {
   override name = 'GitError';
@@ -34,6 +47,8 @@ const SAVES = 'refs/nightport/saved';
 /** How a copy was before each message, kept by itself: the newest few, and never a reason to hold on to a copy. */
 const TURNS = 'refs/nightport/turns';
 const TURNS_KEPT = 15;
+/** In the text of a kept state: the files in it that are as they were in the folder, not as a filter makes them. */
+const AS_THEY_WERE = 'Files-as-they-were: ';
 /** A message waits no longer than this for its checkpoint. */
 export const TURN_MS = 5000;
 
@@ -43,11 +58,23 @@ export const TURN_MS = 5000;
  * not the environment of all: a repository's own hooks may use patterns.
  */
 const BY_NAME = '--literal-pathspecs';
+const PLAIN_DIFF = ['--no-ext-diff', '--no-textconv'];
+
+/** Who a commit is by when this PC's git has no name for me. */
+const AS_NIGHTPORT = ['-c', 'user.name=Nightport', '-c', 'user.email=nightport@localhost'];
+/** A first version holds at most this much: it is a second copy of every file, made while I wait. */
+const FIRST_FILES = 20_000;
+const FIRST_BYTES = 1024 ** 3;
+/** Installed packages: never part of a first version. */
+const PACKAGES = ['node_modules/', '.venv/', 'venv/', '__pycache__/'];
+
+/** What git knows of a folder: `none` has no repository, `empty` has one without a commit. */
+type History = 'ready' | 'none' | 'empty' | 'missing' | 'gone' | 'owner' | 'unreadable';
 
 export class GitOps {
-  /** `hooksDir` is an empty folder used as core.hooksPath for commits and merges. */
-  constructor(private readonly hooksDir: string) {
-    mkdirSync(hooksDir, { recursive: true });
+  /** `dir`: where the copy of an index lies while a state is kept. */
+  constructor(private readonly dir: string) {
+    mkdirSync(dir, { recursive: true });
   }
 
   private static readonly SAFE = [
@@ -66,13 +93,24 @@ export class GitOps {
   async run(
     cwd: string,
     args: string[],
-    opts: { noHooks?: boolean; allowFail?: boolean; env?: Record<string, string> } = {},
+    opts: {
+      noHooks?: boolean;
+      /** Whether it only looks (git-look.ts), where the command itself doesn't say. */
+      look?: boolean;
+      allowFail?: boolean;
+      env?: Record<string, string>;
+      timeout?: number;
+      input?: string;
+    } = {},
   ): Promise<string> {
-    const full = [...GitOps.SAFE, ...(opts.noHooks ? ['-c', `core.hooksPath=${this.hooksDir}`] : []), ...args];
+    const look = (opts.look ?? isLook(args)) ? await lookAt(cwd, args) : null;
+    const full = [...GitOps.SAFE, ...(look?.flags ?? (opts.noHooks ? await withoutHooks(cwd) : [])), ...args];
+    const env = { ...opts.env, ...look?.env };
     const { error, stdout, stderr } = await runGit(full, {
       cwd,
-      ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
-      timeout: 60_000,
+      ...(Object.keys(env).length ? { env: { ...process.env, ...env } } : {}),
+      ...(opts.input === undefined ? {} : { input: opts.input }),
+      timeout: opts.timeout ?? 60_000,
       maxBuffer: 64 * 1024 * 1024,
     });
     if (error && !opts.allowFail) {
@@ -95,12 +133,106 @@ export class GitOps {
     const b = await this.tryRun(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
     if (b && b !== 'HEAD') return b;
     const sha = await this.tryRun(cwd, ['rev-parse', 'HEAD']);
-    if (!sha) throw noCommitYet();
+    if (!sha) throw await this.whyNoHistory(cwd);
     return sha;
   }
 
   async hasHead(cwd: string): Promise<boolean> {
     return (await this.tryRun(cwd, ['rev-parse', '--verify', '-q', 'HEAD'])) !== null;
+  }
+
+  /** What to compare with: the last commit, or nothing at all before the first, by git's own name for it here. */
+  async lastOrNothing(cwd: string): Promise<string> {
+    if (await this.hasHead(cwd)) return 'HEAD';
+    return (await this.run(cwd, ['hash-object', '-t', 'tree', '--stdin'], { input: '' })).trim();
+  }
+
+  /** Asked only once something failed. What isn't sure is `unreadable`: nothing may be made in such a folder. */
+  private async history(cwd: string): Promise<History> {
+    if (!(await gitProgram())) return 'missing';
+    if (!(await isThere(cwd))) return 'gone';
+    const env = { LC_ALL: 'C' };
+    try {
+      await this.run(cwd, ['rev-parse', '--show-toplevel'], { env });
+    } catch (e) {
+      const said = e instanceof GitError ? e.stderr : '';
+      if (/dubious ownership/i.test(said)) return 'owner';
+      const none = /not a git repository/i.test(said) && !(await isThere(path.join(cwd, '.git')));
+      return none ? 'none' : 'unreadable';
+    }
+    try {
+      await this.run(cwd, ['rev-parse', '--verify', '-q', 'HEAD'], { env });
+      return 'ready';
+    } catch (e) {
+      // Without a commit git says nothing and ends with 1.
+      return e instanceof GitError && e.code === 1 && !e.stderr.trim() ? 'empty' : 'unreadable';
+    }
+  }
+
+  private async whyNoHistory(cwd: string): Promise<UserError> {
+    const is = await this.history(cwd);
+    return new UserError(...NO_HISTORY[is === 'ready' ? 'unreadable' : is]);
+  }
+
+  /**
+   * Starts the history of a folder I picked, after my yes: a repository where there is none, and a first commit of
+   * the files as they are. Installed packages and what `keepOut` names are left out, in git's own list of ignored
+   * files: no file of the folder is touched. If it fails, a repository made here goes again.
+   */
+  async startHistory(cwd: string, keepOut: (rel: string) => boolean): Promise<void> {
+    const was = await this.history(cwd);
+    if (was === 'ready') return;
+    if (was !== 'none' && was !== 'empty') throw new UserError(...NO_HISTORY[was]);
+    const made = path.join(cwd, '.git');
+    try {
+      if (was === 'none') await this.run(cwd, ['init', '-q']);
+      const ignored = path.resolve(cwd, (await this.run(cwd, ['rev-parse', '--git-path', 'info/exclude'])).trim());
+      const top = (await this.run(cwd, ['rev-parse', '--show-prefix'])).trim();
+      await mkdir(path.dirname(ignored), { recursive: true });
+      await appendFile(ignored, `\n${PACKAGES.join('\n')}\n`);
+      const files = await this.listFiles(cwd, FIRST_FILES + 1);
+      const secret = files.filter(keepOut);
+      // Each by its full name, with the signs git reads as a pattern taken as they are.
+      const names = secret.map((f) => `/${top}${f}`.replace(/[\\*?[\]]| $/g, '\\$&'));
+      if (names.length) await appendFile(ignored, `${names.join('\n')}\n`);
+      let bytes = 0;
+      for (const f of files) bytes += (await lstat(path.join(cwd, f)).catch(() => null))?.size ?? 0;
+      if (files.length > FIRST_FILES || bytes > FIRST_BYTES)
+        throw new UserError(
+          'This folder is too big to turn this on with one press. Ask the chat to set up Git here and to leave out the large files.',
+        );
+      await this.run(cwd, ['add', '-A', '--', '.'], { noHooks: true, timeout: 5 * 60_000 });
+      await this.firstCommit(cwd, 'The files as they were when history was turned on');
+    } catch (e) {
+      if (was === 'none') await rm(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      throw e;
+    }
+  }
+
+  private async firstCommit(cwd: string, message: string): Promise<void> {
+    const mine =
+      (await this.tryRun(cwd, ['config', 'user.name'])) && (await this.tryRun(cwd, ['config', 'user.email']));
+    const args = ['commit', '-q', '--no-verify', '--no-gpg-sign', '--allow-empty', '-m', message];
+    await this.run(cwd, [...(mine ? [] : AS_NIGHTPORT), ...args], { noHooks: true, timeout: 5 * 60_000 });
+  }
+
+  /**
+   * The history of Nightport's own folder for chats, where none has been started or it was left half made: an empty
+   * first commit, so branches, worktrees and diffs have something to start from. True when it had to be made.
+   */
+  async ownHistory(dir: string): Promise<boolean> {
+    const at = path.join(dir, '.git');
+    // Git writes this with the first commit: looked at each time, it costs no program.
+    if (await isThere(path.join(at, 'logs', 'HEAD'))) return false;
+    // By its full name: with .git half made, git would take a repository around this folder for it.
+    const has = async () =>
+      (await this.tryRun(dir, [`--git-dir=${at}`, 'rev-parse', '--verify', '-q', 'HEAD'])) !== null;
+    if (await has()) return false;
+    await this.run(dir, ['init', '-q']);
+    if (await has()) return true;
+    const args = ['commit', '-q', '--no-verify', '--no-gpg-sign', '--allow-empty', '-m', 'Chats outside any project'];
+    await this.run(dir, [`--git-dir=${at}`, `--work-tree=${dir}`, ...AS_NIGHTPORT, ...args], { noHooks: true });
+    return true;
   }
 
   /**
@@ -153,8 +285,8 @@ export class GitOps {
         `Couldn't delete this chat's worktree folder, so it isn't archived yet: a program still has something in it open. Close it and try again. (${dir}: ${(e as NodeJS.ErrnoException).code ?? String(e)})`,
       );
     }
-    await this.run(repo, ['worktree', 'prune'], { allowFail: true });
-    if (branch) await this.run(repo, ['branch', '-D', branch], { allowFail: true });
+    await this.run(repo, ['worktree', 'prune'], { look: true, allowFail: true });
+    if (branch) await this.run(repo, ['branch', '-D', branch], { look: true, allowFail: true });
   }
 
   parseStatus(out: string): GitFile[] {
@@ -230,9 +362,9 @@ export class GitOps {
    * third for a worktree. git status names the branch along with the files.
    */
   async status(cwd: string, base: string | null, isWorktree: boolean): Promise<GitStatus> {
-    if (this.statusWaits.has(cwd) && !(await this.hasHead(cwd))) throw noCommitYet();
+    if (this.statusWaits.has(cwd) && !(await this.hasHead(cwd))) throw await this.whyNoHistory(cwd);
     const v2 = ['--porcelain=v2', '--branch', '--no-ahead-behind', '-z', '--untracked-files=all'];
-    const [{ branch, files }, lines, work, installHint] = await Promise.all([
+    const [{ branch, files }, lines, work, installHint, { off }] = await Promise.all([
       this.run(cwd, ['--no-optional-locks', 'status', ...v2]).then(parseStatusV2, async (e: unknown) => {
         if (await this.hasHead(cwd)) throw e;
         return { branch: null, files: [] };
@@ -241,14 +373,17 @@ export class GitOps {
       this.tryRun(cwd, ['diff', '--numstat', '-z', '--no-ext-diff', '--no-textconv', 'HEAD', '--']),
       base ? this.sinceBase(cwd, base) : { ahead: 0, behind: 0, commits: [] },
       this.installHint(cwd),
+      // With the others, which ask for the same: the settings are read once for all. They fail on what this fails on.
+      lookAt(cwd, ['status']).catch(() => ({ off: [] as string[] })),
     ]);
     if (branch === null) {
       this.statusWaits.add(cwd);
-      throw noCommitYet();
+      throw await this.whyNoHistory(cwd);
     }
     this.statusWaits.delete(cwd);
     await this.lineCounts(cwd, files, lines ?? '');
-    return { cwd, branch, base, files, ...work, isWorktree, installHint };
+    const filtersOff = off.length && files.length ? { filtersOff: off } : {};
+    return { cwd, branch, base, files, ...work, isWorktree, installHint, ...filtersOff };
   }
 
   /** The commits the branch has since its base, and how many the base has that the branch doesn't: one git for both. */
@@ -289,8 +424,9 @@ export class GitOps {
     if (listed === null) return this.newFileDiff(cwd, rel);
     let out = typeof ran === 'string' ? ran : '';
     if (typeof ran !== 'string') {
-      if (await this.hasHead(cwd)) throw ran.error;
-      out = await since(EMPTY_TREE);
+      const against = await this.lastOrNothing(cwd);
+      if (against === 'HEAD') throw ran.error;
+      out = await since(against);
     }
     if (out.length > MAX_DIFF) return { path: rel, diff: '', binary: false, tooLarge: true, untracked: false };
     return { path: rel, diff: out, binary: /^Binary files /m.test(out), tooLarge: false, untracked: false };
@@ -321,16 +457,30 @@ export class GitOps {
 
   async stage(cwd: string, paths: string[], stage: boolean): Promise<void> {
     for (const p of paths) this.inside(cwd, p);
-    if (stage) await this.run(cwd, [BY_NAME, 'add', '--', ...paths]);
-    else if (await this.hasHead(cwd)) await this.run(cwd, [BY_NAME, 'restore', '--staged', '--', ...paths]);
-    else await this.run(cwd, [BY_NAME, 'rm', '--cached', '-q', '--', ...paths]);
+    if (stage) await this.runOn(cwd, ['add'], paths);
+    else if (await this.hasHead(cwd)) await this.runOn(cwd, ['restore', '--staged'], paths);
+    else await this.runOn(cwd, ['rm', '--cached', '-q'], paths);
   }
 
-  async discard(cwd: string, rel: string): Promise<void> {
+  /** Runs git on files by name. They go in as input: many of them are more than a command line holds. */
+  private runOn(
+    cwd: string,
+    args: string[],
+    files: readonly string[],
+    opts: { noHooks?: boolean; look?: boolean } = {},
+  ) {
+    const given = ['--pathspec-from-file=-', '--pathspec-file-nul'];
+    return this.run(cwd, [BY_NAME, ...args, ...given], { ...opts, input: files.join('\0') });
+  }
+
+  /** `file`: for one that is shown as a file, so a folder that came in its place meanwhile isn't thrown away. */
+  async discard(cwd: string, rel: string, file = false): Promise<void> {
     const full = this.inside(cwd, rel);
     const tracked = (await this.tryRun(cwd, [BY_NAME, 'ls-files', '--error-unmatch', '--', rel])) !== null;
+    if (file && (await lstat(full).catch(() => null))?.isDirectory())
+      throw new UserError('That is a whole folder. Do this on your computer, where you can see what is in it.');
     if (!tracked) {
-      await rm(full, { recursive: true, force: true });
+      await rm(full, { recursive: !file, force: true });
       return;
     }
     if (!(await this.hasHead(cwd)))
@@ -338,12 +488,36 @@ export class GitOps {
     await this.run(cwd, [BY_NAME, 'restore', '--source=HEAD', '--staged', '--worktree', '--', rel]);
   }
 
-  async commit(cwd: string, message: string, all: boolean): Promise<GitCommit> {
-    if (all) await this.run(cwd, ['add', '-A']);
-    const staged = await this.run(cwd, ['diff', '--cached', '--name-only'], { allowFail: true });
-    if (!staged.trim()) throw new UserError('Nothing is staged to commit.');
+  /**
+   * `only`: just these files (a renamed one with both its names). What else is staged stays staged. `env`: another
+   * index than the repository's own, for a commit put together beside it (link/phone-commit.ts).
+   */
+  async commit(
+    cwd: string,
+    message: string,
+    all: boolean,
+    only?: readonly string[],
+    env?: { GIT_INDEX_FILE: string },
+  ): Promise<GitCommit> {
+    for (const rel of only ?? []) this.inside(cwd, rel);
+    // As git lists them. A project inside this one has a slash at its end in one list and none in another.
+    const listed = (rel: string) => rel.replace(/\\/g, '/').replace(/\/$/, '');
+    if (only) {
+      // The old name of a file that was renamed is in neither place any more, and git won't add what it can't find.
+      const known = new Set((await this.run(cwd, ['ls-files', '-z'])).split('\0'));
+      const there = only.filter((rel) => known.has(listed(rel)) || existsSync(path.join(cwd, rel)));
+      if (there.length) await this.runOn(cwd, ['add', '-A'], there, { noHooks: true });
+    } else if (all) await this.run(cwd, ['add', '-A'], { noHooks: true });
+    const names = ['diff', '--cached', '--no-renames', '--name-only', '-z'];
+    const staged = (await this.run(cwd, names, { allowFail: true, env })).split('\0').filter(Boolean);
+    const asked = only && new Set(only.map((rel) => listed(path.normalize(rel))));
+    // By its own name, or by a folder it is in.
+    const named = (rel: string): boolean => !asked || asked.has(rel) || (rel !== '.' && named(path.posix.dirname(rel)));
+    if (!staged.some(named)) throw new UserError('Nothing is staged to commit.');
     try {
-      await this.run(cwd, ['commit', '-q', '--no-verify', '-m', message], { noHooks: true });
+      const args = ['commit', '-q', '--no-verify', '-m', message];
+      if (only) await this.runOn(cwd, args, only, { noHooks: true });
+      else await this.run(cwd, args, { noHooks: true, env });
     } catch (e) {
       if (e instanceof GitError && /user\.(name|email)|identity/i.test(e.stderr)) {
         throw new UserError('Git needs your name and email first: git config --global user.name and user.email.');
@@ -356,7 +530,7 @@ export class GitOps {
 
   /** Everything a reviewer should see: the branch's work since the base (worktrees) or since HEAD, plus new files. */
   async reviewDiff(cwd: string, base: string | null, max = 200_000): Promise<string> {
-    let against = (await this.hasHead(cwd)) ? 'HEAD' : EMPTY_TREE;
+    let against = await this.lastOrNothing(cwd);
     if (base) {
       const mb = await this.tryRun(cwd, ['merge-base', base, 'HEAD']);
       if (mb) against = mb;
@@ -371,7 +545,7 @@ export class GitOps {
   }
 
   async stagedDiff(cwd: string, max = 40_000): Promise<string> {
-    const against = (await this.hasHead(cwd)) ? 'HEAD' : EMPTY_TREE;
+    const against = await this.lastOrNothing(cwd);
     let out = await this.run(cwd, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', against, '--']);
     if (!out.trim()) out = await this.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', against, '--']);
     return out.length > max ? `${out.slice(0, max)}\n[diff cut at ${max} characters]` : out;
@@ -379,7 +553,8 @@ export class GitOps {
 
   /**
    * Keeps how a chat's copy is now (its commits, its changed and its new files, not the ignored ones)
-   * as a commit nothing points at but our own ref. The folder, its index and its branch stay as they are.
+   * as a commit nothing points at but our own ref. The folder, its index and its branch stay as they are. Nobody
+   * asked for it at that moment, so it is a look: files the project has a filter for are kept as they are.
    */
   async savePoint(cwd: string, chatId: number, label: string, now = Date.now()): Promise<SavePoint> {
     await this.run(cwd, ['update-ref', `${SAVES}/${chatId}/${now}`, await this.stateOf(cwd, chatId, label, now)]);
@@ -410,7 +585,7 @@ export class GitOps {
 
   private async stateOf(cwd: string, chatId: number, label: string, now: number): Promise<string> {
     const own = await this.run(cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
-    const index = path.join(path.dirname(this.hooksDir), `save-${chatId}-${now}.index`);
+    const index = path.join(this.dir, `save-${chatId}-${now}.index`);
     const env = { GIT_INDEX_FILE: index };
     try {
       // Git's own index first: what hasn't changed since isn't read again.
@@ -423,8 +598,12 @@ export class GitOps {
         },
       );
       const who = ['-c', 'user.name=Nightport', '-c', 'user.email=nightport@localhost'];
-      const commit = async (tree: string, ...more: string[]) =>
-        (await this.run(cwd, [...who, 'commit-tree', tree, '-p', 'HEAD', ...more, '-m', label])).trim();
+      const commit = async (tree: string, more: string[], raw: string[] = []) => {
+        const args = [...who, 'commit-tree', tree, '-p', 'HEAD', ...more];
+        if (!raw.length) return (await this.run(cwd, [...args, '-m', label])).trim();
+        const input = `${label}\n\n${AS_THEY_WERE}${JSON.stringify(raw)}\n`;
+        return (await this.run(cwd, [...args, '-F', '-'], { input })).trim();
+      };
       // What was staged can differ from the file itself: kept beside it, as a second parent, as git stash does.
       // In the middle of a merge a file with conflicts has no staged version: both sides are in commits, and what
       // was made of them so far is in the file. It counts as not staged; what is resolved and staged is kept.
@@ -433,18 +612,35 @@ export class GitOps {
         await writeFile(`${index}.paths`, unresolved);
         await this.run(cwd, ['reset', '-q', `--pathspec-from-file=${index}.paths`, '--pathspec-file-nul'], {
           env: { ...env, GIT_LITERAL_PATHSPECS: '1' },
+          look: true,
         });
       }
       const staged = had ? (await this.run(cwd, ['write-tree'], { env })).trim() : null;
       const apart = staged && staged !== (await this.tryRun(cwd, ['rev-parse', 'HEAD^{tree}']));
-      const beside = apart ? ['-p', await commit(staged)] : [];
-      await this.run(cwd, ['add', '-A'], { env });
-      return await commit((await this.run(cwd, ['write-tree'], { env })).trim(), ...beside);
+      const beside = apart ? ['-p', await commit(staged, [])] : [];
+      await this.run(cwd, ['add', '-A'], { env, look: true });
+      const tree = (await this.run(cwd, ['write-tree'], { env })).trim();
+      return await commit(tree, beside, await this.asTheyWere(cwd, staged ?? 'HEAD', tree));
     } finally {
       await rm(index, { force: true });
       await rm(`${index}.lock`, { force: true });
       await rm(`${index}.paths`, { force: true });
     }
+  }
+
+  /** The files of a kept state that a filter of the project's would have changed on the way in. */
+  private async asTheyWere(cwd: string, from: string, tree: string): Promise<string[]> {
+    const { off } = await lookAt(cwd, ['add']);
+    if (!off.length) return [];
+    const names = ['diff-tree', '-r', '--no-renames', '--diff-filter=d', '--name-only', '-z', from, tree];
+    const input = await this.run(cwd, names);
+    const top = (await this.run(cwd, ['rev-parse', '--show-toplevel'])).trim();
+    const said = (await this.run(top, ['check-attr', '-z', '--stdin', 'filter'], { input })).split('\0');
+    // The path, the attribute, what it is. Which filters run is settled by name, so any filter at all counts.
+    const raw: string[] = [];
+    for (let i = 0; i + 2 < said.length; i += 3)
+      if (!['unspecified', 'unset', 'set'].includes(said[i + 2]!)) raw.push(said[i]!);
+    return raw;
   }
 
   /** Whether anything is kept for a chat that could still be brought back. Throws when git can't say. */
@@ -536,14 +732,37 @@ export class GitOps {
         ref = `${where}/${chatId}/${id}`;
     if (!ref) throw new UserError("That checkpoint isn't there any more.");
     await this.refuseIgnored(cwd, ref);
+    const raw = await this.rawIn(cwd, ref);
     await this.clearNewFiles(cwd);
-    await this.run(cwd, ['reset', '-q', '--hard', ref, '--'], { noHooks: true });
-    await this.run(cwd, ['reset', '-q', '--mixed', `${ref}^`, '--'], { noHooks: true });
+    if (raw.length) await this.putBack(cwd, ref, raw);
+    else {
+      await this.run(cwd, ['reset', '-q', '--hard', ref, '--'], { noHooks: true });
+      await this.run(cwd, ['reset', '-q', '--mixed', `${ref}^`, '--'], { noHooks: true });
+    }
     // What was staged is staged again, as it was then.
     if (await this.tryRun(cwd, ['rev-parse', '--verify', '-q', `${ref}^2`])) {
-      await this.run(cwd, ['read-tree', `${ref}^2`]);
-      await this.run(cwd, ['update-index', '-q', '--refresh'], { allowFail: true });
+      await this.run(cwd, ['read-tree', `${ref}^2`], { noHooks: true });
+      await this.run(cwd, ['update-index', '-q', '--refresh'], { noHooks: true, allowFail: true });
     }
+  }
+
+  /** Which files of a kept state are as they were in the folder (asTheyWere). */
+  private async rawIn(cwd: string, ref: string): Promise<string[]> {
+    const text = await this.run(cwd, ['log', '-1', '--format=%b', ref]);
+    const line = text.split('\n').find((l) => l.startsWith(AS_THEY_WERE));
+    return line ? (JSON.parse(line.slice(AS_THEY_WERE.length)) as string[]) : [];
+  }
+
+  /** Puts back a kept state with `raw` files in it: those as they are kept, the others through the project's filters. */
+  private async putBack(cwd: string, ref: string, raw: string[]): Promise<void> {
+    await this.run(cwd, ['reset', '-q', '--hard', `${ref}^`, '--'], { noHooks: true });
+    const top = (await this.run(cwd, ['rev-parse', '--show-toplevel'])).trim();
+    const changed = await this.run(cwd, ['diff-tree', '-r', '--no-renames', '--name-only', '-z', `${ref}^`, ref]);
+    const kept = new Set(raw);
+    const others = changed.split('\0').filter((f) => f && !kept.has(f));
+    const from = ['restore', `--source=${ref}`, '--worktree'];
+    if (others.length) await this.runOn(top, from, others, { noHooks: true });
+    await this.runOn(top, from, raw, { look: true });
   }
 
   /**
@@ -650,7 +869,11 @@ export class GitOps {
     if (current !== base) {
       throw new UserError(`The main checkout is on ${current}, not ${base}. Switch it to ${base} first, then merge.`);
     }
-    const dirty = await this.run(repo, ['status', '--porcelain', '--untracked-files=no']);
+    // Asked for by me, and the merge itself runs the project's filters: here they say what a commit would.
+    const dirty = await this.run(repo, ['status', '--porcelain', '--untracked-files=no'], {
+      look: false,
+      noHooks: true,
+    });
     if (dirty.trim())
       throw new UserError(`The main checkout has uncommitted changes. Commit or stash them, then merge.`);
     const commits = await this.log(repo, `${base}..${branch}`);
@@ -772,6 +995,8 @@ export class GitOps {
   /**
    * Pushes one branch under its own name: never forced, no tags, no submodules, no hooks. A chat can write a
    * repository's settings, and some of them name a program that a push would start: those are refused.
+   * Files in Git LFS are sent first, which is otherwise done by a hook of LFS: without them the branch would have
+   * only the notes that stand for them.
    */
   async push(cwd: string, branch: string): Promise<void> {
     const remote = await this.pushRemote(cwd);
@@ -782,10 +1007,12 @@ export class GitOps {
       throw new UserError(
         `This repository's own git settings name a program for pushing (${own.split(/[\t ]/)[1]}). Push it from a terminal instead.`,
       );
+    const hooksOff = await withoutHooks(cwd);
+    await this.pushLarge(cwd, remote, branch, hooksOff);
     const { error, stdout, stderr } = await runGit(
       [
         ...GitOps.SAFE,
-        ...['-c', `core.hooksPath=${this.hooksDir}`],
+        ...hooksOff,
         ...['push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no'],
         ...[remote, `refs/heads/${branch}:refs/heads/${branch}`],
       ],
@@ -801,6 +1028,45 @@ export class GitOps {
     throw new UserError(
       `The push failed: ${said || (error.killed ? 'it took longer than five minutes.' : error.message)}`,
     );
+  }
+
+  /** Sends the files of a branch that are in Git LFS, as its own hook does before a push. Throws when they can't go. */
+  private async pushLarge(cwd: string, remote: string, branch: string, hooksOff: string[]): Promise<void> {
+    const ref = `refs/heads/${branch}`;
+    const fresh = [ref, '--not', `--remotes=${remote}`];
+    const inLfs = 'filter[[:space:]]*=[[:space:]]*lfs';
+    const attributes = ['--', ':(top,glob)**/.gitattributes'];
+    // In the files as they are, or only in a commit on the way there.
+    const uses =
+      (await this.tryRun(cwd, ['grep', '-l', '-E', inLfs, ref, ...attributes])) ||
+      (await this.tryRun(cwd, ['log', '-1', '--format=%H', `-G${inLfs}`, ...PLAIN_DIFF, ...fresh, ...attributes]));
+    if (!uses) return;
+    // An alias of the project's would stand in for LFS where it isn't installed.
+    const lfs = [...GitOps.SAFE, ...hooksOff, '-c', 'alias.lfs=', 'lfs'];
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    if ((await runGit([...lfs, 'version'], { cwd, timeout: 60_000, env })).error) {
+      // Without LFS here the new commits mostly have no such file, and then nothing is missing.
+      const note = '^oid sha256:[0-9a-f]{64}';
+      const left = await this.run(cwd, ['log', '-1', '--format=%H', '--text', `-G${note}`, ...PLAIN_DIFF, ...fresh]);
+      if (!left.trim()) return;
+      throw new UserError(
+        "This project keeps large files with Git LFS, which isn't installed on this computer, so GitHub wouldn't get them. Nothing was pushed. Install Git LFS (git-lfs.com), then push again.",
+      );
+    }
+    const url = (await this.run(cwd, ['remote', 'get-url', '--push', remote])).trim();
+    const sha = (await this.run(cwd, ['rev-parse', '--verify', ref])).trim();
+    const { error, stderr } = await runGit([...lfs, 'pre-push', remote, url], {
+      cwd,
+      // Large files take longer than a branch.
+      timeout: 60 * 60_000,
+      env,
+      input: `${ref} ${sha} ${ref} ${'0'.repeat(sha.length)}\n`,
+    });
+    if (!error) return;
+    const last = stderr.trim().split('\n').at(-1) || error.message;
+    // An address can have a name and a key in it.
+    const said = error.killed ? 'it took longer than an hour.' : last.replace(/\/\/[^/@\s]+@/g, '//');
+    throw new UserError(`The large files of this project (Git LFS) couldn't be sent, so nothing was pushed: ${said}`);
   }
 
   /** Where the folder's branch left its base. */
@@ -912,7 +1178,21 @@ export class GitOps {
   }
 }
 
-const noCommitYet = () => new UserError('This repository has no commits yet. Make a first commit, then try again.');
+/** Why there is nothing to compare with, in words, and the code the Changes page goes by. */
+const NO_HISTORY: Record<Exclude<History, 'ready'>, [message: string, code?: string]> = {
+  missing: [
+    "Git isn't installed on this computer, or Nightport can't find it. Chats work without it. For this, install Git and start Nightport again.",
+    'git_missing',
+  ],
+  none: [
+    'This folder has no history of changes yet. To start one, open Changes in a chat here on your computer and press Turn on.',
+    'git_none',
+  ],
+  empty: ['This repository has no commits yet. Make a first commit, then try again.', 'git_empty'],
+  gone: ["This chat's folder isn't there any more."],
+  owner: [TOP_LEVEL_MESSAGES['dubious-ownership']],
+  unreadable: ["Git couldn't read the history of this folder. Ask the chat to run git status here to see why."],
+};
 
 /**
  * What `git status --porcelain=v2 --branch -z` says: the branch (the commit when on none, null before the first

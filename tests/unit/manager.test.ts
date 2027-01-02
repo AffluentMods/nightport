@@ -3,7 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../../electron/store/db';
 import { Store, UserError } from '../../electron/store/repo';
 import { History, truncateMiddle } from '../../electron/store/history';
-import { ChatManager, isUntrustedMcp } from '../../electron/chat/manager';
+import { ChatManager } from '../../electron/chat/manager';
+import { isUntrustedMcp } from '../../electron/chat/mcp-grants';
 import { FakeProvider } from '../../electron/providers/fake';
 import { DEFAULT_DENY_RULES, denyRules } from '../../electron/settings';
 import type { UiEvent } from '../../electron/shared/types';
@@ -266,7 +267,7 @@ describe('chat manager', () => {
     manager.send(chatId, 'please run it');
     await vi.waitFor(() => expect(manager.snapshot(chatId).pending).toHaveLength(1));
     const req = manager.snapshot(chatId).pending[0]!;
-    expect(notes.some((n) => n.includes('wants to use Bash'))).toBe(true);
+    expect(notes.some((n) => n.includes('wants to run a command'))).toBe(true);
     manager.answerPermission(chatId, req.requestId, { allow: false, message: 'not now' });
     await waitIdle();
     const tool = manager.snapshot(chatId).items.find((i) => i.type === 'tool');
@@ -687,7 +688,7 @@ describe('chat manager', () => {
     await waitIdle();
     expect(manager.snapshot(chatId).pending).toEqual([]);
     expect(manager.snapshot(chatId).items.at(-1)).toMatchObject({ text: 'The command printed `switchboard`.' });
-    expect(notes.some((n) => n.includes('wants to use Bash'))).toBe(false);
+    expect(notes.some((n) => n.includes('wants to run a command'))).toBe(false);
   });
 
   it("a card whose session went away is cleared, and saying so doesn't leave it up", async () => {
@@ -854,7 +855,7 @@ describe('chat manager', () => {
 
   it('says clearly when a provider is not available', () => {
     const id = store.createChat(store.listProjects()[0]!.id, 'codex chat', 'codex').id;
-    expect(() => manager.send(id, 'hi')).toThrow(/Codex chats aren't available/);
+    expect(() => manager.send(id, 'hi')).toThrow(/ChatGPT chats aren't available/);
   });
 });
 

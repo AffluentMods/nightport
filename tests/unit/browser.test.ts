@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { runInNewContext } from 'node:vm';
 import os from 'node:os';
@@ -555,7 +555,11 @@ describe('the newer tools', () => {
     expect((await up(path.join(l.dir, 'none.png'))).text).toContain("There's no file");
     mkdirSync(path.join(l.dir, 'folder'));
     expect((await up(path.join(l.dir, 'folder'))).text).toContain('a folder');
-    expect((await up(file('big.bin', Buffer.alloc(UPLOAD_MAX + 1)))).text).toContain('at most');
+    const big = file('big.bin', '');
+    truncateSync(big, UPLOAD_MAX);
+    expect((await up(big, path.join(l.dir, 'ok.png'))).text).toContain('at most');
+    truncateSync(big, UPLOAD_MAX + 1);
+    expect((await up(big)).text).toContain('at most');
     // None of those reached the browser.
     expect(l.steps).toHaveLength(before);
     expect((await up(path.join(l.dir, 'ok.png'))).error).toBe(false);

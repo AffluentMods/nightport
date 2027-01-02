@@ -1,6 +1,6 @@
 // Bundled release notes (single source of truth: release/notes.json).
 // No network requests: the JSON is statically bundled at build time and shared by the Home
-// "What's new" card, Settings -> About and updates, and the update manifest check.
+// "What's new" card, Settings -> About, and the update manifest check.
 import rawNotes from '../../release/notes.json';
 
 export const MANIFEST_NOTES_MAX = 2000;

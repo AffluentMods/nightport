@@ -1,197 +1,283 @@
 <script>
-	// /features: what Nightport does, one page. Each entry is something that has shipped;
-	// nothing here is planned work except where it says "coming soon".
+	// /features: what a person can do with Nightport, each with what it can't do. Everything here has shipped; the
+	// limits are the app's own guide (electron/shared/guide.ts). Pictures: the real app on a made-up project.
+	import { COUNTS } from '$lib/counts.js';
+	import Dawn from '$lib/components/Dawn.svelte';
+	import HomeShot from '$lib/components/home/HomeShot.svelte';
 	import { SITE_URL } from '$lib/site.js';
-	import Art from '$lib/components/Art.svelte';
+	import { HAD_IT_BEFORE, NEW_CHATS } from '$lib/newChats.js';
 
-	/** Pictures for two of the groups: a decoration, so the words carry everything. */
-	const ART = /** @type {Record<string, { name: string, widths: number[], width: number, height: number, pos: string }>} */ ({
-		together: { name: 'huddle-table', widths: [700, 1200], width: 2048, height: 2048, pos: '50% 50%' },
-		knowledge: { name: 'brain', widths: [900, 1600], width: 2496, height: 1664, pos: '50% 50%' }
-	});
-
-	/** @type {{ id: string, title: string, items: { name: string, text: string }[] }[]} */
-	const sections = [
+	/**
+	 * @type {{ id: string, title: string, short: string, text: string, can: string[], cant: string[], more: [string, string],
+	 *   shot?: { name: string, sizes: [number, number][], narrow?: [number, number], alt: string } }[]}
+	 */
+	const WANTS = [
 		{
 			id: 'models',
-			title: 'Your models',
-			items: [
-				{
-					name: 'The plans you already have',
-					text: 'Nightport uses Claude Code, OpenAI\'s Codex and Google\'s Antigravity if you have them installed and signed in, so the subscriptions you pay for work here as they are. Nightport never reads or copies those sign-ins.'
-				},
-				{
-					name: 'Or your own keys',
-					text: 'Anthropic, OpenAI, Google Gemini, OpenRouter or any OpenAI-compatible service, on API keys encrypted with your operating system\'s own protection. And Ollama on your own computer, with no key at all.'
-				},
-				{
-					name: 'Profiles and crews',
-					text: 'A profile is a model the way you use it, with its own name, plain shape and color, so five keys for one provider are five profiles you tell apart at a glance. A crew is a saved, ordered group of up to eight profiles.'
-				}
-			]
+			short: 'Use the AI you have',
+			title: 'Use the AI you already have, or a free one',
+			text: 'Press Sign in, finish in your browser, and Nightport says hello to the AI to see that it answers. A plan you pay for works here as it is. Nightport never sees your password.',
+			can: [
+				'Use Claude, ChatGPT and Gemini on your own plan, through the maker’s own program on your computer.',
+				'Have Nightport set up a free AI on your computer, about 6 GB for the small one. What you write to it stays there.',
+				'Use an API key from Anthropic, OpenAI, Google, OpenRouter or a compatible service, or your own server. Keys are encrypted on your computer.',
+				'Make your own version of an AI, such as “Careful reviewer”: a name, how hard it thinks and what it should always do.',
+				'Keep a work and a private account of Claude or ChatGPT side by side.'
+			],
+			cant: [
+				'The free AI and a chat on a key only read your files, and only after you allow it. They can’t change them.',
+				'The free AI needs 8 GB of memory or more, and is weaker than the paid ones on big jobs.',
+				'Gemini has room for one account on a computer.'
+			],
+			more: ['/docs/guide/start#connect-ai', 'How to connect one'],
+			shot: {
+				name: 'accounts',
+				sizes: [[698, 360], [1396, 720]],
+				narrow: [700, 640],
+				alt: 'Your AIs in Settings: Claude, ChatGPT and Gemini, each with a made-up account that is ready.'
+			}
+		},
+		{
+			id: 'change',
+			short: 'Change something',
+			title: 'Change something in your project',
+			text: 'Say what is wrong or what you want. The AI works in the folder you picked. Changes then says what happened to each file, with the code one press away.',
+			can: [
+				'Keep the changes, or undo one file or all of it. This works with and without Git.',
+				'Open Preview to see your page or app beside the chat, and point at the part that should be different.',
+				'Write a comment on any line and send all your comments in one message.',
+				'Give a chat its own copy of a Git project, and merge it when you like it.',
+				'Open a pull request on GitHub, and have the chat fix the checks that failed.'
+			],
+			cant: [
+				'Saving a version you can find later, and a chat’s own copy, need Git. Without it, the page shows what the last answer changed.',
+				'Pull requests work with GitHub only, through GitHub’s own gh program.',
+				'Files open to read. To type in one yourself, use your own editor.'
+			],
+			more: ['/docs/guide/projects#changes', 'How to check changes'],
+			shot: {
+				name: 'job-change',
+				sizes: [[936, 668], [1500, 1068]],
+				narrow: [700, 1308],
+				alt: 'A chat with Claude that ends with both tests passing. Beside it, what changed in units.ts, with its lines in red and green and the buttons Keep and Undo.'
+			}
+		},
+		{
+			id: 'undo',
+			short: 'Take it back',
+			title: 'Take back what an AI changed',
+			text: 'Nightport keeps a copy of your files before Claude, ChatGPT or Gemini changes them, in any folder. “Undo to an earlier point”, in the chat’s menu, shows what would go back before it does anything.',
+			can: [
+				'Go back to any earlier point of a chat, or put back a single file.',
+				'Take the undo back too: how your files are now is saved first.',
+				'Undo from your phone, once you turned on “Answer from anywhere” for it on the computer.',
+				'Choose how long copies stay and how much room they take, and delete them, in Settings.'
+			],
+			cant: [
+				'It can’t reach what a command changed outside the project’s folder, or what was sent or published online.',
+				'Files that hold keys by their name, such as .env, are never copied. When something has no copy, the app says so.',
+				'Copies stay 30 days and take 5 GB at most for all projects together, unless you change that.'
+			],
+			more: ['/docs/guide/chats#bring-back', 'How to bring something back'],
+			shot: {
+				name: 'undo',
+				sizes: [[1064, 792]],
+				alt: 'Undo to an earlier point: the two files that go back, and the buttons Cancel and Undo to here.'
+			}
+		},
+		{
+			id: 'control',
+			short: 'Stay in charge',
+			title: 'Decide how much it may do',
+			text: `A button under the message box says how much a chat does by itself. The choices are not the same for every AI. ${NEW_CHATS} ${HAD_IT_BEFORE}`,
+			can: [
+				'Claude: “Asks first” shows each change and command and waits for your yes. “Asks when it matters” changes files by itself and still asks before commands. “Looks only” changes nothing.',
+				'ChatGPT: “Stays in the folder” or “Looks only”.',
+				'Read on each card what the AI wants, whether it can be undone, why it asks, and the exact command. Say no with a reason, and the AI gets it.',
+				'See everything that waits for you, from every chat, on one page: Needs you.'
+			],
+			cant: [
+				'ChatGPT can’t stop to ask you. It writes only in the folder your project is in, in the chat’s own folder and in temporary folders, but on Windows its commands can still delete files outside them.',
+				'Gemini has one choice, “Works without asking”. It changes files and runs commands without asking, deletes included. It asks only before it writes a file outside the folder your project is in.',
+				'Nightport goes by what a command says. It can miss what a script does inside.'
+			],
+			more: ['/docs/guide/chats#permissions', 'What each AI may do'],
+			shot: {
+				name: 'ask',
+				sizes: [[904, 372], [1400, 576]],
+				narrow: [700, 776],
+				alt: 'A card in the chat: Claude wants to check that it still works. It says what can be undone, why it asks and the exact command, with the buttons No, and say why, and Run the tests.'
+			}
 		},
 		{
 			id: 'together',
-			title: 'Models working together',
-			items: [
-				{
-					name: 'Huddles',
-					text: 'Start a huddle and several models talk a question through in rounds, seeing each other\'s answers, until they agree or the time is up. You can write into it at any point, pause it or stop it. The rounds run for up to 30 minutes, with 30 more if you want them, and then it waits for you to end it.'
-				},
-				{
-					name: 'Teams',
-					text: 'Put a team on a project, a game for example. One chat leads: it splits the work, hands each part to a chat that is free, and checks what comes back. The others build in the same folder, never two at once in the same files. Its chats are Claude Code, Codex or Antigravity ones, since they have to change files.'
-				},
-				{
-					name: 'One chat leads each project',
-					text: 'The sidebar has one row for each project. Press it and you are in the chat that leads it, and the arrow shows the rest. With each message you send, the lead hears in a few lines what the other chats finished, and it can ask them for more. What needs your OK in any of them shows on the row.'
-				},
-				{
-					name: 'Set up a workspace',
-					text: 'Nightport sees whether a project is an app, a site, a server, a game, VR, AI or data work, and suggests chats with the right jobs and what they need to know. You read every change first and leave out what you don\'t want, and a setup can be taken back.'
-				},
-				{
-					name: 'Project checks',
-					text: 'Run a project\'s own type check, lint, tests and build from Nightport, and see what failed by file and line. It shows the exact commands and asks you each time.'
-				},
-				{
-					name: 'Tabs, and two chats side by side',
-					text: 'The chats you have open are tabs at the top, and two of them can share the window, each with its own message box. The sidebar can show only the ones that are working or need you, and a chat can be snoozed until later.'
-				},
-				{
-					name: 'Tasks',
-					text: 'One page with what every AI is doing now, what waits to start and what finished today. Stop one of them, or all of them.'
-				},
-				{
-					name: 'Compare models',
-					text: 'Give one task to two to four AIs, each in its own copy of your project. See what each one changed, keep the best and drop the rest.'
-				},
-				{
-					name: 'A terminal under the chat',
-					text: 'A real shell in the chat\'s own folder, with several tabs. Run your own commands beside the work, and put what they print into the message box with one button. Chats have no way into it.'
-				},
-				{
-					name: 'A copy of the project per chat',
-					text: 'Let a chat work in its own copy of a Git project, then review, merge or discard what it changed. Checkpoints put files back to how they were before a message.'
-				},
-				{
-					name: 'Changes and pull requests',
-					text: 'See every file a chat changed, line by line, in one column or side by side. Write comments on the lines and send them to the chat in one message, then commit the work or put it back. Open a pull request on GitHub from the same place, watch its checks and reviews, and send them back to the chat to fix.'
-				},
-				{
-					name: 'Needs you',
-					text: 'Anything a chat is waiting on you for, a step to allow or a note to approve, shows up in one place, with the whole command and the files. Risky ones carry a label that comes from fixed rules, never from the AI. That step waits until you answer.'
-				},
-				{
-					name: 'Ask Nightport',
-					text: 'A box in the top bar for questions about Nightport itself. It can change a setting or set something up for you, and shows you what it will do before it does it.'
-				},
-				{
-					name: 'Reminders and schedules',
-					text: 'Have a message go into a chat later, once or on a schedule. They go while Nightport is open, and one missed while it was closed goes as soon as it opens.'
-				}
-			]
+			short: 'Ask more than one',
+			title: 'Get more than one opinion',
+			text: 'With Talk it over, two to six AIs answer the same question, read each other and answer again, until they agree or the time is up. You see who agrees, and what is still open. It was called Huddle.',
+			can: [
+				'Write to them while they talk, or settle the open point yourself.',
+				'Have one of them disagree on purpose, to test the others.',
+				'Press Build it at the end, to go on with the answer in a chat.'
+			],
+			cant: [
+				'It stops after 30 minutes or 8 rounds. You can give it more time.',
+				'Each AI uses its own plan or key, so asking three uses three.',
+				'That they agree doesn’t make it true. It is still yours to check.'
+			],
+			more: ['/docs/guide/together#huddle', 'How they talk it over'],
+			shot: {
+				name: 'huddle',
+				sizes: [[826, 672], [1240, 1010]],
+				narrow: [606, 1438],
+				alt: 'Claude, GPT and Gemini talking over an offline plan. All three agree, and the answer is on top.'
+			}
+		},
+		{
+			id: 'compare',
+			short: 'Try it side by side',
+			title: 'Give several the same job, and keep the best',
+			text: 'Two to four AIs make their own version of the same job, each in its own copy of your project. You read what each one changed, side by side, and keep one. It was called Compare.',
+			can: [
+				'Have each one run the tests when it is done, and see whose passed.',
+				'Put the one you picked in your project with one button.',
+				'Add one more AI to the same job later.'
+			],
+			cant: [
+				'The project has to use Git and have at least one commit. Changes you haven’t committed aren’t seen.',
+				'Only Claude, ChatGPT and Gemini can take part.'
+			],
+			more: ['/docs/guide/together#compare', 'How to try it side by side'],
+			shot: {
+				name: 'compare',
+				sizes: [[832, 648], [1500, 1168]],
+				narrow: [700, 1286],
+				alt: 'Try it side by side: a job about finding a city by name, the project Skylark, and two AIs picked, Claude and ChatGPT.'
+			}
+		},
+		{
+			id: 'team',
+			short: 'Hand over more',
+			title: 'Hand over something bigger',
+			text: 'With Split the work, one chat leads. It splits the job into tasks, gives them to the others, and checks each result before it counts as done. It was called Team, Hivemind and Crew.',
+			can: [
+				'Read the plan first, and change it before anything is built.',
+				'Have up to 20 others in a team, eight of them working at the same time.',
+				'Follow it on one page, and stop one of them or all.',
+				'Have the team pause when a weekly plan gets as full as you say.'
+			],
+			cant: [
+				'Only Claude, ChatGPT and Gemini can lead or build. The free AI and chats on a key can’t change files.',
+				'Eight AIs at once use up your plans quickly.',
+				'After a restart a team waits until you press Go on.'
+			],
+			more: ['/docs/guide/together#team', 'How to set up a team'],
+			shot: {
+				name: 'job-team',
+				sizes: [[806, 676], [1300, 1090]],
+				narrow: [700, 1374],
+				alt: 'The lead chat reports that all three tasks are done. Under it, the list: three tasks, two builders called Storage and Wording, all done.'
+			}
 		},
 		{
 			id: 'knowledge',
-			title: 'What your models know',
-			items: [
-				{
-					name: 'Development guides',
-					text: 'Browse Knowledge in the Brain or ask a chat to look up a specific section. Check the sources and review dates before relying on changing platform requirements.'
-				},
-				{
-					name: 'Roblox projects',
-					text: 'Preview a game before enabling Roblox checks. Add the optional knowledge pack separately. Static checks can flag problems in project files, but playing in Studio still takes a separate test.'
-				},
-				{
-					name: 'Notes in plain Markdown',
-					text: 'Every chat has a folder on your computer with its transcript, your notes, the files you attach and what the models make. Your notes are plain Markdown files you own, and Claude Code, Codex, Antigravity and the built-in Ollama can search them.'
-				},
-				{
-					name: 'Memory and rules',
-					text: 'Two short files every chat starts with: who you are and how you like to work, and what every model must and must not do. A model asks you before it changes one, though Codex can\'t always ask. The version before is kept.'
-				},
-				{
-					name: 'The Brain',
-					text: 'Your projects, chats and notes drawn as one map, to see how they connect and what was active when.'
-				},
-				{
-					name: 'Skills and tool servers',
-					text: 'Nightport comes with 36 skills, such as planning first, fixing a bug and reviewing changes, and your Claude Code, Codex and Antigravity chats find the one that fits. Write your own beside them, and connect tool servers (MCP), with sign-in for the services that need one.'
-				}
-			]
+			short: 'Not repeat yourself',
+			title: 'Stop explaining the same thing twice',
+			text: 'The Library has what your AIs remember: who you are, what they must never do, and facts about each project. Your notes are plain Markdown files on your computer, and chats can search them.',
+			can: [
+				'Read and forget what they remember, and say yes or no to what a chat wants to add.',
+				`Look something up in ${COUNTS.guides} built-in guides about building software and games, as your chats do.`,
+				`Use the ${COUNTS.skills} skills that come with it, such as planning first or fixing a bug, or write your own.`,
+				'See your projects, chats and notes as a map. It was called the Brain.',
+				'Connect other tools through tool servers (MCP).'
+			],
+			cant: [
+				'What a chat finds in your notes goes to the company behind that AI, unless the AI runs on your computer.',
+				'A chat asks before it changes what it knows about you, but ChatGPT can’t always ask. The version before is kept.',
+				'A built-in guide can be out of date. Each one shows when it was last checked, and its sources.'
+			],
+			more: ['/docs/guide/knowledge', 'What the AIs know'],
+			shot: {
+				name: 'find',
+				sizes: [[822, 342], [1500, 624]],
+				narrow: [700, 878],
+				alt: 'The Library: a search box, and under it What they remember, Skills, Guides and the map of your work.'
+			}
+		},
+		{
+			id: 'later',
+			short: 'Have it done later',
+			title: 'Have it done later',
+			text: 'Write when and what in plain words: “Every Monday at 9:00, build the app and tell me what broke.” You check it before it is saved.',
+			can: [
+				'Send a message into a chat once, or again and again.',
+				'Say whether a job only looks or may also change files.',
+				'Keep the computer awake while a chat works.'
+			],
+			cant: [
+				'It runs only while Nightport is open. What was missed goes out when you open it again.',
+				'Nothing runs on a server of ours, so a computer that is off does nothing.'
+			],
+			more: ['/docs/guide/tools#reminders', 'How to set one'],
+			shot: {
+				name: 'schedules',
+				sizes: [[1064, 1104]],
+				narrow: [700, 990],
+				alt: 'New schedule: “Every Monday at 9:00, tell me what changed in the project last week”. Under it, when it runs, who does it, and whether it may change files.'
+			}
 		},
 		{
 			id: 'games',
-			title: 'Making games',
-			items: [
-				{
-					name: 'Checks by the game\'s own engine',
-					text: 'For Unreal, Unity and Godot. Nightport compiles, validates and tests the game with the engine on your computer, and names each error by file and line. It can do that after every change and send the errors back to the chat that made it.'
-				},
-				{
-					name: 'A team for a game',
-					text: 'A lead that plans, and others for gameplay, the world, review and playtesting. You read the plan before anything is built. Any folder can be a game, an empty one too. Whether it is fun is still yours to say.'
-				},
-				{
-					name: 'Proof before it counts as done',
-					text: 'What the work has to show is written down first: a check by the engine, a picture of it running, the speed it holds or your own word. The page says who each yes comes from, and names what could not be shown here.'
-				},
-				{
-					name: 'Shared assets',
-					text: 'One folder on your computer for pictures, models, sounds and videos that all your local chats can use. They copy from it into the project, and are told never to change what is there.'
-				}
-			]
+			short: 'Make a game',
+			title: 'Make a game',
+			text: 'For Unreal, Unity and Godot, Nightport has the engine on your computer build and test the game, and names each error by file and line.',
+			can: [
+				'Run that check after every change, and send the errors back to the chat that made them.',
+				'Set up a team for a game: one plans, others build, review and play it.',
+				'Say first what has to be shown before something counts as done.',
+				'Look at a Roblox project, and turn on checks for it.'
+			],
+			cant: [
+				'The engine has to be installed on your computer.',
+				'For Roblox it checks the project’s files. Playing it in Studio is a separate test.',
+				'Whether it is fun is still yours to say.'
+			],
+			more: ['/docs/guide/projects#game-checks', 'How the checks work']
 		},
 		{
 			id: 'devices',
-			title: 'Your phone and your browser',
-			items: [
-				{
-					name: 'Android on Google Play',
-					text: 'Chat with your own keys or scan a QR code to manage desktop chats over your home network or Tailscale. iOS is coming soon.'
-				},
-				{
-					name: 'Away from home, coming later',
-					text: 'The relay lets your phone reach your computer from anywhere, end-to-end encrypted so the relay can\'t read it, and wakes your phone when a chat needs you. It will be free.'
-				},
-				{
-					name: 'The browser extension',
-					text: 'Off by default. Pair it once and your Claude Code, Codex and Antigravity chats can use your browser, in a tab group of their own. They ask before they open or act on a site you haven\'t listed. A chat on Auto asks once, and after your yes it can use any page until the chat closes. You can also ask about the page you have open yourself, or point at one part of it for a chat to look at.'
-				}
-			]
-		},
-		{
-			id: 'comfort',
-			title: 'Everyday comfort',
-			items: [
-				{
-					name: 'Help that takes you there',
-					text: 'Write what you want to do and get the steps, with a button that opens the right page and keeps the steps beside it. A one minute tour shows where everything is.'
-				},
-				{
-					name: 'Speech to text and Quick Ask',
-					text: 'Talk instead of typing in the message box. From version 1.6.0 it can run on your own computer (Windows and Linux), offline and without a key, after one download. Your own OpenAI key or a speech server you run works too. And ask a quick question from anywhere with a keyboard shortcut.'
-				},
-				{
-					name: 'Recording mode',
-					text: 'For a screenshot, a stream or a demo: Nightport shows stand-ins for project, folder and chat names, paths and accounts.'
-				},
-				{
-					name: 'Your own keys, and a computer that stays awake',
-					text: 'Ctrl+/ shows every keyboard shortcut, and you can choose other keys for them. While a chat works, your computer doesn\'t go to sleep, so a long job can finish. One press turns that off.'
-				},
-				{
-					name: 'Dark themes',
-					text: 'Seven dark themes and two densities, all checked for readable contrast.'
-				},
-				{
-					name: 'Signed updates',
-					text: 'Nightport looks for a new version every six hours, downloads it in the background (about 110 MB) and checks its signature. Restart to update when it suits you, or let it go in when you quit.'
-				}
-			]
+			short: 'Phone and browser',
+			title: 'Use it from your phone, and in your browser',
+			text: 'Scan a code to pair the Android app with your computer. And with the browser extension, a chat can read pages and fill things in, in your own Chrome, Edge or Brave.',
+			can: [
+				'Say yes or no to what waits for you, with a reason if you like, read the chats and start new ones.',
+				'Read what a chat changed, and keep it or undo it if your computer lets this phone.',
+				'Chat on the phone alone, on your own API keys.',
+				'Point at one part of a web page and have a chat look at it.'
+			],
+			cant: [
+				'There is no iPhone app yet. iOS is coming soon.',
+				'The phone reaches your computer on your home network, or from anywhere with Tailscale. Our own relay isn’t open yet.',
+				'The computer has to be on, with Nightport open.',
+				'The extension is off until you pair it. In a chat on Auto, your first yes covers every page until that chat closes.'
+			],
+			more: ['/docs/guide/anywhere#phone', 'How to pair a phone']
 		}
+	];
+
+	const ALSO = [
+		['Practice first', 'Ask for a change on made-up files, look at it, keep it and take it back. It takes about a minute, and no AI is connected.'],
+		['A backup you can put back', 'One file with your chats, notes, settings and colors. Never in it: keys, sign-ins, the files and pictures of chats, and your projects. It is not encrypted, so keep it somewhere safe.'],
+		['Ask Nightport', 'A box at the top for questions about the app. It can change a setting or set something up for you, and shows what it will do first.'],
+		['A terminal under the chat', 'Your own shell in the chat’s folder. One button puts what it printed into the message box. Chats have no way into it.'],
+		['Project checks', 'Run the project’s own type check, lint, tests and build, and see what failed by file and line. It asks you each time.'],
+		['Two chats side by side', 'Open chats are tabs, and two can share the window. Snooze one until later.'],
+		['Talk instead of typing', 'On Windows and Linux your voice can become text on your own computer, offline, after one download of about 200 MB. With a key it works on any system.'],
+		['Quick question', 'A question from anywhere on your computer, with a keyboard shortcut and a piece of your screen if you like.'],
+		['Hide names', 'For a screenshot or a stream: made-up names take the place of your projects, folders and accounts.'],
+		['Help that takes you there', 'Write what you want to do and get the steps, with a button that opens the right page.'],
+		['Dark or light', 'Seven dark themes and a light one, three text sizes and two densities.'],
+		['Simple to start with', 'A new install shows four places. More, at the bottom of the sidebar, shows the rest, and everything has its old name in the search.'],
+		['Updates', 'It looks for a new version every six hours, checks its signature, and goes in when you restart.']
 	];
 </script>
 
@@ -199,119 +285,152 @@
 	<title>Features: Nightport</title>
 	<meta
 		name="description"
-		content="What Nightport does: Claude Code, Codex, Antigravity and API keys in one app, profiles and crews, huddles, one chat that leads each project, notes and memory, the Brain, reminders, the phone apps and the browser extension."
+		content="What you can do with Nightport, with a picture of each and what it can’t do: use the AI plans you have, change a project, ask several AIs, hand work to a team, and stay in charge."
 	/>
 	<link rel="canonical" href={`${SITE_URL}/features`} />
 </svelte:head>
 
-<div class="container doc">
-	<header class="intro">
-		<p class="eyebrow">Features</p>
-		<h1>From the first idea to the final review.</h1>
-		<p class="lead">
-			Choose your models, bring them into a project and decide what they can access.
-		</p>
-		<nav aria-label="Feature groups" class="jump">{#each sections as s (s.id)}<a href={'#'+s.id}>{s.title}</a>{/each}</nav>
+<div class="container">
+	<header class="page-head">
+		<h1>What you can do with it, and what you can’t</h1>
+		<p class="lead">Every picture is the real app, on a made-up weather project called Skylark.</p>
+		<nav aria-label="On this page">
+			{#each WANTS as w (w.id)}<a href={`#${w.id}`}>{w.short}</a>{/each}
+			<a href="#comfort">And the small things</a>
+		</nav>
 	</header>
 
-	{#each sections as s (s.id)}
-		<section class="group" aria-labelledby={s.id}>
-			<div class="group-head">
-				<h2 id={s.id}>{s.title}</h2>
-				{#if ART[s.id]}
-					{@const a = ART[s.id]}
-					<div class="group-art" style="--pos: {a.pos}">
-						<Art name={a.name} widths={a.widths} width={a.width} height={a.height} sizes="300px" />
+	{#each WANTS as w (w.id)}
+		<section class="want" id={w.id} aria-labelledby={`${w.id}-title`}>
+			<div class="top" class:plain={!w.shot && w.id !== 'devices'}>
+				<div class="words">
+					<h2 id={`${w.id}-title`}>{w.title}</h2>
+					<p class="say">{w.text}</p>
+				</div>
+				{#if w.shot}
+					<HomeShot name={w.shot.name} sizes={w.shot.sizes} narrow={w.shot.narrow} show="740px" alt={w.shot.alt} />
+				{:else if w.id === 'devices'}
+					<div class="phones">
+						<img src="/media/home/phone-home-620.webp" width="620" height="1342" loading="lazy" alt="The phone app’s Home: Claude wants to delete the build folder and run more, a talk is finished, and a chat is at work." />
+						<img src="/media/home/phone-ask-620.webp" width="620" height="1342" loading="lazy" alt="The question in full on the phone: the exact command, that Undo can’t bring it back, and where, with the buttons No, and say why, and Delete build and go on." />
 					</div>
 				{/if}
 			</div>
-			<dl>
-				{#each s.items as item (item.name)}
-					<div class="item">
-						<dt>{item.name}</dt>
-						<dd>{item.text}</dd>
-					</div>
-				{/each}
-			</dl>
+			<div class="lists">
+				<div>
+					<h3>What you can do</h3>
+					<ul>{#each w.can as c (c)}<li>{c}</li>{/each}</ul>
+				</div>
+				<div>
+					<h3>What it can’t do</h3>
+					<ul>{#each w.cant as c (c)}<li>{c}</li>{/each}</ul>
+				</div>
+			</div>
+			<p class="on"><a href={w.more[0]}>{w.more[1]}</a></p>
 		</section>
 	{/each}
 
-	<div class="next">
-		<a class="btn btn-primary" href="/download">Download Nightport</a>
-		<a class="btn" href="/docs">Your first ten minutes</a>
-	</div>
+	<section class="want" id="comfort" aria-labelledby="comfort-title">
+		<h2 id="comfort-title">And the small things</h2>
+		<dl>
+			{#each ALSO as [name, text] (name)}
+				<div>
+					<dt>{name}</dt>
+					<dd>{text}</dd>
+				</div>
+			{/each}
+		</dl>
+		<p class="on"><a href="/docs">The whole guide</a> <a href="/compare">How other apps compare</a></p>
+	</section>
 </div>
 
+<Dawn />
+
 <style>
-	.intro {
-		max-width: var(--prose);
-		margin-bottom: 24px;
-		display: grid;
-		gap: 14px;
-	}
-	.group {
-		padding: 40px 0 8px;
-		border-top: 1px solid var(--color-border-subtle);
-		margin-top: 32px;
-	}
-	.group-head {
+	nav {
 		display: flex;
+		flex-wrap: wrap;
+		gap: 0 26px;
+		margin-top: 26px;
+	}
+	nav a {
+		display: inline-flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 24px;
+		min-height: 44px;
 	}
-	.group-art {
-		flex: none;
-		width: clamp(150px, 22vw, 280px);
-		aspect-ratio: 3 / 2;
-		-webkit-mask-image: radial-gradient(56% 56% at 50% 50%, #000 30%, transparent 100%);
-		mask-image: radial-gradient(56% 56% at 50% 50%, #000 30%, transparent 100%);
+	.want {
+		padding: clamp(48px, 6vw, 88px) 0 clamp(28px, 3vw, 40px);
+		border-top: 1px solid var(--color-border);
+		scroll-margin-top: 64px;
 	}
-	.group-art :global(img) {
-		display: block;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		object-position: var(--pos);
+	h2 {
+		font-size: clamp(1.75rem, 1.3rem + 1.5vw, 2.5rem);
+		line-height: 1.12;
+		letter-spacing: -0.035em;
 	}
-	.group h2 {
-		font-size: 1.5rem;
-		margin-bottom: 8px;
+	.say {
+		margin-top: 14px;
+	}
+	.top {
+		display: grid;
+		gap: 28px clamp(32px, 4vw, 56px);
+		align-items: center;
+	}
+	.lists {
+		display: grid;
+		gap: 28px clamp(32px, 4vw, 56px);
+		margin: clamp(28px, 3vw, 44px) 0 12px;
+	}
+	h3 {
+		font-size: 1rem;
+	}
+	ul {
+		margin: 10px 0 0;
+		padding-left: 1.15em;
+		color: var(--color-text-2);
+	}
+	li {
+		max-width: 38em;
+	}
+	li + li {
+		margin-top: 8px;
+	}
+	li::marker {
+		color: var(--color-text-3);
+	}
+	.phones {
+		display: flex;
+		justify-content: center;
+		gap: clamp(12px, 2vw, 28px);
+	}
+	.phones img {
+		width: min(50%, 250px);
+		height: auto;
+		border: 1px solid var(--color-border);
+		border-radius: clamp(18px, 2.4vw, 30px);
 	}
 	dl {
-		margin: 0;
-	}
-	.item {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-		gap: 8px 48px;
-		padding: 18px 0;
-	}
-	.item + .item {
-		border-top: 1px solid var(--color-border-subtle);
+		gap: 26px clamp(32px, 4vw, 56px);
+		margin: 32px 0 20px;
 	}
 	dt {
 		font-weight: 600;
 	}
 	dd {
-		margin: 0;
+		max-width: 38em;
+		margin: 4px 0 0;
 		color: var(--color-text-2);
-		max-width: var(--prose);
 	}
-	@media (max-width: 720px) {
-		.item {
-			grid-template-columns: 1fr;
+	@media (min-width: 701px) {
+		.lists,
+		dl {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 	}
-	.next {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 12px;
-		margin-top: 48px;
+	@media (min-width: 961px) {
+		.top:not(.plain) {
+			grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+		}
 	}
-
-	.jump { display:flex; flex-wrap:wrap; gap:8px; margin-top:28px }
-	.jump a { text-decoration:none; font-size:14px; border:1px solid var(--color-border); padding:8px 14px; border-radius:24px; background:var(--color-chrome) }
-	.jump a:hover { background:var(--color-overlay); color:white }
-	.group h2 { scroll-margin-top:100px }
 </style>

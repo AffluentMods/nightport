@@ -205,7 +205,7 @@ export function ToolMap({
                 Copy plan for chat
               </button>
               <button className="secondary" type="button" onClick={onMcp}>
-                Tools and MCP
+                Extra tools
               </button>
               {options.some((t) => keys[t.name]) && (
                 <button className="secondary" type="button" onClick={onCreate}>

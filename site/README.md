@@ -5,6 +5,10 @@ SvelteKit 2 as a Cloudflare Worker: pages and static files come from the `ASSETS
 installers and `latest.json` from the `DOWNLOADS` R2 bucket.
 `wrangler.jsonc` has the route; the first deploy is below.
 
+The live demo at `/demo/` is the app itself, so a build needs the app's packages too: `npm ci` in the folder
+above this one, once. `npm run build` then makes the demo first (`scripts/build-demo.mjs`, into `static/demo`, not
+in git) and stops when it can't.
+
 ```sh
 npm ci
 npm run dev       # local dev server (reads downloads/ in this folder instead of R2)
@@ -19,8 +23,13 @@ npm run cf:dev    # build, then run in Cloudflare's runtime locally (local R2)
 Google Play), `/security-disclosure`, `/privacy`, `/terms`, `/subprocessors`, `/signin` (the
 account's sign-in page, the one page with a script of its own), `/search` (the docs search, a plain form), and `/sitemap.xml`, `/llms.txt`, `robots.txt`,
 `/.well-known/security.txt` (also at `/security.txt`). Every page except `/signin` renders on the
-server or at build time and ships no client script, apart from `/copy.js` on `/download`: it only shows
-the Copy buttons beside each SHA-256, which stay hidden without it.
+server or at build time and ships no client script, apart from three small files that no page needs: `/copy.js`
+(Copy buttons on `/download` and `/start`), `/releases.js` (`/changelog`) and `/folds.js` (`/compare` on a phone).
+`/demo/` is the one place that needs JavaScript, and says so without it.
+The privacy page names every page that runs a script, and `tests/unit/site-words.test.ts` fails when one is missing.
+
+How many guides and skills come with Nightport is counted in `electron/` by `scripts/counts.mjs` at every build and
+reaches the pages through `src/lib/counts.js`. Don't write those numbers in a page.
 
 Facts the pages share (Pro's price, the contact address, the repository link) are in
 `src/lib/site.js`; the outside services in `src/lib/services.js`. `Placeholder.svelte` shows a
@@ -46,7 +55,7 @@ then `npm run cf:dev`.
 
 Run these from this folder (`site/`), on the PC that has the Cloudflare account:
 
-1. `npm ci`
+1. `npm ci` in the folder above this one (for the demo), then `npm ci` here
 2. `npx wrangler login`
 3. `npx wrangler r2 bucket create nightport-downloads`
 4. `npm run upload -- <file> [file...]` for the installers and `latest.json` (from `downloads/`,

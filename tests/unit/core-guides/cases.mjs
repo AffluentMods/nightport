@@ -361,7 +361,279 @@ async function events(code, { access }) {
   }
 }
 
+function dialogFocus({ isFocusable, nextFocusable, pickReturnTarget, createFocusStack }) {
+  const mk = (id, more = {}) => ({ id, connected: true, disabled: false, hidden: false, inert: false, ...more });
+  const row1 = mk('row-1');
+  const row2 = mk('row-2');
+  const row3 = mk('row-3');
+  const list = mk('list');
+  const newBtn = mk('toolbar-new');
+  const cancel = mk('cancel');
+  const del = mk('delete');
+  const disabledSave = mk('save', { disabled: true });
+  const help = mk('help');
+
+  assert.equal(isFocusable(row1), true);
+  assert.equal(isFocusable(mk('x', { connected: false })), false);
+  assert.equal(isFocusable(mk('x', { disabled: true })), false);
+  assert.equal(isFocusable(mk('x', { hidden: true })), false);
+  assert.equal(isFocusable(mk('x', { inert: true })), false);
+  assert.equal(isFocusable(null), false);
+
+  assert.equal(nextFocusable([cancel, disabledSave, del, help], 'cancel', false).id, 'delete');
+  assert.equal(nextFocusable([cancel, disabledSave, del, help], 'help', false).id, 'cancel');
+  assert.equal(nextFocusable([cancel, disabledSave, del, help], 'cancel', true).id, 'help');
+  assert.equal(nextFocusable([cancel, disabledSave, del, help], 'missing', false).id, 'cancel');
+  assert.equal(nextFocusable([cancel, disabledSave, del, help], 'missing', true).id, 'help');
+  assert.equal(nextFocusable([disabledSave], 'save', false), null);
+
+  // Opener survives on Escape; when deleted, walks fallback chain cleanly.
+  const stack = createFocusStack(newBtn);
+  assert.equal(stack.allowBackgroundShortcut(), true);
+  const first = stack.open({
+    id: 'delete-project',
+    opener: row2,
+    fallbacks: [row3, row1, list],
+    controls: [cancel, disabledSave, del, help],
+    initialFocusId: 'cancel',
+  });
+  assert.equal(first.id, 'cancel');
+  assert.equal(stack.allowBackgroundShortcut(), false);
+  assert.equal(stack.tab().id, 'delete');
+  assert.equal(stack.tab().id, 'help');
+  assert.equal(stack.tab().id, 'cancel');
+  assert.equal(stack.tab(true).id, 'help');
+  assert.equal(stack.escape().focus.id, 'row-2');
+  assert.equal(stack.allowBackgroundShortcut(), true);
+
+  // Delete row 2 and confirm: focus moves to row 3.
+  stack.open({
+    id: 'delete-project',
+    opener: row2,
+    fallbacks: [row3, row1, list],
+    controls: [cancel, del],
+    initialFocusId: 'cancel',
+  });
+  row2.connected = false;
+  assert.equal(stack.close('delete-project').id, 'row-3');
+
+  // Delete all remaining rows and list disabled: falls all the way to lastResort.
+  row3.connected = false;
+  row1.connected = false;
+  list.disabled = true;
+  assert.equal(pickReturnTarget(row2, [row3, row1, list], newBtn).id, 'toolbar-new');
+  assert.equal(pickReturnTarget(row2, [], null), null);
+
+  // Nested modals: Escape pops inner only, background shortcuts stay blocked until outer closes.
+  const outerClose = mk('outer-close');
+  const outerAction = mk('outer-action');
+  const innerCancel = mk('inner-cancel');
+  stack.open({ id: 'settings', opener: newBtn, controls: [outerClose, outerAction], initialFocusId: 'outer-action' });
+  stack.open({ id: 'confirm', opener: outerAction, fallbacks: [outerClose], controls: [innerCancel] });
+  assert.equal(stack.depth(), 2);
+  assert.throws(() => stack.close('settings'), /top modal is confirm/);
+  const esc = stack.escape();
+  assert.equal(esc.closed, 'confirm');
+  assert.equal(esc.focus.id, 'outer-action');
+  assert.equal(stack.allowBackgroundShortcut(), false);
+  assert.equal(stack.escape().focus.id, 'toolbar-new');
+  assert.equal(stack.allowBackgroundShortcut(), true);
+}
+
+async function retrySafeWrites({ canonicalJson, createWriteGuard }) {
+  assert.equal(canonicalJson({ b: 2, a: { y: 1, x: [3, 4] } }), canonicalJson({ a: { x: [3, 4], y: 1 }, b: 2 }));
+  assert.notEqual(canonicalJson({ items: [1, 2] }), canonicalJson({ items: [2, 1] }));
+
+  const guard = createWriteGuard({ ttlMs: 1000 });
+  assert.equal(
+    (await guard.handle({ tenant: '', operation: 'create', key: 'k1', body: {}, now: 100 }, async () => ({}))).status,
+    400,
+  );
+
+  // 10 concurrent retries race while first request is in flight: 1 executes, 9 receive 409.
+  let runs = 0;
+  let release;
+  const first = guard.handle(
+    { tenant: 't1', operation: 'orders.create', key: 'k1', body: { amount: 500, item: 'mug' }, now: 100 },
+    async () => {
+      runs++;
+      await new Promise((r) => (release = r));
+      return { status: 201, body: { orderId: 'ord-1' }, outboxEvent: { type: 'order.created', orderId: 'ord-1' } };
+    },
+  );
+  const racers = await Promise.all(
+    Array.from({ length: 9 }, () =>
+      guard.handle(
+        { tenant: 't1', operation: 'orders.create', key: 'k1', body: { item: 'mug', amount: 500 }, now: 120 },
+        async () => {
+          runs++;
+          return { status: 201, body: { orderId: 'bad' } };
+        },
+      ),
+    ),
+  );
+  assert.equal(
+    racers.every((r) => r.status === 409 && r.retryAfterSeconds === 1),
+    true,
+  );
+  release();
+  const created = await first;
+  assert.deepEqual(created, { status: 201, body: { orderId: 'ord-1' }, replayed: false });
+  assert.equal(runs, 1);
+  assert.equal(guard.outbox().length, 1);
+
+  // Replay with reordered JSON keys returns saved response, no extra run or outbox event.
+  const replay = await guard.handle(
+    { tenant: 't1', operation: 'orders.create', key: 'k1', body: { item: 'mug', amount: 500 }, now: 200 },
+    async () => {
+      runs++;
+      return { status: 201, body: { orderId: 'ord-2' } };
+    },
+  );
+  assert.deepEqual(replay, { status: 201, body: { orderId: 'ord-1' }, replayed: true });
+  assert.equal(runs, 1);
+
+  // Same key with changed payload -> 422 conflict.
+  const conflict = await guard.handle(
+    { tenant: 't1', operation: 'orders.create', key: 'k1', body: { amount: 900, item: 'mug' }, now: 250 },
+    async () => {
+      runs++;
+      return { status: 201, body: { orderId: 'ord-3' } };
+    },
+  );
+  assert.equal(conflict.status, 422);
+  assert.equal(runs, 1);
+
+  // Different tenant with same key runs independently.
+  const otherTenant = await guard.handle(
+    { tenant: 't2', operation: 'orders.create', key: 'k1', body: { amount: 500, item: 'mug' }, now: 260 },
+    async () => {
+      runs++;
+      return { status: 201, body: { orderId: 'ord-t2' } };
+    },
+  );
+  assert.equal(otherTenant.body.orderId, 'ord-t2');
+  assert.equal(otherTenant.replayed, false);
+  assert.equal(runs, 2);
+
+  // Failed execution releases the reservation so a retry succeeds.
+  await assert.rejects(
+    guard.handle(
+      { tenant: 't1', operation: 'orders.create', key: 'k-err', body: { amount: 1 }, now: 300 },
+      async () => {
+        throw new Error('db timeout');
+      },
+    ),
+    /db timeout/,
+  );
+  const recovered = await guard.handle(
+    { tenant: 't1', operation: 'orders.create', key: 'k-err', body: { amount: 1 }, now: 310 },
+    async () => ({ status: 201, body: { orderId: 'ord-ok' } }),
+  );
+  assert.equal(recovered.status, 201);
+  assert.equal(recovered.replayed, false);
+
+  // Past TTL: key expires cleanly.
+  const expired = await guard.handle(
+    { tenant: 't1', operation: 'orders.create', key: 'k1', body: { amount: 700, item: 'cup' }, now: 1100 },
+    async () => {
+      runs++;
+      return { status: 201, body: { orderId: 'ord-new' } };
+    },
+  );
+  assert.equal(expired.body.orderId, 'ord-new');
+  assert.equal(expired.replayed, false);
+}
+
+function topicRouting({ evaluateRetrieval, compareRuns }) {
+  const cases = [
+    { expect: ['g1'] },
+    { expect: ['g2'] },
+    { expect: ['g3'] },
+    { expect: ['g4'] },
+    { expect: [] },
+    { expect: [] },
+  ];
+  const baseline = evaluateRetrieval(cases, [
+    { hits: ['g1', 'g2'], gap: null, inputTokens: 400, latencyMs: 10 },
+    { hits: ['g9', 'g2'], gap: { level: 'weak' }, inputTokens: 600, latencyMs: 20 },
+    { hits: ['g8', 'g9', 'g7', 'g3'], gap: null, inputTokens: 500, latencyMs: 30 },
+    { hits: ['g4'], gap: { level: 'weak' }, inputTokens: 700, latencyMs: 40 },
+    { hits: [], gap: null, inputTokens: 300, latencyMs: 50 },
+    { hits: ['g2'], gap: null, inputTokens: 800, latencyMs: 120 },
+  ]);
+  assert.equal(baseline.answerable, 4);
+  assert.equal(baseline.unanswerable, 2);
+  assert.equal(baseline.hitAt1, 0.5);
+  assert.equal(baseline.hitAtK, 0.75);
+  assert.equal(baseline.mrr, 0.688);
+  assert.equal(baseline.sureRight, 1);
+  assert.equal(baseline.sureWrongAnswer, 1);
+  assert.equal(baseline.sureWrongNone, 1);
+  assert.equal(baseline.sureWrongTotal, 2);
+  assert.equal(baseline.medianTokens, 500);
+  assert.equal(baseline.p95LatencyMs, 120);
+
+  assert.throws(() => evaluateRetrieval(cases, []), /mismatch/);
+
+  const better = evaluateRetrieval(cases, [
+    { hits: ['g1'], gap: null, inputTokens: 400, latencyMs: 10 },
+    { hits: ['g2'], gap: null, inputTokens: 500, latencyMs: 15 },
+    { hits: ['g3'], gap: { level: 'weak' }, inputTokens: 500, latencyMs: 20 },
+    { hits: ['g4'], gap: null, inputTokens: 600, latencyMs: 25 },
+    { hits: [], gap: { level: 'none' }, inputTokens: 200, latencyMs: 30 },
+    { hits: ['g2'], gap: { level: 'weak' }, inputTokens: 300, latencyMs: 40 },
+  ]);
+  assert.deepEqual(compareRuns(baseline, better), { ok: true, improved: true, regressions: [] });
+
+  const regressed = compareRuns(
+    { hitAt1: 0.75, hitAtK: 0.75, sureWrongTotal: 0, sureRight: 2 },
+    { hitAt1: 1, hitAtK: 1, sureWrongTotal: 1, sureRight: 3 },
+  );
+  assert.equal(regressed.ok, false);
+  assert.match(regressed.regressions[0], /sureWrong/);
+  const droppedHit = compareRuns(
+    { hitAt1: 0.8, hitAtK: 0.9, sureWrongTotal: 0, sureRight: 2 },
+    { hitAt1: 0.7, hitAtK: 0.85, sureWrongTotal: 0, sureRight: 2 },
+  );
+  assert.equal(droppedHit.ok, false);
+  assert.equal(droppedHit.regressions.length, 2);
+}
+
 export const CASES = {
+  'desktop/ui/dialog-focus': {
+    run: dialogFocus,
+    breaks: [
+      ['node.connected && !node.disabled && !node.hidden && !node.inert', 'node.connected && !node.disabled'],
+      ['(at + (backwards ? live.length - 1 : 1)) % live.length', '(at + 1) % live.length'],
+      ['backwards ? live.at(-1) : live[0]', 'live[0]'],
+      ['stack.length === 0', 'true'],
+      ['if (expectedId && current.id !== expectedId)', 'if (false)'],
+      ['pickReturnTarget(current.opener, current.fallbacks, lastResort)', 'current.opener'],
+    ],
+  },
+  'backend/api/retry-safe-writes': {
+    run: retrySafeWrites,
+    breaks: [
+      ['Object.keys(value).sort()', 'Object.keys(value)'],
+      ['`${tenant}\\u0000${operation}\\u0000${key}`', '`${operation}\\u0000${key}`'],
+      ['now >= existing.expiresAt', 'now > existing.expiresAt'],
+      ['live.fingerprint !== fingerprint', 'false'],
+      ["live.state === 'in_flight'", 'false'],
+      ['// Release failed reservation so a retry after transient error can proceed.\n        records.delete(id);', ''],
+    ],
+  },
+  'ai/retrieval/topic-routing': {
+    run: topicRouting,
+    breaks: [
+      ['hits.length > 0 && !r.gap', '!r.gap'],
+      ['idx >= 0 && idx < k', 'idx >= 0'],
+      ['if (idx === 0)', 'if (idx >= 0)'],
+      ['if (after.sureWrongTotal > before.sureWrongTotal)', 'if (false)'],
+      ['if (after.hitAt1 < before.hitAt1)', 'if (false)'],
+      ['Math.ceil((p / 100) * sorted.length) - 1', 'Math.floor((p / 100) * sorted.length)'],
+    ],
+  },
   'web/ui/responsive-reflow': {
     run: reflow,
     breaks: [

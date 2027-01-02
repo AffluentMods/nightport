@@ -2,14 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /** Distance from the bottom (px) at which scrolling up detaches from auto-follow. */
 export const DETACH_GAP = 80;
-/** Distance from the bottom (px) at which scrolling back down re-attaches auto-follow. */
-export const REATTACH_GAP = 24;
+/**
+ * Distance from the bottom (px) at which scrolling back down re-attaches auto-follow. More than a line of text: one
+ * that comes in just as I get there would leave me that much short of the end.
+ */
+export const REATTACH_GAP = 40;
 /** How long a smooth scroll to the latest may take (ms); what arrives meanwhile waits for its end. */
 const SMOOTH_MS = 700;
 
 export interface SmartScrollOptions {
   /** Initial follow state on mount (false when restoring a saved mid-history spot). */
   initialFollowing?: boolean;
+  /** Nothing has been said yet: the page for starting stays at its top, in a low window too. */
+  empty?: boolean;
   /** Called when the user scrolls back to the bottom or jumps to latest. */
   onCatchUp?(): void;
   /** Called when user scrolling detaches from live follow. */
@@ -54,8 +59,12 @@ export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
   const [hasNew, setHasNew] = useState(false);
   const pointerDown = useRef(false);
   const lastTop = useRef(0);
+  /** A message near the end, and where on the screen it stood at the last scroll. */
+  const mark = useRef<{ el: Element; top: number } | null>(null);
   const smoothUntil = useRef(0);
   const settle = useRef(0);
+  const emptyRef = useRef(false);
+  emptyRef.current = options?.empty ?? false;
   const onCatchUpRef = useRef(options?.onCatchUp);
   onCatchUpRef.current = options?.onCatchUp;
   const onDetachRef = useRef(options?.onDetach);
@@ -68,13 +77,58 @@ export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
     setHasNew(v);
   }, []);
 
-  const follow = useCallback(
+  const setFollow = useCallback(
     (on: boolean) => {
       followingRef.current = on;
       setIsFollowing(on);
+      // While following nothing keeps the mark up to date: an old one would take a first move up for coming down.
+      if (on) mark.current = null;
       if (on) setUnread(false);
     },
     [setUnread],
+  );
+
+  /** Only while reading, near the end: whether I came down is asked nowhere else. */
+  const setMark = useCallback(() => {
+    const box = containerRef.current;
+    mark.current = null;
+    if (!box || box.scrollHeight - box.scrollTop - box.clientHeight > box.clientHeight) return;
+    let el = box.lastElementChild;
+    for (let i = 0; el && i < 12 && !el.hasAttribute('data-mid'); i++) el = el.previousElementSibling;
+    if (el) mark.current = { el, top: el.getBoundingClientRect().top - box.getBoundingClientRect().top };
+  }, []);
+
+  /**
+   * Whether the chat moved up on the screen, as when I scroll down by any means. `scrollTop` alone doesn't say it: the
+   * browser changes that too, to keep what I read in its place when something above it gets taller.
+   */
+  const cameDown = useCallback((further: boolean) => {
+    const box = containerRef.current;
+    const m = mark.current;
+    if (!box || !m?.el.isConnected) return further;
+    return m.top - (m.el.getBoundingClientRect().top - box.getBoundingClientRect().top) >= 1;
+  }, []);
+
+  /**
+   * When a chat gets shorter at its end (a reply's first words in place of "Working"), the browser scrolls down by as
+   * much again once it grows. A scroll of our own, there and back, makes it forget that.
+   */
+  const stayHere = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const top = el.scrollTop;
+    el.scrollTop = top - 1;
+    el.scrollTop = top;
+    lastTop.current = el.scrollTop;
+    setMark();
+  }, [setMark]);
+
+  const follow = useCallback(
+    (on: boolean) => {
+      if (!on && followingRef.current) stayHere();
+      setFollow(on);
+    },
+    [setFollow, stayHere],
   );
 
   const markNew = useCallback(() => {
@@ -100,7 +154,7 @@ export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
   }, []);
 
   const syncScroll = useCallback(() => {
-    if (!followingRef.current || pointerDown.current || selectingHere()) return;
+    if (!followingRef.current || emptyRef.current || pointerDown.current || selectingHere()) return;
     const el = containerRef.current;
     if (!el) return;
     smoothUntil.current = 0;
@@ -113,7 +167,7 @@ export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
       onCatchUpRef.current?.();
       follow(true);
       const el = containerRef.current;
-      if (!el) return;
+      if (!el || emptyRef.current) return;
       if (smooth) {
         smoothUntil.current = performance.now() + SMOOTH_MS;
         el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
@@ -140,8 +194,9 @@ export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
       if (!el) return;
       el.scrollTop = top;
       lastTop.current = el.scrollTop;
+      setMark();
     },
-    [follow],
+    [follow, setMark],
   );
 
   // What arrives after the jump to the bottom (code highlighting, a picture, the reply bar under the
@@ -151,7 +206,7 @@ export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
   useEffect(() => {
     if (!el || typeof ResizeObserver === 'undefined') return;
     const pin = () => {
-      if (!followingRef.current || pointerDown.current || selectingHere()) return;
+      if (!followingRef.current || emptyRef.current || pointerDown.current || selectingHere()) return;
       if (performance.now() < smoothUntil.current) return;
       if (el.scrollHeight - el.scrollTop - el.clientHeight < 1) return;
       el.scrollTop = el.scrollHeight;
@@ -178,24 +233,30 @@ export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
       const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
       const moved = el.scrollTop !== lastTop.current;
       const scrolledUp = el.scrollTop < lastTop.current;
+      const down = !followingRef.current && cameDown(moved && !scrolledUp);
       lastTop.current = el.scrollTop;
+      if (!followingRef.current) setMark();
       if (moved) onUserInteractRef.current?.();
       if (gap <= REATTACH_GAP) {
         smoothUntil.current = 0;
         if (!followingRef.current) {
-          follow(true);
+          // Back at the end is when I came down to it, however I scroll. Up to it: the chat got shorter there.
+          if (scrolledUp && gap < 1) stayHere();
+          if (!down) return;
+          setFollow(true);
           onCatchUpRef.current?.();
         } else {
           setUnread(false);
         }
       } else if (performance.now() > smoothUntil.current && gap >= DETACH_GAP && (scrolledUp || pointerDown.current)) {
         if (followingRef.current) {
-          follow(false);
+          setFollow(false);
+          setMark();
           onDetachRef.current?.();
         }
       }
     },
-    [follow, setUnread],
+    [cameDown, setFollow, setMark, setUnread, stayHere],
   );
 
   const onWheel = useCallback(
@@ -206,12 +267,12 @@ export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
         smoothUntil.current = 0;
         const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
         if (gap + Math.abs(e.deltaY) >= DETACH_GAP && followingRef.current) {
-          follow(false);
+          setFollow(false);
           onDetachRef.current?.();
         }
       }
     },
-    [follow],
+    [setFollow],
   );
 
   const onKeyDown = useCallback(
@@ -232,13 +293,13 @@ export function useSmartScroll(options?: SmartScrollOptions): SmartScroll {
         const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
         if (el.scrollHeight > el.clientHeight + DETACH_GAP && (e.key !== 'ArrowUp' || gap >= DETACH_GAP)) {
           if (followingRef.current) {
-            follow(false);
+            setFollow(false);
             onDetachRef.current?.();
           }
         }
       }
     },
-    [follow],
+    [setFollow],
   );
 
   const onPointerDown = useCallback(() => {

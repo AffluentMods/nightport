@@ -1240,7 +1240,7 @@ describe('workspace detection and safeguards', () => {
   it('rejects a changed stack after preview and keeps the saved setup', async () => {
     await setUp({ workspaces: ['web'] });
     const before = await studio.preview(projectId, { workspaces: ['data'] });
-    await expect(apply(before, { workspaces: ['mobile'] })).rejects.toThrow(/workspace change/);
+    await expect(apply(before, { workspaces: ['mobile'] })).rejects.toThrow(/kind of project/);
     expect(studio.status(projectId).workspaces).toEqual(['web']);
   });
 });

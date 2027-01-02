@@ -9,8 +9,8 @@ export type TopLevelResult =
 export const TOP_LEVEL_MESSAGES: Record<Exclude<TopLevelResult, { ok: true }>['reason'], string> = {
   'not-a-repo': "That folder isn't inside a git repository. Run `git init` there first, or pick a repository.",
   'dubious-ownership':
-    "Git refuses to work in that folder because another Windows user owns it. Add it to git's safe.directory list, or pick a folder you own.",
-  'git-missing': "Git isn't installed or isn't on PATH. Install Git for Windows and restart Nightport.",
+    "Git refuses to work in that folder because another user of this computer owns it. Add it to git's safe.directory list, or pick a folder you own.",
+  'git-missing': "Git isn't installed or isn't on PATH. Install it from git-scm.com and restart Nightport.",
 };
 
 /** Runs git directly, never through a shell, and only the one on PATH: never one that lies in the project. */

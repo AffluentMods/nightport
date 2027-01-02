@@ -161,9 +161,7 @@ export function readChatSource(db: DatabaseSync, chatId: number): string {
 /** Generates a draft card from a chat or raw text. Never writes to disk. */
 export async function distillDraft(deps: DistillDeps, input: DistillSourceInput): Promise<DistillDraft> {
   if (!deps.key)
-    throw new AssistantError(
-      'This needs a Claude API key. Add an Anthropic API connection in Settings, AIs and accounts.',
-    );
+    throw new AssistantError('This needs a Claude API key. Add an Anthropic API connection in Settings, Your AIs.');
   if (deps.budget.cap !== null && deps.budget.spent >= deps.budget.cap) {
     throw new AssistantError(
       `This month's Claude API cap ($${deps.budget.cap.toFixed(2)}) is used up. Raise it on the Usage page (Ctrl+K, "Usage: tokens and cost by model") to go on.`,

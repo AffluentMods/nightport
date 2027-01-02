@@ -58,7 +58,6 @@ function Windows({ plan }: { plan: PlanUsage }) {
   );
 }
 
-const OTHER_NAMES: Record<Other, string> = { gemini: 'Gemini', codex: 'Codex' };
 const OTHER_PLAN: Record<Other, (p: string) => string> = {
   gemini: (p) => `Google AI ${p[0]!.toUpperCase()}${p.slice(1)}`,
   codex: (p) => `ChatGPT ${p[0]!.toUpperCase()}${p.slice(1)}`,
@@ -83,7 +82,7 @@ function OtherUsage({ provider, accountId }: { provider: Other; accountId: strin
       live = false;
     };
   }, [provider, accountId]);
-  const name = OTHER_NAMES[provider];
+  const name = MODEL_NAMES[provider];
   return (
     <section className="au-section" aria-labelledby="au-usage" data-testid={`au-${provider}`}>
       <h3 id="au-usage" className="au-label">
@@ -230,7 +229,7 @@ export function AccountUsageDialog({
                 onClick={() => setOther(p)}
                 data-testid={`au-tab-${p}`}
               >
-                {OTHER_NAMES[p]}
+                {MODEL_NAMES[p]}
               </button>
             ))}
           </div>
@@ -315,7 +314,7 @@ export function AccountUsageDialog({
               {insight ? (
                 <>
                   <p className="au-sub">
-                    About, from Claude Code's scan of this PC's chats (
+                    About, from Claude Code's scan of this computer's chats (
                     {period === 'day' ? 'the last 24 hours' : 'the last 7 days'}
                     ): {insight.requests} requests in {insight.sessions} session{insight.sessions === 1 ? '' : 's'}.
                     Shares overlap.
@@ -346,7 +345,7 @@ export function AccountUsageDialog({
                 </>
               ) : checking ? (
                 <p className="au-note" role="status" data-testid="au-scanning">
-                  Claude Code is looking through this PC's chats. This part takes the longest.
+                  Claude Code is looking through this computer's chats. This part takes the longest.
                 </p>
               ) : (
                 <p className="au-note">Claude Code didn't report what's been using this plan.</p>

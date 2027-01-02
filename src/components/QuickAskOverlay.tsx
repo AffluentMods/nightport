@@ -8,16 +8,21 @@ import type {
   QuickAskTargets,
 } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { quickKeys } from '../quickKeys';
 import { followChat } from '../chat/follow';
 import { quickReply } from '../chat/quickReply';
 import { applyEvent } from '../chat/useChat';
 import { useRedactor } from '../recording';
+import { isReady, useReadiness, withReadiness } from '../aiReady';
+import { useAccountGone } from '../answerers';
 import { useProfilesStore } from '../public-ui/profilesStore';
-import { BrandMark, Icon, MODEL_NAMES } from './Icon';
+import { aiDisplayName } from './chat20/aiPermissions';
+import { BrandMark, Icon } from './Icon';
 import { FileLinks } from './FileLinks';
 import { GrowingMarkdown, Markdown } from './Markdown';
 import { LinkChatContext } from './snippetContext';
-import { Select } from './Select';
+import { Button, Fold, Segments, Select } from '../ui';
+import './quick-question.css';
 
 const NEW_CHAT_VALUE = '__new__';
 
@@ -28,7 +33,9 @@ const NEW_CHAT_VALUE = '__new__';
  * streaming the reply directly inside the overlay or opening the chat in the main window.
  */
 export function QuickAskOverlay() {
+  const readiness = useReadiness();
   const profilesStore = useProfilesStore();
+  const accountGone = useAccountGone();
   const rec = useRedactor();
   const [targets, setTargets] = useState<QuickAskTargets | null>(null);
   const [selectedChat, setSelectedChat] = useState<string>(NEW_CHAT_VALUE);
@@ -50,6 +57,8 @@ export function QuickAskOverlay() {
   const askedChat = useRef<number | null>(null);
   const heard = useRef<Map<number, string> | null>(null);
 
+  /** The keys that open it, as they are set; empty when Windows gave them to another app. */
+  const [shortcut, setShortcut] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const initializedRef = useRef(false);
 
@@ -57,6 +66,9 @@ export function QuickAskOverlay() {
     try {
       const t = await unwrap(api.quickAsk.targets());
       setTargets(t);
+      void unwrap(api.quickAsk.getSettings())
+        .then((q) => setShortcut(q.registered ? q.shortcut : ''))
+        .catch(() => undefined);
       if (!preserveSelection || !initializedRef.current) {
         initializedRef.current = true;
         setMode(t.defaultMode);
@@ -187,7 +199,7 @@ export function QuickAskOverlay() {
     if (isNew) {
       if (newTargetKey.startsWith('profile:')) {
         profileId = newTargetKey.slice('profile:'.length);
-        provider = 'api';
+        provider = profilesStore.profileById.get(profileId)?.on?.provider ?? 'api';
       } else if (newTargetKey.startsWith('provider:')) {
         provider = newTargetKey.slice('provider:'.length) as ProviderId;
         profileId = null;
@@ -254,109 +266,28 @@ export function QuickAskOverlay() {
   };
 
   const isNew = selectedChat === NEW_CHAT_VALUE;
+  const chosen = targets?.chats.find((c) => String(c.id) === selectedChat);
 
   return (
     <div className="qa-root" data-testid="quick-ask-overlay">
       <header className="qa-header">
         <div className="qa-brand">
           <BrandMark size={16} />
-          <span className="qa-title">Quick Ask</span>
+          <h1 className="qa-title">Quick question</h1>
         </div>
         <div className="qa-header-controls">
-          <div className="qa-mode-toggle" role="group" aria-label="Where to show the answer">
-            <button
-              type="button"
-              className={`qa-mode-btn${mode === 'overlay' ? ' active' : ''}`}
-              aria-pressed={mode === 'overlay'}
-              onClick={() => setMode('overlay')}
-              data-testid="qa-mode-overlay"
-            >
-              Answer here
-            </button>
-            <button
-              type="button"
-              className={`qa-mode-btn${mode === 'chat' ? ' active' : ''}`}
-              aria-pressed={mode === 'chat'}
-              onClick={() => setMode('chat')}
-              data-testid="qa-mode-chat"
-            >
-              Open in a chat
-            </button>
-          </div>
-          <button
-            type="button"
-            className="ghost icon-only small qa-close"
+          {shortcut && <span className="qa-keys">{quickKeys(shortcut)}, from any app</span>}
+          <Button
+            kind="quiet"
+            size="sm"
+            icon="x"
             onClick={() => void api.quickAsk.hide()}
-            aria-label="Close Quick Ask"
+            aria-label="Close"
             title="Close (Esc)"
-            data-testid="qa-close"
-          >
-            <Icon name="x" size={14} />
-          </button>
+            testId="qa-close"
+          />
         </div>
       </header>
-
-      <div className="qa-target-bar">
-        <label className="qa-target-label">
-          <span className="visually-hidden">Target chat</span>
-          <Select
-            className="qa-select"
-            value={selectedChat}
-            onChange={(e) => setSelectedChat(e.target.value)}
-            data-testid="qa-chat-select"
-          >
-            <option value={NEW_CHAT_VALUE}>+ New chat</option>
-            {targets?.chats.map((c) => (
-              <option key={c.id} value={String(c.id)}>
-                {rec.name(c.title)} ({rec.name(c.projectName)})
-              </option>
-            ))}
-          </Select>
-        </label>
-
-        {isNew && (
-          <>
-            {targets && targets.projects.length > 0 && (
-              <Select
-                className="qa-select qa-select-compact"
-                aria-label="Project"
-                value={projectId ?? ''}
-                onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}
-                data-testid="qa-project-select"
-              >
-                {targets.projects.map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {rec.name(p.name)}
-                  </option>
-                ))}
-              </Select>
-            )}
-            <Select
-              className="qa-select qa-select-compact"
-              aria-label="Model"
-              value={newTargetKey}
-              onChange={(e) => setNewTargetKey(e.target.value)}
-              data-testid="qa-model-select"
-            >
-              <optgroup label="Subscriptions">
-                <option value="provider:claude">{MODEL_NAMES.claude}</option>
-                <option value="provider:codex">{MODEL_NAMES.codex}</option>
-                <option value="provider:gemini">{MODEL_NAMES.gemini}</option>
-                <option value="provider:ollama">{MODEL_NAMES.ollama}</option>
-              </optgroup>
-              {profilesStore.profiles.length > 0 && (
-                <optgroup label="Model profiles">
-                  {profilesStore.profiles.map((p) => (
-                    <option key={p.id} value={`profile:${p.id}`}>
-                      {p.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </Select>
-          </>
-        )}
-      </div>
 
       {error && (
         <div className="qa-error" role="alert" data-testid="qa-error">
@@ -366,27 +297,41 @@ export function QuickAskOverlay() {
       )}
 
       <div className="qa-composer">
-        <textarea
-          ref={inputRef}
-          className="qa-textarea"
-          rows={3}
-          value={text}
-          placeholder="Ask Nightport anything..."
-          onChange={(e) => setText(e.target.value)}
-          onPaste={(e) => {
-            // A copied picture (no words with it) goes with the question.
-            if (e.clipboardData.getData('text/plain') || !e.clipboardData.types.includes('Files')) return;
-            e.preventDefault();
-            void paste();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+        <div className="qa-field">
+          <textarea
+            ref={inputRef}
+            className="qa-textarea"
+            rows={3}
+            value={text}
+            placeholder="Ask anything"
+            aria-label="Your question"
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              // A copied picture (no words with it) goes with the question.
+              if (e.clipboardData.getData('text/plain') || !e.clipboardData.types.includes('Files')) return;
               e.preventDefault();
-              void submit();
-            }
-          }}
-          data-testid="qa-input"
-        />
+              void paste();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
+            data-testid="qa-input"
+          />
+          <button
+            type="button"
+            className="primary qa-send"
+            onClick={() => void submit()}
+            disabled={submitting || (!text.trim() && !screenshot)}
+            aria-label={mode === 'chat' ? 'Send and open the chat' : 'Ask'}
+            title={mode === 'chat' ? 'Send and open the chat (Enter)' : 'Ask (Enter)'}
+            data-testid="qa-send"
+          >
+            <Icon name="send" size={17} />
+          </button>
+        </div>
 
         {screenshot && (
           <div className="qa-shot-chip" data-testid="qa-screenshot-preview">
@@ -415,38 +360,93 @@ export function QuickAskOverlay() {
         )}
 
         <div className="qa-actions">
-          <button
-            type="button"
-            className="secondary small"
-            onClick={() => void captureRegion()}
-            disabled={capturing}
-            data-testid="qa-capture"
-          >
-            <Icon name="image" size={14} />
-            {capturing ? 'Pick a part of the screen' : 'Part of the screen'}
-          </button>
-          <button
-            type="button"
-            className="secondary small"
+          <Button size="sm" icon="image" onClick={() => void captureRegion()} disabled={capturing} testId="qa-capture">
+            {capturing ? 'Pick a part of the screen' : 'Show part of my screen'}
+          </Button>
+          <Button
+            size="sm"
+            icon="copy"
             onClick={() => void paste()}
-            title="Paste what you copied: words or a picture"
-            data-testid="qa-paste"
+            title="Puts in what you copied: words or a picture"
+            testId="qa-paste"
           >
-            <Icon name="copy" size={14} />
-            Paste
-          </button>
-          <span className="qa-hint muted small-label">Enter sends, Esc closes</span>
-          <button
-            type="button"
-            className="primary small"
-            onClick={() => void submit()}
-            disabled={submitting || (!text.trim() && !screenshot)}
-            data-testid="qa-send"
-          >
-            <Icon name="send" size={14} />
-            {mode === 'chat' ? 'Send and open' : 'Ask'}
-          </button>
+            Use what I copied
+          </Button>
+          <span className="qa-who">
+            {isNew ? (
+              <Select
+                className="qa-select"
+                aria-label="Who answers"
+                value={newTargetKey}
+                onChange={(e) => setNewTargetKey(e.target.value)}
+                data-testid="qa-model-select"
+              >
+                <optgroup label="Your AIs">
+                  {(['claude', 'codex', 'gemini', 'ollama'] as const).map((p) => (
+                    <option key={p} value={`provider:${p}`}>
+                      {withReadiness(aiDisplayName(p), isReady(readiness, { provider: p }))}
+                    </option>
+                  ))}
+                </optgroup>
+                {profilesStore.profileById.size > 0 && (
+                  <optgroup label="Your own versions">
+                    {[...profilesStore.profiles, ...profilesStore.versions.filter((v) => !accountGone(v))].map((p) => (
+                      <option key={p.id} value={`profile:${p.id}`}>
+                        {rec.name(p.name)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </Select>
+            ) : (
+              <span className="qa-goes" title={chosen ? rec.name(chosen.title) : undefined}>
+                Goes on in {chosen ? rec.name(chosen.title) : 'your last chat'}
+              </span>
+            )}
+          </span>
         </div>
+        <Fold summary="Where it goes, and where you read the answer" testId="qa-where">
+          <div className="qa-target-bar">
+            <Select
+              className="qa-select"
+              aria-label="Which chat it goes to"
+              value={selectedChat}
+              onChange={(e) => setSelectedChat(e.target.value)}
+              data-testid="qa-chat-select"
+            >
+              <option value={NEW_CHAT_VALUE}>A new chat</option>
+              {targets?.chats.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  {rec.name(c.title)} ({rec.name(c.projectName)})
+                </option>
+              ))}
+            </Select>
+            {isNew && targets && targets.projects.length > 0 && (
+              <Select
+                className="qa-select"
+                aria-label="Project"
+                value={projectId ?? ''}
+                onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}
+                data-testid="qa-project-select"
+              >
+                {targets.projects.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {rec.name(p.name)}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <Segments<QuickAskMode>
+              label="Where you read the answer"
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: 'overlay', label: 'Answer here', testId: 'qa-mode-overlay' },
+                { value: 'chat', label: 'Open in a chat', testId: 'qa-mode-chat' },
+              ]}
+            />
+          </div>
+        </Fold>
       </div>
 
       {(asked || (submitting && mode === 'overlay')) && (

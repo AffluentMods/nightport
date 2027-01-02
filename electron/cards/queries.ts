@@ -246,6 +246,22 @@ export function listCards(db: DatabaseSync, f: BrainCardQuery = {}, now: Date = 
   };
 }
 
+/**
+ * The card that went by this id while another file had its own one (CardIndex.idFor): scope/path without the ending.
+ * It has its own again once that file is gone, and what was on the screen before still means it.
+ */
+export function cardByPathId(db: DatabaseSync, id: string, now: Date = new Date()): CardDetail | null {
+  const cut = id.indexOf('/');
+  if (cut < 1) return null;
+  const at = `${id.slice(cut + 1)}.`.toLowerCase();
+  const row = db
+    .prepare(
+      'SELECT id FROM brain_cards WHERE scope = ? COLLATE NOCASE AND lower(path) IN (?, ?) ORDER BY path LIMIT 1',
+    )
+    .get(id.slice(0, cut), `${at}md`, `${at}markdown`) as { id: string } | undefined;
+  return row ? cardById(db, row.id, now) : null;
+}
+
 /** A scope's cards at some of its paths: how many, and one of each of these types to begin with. */
 export function cardsAt(
   db: DatabaseSync,

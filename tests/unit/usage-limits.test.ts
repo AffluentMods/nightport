@@ -2,53 +2,19 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const calls = vi.hoisted(() => ({
-  tiers: vi.fn(),
-  state: vi.fn(),
-  settings: vi.fn(),
-  connections: vi.fn(),
-  status: vi.fn(),
-  onEvent: vi.fn(),
-}));
+const calls = vi.hoisted(() => ({ onEvent: vi.fn() }));
 vi.mock('../../src/api', () => ({
-  api: {
-    budgets: { tiers: calls.tiers },
-    orchestrator: { state: calls.state },
-    settings: { get: calls.settings },
-    connections: { list: calls.connections },
-    providers: { status: calls.status },
-    chats: { onEvent: calls.onEvent },
-  },
+  api: { chats: { onEvent: calls.onEvent } },
   unwrap: async (p: Promise<{ data: unknown }>) => (await p).data,
 }));
 
-import type { ProviderStatus, ProviderTierView, SubOrchestrator } from '../../electron/shared/types';
+import type { SubOrchestrator } from '../../electron/shared/types';
 import {
   describeProjectLimit,
   onTurnsEnded,
   projectHasLimit,
-  readLimits,
   validateLimitDraft,
-  visiblePlans,
 } from '../../src/components/OrchestratorPane';
-
-function makePlan(provider: ProviderTierView['provider'], overrides?: Partial<ProviderTierView>): ProviderTierView {
-  return {
-    provider,
-    tierId:
-      provider === 'ollama' ? 'ollama_local' : provider === 'api' || provider === 'claude-api' ? 'api_usd' : 'tier_20',
-    monthlyUsdCap: null,
-    probeDeltaTokens: 5_000_000,
-    estimatedWindowTokens: 50_000_000,
-    projectedPercent: provider === 'ollama' ? null : 18,
-    calibrated: true,
-    lastProbedPercent: 18,
-    lastProbedAt: '2026-12-10 10:00:00',
-    tokensSinceProbe: 0,
-    tokensUntilProbe: 5_000_000,
-    ...overrides,
-  };
-}
 
 function makeProject(overrides?: Partial<SubOrchestrator['budget']>): Pick<SubOrchestrator, 'budget'> {
   return {
@@ -67,29 +33,6 @@ function makeProject(overrides?: Partial<SubOrchestrator['budget']>): Pick<SubOr
 
 describe('what a finished turn costs the page', () => {
   afterEach(() => vi.useRealTimers());
-
-  it('asks the AI programs who is signed in only when told to; the rest is read each time', async () => {
-    const statuses: ProviderStatus[] = [{ id: 'codex', ok: false, detail: 'Signed out', signIn: 'chatgpt' }];
-    calls.tiers.mockResolvedValue({ ok: true, data: [makePlan('codex')] });
-    calls.state.mockResolvedValue({ ok: true, data: { connected: ['codex'], games: [] } });
-    calls.settings.mockResolvedValue({ ok: true, data: { apiKeys: { tier2: true } } });
-    calls.connections.mockResolvedValue({ ok: true, data: [{ hasKey: true, kind: 'openai' }] });
-    calls.status.mockResolvedValue({ ok: true, data: statuses });
-
-    const turn = await readLimits(false);
-    expect(calls.status).not.toHaveBeenCalled();
-    expect(turn).toMatchObject({ hasClaudeApiKey: true, hasApiKeyConnection: true, statuses: null });
-    expect(turn.plans).toHaveLength(1);
-
-    expect((await readLimits(true)).statuses).toEqual(statuses);
-    expect(calls.status).toHaveBeenCalledTimes(1);
-
-    // What didn't answer says nothing, so the page keeps what it had.
-    calls.settings.mockRejectedValue(new Error('no'));
-    calls.connections.mockResolvedValue({ ok: false, error: 'no' });
-    calls.status.mockRejectedValue(new Error('no'));
-    expect(await readLimits(true)).toMatchObject({ hasClaudeApiKey: null, hasApiKeyConnection: null, statuses: null });
-  });
 
   it('reloads once for turns that end together, and not at all for turns that start or after it is stopped', () => {
     vi.useFakeTimers();
@@ -117,39 +60,6 @@ describe('what a finished turn costs the page', () => {
 });
 
 describe('UsageLimitsPane pure helpers', () => {
-  it('shows only connected plans and hides API key rows unless a key is set', () => {
-    const all: ProviderTierView[] = [
-      makePlan('claude'),
-      makePlan('codex'),
-      makePlan('gemini'),
-      makePlan('ollama'),
-      makePlan('claude-api'),
-      makePlan('api'),
-    ];
-    const statuses: ProviderStatus[] = [
-      { id: 'claude', ok: true, detail: 'Signed in', signIn: 'claude.ai' },
-      { id: 'codex', ok: true, detail: 'Signed in', signIn: 'chatgpt' },
-      { id: 'gemini', ok: false, detail: 'Not installed', signIn: '' },
-      { id: 'ollama', ok: true, detail: 'Unused', signIn: '', unused: true },
-    ];
-
-    const shown = visiblePlans(all, {
-      connected: ['claude', 'codex', 'gemini', 'ollama', 'claude-api', 'api'],
-      statuses,
-      hasClaudeApiKey: false,
-      hasApiKeyConnection: false,
-    });
-    expect(shown.map((p) => p.provider)).toEqual(['claude', 'codex']);
-
-    const withKeys = visiblePlans(all, {
-      connected: ['claude', 'claude-api', 'api'],
-      statuses,
-      hasClaudeApiKey: true,
-      hasApiKeyConnection: true,
-    });
-    expect(withKeys.map((p) => p.provider)).toEqual(['claude', 'claude-api', 'api']);
-  });
-
   it('formats project limits in plain language', () => {
     expect(projectHasLimit(makeProject())).toBe(false);
     expect(describeProjectLimit(makeProject())).toBe('No limit');
@@ -173,7 +83,7 @@ describe('UsageLimitsPane pure helpers', () => {
       onLimitReached: 'pause',
     });
     expect(projectHasLimit(perOnly)).toBe(true);
-    expect(describeProjectLimit(perOnly)).toBe('Stops at 25% of Codex, counted over this month');
+    expect(describeProjectLimit(perOnly)).toBe('Stops at 25% of ChatGPT, counted over this month');
   });
 
   it('validates dialog inputs inline with plain error messages', () => {

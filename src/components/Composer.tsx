@@ -9,6 +9,8 @@ import { chatDraftKey, useDraft } from './useDraft';
 import { Icon, MODEL_NAMES, ModelDot } from './Icon';
 import { FullView, fileSize, useThumb } from './FilesPane';
 import { DictateButton, DictationProblem, insertDictation, useDictation } from './Dictation';
+import { AddSomethingPopover, UseSkillDialog } from './chat20/ChatPopups';
+import { startedWith } from '../starters';
 import './composer-tools.css';
 
 const MAX_FILES = MAX_MESSAGE_FILES;
@@ -125,6 +127,8 @@ interface Props {
   paused?: boolean;
   /** The chat has messages: the box asks for a reply, as Claude's does. */
   started?: boolean;
+  /** The page is open beside the chat (See it running). */
+  looking?: boolean;
   providerName: string;
   /** The chat's model, effort and permission pickers, in the row under the text. */
   controls?: ReactNode;
@@ -174,6 +178,7 @@ export const Composer = memo(function Composer({
   busy,
   paused,
   started,
+  looking = false,
   providerName,
   controls,
   meter,
@@ -237,13 +242,16 @@ export const Composer = memo(function Composer({
   const typingCommand = /^\/((?:[A-Za-z][\w:.-]*)?)$/.exec(text);
   const [commands, setCommands] = useState<SlashCommandInfo[]>([]);
   const [commandsAway, setCommandsAway] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const addBtnRef = useRef<HTMLButtonElement>(null);
   const commandOpen = Boolean(typingCommand) && !commandsAway;
   useEffect(() => {
-    if (!commandOpen) return;
+    if (!commandOpen && !skillsOpen) return;
     void unwrap(api.chats.commands({ chatId }))
       .then(setCommands)
       .catch(() => setCommands([]));
-  }, [commandOpen, chatId]);
+  }, [commandOpen, skillsOpen, chatId]);
   useEffect(() => {
     if (!typingCommand) setCommandsAway(false);
   }, [Boolean(typingCommand)]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -368,6 +376,50 @@ export const Composer = memo(function Composer({
     void unwrap(api.attachments.pick({ chatId: cid }))
       .then((added) => setPendingFor(cid, (cur) => [...cur, ...added]))
       .catch(report);
+  };
+
+  const canSnipScreen = Boolean(api.attachments.canSnipScreen);
+  const [waitingSnip, setWaitingSnip] = useState(false);
+  const snipAliveRef = useRef(true);
+  const snipTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    snipAliveRef.current = true;
+    return () => {
+      snipAliveRef.current = false;
+      const ownToken = snipTokenRef.current;
+      snipTokenRef.current = null;
+      if (ownToken) void api.attachments.cancelSnip({ token: ownToken }).catch(() => undefined);
+    };
+  }, []);
+
+  const startScreenSnip = () => {
+    if (!canSnipScreen || waitingSnip) return;
+    const cid = chatId;
+    const token =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `snip-${cid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    snipTokenRef.current = token;
+    setWaitingSnip(true);
+    void unwrap(api.attachments.snipScreen({ chatId: cid, token }))
+      .then((added) => {
+        if (snipTokenRef.current === token) snipTokenRef.current = null;
+        if (!snipAliveRef.current) return;
+        setWaitingSnip(false);
+        if (added) setPendingFor(cid, (cur) => [...cur, added]);
+      })
+      .catch((e) => {
+        if (snipTokenRef.current === token) snipTokenRef.current = null;
+        if (snipAliveRef.current) setWaitingSnip(false);
+        report(e);
+      });
+  };
+
+  const cancelScreenSnip = () => {
+    const ownToken = snipTokenRef.current;
+    snipTokenRef.current = null;
+    setWaitingSnip(false);
+    if (ownToken) void api.attachments.cancelSnip({ token: ownToken }).catch(() => undefined);
   };
 
   const prevTextLenRef = useRef(0);
@@ -735,6 +787,15 @@ export const Composer = memo(function Composer({
           />
         )}
         <DictationProblem d={dictation} onFix={onOpenSettings} />
+        {waitingSnip && (
+          <div className="chat20-snip-bar" role="status" data-testid="waiting-screen-snip">
+            <Icon name="image" size={14} />
+            <span>Snip a piece of your screen. It will appear here once copied.</span>
+            <button type="button" className="ghost small" onClick={cancelScreenSnip} data-testid="cancel-screen-snip">
+              Stop waiting
+            </button>
+          </div>
+        )}
         <div className="composer-row is-stacked">
           <textarea
             ref={ref}
@@ -742,12 +803,14 @@ export const Composer = memo(function Composer({
             rows={1}
             placeholder={
               busy
-                ? `${providerName} is working. Enter queues your message, Ctrl+Enter sends it now, Esc stops.`
+                ? 'Add something while it works'
                 : paused
                   ? `Paused. ${providerName} won't answer; what you write is kept until you resume.`
                   : started
-                    ? `Reply to ${providerName}`
-                    : `Message ${providerName}. Type @ to link a chat or file, / for commands.`
+                    ? looking
+                      ? 'What should look different?'
+                      : 'Write a message'
+                    : `What do you want done?`
             }
             aria-label="Message"
             title="Enter sends, Shift+Enter starts a new line"
@@ -832,16 +895,63 @@ export const Composer = memo(function Composer({
           {/* Inside the box, under the text: + and what answers on the left, the microphone and send on the
               right. In a narrow pane the pickers get a line of their own. */}
           <div className="composer-tools">
-            <button
-              type="button"
-              className="ghost small icon-only attach-button"
-              onClick={pickFiles}
-              aria-label="Attach files"
-              title="Attach files. You can also paste an image or drop files here."
-              data-testid="attach"
-            >
-              <Icon name="plus" size={18} />
-            </button>
+            <span className="chat20-chip-wrap">
+              <button
+                ref={addBtnRef}
+                type="button"
+                className="chat20-chip attach-button"
+                aria-haspopup="dialog"
+                aria-expanded={addMenuOpen}
+                aria-label="Add something"
+                title="Add a file, picture, chat, or skill. You can also paste an image, drop files, or type @ and /."
+                onClick={() => setAddMenuOpen((v) => !v)}
+                data-testid="attach"
+              >
+                <Icon name="plus" size={15} />
+                <span>Add</span>
+              </button>
+              {addMenuOpen && (
+                <AddSomethingPopover
+                  anchor={addBtnRef.current}
+                  onAttachFiles={pickFiles}
+                  onScreenPick={canSnipScreen ? startScreenSnip : undefined}
+                  onLinkChat={() => {
+                    const box = ref.current;
+                    const cur = textRef.current;
+                    const prefix = cur && !/\s$/.test(cur) ? `${cur} @` : `${cur}@`;
+                    setText(prefix);
+                    setMention(mentionAt(prefix, prefix.length));
+                    setActive(0);
+                    requestAnimationFrame(() => {
+                      box?.focus();
+                      box?.setSelectionRange(prefix.length, prefix.length);
+                    });
+                  }}
+                  onOpenSkills={() => setSkillsOpen(true)}
+                  onClose={(giveBack) => {
+                    setAddMenuOpen(false);
+                    if (giveBack) addBtnRef.current?.focus();
+                  }}
+                />
+              )}
+            </span>
+            {skillsOpen && (
+              <UseSkillDialog
+                commands={commands}
+                onPickSkill={(skillName) => {
+                  const next = startedWith(skillName, textRef.current);
+                  setText(next);
+                  requestAnimationFrame(() => {
+                    ref.current?.focus();
+                    ref.current?.setSelectionRange(next.length, next.length);
+                  });
+                }}
+                onClose={() => {
+                  setSkillsOpen(false);
+                  ref.current?.focus();
+                }}
+              />
+            )}
             <div className="chat-controls">
               {controls}
               {meter}

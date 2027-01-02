@@ -1,7 +1,8 @@
 import { Select } from './Select';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PROVIDER_NAMES, type Chat, type ModelOption, type EffortLevel } from '../../electron/shared/types';
 import { useAnswerers, isAnswering } from '../answerers';
+import { isReady, useReadiness, withReadiness } from '../aiReady';
 import { api, unwrap } from '../api';
 import { useRedactor } from '../recording';
 import './bulk-chats.css';
@@ -26,6 +27,7 @@ export function BulkChats({
   const r = useRedactor();
   const dlg = useRef<HTMLDialogElement>(null);
   const options = useAnswerers();
+  const readiness = useReadiness();
   const [key, setKey] = useState('');
   const target = options.find((o) => o.key === key);
   const common = original.every((c) => c.provider === original[0]?.provider) ? original[0]?.provider : undefined;
@@ -40,7 +42,7 @@ export function BulkChats({
   const finished = results.length > 0 && !running;
   const succeeded = finished && results.some((x) => x.kind === 'ok');
   const locked = running || finished;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = dlg.current!;
     d.showModal();
     return () => d.close();
@@ -68,7 +70,7 @@ export function BulkChats({
   }, [provider]);
   const changes = original.map((c, i) => ({
     c,
-    move: !!target && (!isAnswering(target, c) || (target.provider === 'api' && target.profileId !== c.profileId)),
+    move: !!target && !isAnswering(target, c),
     title:
       !r.on && pattern.trim()
         ? original.length === 1
@@ -95,9 +97,7 @@ export function BulkChats({
     changes.some(({ move, c, title }) => move || title !== c.title || model || effort) &&
     changes.every(({ title }) => title.length > 0 && title.length <= 200);
   const currentLabel = (c: Chat) => {
-    const matched = options.find((o) =>
-      o.provider === 'api' ? c.provider === 'api' && o.profileId === c.profileId : isAnswering(o, c),
-    );
+    const matched = options.find((o) => isAnswering(o, c));
     return matched?.name ?? PROVIDER_NAMES[c.provider];
   };
   async function apply() {
@@ -174,7 +174,7 @@ export function BulkChats({
               <option value="">Keep current</option>
               {options.map((o) => (
                 <option value={o.key} key={o.key}>
-                  {o.name}
+                  {withReadiness(o.name, isReady(readiness, o))}
                 </option>
               ))}
             </Select>

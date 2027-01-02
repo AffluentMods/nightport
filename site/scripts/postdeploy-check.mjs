@@ -8,6 +8,7 @@ const PATHS = [
 	'/search?q=keys',
 	'/',
 	'/features',
+	'/demo/',
 	'/start',
 	'/compare',
 	'/llms-full.txt',

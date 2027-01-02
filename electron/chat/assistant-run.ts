@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { needsCmdShim } from '../mcp/connect';
+import { appFamily, endSparing } from '../process-tree';
 import { splitCommandLine } from '../shared/mcp';
 
 export interface SetupRun {
@@ -41,7 +42,10 @@ export function runSetupCommand(command: string, o: { timeoutMs?: number } = {})
       cwd,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
+      // Its own group, so all of it can be ended.
+      detached: process.platform !== 'win32',
     });
+    appFamily.add(child);
     const finish = (code: number | null) => {
       if (done) return;
       done = true;
@@ -60,21 +64,15 @@ export function runSetupCommand(command: string, o: { timeoutMs?: number } = {})
     };
     const timer = setTimeout(() => {
       timedOut = true;
-      // The program and whatever it started.
-      if (process.platform === 'win32' && child.pid)
-        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on(
-          'error',
-          () => child.kill(),
-        );
-      else child.kill('SIGKILL');
+      // The program and whatever it started, but not my browser with its sign-in page.
       // If it never reports closing, answer anyway.
-      setTimeout(() => finish(null), 3000);
+      void endSparing(child).finally(() => setTimeout(() => finish(null), 3000));
     }, o.timeoutMs ?? 180_000);
     child.stdout?.on('data', add);
     child.stderr?.on('data', add);
     child.on('error', (e) => {
       output += /ENOENT/.test(e.message)
-        ? `This PC didn't find "${program}". It may not be installed (npx and npm come with Node.js, uvx with uv).`
+        ? `This computer didn't find "${program}". It may not be installed (npx and npm come with Node.js, uvx with uv).`
         : e.message;
       finish(null);
     });

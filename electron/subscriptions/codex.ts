@@ -3,6 +3,8 @@
 // It can't ask on a card (the SDK has no approval requests), so its two modes are: Auto, no sandbox
 // at all; Ask first, it writes in the project's parent folder and the chat's own folder, and
 // anything else fails. Network on in both; no web search. Never touches the Codex credential.
+// On Looks only its sandbox is read-only, and on Windows, where that lets deletes through, it has no shell at all.
+// What Windows needs for each level is in codex-windows.ts.
 import { goAheadNote } from '../chat/go-ahead';
 import path from 'node:path';
 import type { ThreadEvent, ThreadItem, ThreadOptions } from '@openai/codex-sdk';
@@ -27,7 +29,13 @@ import { Asides } from '../knowledge/chat';
 import { ChatSeat, type PipeAccess } from '../chat/seat';
 import { artifactsOf, chatFolderNote, isInlineImage, listFolderNote, withAttachments } from '../providers/attachments';
 import { sharedMediaNote } from '../chat/shared-media';
+import { appFamily, chatFamily, type Family, inFamily, whenNoted } from '../process-tree';
 import { askedAt, keepReading } from './plan-reading';
+import type { StepCopies } from '../edition-layer';
+import { STEP_KEY, STEP_PIPE } from '../undo/step-names';
+import { CodexSteps, type Reach } from './codex-hook';
+import { LOOKS_NOTE, ReadingTools, WORKS_NOTE } from './codex-reading';
+import { NO_SHELL, OUR_SANDBOX, ownTemp, type Protection, protection, settingsStamp } from './codex-windows';
 import { NoAnswerError, codexModelOptions, codexPlanUsage, listCodexModels, readCodexLimits } from './codex-models';
 
 type CodexSdk = typeof import('@openai/codex-sdk');
@@ -48,6 +56,13 @@ function openCodex(Codex: CodexSdk['Codex'], options: ConstructorParameters<Code
   }
 }
 
+/** The chat's key on Nightport's pipe, as its tool server reads it (memory/stdio-server.ts). */
+const CREW_KEY = 'NIGHTPORT_CREW_KEY';
+/** What is set for each Codex anew, and never taken from Nightport's own environment. */
+const OURS = new Set([CREW_KEY, STEP_PIPE, STEP_KEY]);
+
+const WINDOWS = process.platform === 'win32';
+
 const EFFORT: Record<EffortLevel, ThreadOptions['modelReasoningEffort']> = {
   low: 'low',
   medium: 'medium',
@@ -62,11 +77,19 @@ const EFFORT: Record<EffortLevel, ThreadOptions['modelReasoningEffort']> = {
  * parent folder and in [writable] (the chat's artifacts folder); anything else fails. Network on
  * when it edits; no web search.
  */
-/** The environment for Codex on one of my accounts: this process's, with that account's CODEX_HOME. */
-export function codexEnv(home: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+/**
+ * The environment for Codex: this process's (the SDK's own option replaces all of it), with the CODEX_HOME of one of
+ * my accounts and the chat's key on Nightport's pipe when there are any.
+ */
+export function codexEnv(
+  home: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+  crewKey: string | null = null,
+): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) if (typeof v === 'string') out[k] = v;
-  out.CODEX_HOME = home;
+  for (const [k, v] of Object.entries(env)) if (typeof v === 'string' && !OURS.has(k)) out[k] = v;
+  if (home) out.CODEX_HOME = home;
+  if (crewKey) out[CREW_KEY] = crewKey;
   return out;
 }
 
@@ -79,18 +102,20 @@ export function threadOptions(
   writable: string[] = [],
   ultra = false,
 ): ThreadOptions {
+  // On Looks only the sandbox holds it to that: it has no questions to ask, so nothing else would.
+  const looks = readOnly || mode === 'plan';
   const parent = path.dirname(cwd);
   const extra = [...(parent !== cwd ? [parent] : []), ...writable];
   return {
     workingDirectory: cwd,
     model: model ?? undefined,
     modelReasoningEffort: ultra ? 'ultra' : effort ? EFFORT[effort] : undefined,
-    sandboxMode: readOnly ? 'read-only' : isAutoMode(mode) ? 'danger-full-access' : 'workspace-write',
+    sandboxMode: looks ? 'read-only' : isAutoMode(mode) ? 'danger-full-access' : 'workspace-write',
     approvalPolicy: 'never',
-    networkAccessEnabled: !readOnly,
+    networkAccessEnabled: !looks,
     webSearchMode: 'disabled',
     skipGitRepoCheck: true,
-    ...(!readOnly && !isAutoMode(mode) && extra.length ? { additionalDirectories: extra } : {}),
+    ...(!looks && !isAutoMode(mode) && extra.length ? { additionalDirectories: extra } : {}),
   };
 }
 
@@ -130,7 +155,8 @@ function agentStep(item: { type: string }): { tool: string; input: unknown } | n
 
 /** Maps Codex SDK thread events onto ChatEvents. Stateful per turn (streamed message text). */
 /** What a read-only sandbox says when a command tries to write. */
-const SANDBOX_REFUSAL = /read-only file system|access is denied|permission denied|operation not permitted|sandbox/i;
+const SANDBOX_REFUSAL =
+  /read-only file system|access is denied|access to the path .{1,400} is denied|permission denied|operation not permitted|sandbox/i;
 
 export class CodexMapper {
   private seenText = new Map<string, number>();
@@ -139,12 +165,37 @@ export class CodexMapper {
 
   /**
    * readOnly: say so on the notice line when a write fails, with the switch that allows it; lookOnly:
-   * this chat only looks, whatever my setting says, so there is no switch.
+   * this chat only looks, whatever my setting says, so there is no switch. `within`: the folder it may
+   * change files in, when it may in one.
    */
   constructor(
     private readonly readOnly = false,
     private readonly lookOnly = false,
+    private readonly within: string | null = null,
   ) {}
+
+  /** Codex refused a step, which none of its events tells of. */
+  refused(): void {
+    this.refusedWrite = true;
+  }
+
+  private refusal(): ChatEvent {
+    if (this.lookOnly)
+      return { kind: 'notice', text: "ChatGPT can't change files or run commands that do here: it only looks." };
+    if (this.readOnly)
+      return {
+        kind: 'notice',
+        text: "ChatGPT can't change files or run commands that do: editing is off for ChatGPT.",
+        action: { kind: 'allow-editing', provider: 'codex' },
+      };
+    return {
+      kind: 'notice',
+      text: this.within
+        ? `A step of ChatGPT was refused. On "Stays in the folder" it may change files in ${this.within} and in its chat folder, and nowhere else.`
+        : "A step of ChatGPT was refused by ChatGPT's own program, so it wasn't done.",
+    };
+  }
+
   private started = new Set<string>();
 
   map(e: ThreadEvent, model?: string | null): ChatEvent[] {
@@ -165,20 +216,7 @@ export class CodexMapper {
         return this.item(e.type, e.item, model);
       case 'turn.completed':
         return [
-          ...(this.refusedWrite
-            ? [
-                this.lookOnly
-                  ? {
-                      kind: 'notice' as const,
-                      text: "Codex can't change files or run commands that do here: it only looks.",
-                    }
-                  : {
-                      kind: 'notice' as const,
-                      text: "Codex can't change files or run commands that do: editing is off for Codex.",
-                      action: { kind: 'allow-editing' as const, provider: 'codex' as const },
-                    },
-              ]
-            : []),
+          ...(this.refusedWrite ? [this.refusal()] : []),
           {
             kind: 'usage',
             model: model ?? undefined,
@@ -194,11 +232,11 @@ export class CodexMapper {
         ];
       case 'turn.failed':
         return [
-          { kind: 'error', message: `Codex: ${e.error.message}` },
+          { kind: 'error', message: `ChatGPT: ${e.error.message}` },
           { kind: 'done', reason: 'error', isError: true },
         ];
       case 'error':
-        return [{ kind: 'error', message: `Codex: ${e.message}` }];
+        return [{ kind: 'error', message: `ChatGPT: ${e.message}` }];
       default:
         return [];
     }
@@ -220,8 +258,24 @@ export class CodexMapper {
         out.push({ kind: 'message', text: item.text, model: model ?? undefined });
       return out;
     }
+    if (item.type === 'todo_list') {
+      let sawActive = false;
+      const steps = item.items
+        .map((t) => {
+          const text = typeof t.text === 'string' ? t.text.trim() : '';
+          if (!text) return null;
+          const status: 'completed' | 'in_progress' | 'pending' = t.completed
+            ? 'completed'
+            : !sawActive && phase !== 'item.completed'
+              ? ((sawActive = true), 'in_progress')
+              : 'pending';
+          return { text, doing: null, status };
+        })
+        .filter((s): s is { text: string; doing: null; status: 'completed' | 'in_progress' | 'pending' } => s !== null);
+      return [{ kind: 'plan', steps }];
+    }
     if (item.type === 'error')
-      return phase === 'item.completed' ? [{ kind: 'error', message: `Codex: ${item.message}` }] : [];
+      return phase === 'item.completed' ? [{ kind: 'error', message: `ChatGPT: ${item.message}` }] : [];
     const tool = toolOf(item);
     if (!tool) return [];
     const out: ChatEvent[] = [];
@@ -242,13 +296,23 @@ export class CodexMapper {
         ok = item.status === 'completed' && !item.error;
         output = item.error?.message ?? JSON.stringify(item.result?.content ?? '');
       }
-      if (!ok && this.readOnly && (item.type === 'file_change' || SANDBOX_REFUSAL.test(output)))
+      const held = this.readOnly || this.within !== null;
+      if (!ok && held && ((this.readOnly && item.type === 'file_change') || SANDBOX_REFUSAL.test(output)))
         this.refusedWrite = true;
       out.push({ kind: 'tool-end', toolUseId: item.id, ok, output });
     }
     return out;
   }
 }
+
+/** What a chat's steps need for undo: where they are told, and the program Codex runs before each. */
+export interface UndoSteps {
+  steps?: StepCopies;
+  hook?: string;
+}
+
+/** So long after a step is let go, a Codex that tells nothing of it is still getting its folders ready. */
+const SETTING_UP_MS = 12_000;
 
 export class CodexSession implements ProviderSession {
   private thread: Awaited<ReturnType<CodexSession['makeThread']>> | null = null;
@@ -272,6 +336,21 @@ export class CodexSession implements ProviderSession {
    * servers from Settings. Cards for what needs my OK come from it.
    */
   private readonly seat: ChatSeat | null;
+  /** Its Codex (one each turn), and what that starts. */
+  private readonly family: Family;
+  /** A copy before each of its steps, for undo, and which of them Codex refused. */
+  private readonly steps: CodexSteps | null;
+  /** What it reads with while it only looks, on Windows. */
+  private readonly reading: ReadingTools;
+  /** What the AI was last told about its tools: that it only reads, or that it works. */
+  private toldLooks = false;
+  /** Whose sandbox this thread has on Windows, and the settings file it was asked of. */
+  private sandbox: { is: Protection; stamp: string } | null = null;
+  /** What was said in the chat already, once for each session. */
+  private readonly saidOnce = new Set<string>();
+  private settingUp: NodeJS.Timeout | null = null;
+  /** A step of it ran since this session started: its folders are ready. */
+  private ready = false;
 
   constructor(
     private readonly opts: StartOptions,
@@ -279,7 +358,9 @@ export class CodexSession implements ProviderSession {
     /** Where Codex is, asked as a thread is made. */
     private readonly program?: () => Promise<string | undefined>,
     pipe?: PipeAccess,
+    undo?: UndoSteps,
   ) {
+    this.family = chatFamily(opts.scope.chatId);
     this.model = opts.model ?? null;
     this.effort = opts.effort ?? null;
     this.ultra = opts.ultra ?? false;
@@ -290,8 +371,103 @@ export class CodexSession implements ProviderSession {
     this.hintDue = opts.knowledge?.unheard ?? false;
     this.seat =
       pipe && opts.scope.chatId !== undefined
-        ? new ChatSeat(pipe, opts.scope.chatId, (e) => opts.onEvent(e), opts.scope.projectId)
+        ? new ChatSeat(
+            pipe,
+            opts.scope.chatId,
+            (e) => opts.onEvent(e),
+            opts.scope.projectId,
+            // By its level now, not the turn's: a setting of Looks only ends the turn at once anyway.
+            () => (this.noShell ? this.reading : null),
+          )
         : null;
+    this.reading = new ReadingTools(
+      opts.cwd,
+      [
+        path.dirname(opts.cwd),
+        opts.chatFolder,
+        opts.listFolder?.dir,
+        opts.listFolder?.shared,
+        opts.sharedMedia,
+        ...(opts.projectFolders ?? []),
+      ],
+      opts.denyRules ?? [],
+    );
+    this.steps =
+      undo && opts.scope.chatId !== undefined
+        ? new CodexSteps({
+            chatId: opts.scope.chatId,
+            cwd: opts.cwd,
+            steps: undo.steps,
+            script: undo.hook,
+            pipe,
+            goes: (command) => this.goes(command),
+          })
+        : null;
+  }
+
+  /** It changes nothing: a setting of this chat's, or its level. */
+  private get looks(): boolean {
+    return this.opts.readOnly || this.mode === 'plan';
+  }
+
+  /** On Windows no sandbox of Codex's that we may use holds deletes, so there it gets no shell while it looks. */
+  private get noShell(): boolean {
+    return WINDOWS && this.looks;
+  }
+
+  private say(text: string): void {
+    if (this.saidOnce.has(text)) return;
+    this.saidOnce.add(text);
+    this.opts.onEvent({ kind: 'notice', text });
+  }
+
+  /**
+   * Before its first command on our sandbox Codex opens every file of the folders it may write in, which takes long
+   * in a big one, and tells of the command only after that.
+   */
+  private goes(command: boolean): void {
+    if (!command || this.ready || this.settingUp || this.sandbox?.is !== 'ours') return;
+    this.settingUp = setTimeout(
+      () =>
+        this.say(
+          'Windows is getting the folders ready for the first command of ChatGPT. With very many files in them this can take some minutes. It happens once.',
+        ),
+      SETTING_UP_MS,
+    );
+  }
+
+  private stopWaiting(): void {
+    if (this.settingUp) clearTimeout(this.settingUp);
+    this.settingUp = null;
+  }
+
+  /** The folders besides the project's parent that it may write in. */
+  private get writable(): string[] {
+    const { chatFolder, listFolder, sharedMedia } = this.opts;
+    return [chatFolder ? artifactsOf(chatFolder) : null, listFolder?.shared, sharedMedia].filter((d): d is string =>
+      Boolean(d),
+    );
+  }
+
+  private get reach(): Reach {
+    if (this.looks) return 'looks';
+    return { within: isAutoMode(this.mode) ? null : [path.dirname(this.opts.cwd), ...this.writable] };
+  }
+
+  /** What its level needs on Windows, for this run only: on its command line and in its environment. */
+  private async forWindows(program: string | undefined, env: Record<string, string>) {
+    this.sandbox = null;
+    if (!WINDOWS) return { flags: [], env: {} };
+    if (this.noShell) return { flags: [NO_SHELL], env: {} };
+    if (isAutoMode(this.mode) || !program) return { flags: [], env: {} };
+    const stamp = settingsStamp(env);
+    const is = await protection({ program, cwd: this.opts.cwd, env });
+    this.sandbox = { is, stamp };
+    if (is === 'none')
+      this.say(
+        "Windows' protection for ChatGPT is not set up, and Nightport could not turn it on for this chat. ChatGPT may not be able to change files or run commands here. Send again, or set it up in the Codex app.",
+      );
+    return is === 'ours' ? { flags: [OUR_SANDBOX], env: ownTemp() } : { flags: [], env: {} };
   }
 
   get alive(): boolean {
@@ -317,30 +493,33 @@ export class CodexSession implements ProviderSession {
         ? {
             ...base,
             args: [...server.args, '--crew', this.seat!.address],
-            env: { NIGHTPORT_CREW_KEY: crewKey },
+            // By name only: what is set here ends up on Codex's command line, which every program can read.
+            env_vars: [CREW_KEY],
             tool_timeout_sec: 660,
           }
         : { ...base, args: server.args, tool_timeout_sec: 60 };
-    // A chat on one of my Codex accounts runs with that account's CODEX_HOME. The SDK's env replaces
-    // the process's, so it is the process's own plus that one.
-    const home = this.opts.configDir ?? null;
+    // A chat on one of my Codex accounts runs with that account's CODEX_HOME.
+    const env = codexEnv(this.opts.configDir ?? null, process.env, crewKey);
+    const [hook, own] = [(await this.steps?.start(program, env)) ?? null, await this.forWindows(program, env)];
+    // Codex gives its own environment to the commands it runs: for them the keys and the way to them are empty.
+    const empty = { ...(crewKey ? { [CREW_KEY]: '' } : {}), ...(hook ? { [STEP_KEY]: '', [STEP_PIPE]: '' } : {}) };
+    const overrides = [...(hook?.flags ?? []), ...own.flags];
     const codex = openCodex(Codex, {
       codexPathOverride: program,
-      config: switchboard ? { mcp_servers: { switchboard } } : undefined,
-      ...(home ? { env: codexEnv(home) } : {}),
+      config: {
+        ...(switchboard ? { mcp_servers: { switchboard } } : {}),
+        ...(Object.keys(empty).length ? { shell_environment_policy: { set: empty } } : {}),
+      },
+      ...(overrides.length ? { configOverrides: overrides } : {}),
+      env: { ...env, ...own.env, ...hook?.env },
     });
-    const artifacts = [
-      ...(this.opts.chatFolder ? [artifactsOf(this.opts.chatFolder)] : []),
-      ...(this.opts.listFolder?.shared ? [this.opts.listFolder.shared] : []),
-      ...(this.opts.sharedMedia ? [this.opts.sharedMedia] : []),
-    ];
     const options = threadOptions(
       this.opts.cwd,
       this.model,
       this.effort,
       this.opts.readOnly,
       this.mode,
-      artifacts,
+      this.writable,
       this.ultra,
     );
     return this.threadId ? codex.resumeThread(this.threadId, options) : codex.startThread(options);
@@ -353,8 +532,21 @@ export class CodexSession implements ProviderSession {
   private async turn(text: string, attachments: SendAttachment[] = []): Promise<void> {
     const abort = new AbortController();
     this.abort = abort;
-    const mapper = new CodexMapper(this.opts.readOnly, this.opts.lookOnly);
+    const { looks, noShell } = this;
+    const stays = !looks && !isAutoMode(this.mode);
+    const mapper = new CodexMapper(
+      looks,
+      this.opts.lookOnly || this.mode === 'plan',
+      stays ? path.dirname(this.opts.cwd) : null,
+    );
     let done = false;
+    const told = new Set<string>();
+    this.steps?.begins(this.threadId, this.reach);
+    // They may have chosen a sandbox of their own since, or there may be one now where there was none.
+    const { sandbox } = this;
+    if (sandbox && sandbox.is !== 'theirs')
+      if (sandbox.is === 'none' || sandbox.stamp !== settingsStamp(codexEnv(this.opts.configDir ?? null)))
+        this.thread = null;
     try {
       this.thread ??= await this.makeThread();
       const server = this.memory?.serverCommand(this.opts.scope, 'codex');
@@ -371,8 +563,8 @@ export class CodexSession implements ProviderSession {
             this.opts.toolNote?.({ tools, chats, askLocal: server?.args.includes('--ask-local') }),
             hint,
             tools ? this.opts.skills?.note : '',
-            chatFolderNote(this.opts.chatFolder, !this.opts.readOnly, !this.opts.readOnly),
-            sharedMediaNote(this.opts.sharedMedia, !this.opts.readOnly),
+            chatFolderNote(this.opts.chatFolder, !looks, !looks),
+            sharedMediaNote(this.opts.sharedMedia, !looks),
             listFolderNote(this.opts.listFolder, chats),
             chats ? goAheadNote(this.opts.goAheadCode) : '',
             this.opts.teamRoleNote?.({ tools, chats }) ?? '',
@@ -382,9 +574,15 @@ export class CodexSession implements ProviderSession {
             .join('\n\n');
       this.notesSent = true;
       this.hintDue = false;
+      const level = noShell && !this.toldLooks && chats ? LOOKS_NOTE : !noShell && this.toldLooks ? WORKS_NOTE : '';
+      this.toldLooks = noShell && chats;
+      if (noShell && !chats)
+        this.say(
+          "ChatGPT can't open files in this chat. On Windows it reads with tools of Nightport while it only looks, and those need Node.js. Install it from nodejs.org, then start Nightport again. It can still answer.",
+        );
       const own = withAttachments(text, attachments);
       const body = tools ? own : this.asides.before(own, text);
-      const prompt = preamble ? `${preamble}\n\n${body}` : body;
+      const prompt = [preamble, level, body].filter(Boolean).join('\n\n');
       const images = attachments.filter(isInlineImage);
       const input = images.length
         ? [
@@ -393,8 +591,43 @@ export class CodexSession implements ProviderSession {
           ]
         : prompt;
       const { events } = await this.thread.runStreamed(input, { signal: abort.signal });
-      for await (const e of events) {
-        if (e.type === 'thread.started') this.threadId = e.thread_id;
+      // The SDK starts Codex when the first event is asked for, and keeps it to itself.
+      const heard: AsyncIterable<ThreadEvent> = {
+        [Symbol.asyncIterator]: () => ({
+          next: () => inFamily(this.family, () => events.next()),
+          return: () => events.return(undefined),
+        }),
+      };
+      for await (const e of heard) {
+        this.opts.onSign?.();
+        if (e.type === 'thread.started') {
+          this.threadId = e.thread_id;
+          this.steps?.heard(e.thread_id);
+        }
+        if ((e.type === 'item.started' || e.type === 'item.completed') && !told.has(e.item.id)) {
+          const { item } = e;
+          if (item.type === 'command_execution' || item.type === 'file_change') {
+            told.add(item.id);
+            this.steps?.told(
+              item.type === 'file_change' ? { files: item.changes.map((c) => c.path) } : { command: item.command },
+            );
+            this.ready = true;
+            this.stopWaiting();
+          }
+          // It was given no shell. If a Codex ever runs a command all the same, it doesn't go on.
+          if (noShell && item.type === 'command_execution') {
+            this.opts.onEvent({
+              kind: 'error',
+              message: 'ChatGPT ran a command although this chat only looks, so Nightport stopped it.',
+            });
+            this.stopTurn();
+          }
+        }
+        if (e.type === 'item.completed' && e.item.type === 'file_change')
+          this.steps?.done(e.item.changes.map((c) => c.path));
+        if (e.type === 'turn.completed' && this.steps?.refused()) mapper.refused();
+        // Codex ends after each turn. What it leaves running on macOS and Linux is known only until then.
+        if (e.type === 'turn.completed' && process.platform !== 'win32') void this.family.remember();
         for (const ev of mapper.map(e, this.model)) {
           if (ev.kind === 'done') done = true;
           this.opts.onEvent(ev);
@@ -409,13 +642,17 @@ export class CodexSession implements ProviderSession {
       this.opts.onEvent({
         kind: 'error',
         message: /not logged in|login|unauthorized|401/i.test(message)
-          ? "Codex isn't signed in. In a terminal, run `npx @openai/codex login`, sign in with ChatGPT, then try again."
-          : `Codex stopped: ${message}`,
+          ? "ChatGPT isn't signed in. In a terminal, run `npx @openai/codex login`, sign in with ChatGPT, then try again."
+          : `ChatGPT stopped: ${message}`,
       });
       if (!done) this.opts.onEvent({ kind: 'done', reason: 'error', isError: true });
       return;
     } finally {
       this.abort = null;
+      this.stopWaiting();
+      // Its hook wasn't called: the next message starts a Codex that is asked about it again.
+      if (this.steps?.wasMissed()) this.thread = null;
+      this.family.settle();
     }
     if (!done) this.opts.onEvent({ kind: 'done', reason: 'completed', isError: false });
   }
@@ -426,7 +663,13 @@ export class CodexSession implements ProviderSession {
 
   async interrupt(): Promise<void> {
     this.seat?.declineAll();
-    this.abort?.abort();
+    this.stopTurn();
+  }
+
+  /** Ends the turn's Codex. What it wrote of the conversation so far is saved: it does that as it goes. */
+  private stopTurn(): void {
+    const { abort } = this;
+    if (abort) whenNoted(this.family, () => abort.abort());
   }
 
   async setModel(model: string | null): Promise<void> {
@@ -441,14 +684,24 @@ export class CodexSession implements ProviderSession {
   }
 
   async setPermissionMode(mode: ChatPermissionMode): Promise<void> {
+    const rank = () => (this.looks ? 0 : isAutoMode(this.mode) ? 2 : 1);
+    const was = rank();
     this.mode = mode;
     this.thread = null; // Thread options are fixed per thread; the next turn resumes with the new ones.
+    // The Codex of an answer on its way keeps what it was started with.
+    if (rank() >= was || !this.abort) return;
+    this.opts.onEvent({
+      kind: 'notice',
+      text: 'This answer was stopped: it had begun when ChatGPT was allowed more. Your next message goes by the new choice.',
+    });
+    this.seat?.declineAll();
+    this.stopTurn();
   }
 
   async rewind(): Promise<RewindPreview> {
     return {
       canRewind: false,
-      error: "Codex chats can't rewind files: Codex keeps no checkpoints of its edits.",
+      error: "ChatGPT chats can't rewind files: ChatGPT keeps no checkpoints of its edits.",
       filesChanged: [],
       insertions: 0,
       deletions: 0,
@@ -458,7 +711,8 @@ export class CodexSession implements ProviderSession {
   close(): void {
     this.isAlive = false;
     this.seat?.close();
-    this.abort?.abort();
+    this.steps?.close();
+    this.stopTurn();
   }
 }
 
@@ -472,7 +726,7 @@ const noCodex = (): PlanUsage => ({
   available: false,
   plan: null,
   windows: [],
-  note: 'Codex is not available.',
+  note: 'ChatGPT is not available.',
   checkedAt: Date.now(),
 });
 
@@ -484,13 +738,14 @@ export class CodexProvider implements Provider {
     /** The Codex program, or how to find it (asked each time, so one installed later is used). */
     private readonly codex?: string | (() => Promise<string | null>),
     private readonly pipe?: PipeAccess,
+    private readonly undo?: UndoSteps,
   ) {}
 
   private readonly program = async (): Promise<string | undefined> =>
     (typeof this.codex === 'function' ? await this.codex() : this.codex) ?? undefined;
 
   start(opts: StartOptions): ProviderSession {
-    return new CodexSession(opts, this.memory, this.program, this.pipe);
+    return new CodexSession(opts, this.memory, this.program, this.pipe, this.undo);
   }
 
   private modelList: { at: number; list: Promise<ModelOption[]> } | null = null;
@@ -586,10 +841,11 @@ export class CodexProvider implements Provider {
 
   async oneShot(prompt: string, opts: { cwd: string; model?: string | null }): Promise<string> {
     const { Codex } = await loadCodex();
-    const thread = openCodex(Codex, { codexPathOverride: await this.program() }).startThread(
+    const own = WINDOWS ? { configOverrides: [NO_SHELL] } : {};
+    const thread = openCodex(Codex, { codexPathOverride: await this.program(), ...own }).startThread(
       threadOptions(opts.cwd, opts.model),
     );
-    const turn = await thread.run(prompt);
+    const turn = await inFamily(appFamily, () => thread.run(prompt));
     return turn.finalResponse.trim();
   }
 }

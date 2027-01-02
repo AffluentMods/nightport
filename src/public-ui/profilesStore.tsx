@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   CREW_ROLE_INSTRUCTION_MAX,
   CREW_ROLE_NAME_MAX,
+  DEFAULT_ICON,
   isProfileColor,
   type Connection,
   type ConnectionInput,
@@ -14,7 +15,11 @@ import {
   type Edition,
   type ModelProfile,
   type ModelProfileInput,
+  type AiVersion,
+  type AiVersionInput,
+  type VersionBase,
 } from '../../electron/shared/profiles';
+import type { NewChatAi } from '../../electron/shared/new-chat-ai';
 import type { CatalogModel } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
 import { isPublicConnectionKind, PROVIDER_UI_BY_KIND } from './catalog';
@@ -62,19 +67,23 @@ export function validateConnectionDraft(draft: ConnectionDraft): string | null {
 
 export interface ProfileDraft {
   name: string;
+  /** An AI I am signed in to, or the free one; null: a connection. */
+  on: VersionBase | null;
   connectionId: string;
   model: string;
   icon: ModelProfile['icon'];
   color: string;
   effort: ModelProfile['effort'];
+  /** What it should always do. */
+  always: string;
 }
 
 export function validateProfileDraft(draft: ProfileDraft, connections: readonly Connection[]): string | null {
   const name = draft.name.trim();
-  if (!name) return 'Give this profile a name.';
-  if (name.length > 40) return 'Profile name is too long (at most 40 characters).';
-  if (!connections.some((c) => c.id === draft.connectionId)) return 'Choose a saved connection for this profile.';
-  if (!draft.model.trim()) return 'Choose or type a model ID.';
+  if (!name) return 'Give it a name.';
+  if (name.length > 40) return 'The name is too long (at most 40 characters).';
+  if (!draft.on && !connections.some((c) => c.id === draft.connectionId)) return 'Pick what it is based on.';
+  if (!draft.on && !draft.model.trim()) return 'Pick a model, under "Color, shape and exact model".';
   if (!isProfileColor(draft.color.trim())) return 'Color must be a 6-digit hex code like #4f8ff7.';
   return null;
 }
@@ -92,7 +101,7 @@ export function validateCrewDraft(draft: CrewDraft, profiles: readonly ModelProf
   if (name.length > 40) return 'Crew name is too long (at most 40 characters).';
   const valid = new Set(profiles.map((p) => p.id));
   const kept = draft.profileIds.filter((id) => valid.has(id));
-  if (kept.length === 0) return 'Add at least one model profile to this crew.';
+  if (kept.length === 0) return 'Add at least one version to this group.';
   if (kept.length > 8) return 'A crew can hold at most 8 profiles.';
   if (new Set(kept).size !== kept.length) return 'Each profile can appear once in a crew.';
   if (draft.leadProfileId && !kept.includes(draft.leadProfileId)) {
@@ -125,6 +134,24 @@ export function profilesUsingConnection(profiles: readonly ModelProfile[], conne
   return profiles.filter((p) => p.connectionId === connectionId);
 }
 
+/** Names Nightport gives by itself: to a key, and to the first AI on it. */
+const GIVEN = /^(Anthropic|OpenAI|Google Gemini|OpenRouter|Groq|xAI|the service|My server|Ollama)( key)?$/;
+
+/**
+ * Whether Nightport made this one itself as the key was added (KeyDialog, and the first start's AddKeyDialog), and
+ * nobody changed it since. Such a one goes with its key; one I made or shaped never does.
+ */
+export function madeWithKey(p: ModelProfile, key: Pick<Connection, 'id' | 'kind' | 'label'>): boolean {
+  return (
+    p.connectionId === key.id &&
+    p.on === undefined &&
+    p.icon === DEFAULT_ICON[key.kind] &&
+    p.effort === null &&
+    !p.always &&
+    (p.name === key.label.slice(0, 40) || GIVEN.test(p.name))
+  );
+}
+
 export function crewsUsingProfile(crews: readonly Crew[], profileId: string): Crew[] {
   return crews.filter((c) => c.profileIds.includes(profileId));
 }
@@ -136,22 +163,36 @@ export interface ProfilesStoreValue {
   edition: Edition | null;
   loaded: boolean;
   connections: Connection[];
+  /** My own versions on a key or a server: what teams, crews and groups can take. */
   profiles: ModelProfile[];
+  /** My own versions of the AIs I am signed in to, and the free one. */
+  versions: AiVersion[];
   crews: Crew[];
+  /** The version I chose for new chats, and what a new chat starts on now (null until it is known). */
+  newChats: { chosen: string | null; ai: NewChatAi } | null;
+  setForNewChats(id: string | null): Promise<void>;
+  /** Asks again, for the moment one is made. */
+  aiForNewChat(): Promise<NewChatAi>;
   connectionById: Map<string, Connection>;
+  /** Both kinds, for the name and mark of a chat that is on one. */
   profileById: Map<string, ModelProfile>;
   refresh(): Promise<void>;
   /** Pauses window-focus refreshes while an inline editor is open. Returns an undo callback. */
   pauseFocusRefresh(): () => void;
   addConnection(input: ConnectionInput): Promise<Connection>;
   updateConnection(id: string, input: Partial<ConnectionInput>): Promise<Connection>;
-  removeConnection(id: string): Promise<void>;
+  /** `withProfiles`: the versions on it that go too. */
+  removeConnection(id: string, withProfiles?: readonly string[]): Promise<void>;
   checkConnection(id: string): Promise<Connection>;
   fetchConnectionModels(id: string): Promise<CatalogModel[]>;
   addProfile(input: ModelProfileInput): Promise<ModelProfile>;
   updateProfile(id: string, input: ModelProfileInput): Promise<ModelProfile>;
   removeProfile(id: string): Promise<void>;
   reorderProfiles(ids: string[]): Promise<ModelProfile[]>;
+  addVersion(input: AiVersionInput): Promise<AiVersion>;
+  updateVersion(id: string, input: AiVersionInput): Promise<AiVersion>;
+  removeVersion(id: string): Promise<void>;
+  reorderVersions(ids: string[]): Promise<AiVersion[]>;
   saveCrew(input: CrewSaveInput): Promise<Crew>;
   removeCrew(id: string): Promise<void>;
 }
@@ -178,7 +219,9 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [profiles, setProfiles] = useState<ModelProfile[]>([]);
+  const [versions, setVersions] = useState<AiVersion[]>([]);
   const [crews, setCrews] = useState<Crew[]>([]);
+  const [newChats, setNewChats] = useState<ProfilesStoreValue['newChats']>(null);
   const editingCountRef = useRef(0);
   const editionRetries = useRef(0);
   const refreshRef = useRef<() => Promise<void>>(async () => undefined);
@@ -198,10 +241,11 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
       setLoaded(true);
       return;
     }
-    const [ed, conns, profs, cr] = await Promise.all([
+    const [ed, conns, profs, vers, cr] = await Promise.all([
       safeCall(api.edition),
       safeCall(api.connections?.list),
       safeCall(api.profiles?.list),
+      safeCall(api.versions?.list),
       safeCall(api.crews?.list),
     ]);
     // Keep existing data when any individual list call fails (for example on a temporary phone drop).
@@ -213,11 +257,29 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
     }
     if (conns !== null) setConnections(conns);
     if (profs !== null) setProfiles(profs);
+    if (vers !== null) setVersions(vers);
     if (cr !== null) setCrews(cr);
     setLoaded(true);
   }, []);
 
   refreshRef.current = refresh;
+  const askForNewChats = useCallback(async () => {
+    const now = await unwrap(api.profiles.forNewChats());
+    setNewChats(now);
+    return now;
+  }, []);
+  const aiForNewChat = useCallback(async () => (await askForNewChats()).ai, [askForNewChats]);
+  const setForNewChats = useCallback(
+    async (id: string | null) => {
+      await unwrap(api.profiles.setForNewChats({ id }));
+      await askForNewChats();
+    },
+    [askForNewChats],
+  );
+  // A key that came, went or was turned down can change it. The lists above don't wait for it.
+  useEffect(() => {
+    if (loaded && hasDesktopBridge()) void askForNewChats().catch(() => undefined);
+  }, [loaded, connections, profiles, versions, askForNewChats]);
   useEffect(() => {
     void refresh();
     const onFocus = () => {
@@ -239,9 +301,13 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
     return updated;
   }, []);
 
-  const removeConnection = useCallback(async (id: string): Promise<void> => {
-    await unwrap(api.connections.remove({ id }));
+  const removeConnection = useCallback(async (id: string, withProfiles: readonly string[] = []): Promise<void> => {
+    await unwrap(api.connections.remove({ id, ...(withProfiles.length ? { profiles: [...withProfiles] } : {}) }));
     setConnections((cur) => cur.filter((c) => c.id !== id));
+    if (!withProfiles.length) return;
+    setProfiles((cur) => cur.filter((p) => !withProfiles.includes(p.id)));
+    const nextCrews = await safeCall(api.crews?.list);
+    if (nextCrews !== null) setCrews(nextCrews);
   }, []);
 
   const checkConnection = useCallback(async (id: string): Promise<Connection> => {
@@ -282,6 +348,29 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
     return next;
   }, []);
 
+  const addVersion = useCallback(async (input: AiVersionInput): Promise<AiVersion> => {
+    const created = await unwrap(api.versions.add(input));
+    setVersions((cur) => [...cur, created]);
+    return created;
+  }, []);
+
+  const updateVersion = useCallback(async (id: string, input: AiVersionInput): Promise<AiVersion> => {
+    const updated = await unwrap(api.versions.update({ id, ...input }));
+    setVersions((cur) => cur.map((v) => (v.id === id ? updated : v)));
+    return updated;
+  }, []);
+
+  const removeVersion = useCallback(async (id: string): Promise<void> => {
+    await unwrap(api.versions.remove({ id }));
+    setVersions((cur) => cur.filter((v) => v.id !== id));
+  }, []);
+
+  const reorderVersions = useCallback(async (ids: string[]): Promise<AiVersion[]> => {
+    const next = await unwrap(api.versions.reorder({ ids }));
+    setVersions(next);
+    return next;
+  }, []);
+
   const saveCrew = useCallback(async (input: CrewSaveInput): Promise<Crew> => {
     const saved = await unwrap(api.crews.save(input));
     setCrews((cur) => {
@@ -297,7 +386,10 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const connectionById = useMemo(() => new Map(connections.map((c) => [c.id, c])), [connections]);
-  const profileById = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
+  const profileById = useMemo(
+    () => new Map<string, ModelProfile>([...profiles, ...versions].map((p) => [p.id, p])),
+    [profiles, versions],
+  );
 
   const value = useMemo<ProfilesStoreValue>(
     () => ({
@@ -305,7 +397,11 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
       loaded,
       connections,
       profiles,
+      versions,
       crews,
+      newChats,
+      setForNewChats,
+      aiForNewChat,
       connectionById,
       profileById,
       refresh,
@@ -319,6 +415,10 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
       updateProfile,
       removeProfile,
       reorderProfiles,
+      addVersion,
+      updateVersion,
+      removeVersion,
+      reorderVersions,
       saveCrew,
       removeCrew,
     }),
@@ -327,7 +427,11 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
       loaded,
       connections,
       profiles,
+      versions,
       crews,
+      newChats,
+      setForNewChats,
+      aiForNewChat,
       connectionById,
       profileById,
       refresh,
@@ -341,6 +445,10 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
       updateProfile,
       removeProfile,
       reorderProfiles,
+      addVersion,
+      updateVersion,
+      removeVersion,
+      reorderVersions,
       saveCrew,
       removeCrew,
     ],

@@ -395,7 +395,9 @@ describe('ApiSession', () => {
 
 describe('ApiProvider and the chat target', () => {
   it('refuses to start without a profile', () => {
-    expect(() => new ApiProvider().start({ onEvent: () => {} } as unknown as StartOptions)).toThrow(/model profile/);
+    expect(() => new ApiProvider().start({ onEvent: () => {} } as unknown as StartOptions)).toThrow(
+      /Choose another one/,
+    );
   });
 
   it('builds the target from profile, connection and key, and says what is missing', () => {
@@ -416,8 +418,8 @@ describe('ApiProvider and the chat target', () => {
       effort: 'low',
       label: 'Sage',
     });
-    expect(() => apiTargetFor(profiles, { getConnection: () => KEY }, null)).toThrow(/no model profile/);
+    expect(() => apiTargetFor(profiles, { getConnection: () => KEY }, null)).toThrow(/was removed/);
     expect(() => apiTargetFor(profiles, { getConnection: () => KEY }, 'x')).toThrow(/was removed/);
-    expect(() => apiTargetFor(profiles, { getConnection: () => null }, 'p')).toThrow(/no API key/);
+    expect(() => apiTargetFor(profiles, { getConnection: () => null }, 'p')).toThrow(/has no key/);
   });
 });

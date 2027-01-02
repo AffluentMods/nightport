@@ -37,9 +37,9 @@ import { z } from 'zod';
 import { touchesChatRecords } from '../chat/chat-folder-guard';
 import { sharedMediaNote } from '../chat/shared-media';
 import { touchesMemory } from '../chat/memory-guard';
-import { changesHumanRules, HUMAN_RULES_REFUSAL } from '../chat/human-rules-guard';
+import { changesHumanRules, HUMAN_RULES_REFUSAL, opensStream, STREAM_REFUSAL } from '../chat/human-rules-guard';
 import { isBrowserGated } from '../shared/browser-tools';
-import type { McpLink } from '../edition-layer';
+import type { McpLink, StepCopies } from '../edition-layer';
 import type { Logger } from '../log';
 import type { MemoryService } from '../memory/service';
 import {
@@ -76,6 +76,8 @@ import {
   renameArgs,
   submitArgs,
 } from '../chat/crew';
+import { isUntrustedMcp } from '../chat/mcp-grants';
+import { androidToolOf } from '../android/policy';
 import {
   artifactWriteAllowed,
   chatFolderDirs,
@@ -105,6 +107,7 @@ import { EFFORT_LEVELS } from '../shared/types';
 import { AsyncQueue } from '../providers/async-queue';
 import { signature, untrustedLabOutput } from '../providers/tier2';
 import { CLAUDE_ERRORS, ClaudeMapper, toolResultText } from './claude-map';
+import { appFamily, chatFamily, type Family, inFamily, whenNoted } from '../process-tree';
 import { askedAt, keepReading } from './plan-reading';
 import type {
   SendAttachment,
@@ -342,8 +345,8 @@ export const LAB_TOOLS = { list: 'mcp__lab__list_tools', run: 'mcp__lab__run_too
  */
 export const LAB_PREAMBLE =
   `the user's homelab has a lab AI (${LAB_TOOLS.list}, ${LAB_TOOLS.run}). Without those tools it's off for ` +
-  'Claude chats: if asked to use the lab, say to turn on "Use the lab in Claude chats" in Settings, ' +
-  "Tools and MCP. Don't search files for it.";
+  'Claude chats: if asked to use the lab, say to turn on "Your homelab in Claude chats" in Settings, ' +
+  "Extra tools. Don't search files for it.";
 
 const LAB_LIST_DESCRIPTION =
   "List the read-only tools in the user's homelab (metrics, logs, alerts, docs), with their arguments. " +
@@ -382,6 +385,8 @@ interface Deps {
   executable?: string;
   /** The MCP servers from Settings, and the lab (absent in tests that don't need them). */
   mcp?: ClaudeMcpLink;
+  /** A copy before each step, for undo. */
+  steps?: StepCopies;
   /** The Claude Code client: the edition's (electron/subscriptions/layer.ts), or a test's stand-in. */
   loadSdk?: () => Promise<Pick<Sdk, 'query'> & Partial<Sdk>>;
 }
@@ -397,6 +402,99 @@ interface Pending {
 /** Claude Code CLI's --permission-mode has no fullAuto; Nightport enforces Full auto rules over Auto. */
 const claudePermissionMode = (mode: ChatPermissionMode): PermissionMode => (mode === 'fullAuto' ? 'auto' : mode);
 
+const SHELL_RULE_TOOLS = new Set(['Bash', 'PowerShell', 'Shell']);
+
+/** Formats one Claude Code permission rule in plain words without ever describing it as narrower than it is. */
+function describeClaudeRule(rule: { toolName?: unknown; ruleContent?: unknown }): string | null {
+  const name = typeof rule.toolName === 'string' ? rule.toolName.trim() : '';
+  const content = typeof rule.ruleContent === 'string' ? rule.ruleContent.trim() : '';
+  if (!name) return null;
+  if (SHELL_RULE_TOOLS.has(name)) {
+    // Prefix pattern "npm test:*" means commands starting with "npm test" (only when no other wildcard is inside).
+    if (content.endsWith(':*')) {
+      const prefix = content.slice(0, -2).trim();
+      if (prefix && !prefix.includes('*')) {
+        return `Claude may run commands that start with "${prefix}" in this chat without asking`;
+      }
+    }
+    // Exact plain command with no wildcard or glob metacharacters.
+    if (content && !/[*?]/.test(content)) {
+      return `Claude may run "${content}" in this chat without asking`;
+    }
+    // Unknown or broad shell rule: show it verbatim in quotes so it is never described as narrower than it is.
+    const raw = content ? `${name}(${content})` : name;
+    return `Claude may allow "${raw}" in this chat without asking`;
+  }
+  const raw = content ? `${name}(${content})` : name;
+  return `Claude may allow "${raw}" in this chat without asking`;
+}
+
+/**
+ * Turns Claude Code's concrete permission_suggestions (sent with destination: 'session' on
+ * "Allow for this chat", see answerPermission below) into plain words for someone new.
+ * Session rules live in memory on the running session and end when this session restarts
+ * (app close, idle rest, or mode/provider restart).
+ */
+export function summarizeClaudeSuggestions(suggestions: readonly PermissionUpdate[]): string {
+  const sentences: string[] = [];
+  let commandsStillAsk = false;
+
+  for (const s of suggestions) {
+    if (s.type === 'setMode' && typeof s.mode === 'string') {
+      if (s.mode === 'acceptEdits') {
+        sentences.push('Claude may change files in this chat without asking.');
+        commandsStillAsk = true;
+      } else {
+        sentences.push(`Claude may switch this chat to "${s.mode}".`);
+      }
+      continue;
+    }
+    if ((s.type === 'addRules' || s.type === 'replaceRules') && Array.isArray(s.rules)) {
+      const rules = s.rules as Array<{ toolName?: unknown; ruleContent?: unknown }>;
+      if (rules.length === 1) {
+        const line = describeClaudeRule(rules[0]!);
+        if (line) sentences.push(`${line}, until this session restarts.`);
+        continue;
+      }
+      const rawRules = rules
+        .map((r) => {
+          const name = typeof r.toolName === 'string' ? r.toolName.trim() : '';
+          const content = typeof r.ruleContent === 'string' ? r.ruleContent.trim() : '';
+          if (!name) return '';
+          return content ? `"${name}(${content})"` : `"${name}"`;
+        })
+        .filter(Boolean);
+      if (rawRules.length > 0) {
+        sentences.push(
+          `Claude may allow ${rawRules.join(', ')} in this chat without asking, until this session restarts.`,
+        );
+      }
+      continue;
+    }
+    if (s.type === 'addDirectories' && Array.isArray(s.directories)) {
+      const dirs = (s.directories as unknown[]).filter(
+        (d): d is string => typeof d === 'string' && d.trim().length > 0,
+      );
+      if (dirs.length === 1) {
+        sentences.push(`Claude may also work in ${dirs[0]!.trim()} in this chat.`);
+      } else if (dirs.length > 1) {
+        sentences.push(`Claude may also work in ${dirs.map((d) => d.trim()).join(', ')} in this chat.`);
+      }
+    }
+  }
+
+  if (sentences.length > 0) {
+    const joined = sentences.join(' ');
+    const hasLifetime = joined.includes('until this session restarts');
+    const tailParts: string[] = [];
+    if (commandsStillAsk) tailParts.push('Commands still ask.');
+    if (!hasLifetime) tailParts.push('Lasts until this session restarts.');
+    tailParts.push('Other chats still ask.');
+    return `${joined} ${tailParts.join(' ')}`;
+  }
+  return 'Claude may skip asking for this kind of step in this chat until this session restarts. Other chats still ask.';
+}
+
 /** What the Agent SDK's canUseTool also says about a request: who may answer it, and for how long a yes may count. */
 type AskMarks = Parameters<CanUseTool>[2] & {
   matchedAskRule?: unknown;
@@ -405,12 +503,17 @@ type AskMarks = Parameters<CanUseTool>[2] & {
   suppressAlwaysAllowRule?: boolean;
 };
 
+/** How long Claude Code may take to say that it stopped its step, when its chat ends. */
+const STOP_MS = 1500;
+
 export class ClaudeSession implements ProviderSession {
   private readonly input = new AsyncQueue<SDKUserMessage>();
   private readonly mapper = new ClaudeMapper();
   private readonly pending = new Map<string, Pending>();
   private readonly abort = new AbortController();
   private query: Query | null = null;
+  /** Its Claude Code, and what that starts. */
+  private readonly family: Family;
   private ready: Promise<Query | null>;
   private isAlive = true;
   private recapSent = false;
@@ -439,6 +542,7 @@ export class ClaudeSession implements ProviderSession {
   ) {
     this.chosen = opts.model ?? null;
     this.permissionMode = opts.permissionMode;
+    this.family = chatFamily(opts.scope?.chatId);
     this.ready = this.start();
   }
 
@@ -662,8 +766,9 @@ export class ClaudeSession implements ProviderSession {
       const options: Options = {
         cwd: o.cwd,
         // A step that would change my about-me or rules asks, in every permission mode: Claude Code
-        // sends it to canUseTool, and Nightport always shows that card (memory-guard.ts). So does a
-        // step that acts on a page in my browser: Nightport then decides (a card, or a site I allowed).
+        // sends it to canUseTool, and Nightport always shows that card (memory-guard.ts). So does every
+        // step Nightport has a gate of its own for: on Auto, Claude Code allows most steps by itself, and
+        // Nightport would never hear of them. Nightport then decides (a card, or a yes I gave before).
         hooks: {
           PreToolUse: [
             {
@@ -679,6 +784,22 @@ export class ClaudeSession implements ProviderSession {
                         permissionDecisionReason: HUMAN_RULES_REFUSAL,
                       },
                     };
+                  if (opensStream(input.tool_name, input.tool_input, input.cwd || o.cwd))
+                    return {
+                      hookSpecificOutput: {
+                        hookEventName: 'PreToolUse' as const,
+                        permissionDecision: 'deny' as const,
+                        permissionDecisionReason: STREAM_REFUSAL,
+                      },
+                    };
+                  // For undo, and for a subagent's steps too. A command may run in another folder by now.
+                  if (o.scope.chatId !== undefined)
+                    await this.deps.steps?.beforeStep(
+                      o.scope.chatId,
+                      input.tool_name,
+                      input.tool_input,
+                      input.cwd || o.cwd,
+                    );
                   const memory =
                     memoryFiles.length > 0 && touchesMemory(input.tool_name, input.tool_input, memoryFiles, o.cwd);
                   const records =
@@ -688,7 +809,8 @@ export class ClaudeSession implements ProviderSession {
                     !records &&
                     this.permissionMode === 'fullAuto' &&
                     fullAutoAsks(input.tool_name, input.tool_input);
-                  if (!memory && !records && !dangerousInFullAuto && !isBrowserGated(input.tool_name)) return {};
+                  const gate = this.ownGate(input.tool_name);
+                  if (!memory && !records && !dangerousInFullAuto && !gate) return {};
                   return {
                     hookSpecificOutput: {
                       hookEventName: 'PreToolUse' as const,
@@ -697,9 +819,7 @@ export class ClaudeSession implements ProviderSession {
                         ? "Changes to the user's about-me and rules always ask."
                         : records
                           ? "A chat folder's attachments, transcript and logs ask before a step touches them."
-                          : dangerousInFullAuto
-                            ? 'Full auto still asks before what deletes, publishes, pays or sends a file.'
-                            : "Nightport decides on each step in the user's browser.",
+                          : (gate ?? 'Full auto still asks before what deletes, publishes, pays or sends a file.'),
                     },
                   };
                 },
@@ -713,7 +833,10 @@ export class ClaudeSession implements ProviderSession {
               hooks: [
                 async (input) => {
                   const chatId = o.scope.chatId;
-                  if (input.hook_event_name !== 'PostToolUse' || input.agent_id || chatId === undefined) return {};
+                  if (input.hook_event_name !== 'PostToolUse' || chatId === undefined) return {};
+                  const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : o.cwd;
+                  this.deps.steps?.afterStep(chatId, String(input.tool_name), input.tool_input, cwd);
+                  if (input.agent_id) return {};
                   const note = this.deps.crew?.tools?.nudge?.(chatId);
                   return note
                     ? { hookSpecificOutput: { hookEventName: 'PostToolUse' as const, additionalContext: note } }
@@ -766,7 +889,7 @@ export class ClaudeSession implements ProviderSession {
         yield* input;
       })();
       if (lab) this.mcpSent = JSON.stringify({ lab: true });
-      const q = sdk.query({ prompt, options });
+      const q = inFamily(this.family, () => sdk.query({ prompt, options }));
       this.query = q;
       void this.applyMcp(q).finally(openGate);
       void this.consume(q);
@@ -794,7 +917,7 @@ export class ClaudeSession implements ProviderSession {
     if (!sdk?.createSdkMcpServer || !sdk.tool) return null;
     const lab = () => {
       const l = this.deps.mcp?.lab();
-      if (!l) throw new Error('The lab is turned off for Claude chats (Settings, Tools and MCP).');
+      if (!l) throw new Error('The lab is turned off for Claude chats (Settings, Extra tools).');
       return l;
     };
     this.labServer ??= sdk.createSdkMcpServer({
@@ -1059,7 +1182,7 @@ export class ClaudeSession implements ProviderSession {
           return crew.startHelper(chatId, a);
         }),
       ),
-      // Not on the allowed list: Claude Code asks me on a card before each huddle.
+      // Not on the allowed list, and named in ownGate: a card before each huddle, in every mode.
       sdk.tool!(
         'start_huddle',
         START_HUDDLE_DESCRIPTION,
@@ -1074,7 +1197,7 @@ export class ClaudeSession implements ProviderSession {
             return crew.startHuddle(chatId, a);
           }),
       ),
-      // Not on the allowed list: always shows an Allow / Deny card before handing off to Ask Nightport.
+      // Not on the allowed list, and named in ownGate: always a card before handing off to Ask Nightport.
       sdk.tool!(
         'ask_assistant',
         ASK_ASSISTANT_DESCRIPTION,
@@ -1121,6 +1244,7 @@ export class ClaudeSession implements ProviderSession {
   private async consume(q: Query): Promise<void> {
     try {
       for await (const message of q) {
+        this.opts.onSign?.();
         // Skills found mid-session (a subfolder's own): the command list is replaced, as the SDK says.
         const m = message as { type?: string; subtype?: string; commands?: unknown };
         if (m.type === 'system' && m.subtype === 'commands_changed' && Array.isArray(m.commands))
@@ -1161,6 +1285,21 @@ export class ClaudeSession implements ProviderSession {
     return Boolean(o.matchedAskRule || o.autoModeUnchecked || o.defaultToNo);
   }
 
+  /** Why Nightport itself decides on this tool (ChatManager 'permission'), whatever the mode; null when it doesn't. */
+  private ownGate(tool: string): string | null {
+    // The reading ones too: a phone on USB asks before a look.
+    if (androidToolOf(tool) !== null) return 'Nightport decides on each step on an Android device.';
+    if (tool === CREW_TOOLS.huddle || tool === CREW_TOOLS.askAssistant)
+      return 'Nightport asks before each huddle, and before each request to Ask Nightport.';
+    if (isBrowserGated(tool)) return "Nightport decides on each step in the user's browser.";
+    // A tool server I added asks once per chat on Auto. In the other modes Claude Code asks by itself,
+    // and Full auto lets its routine steps go.
+    const trusted = this.permissionMode === 'auto' ? this.opts.trustedServers?.() : undefined;
+    return trusted && isUntrustedMcp(tool, trusted)
+      ? 'Nightport decides on the tools of a server the user added.'
+      : null;
+  }
+
   private canUseTool: CanUseTool = (tool, input, options) =>
     new Promise<PermissionResult>((resolve) => {
       // Its own artifacts folder and its sidebar folder's shared folder: where Claude writes without asking.
@@ -1179,6 +1318,9 @@ export class ClaudeSession implements ProviderSession {
         },
         { once: true },
       );
+      const canRemember = (options.suggestions?.length ?? 0) > 0 && !(options as AskMarks).suppressAlwaysAllowRule;
+      const rememberSummary = canRemember ? summarizeClaudeSuggestions(options.suggestions ?? []) : undefined;
+      const providerDescription = options.description ?? options.decisionReason;
       this.emit({
         kind: 'permission',
         request: {
@@ -1187,8 +1329,9 @@ export class ClaudeSession implements ProviderSession {
           tool,
           input,
           title: options.title,
-          description: options.description ?? options.decisionReason,
-          canRemember: (options.suggestions?.length ?? 0) > 0 && !(options as AskMarks).suppressAlwaysAllowRule,
+          ...(providerDescription ? { description: providerDescription, descriptionSource: 'provider' as const } : {}),
+          ...(rememberSummary ? { rememberSummary } : {}),
+          canRemember,
           ...(ClaudeSession.personOnly(options) ? { mustAsk: 'provider' as const } : {}),
         },
       });
@@ -1326,8 +1469,22 @@ export class ClaudeSession implements ProviderSession {
   close(): void {
     this.closedOnPurpose = true;
     this.isAlive = false;
-    this.input.close();
-    this.query?.close();
+    const end = () => {
+      this.input.close();
+      this.query?.close();
+    };
+    // The chat goes, or Nightport does: told to stop its step, Claude Code saves and ends at once. With only its
+    // input closed it would work on. Told once what runs is noted: it ends its command with all that is under it,
+    // and by then a browser of mine no longer is.
+    const { noting } = this.family;
+    if (noting)
+      void noting
+        .then(() => {
+          const stopped = this.query?.interrupt().catch(() => undefined);
+          return Promise.race([stopped, new Promise((r) => setTimeout(r, STOP_MS))]);
+        })
+        .finally(end);
+    else whenNoted(this.family, end);
   }
 }
 
@@ -1394,18 +1551,21 @@ export class ClaudeProvider implements Provider {
       if (!q) {
         const sdk = await (this.deps.loadSdk ?? loadClaudeSdk)();
         input = new AsyncQueue<SDKUserMessage>();
-        temp = sdk.query({
-          prompt: input,
-          options: {
-            cwd: o.cwd,
-            permissionMode: 'plan',
-            persistSession: false,
-            plugins: o.plugin ? [{ type: 'local', path: o.plugin, skipMcpDiscovery: true }] : undefined,
-            canUseTool: async () => ({ behavior: 'deny', message: 'No tools for this request.' }),
-            env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `nightport/${this.deps.appVersion}` },
-            pathToClaudeCodeExecutable: this.deps.executable,
-          },
-        });
+        const question = input;
+        temp = inFamily(appFamily, () =>
+          sdk.query({
+            prompt: question,
+            options: {
+              cwd: o.cwd,
+              permissionMode: 'plan',
+              persistSession: false,
+              plugins: o.plugin ? [{ type: 'local', path: o.plugin, skipMcpDiscovery: true }] : undefined,
+              canUseTool: async () => ({ behavior: 'deny', message: 'No tools for this request.' }),
+              env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `nightport/${this.deps.appVersion}` },
+              pathToClaudeCodeExecutable: this.deps.executable,
+            },
+          }),
+        );
         q = temp;
       }
       const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timed out')), 20_000));
@@ -1477,22 +1637,25 @@ export class ClaudeProvider implements Provider {
       if (!q) {
         const sdk = await (this.deps.loadSdk ?? loadClaudeSdk)();
         input = new AsyncQueue<SDKUserMessage>();
-        temp = sdk.query({
-          prompt: input,
-          options: {
-            cwd: tmpdir(),
-            permissionMode: 'plan',
-            persistSession: false,
-            settingSources: [],
-            canUseTool: async () => ({ behavior: 'deny', message: 'No tools for this request.' }),
-            env: {
-              ...process.env,
-              CLAUDE_AGENT_SDK_CLIENT_APP: `nightport/${this.deps.appVersion}`,
-              ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
+        const question = input;
+        temp = inFamily(appFamily, () =>
+          sdk.query({
+            prompt: question,
+            options: {
+              cwd: tmpdir(),
+              permissionMode: 'plan',
+              persistSession: false,
+              settingSources: [],
+              canUseTool: async () => ({ behavior: 'deny', message: 'No tools for this request.' }),
+              env: {
+                ...process.env,
+                CLAUDE_AGENT_SDK_CLIENT_APP: `nightport/${this.deps.appVersion}`,
+                ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
+              },
+              pathToClaudeCodeExecutable: this.deps.executable,
             },
-            pathToClaudeCodeExecutable: this.deps.executable,
-          },
-        });
+          }),
+        );
         q = temp;
       }
       const timeout = new Promise<never>((_, reject) =>
@@ -1543,21 +1706,23 @@ export class ClaudeProvider implements Provider {
 
   async oneShot(prompt: string, opts: { cwd: string; model?: string | null }): Promise<string> {
     const sdk = await (this.deps.loadSdk ?? loadClaudeSdk)();
-    const q = sdk.query({
-      prompt,
-      options: {
-        cwd: opts.cwd,
-        model: opts.model ?? undefined,
-        maxTurns: 1,
-        permissionMode: 'plan',
-        persistSession: false,
-        settingSources: [],
-        disallowedTools: ONE_SHOT_DISALLOWED,
-        canUseTool: async () => ({ behavior: 'deny', message: 'No tools for this request.' }),
-        env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `nightport/${this.deps.appVersion}` },
-        pathToClaudeCodeExecutable: this.deps.executable,
-      },
-    });
+    const q = inFamily(appFamily, () =>
+      sdk.query({
+        prompt,
+        options: {
+          cwd: opts.cwd,
+          model: opts.model ?? undefined,
+          maxTurns: 1,
+          permissionMode: 'plan',
+          persistSession: false,
+          settingSources: [],
+          disallowedTools: ONE_SHOT_DISALLOWED,
+          canUseTool: async () => ({ behavior: 'deny', message: 'No tools for this request.' }),
+          env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `nightport/${this.deps.appVersion}` },
+          pathToClaudeCodeExecutable: this.deps.executable,
+        },
+      }),
+    );
     let text = '';
     let error = '';
     try {

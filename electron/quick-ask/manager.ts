@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import type { Logger } from '../log';
 import { APP_ENTRY } from '../security-policy';
+import { shortcutShown } from '../shared/shortcut-keys';
 import type { ChatEventEnvelope, QuickAskScreenshot, QuickAskStatus } from '../shared/types';
 import {
   type CropRect,
@@ -24,10 +25,13 @@ import {
   setQuickAskSettings,
   validateQuickAskShortcut,
 } from './settings';
+import { keepEdgesSteady } from '../steady-edges';
 import { UserError } from '../store/repo';
 
 const OVERLAY_WIDTH = 640;
 const OVERLAY_HEIGHT = 460;
+/** The smallest it may be made. */
+const OVERLAY_MIN = { width: 480, height: 280 };
 const MAX_STORED_SHOTS = 6;
 
 interface StoredScreenshot {
@@ -182,7 +186,7 @@ export class QuickAskManager {
         this.registeredShortcut = shortcut;
         this.deps.log.info('quick_ask_shortcut_registered', { shortcut });
       } else {
-        this.shortcutError = `Could not register ${shortcut.replace('CommandOrControl', process.platform === 'darwin' ? 'Cmd' : 'Ctrl')}. Another app may already be using it.`;
+        this.shortcutError = `Could not register ${shortcutShown(shortcut, process.platform === 'darwin')}. Another app may already be using it.`;
         this.deps.log.warn('quick_ask_shortcut_failed', { shortcut });
       }
     } catch (e) {
@@ -196,8 +200,8 @@ export class QuickAskManager {
     const win = new BrowserWindow({
       width: OVERLAY_WIDTH,
       height: OVERLAY_HEIGHT,
-      minWidth: 480,
-      minHeight: 280,
+      minWidth: OVERLAY_MIN.width,
+      minHeight: OVERLAY_MIN.height,
       show: false,
       frame: false,
       resizable: true,
@@ -234,6 +238,13 @@ export class QuickAskManager {
     win.on('will-resize', (_e, { width, height }) => {
       this.size = { width, height };
     });
+    keepEdgesSteady(win, OVERLAY_MIN, screen);
+    // What it was asked to be may be too small, or counted in another screen's scaling: this is what it became.
+    if (process.platform === 'win32')
+      win.on('resized', () => {
+        const { width, height } = win.getBounds();
+        this.size = { width, height };
+      });
     if (process.platform === 'linux')
       win.on('resize', () => {
         const { width, height } = win.getBounds();

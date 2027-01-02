@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';
 import { LinkCore, type EventSink, type LinkApi, type LinkCall } from '../../electron/link/core';
+import { riskOf } from '../../electron/shared/risk';
 import { phoneInput, phoneOutput, phonePath, phonePermission, phoneText } from '../../electron/link/phone-safe';
 import { LINK_DEVICES_KEY, LinkService } from '../../electron/link/service';
 import { Devices, LINK_KEY_LAPSE_MS, type Device } from '../../electron/remote/devices';
@@ -97,7 +98,7 @@ describe('the link core: routes as plain functions of (deviceId, call)', () => {
     const { deviceId } = pair();
     expect(await core.handle(deviceId, get('/api/v1/hello'))).toEqual({
       status: 200,
-      body: { ok: true, data: { pcName: 'Demo PC' } },
+      body: { ok: true, data: { pcName: 'Demo PC', mayApproveAway: true, samePhone: true } },
     });
     expect(await core.handle(deviceId, get('/api/v1/chats/7/messages', { limit: '5' }))).toEqual({
       status: 200,
@@ -122,7 +123,7 @@ describe('the link core: routes as plain functions of (deviceId, call)', () => {
     const failed = await core.handle(deviceId, post('/api/v1/chats/7/huddle', {}));
     expect(failed).toEqual({
       status: 500,
-      body: { ok: false, error: 'Something went wrong on the PC.', code: 'failed' },
+      body: { ok: false, error: 'Something went wrong on your computer.', code: 'failed' },
     });
     expect(await core.handle('000000000000', get('/api/v1/hello'))).toMatchObject({
       status: 401,
@@ -230,8 +231,34 @@ describe('the link core: events and the replay buffer', () => {
     const second = sink();
     core.subscribe(deviceId, after, second);
     expect(first.ended).toBe(true);
-    expect(second.lines).toEqual([{ seq: after + 1, chatId: '7', event: { kind: 'busy', busy: false } }]);
+    expect(second.lines).toEqual([
+      { seq: after + 1, chatId: '7', event: { kind: 'busy', busy: false } },
+      // And what it may do now, as that may have changed while it was away.
+      { chatId: null, event: { kind: 'rights', mayApproveAway: true } },
+    ]);
     expect(core.watching).toBe(1);
+  });
+
+  it('tells a phone at once when its switch is turned, and no other phone', () => {
+    const a = pair('192.0.2.10', 'Phone A');
+    const b = pair('192.0.2.10', 'Phone B');
+    const sa = sink();
+    const sb = sink();
+    core.subscribe(a.deviceId, null, sa);
+    core.subscribe(b.deviceId, null, sb);
+    const seq = core.lastSeq;
+    for (const on of [false, true]) {
+      devices.setApproveRemote(a.deviceId, on);
+      core.tellRights(a.deviceId);
+      expect(sa.lines.at(-1)).toEqual({ chatId: null, event: { kind: 'rights', mayApproveAway: on } });
+    }
+    expect(sb.lines).toHaveLength(1);
+    // Nothing to replay: a phone that comes back is told how it is then.
+    expect(core.lastSeq).toBe(seq);
+    devices.setApproveRemote(a.deviceId, false);
+    const back = sink();
+    core.subscribe(a.deviceId, seq, back);
+    expect(back.lines).toEqual([{ chatId: null, event: { kind: 'rights', mayApproveAway: false } }]);
   });
 
   it('drops a phone that falls too far behind, and sends a big event as a reload', () => {
@@ -274,7 +301,7 @@ describe('what leaves the PC for a phone', () => {
 
   it('an absolute path becomes its folder and name, never the drive or the home folder', () => {
     expect(phonePath('C:\\Users\\demo\\projects\\harbor\\src\\dock.ts', home)).toBe('src/dock.ts');
-    expect(phonePath('C:\\Users\\demo', home)).toBe('the PC');
+    expect(phonePath('C:\\Users\\demo', home)).toBe('your computer');
     expect(phonePath('C:\\Users\\someone\\notes.txt')).toBe('notes.txt');
     expect(phonePath('/home/demo/harbor/README.md')).toBe('harbor/README.md');
     expect(phonePath('\\\\nas\\share\\builds\\out.zip')).toBe('builds/out.zip');
@@ -356,6 +383,21 @@ describe('what leaves the PC for a phone', () => {
     });
   });
 
+  it('a phone from before 2.0 gets the warning label it knows', () => {
+    const sent = (command: string) =>
+      phonePermission({
+        requestId: 'r1',
+        toolUseId: 't1',
+        tool: 'Bash',
+        input: { command },
+        canRemember: false,
+        risk: riskOf({ command }) ?? undefined,
+      }).risk;
+    expect(riskOf({ command: 'shutdown /s /t 0' })?.label).toBe('Changes this computer');
+    expect(sent('shutdown /s /t 0')).toEqual({ label: 'Changes this PC', once: true });
+    expect(sent('rm -rf build')).toEqual({ label: 'Deletes files', once: true });
+  });
+
   it("a card has room for a long command, and one that still doesn't fit is the PC's to allow", () => {
     const card = (tool: string, input: unknown) =>
       phonePermission({ requestId: 'r1', toolUseId: 't1', tool, input, canRemember: false }, home) as {
@@ -383,6 +425,7 @@ describe('what leaves the PC for a phone', () => {
 describe('the paired phones', () => {
   it("a link phone's key lapses after 90 days unused; a list without a lapse keeps it", () => {
     const { deviceId, deviceKey } = pair();
+    expect(devices.check(deviceKey)?.first).toBe(true);
     clock += LINK_KEY_LAPSE_MS - 60_000;
     expect(devices.check(deviceKey)?.device.id).toBe(deviceId);
     // Used again: the 90 days start over.
@@ -453,6 +496,15 @@ describe('the link service on the core', () => {
     });
     return (r.body as { data: { deviceId: string; deviceKey: string } }).data;
   };
+
+  it('the switch in Settings reaches the phone', () => {
+    const service = make();
+    const { deviceId } = pairOn(service);
+    const s = sink();
+    service.core.subscribe(deviceId, null, s);
+    service.setApproveRemote(deviceId, false);
+    expect(s.lines[1]).toEqual({ chatId: null, event: { kind: 'rights', mayApproveAway: false } });
+  });
 
   it('events are published with the link on and no server listening, and with only a relay on', async () => {
     const service = make();
@@ -552,11 +604,17 @@ describe('the link service on the core', () => {
     let service = make();
     const a = pairOn(service);
     const b = pairOn(service);
-    const fp = service.status().fingerprint;
+    // Settings asks for the state whenever it opens: that alone makes no key.
+    expect(service.status().fingerprint).toBeNull();
+    expect(secret).toBeNull();
+    // As the server does when it starts to listen.
+    const serve = (s: LinkService) => (s as unknown as { cert(): { fingerprint: string } }).cert().fingerprint;
+    const fp = serve(service);
+    expect(service.status().fingerprint).toBe(fp);
     // The key is lost: a new certificate, the same phones.
     secret = null;
     service = make();
-    expect(service.status().fingerprint).not.toBe(fp);
+    expect(serve(service)).not.toBe(fp);
     expect(service.status().devices.map((d) => d.id)).toEqual([a.deviceId, b.deviceId]);
     expect((settings.get(LINK_DEVICES_KEY) as Device[]).length).toBe(2);
     expect(service.core.authenticate(a.deviceKey, '192.0.2.10').id).toBe(a.deviceId);

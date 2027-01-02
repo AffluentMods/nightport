@@ -19,7 +19,7 @@ vi.mock('../../src/chat/useChat', () => ({
   useChat: () => ({ snap: page.snap, replaceChat: vi.fn(), loadMore: vi.fn(), failed: false, retry: vi.fn() }),
 }));
 vi.mock('../../src/public-ui/profilesStore', () => ({
-  useProfilesStore: () => ({ loaded: true, profiles: [], profileById: new Map() }),
+  useProfilesStore: () => ({ loaded: true, profiles: [], versions: [], profileById: new Map() }),
 }));
 vi.mock('../../src/claudeAccounts', async (real) => ({
   ...(await real<object>()),
@@ -32,7 +32,9 @@ vi.mock('../../src/recording', () => ({
 }));
 
 import { Redactor } from '../../electron/shared/recording';
-import { ChatPane, ComposerControlBar } from '../../src/components/ChatPane';
+import { ChatPane } from '../../src/components/ChatPane';
+import { answererDisplayName } from '../../src/components/chat20/aiPermissions';
+import { WhoAnswersPopover } from '../../src/components/chat20/ChatPopups';
 import { Composer } from '../../src/components/Composer';
 import { draw, words } from '../fakes/page-hooks';
 
@@ -80,11 +82,15 @@ const pane = (more: Partial<PaneProps> = {}) => {
     ...drawn,
     header: () => drawn.find((p) => p.className === 'chat-header')!.children,
     controls: () => box().controls,
-    who: () => {
-      const bar = box().controls as Node;
-      expect(bar.type).toBe(ComposerControlBar);
-      const rendered = ComposerControlBar(bar.props as Parameters<typeof ComposerControlBar>[0]);
-      return all(rendered).find((n) => n.props!.className === 'chat-who')!.props!;
+    /** The button beside the message box that says who answers. */
+    who: () => all(box().controls).find((n) => n.props!['data-testid'] === 'model-button')!.props!,
+    /** The list it opens. */
+    list: () => {
+      const open = () => all(box().controls).find((n) => n.type === WhoAnswersPopover);
+      if (!open())
+        (all(box().controls).find((n) => n.props!['data-testid'] === 'model-button')!.props!.onClick as () => void)();
+      drawn.props({});
+      return open()!.props as unknown as Parameters<typeof WhoAnswersPopover>[0];
     },
   };
 };
@@ -132,26 +138,27 @@ describe("the chat's top line", () => {
 });
 
 describe('who answers', () => {
-  const account = (p: ReturnType<typeof pane>) => all(p.who().children).find((n) => words(n) === 'Work')!;
-
-  it("is beside the model; the account's name shows only when there are several", () => {
-    expect(words(pane().who().children)).toBe('Claude (Work) Switch account or AI');
-    expect(account(pane()).props!.className).toBe('visually-hidden');
+  const several = () => {
     page.accounts = [...page.accounts, { id: 'b', name: 'Home', isDefault: false }];
-    const menu = pane();
-    expect(account(menu).props!.className).toBe('chat-who-account');
-    expect(menu.who().testId).toBe('chat-who');
-    expect(menu.who().label).toContain('Switch account or AI. Claude (Work)');
+  };
+
+  it("is beside the message box; the account's name shows only when there are several", () => {
+    expect(words(pane().who().children)).toBe('Claude');
+    several();
+    const p = pane();
+    expect(words(p.who().children)).toBe('Claude (Work)');
+    expect(p.who().title).toContain('Claude (Work)');
   });
 
-  it('is marked in the second chat of a split too, for the eye only', () => {
-    const p = pane({ secondary: true });
-    expect(words(p.who().children)).toBe('Claude (Work) Switch account or AI');
-    expect(p.who().testId).toBeUndefined();
+  it('the list names the one that answers, and each other one once', () => {
+    several();
+    const list = pane().list();
+    expect(list.name).toBe('Claude (Work)');
+    expect(list.others.map(answererDisplayName)).toEqual(['Claude (Home)', 'ChatGPT', 'Gemini', 'Private AI']);
   });
 
   it('hides the names as soon as recording mode goes on, and shows them again after', () => {
-    page.accounts = [...page.accounts, { id: 'b', name: 'Home', isDefault: false }];
+    several();
     const p = pane();
     const mask = page.recording.redactor as Redactor;
     const turn = (on: boolean) => {
@@ -160,12 +167,14 @@ describe('who answers', () => {
       p.props({});
     };
     turn(true);
-    expect(`${words(p.who().children)} ${String(p.who().label)}`).not.toContain('Work');
+    expect(`${words(p.who().children)} ${String(p.who().title)}`).not.toContain('Work');
+    const list = p.list();
+    expect(`${list.name} ${list.others.map((o) => o.name).join()}`).not.toMatch(/Work|Home/);
     expect(JSON.stringify(p.find('chat-open-crew'), (k, v) => (k === '_owner' ? undefined : v))).not.toContain(
       'harbor-shop',
     );
     turn(false);
-    expect(words(p.who().children)).toBe('Claude (Work) Switch account or AI');
+    expect(words(p.who().children)).toBe('Claude (Work)');
   });
 });
 

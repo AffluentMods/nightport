@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { RELEASE_NOTES, type ReleaseNoteEntry } from '../../electron/shared/release-notes';
 import { Icon } from './Icon';
 import './whats-new.css';
@@ -59,14 +59,18 @@ export function WhatsNewDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
-    if (open && !dlg.open) {
-      dlg.showModal();
-    } else if (!open && dlg.open) {
+    const from = document.activeElement;
+    if (!dlg.open) dlg.showModal();
+    return () => {
       dlg.close();
-    }
+      // It may have left the page by now, and then the browser gives the focus back to nobody.
+      const at = document.activeElement;
+      if ((!at || at === document.body) && from instanceof HTMLElement && from.isConnected)
+        from.focus({ preventScroll: true });
+    };
   }, [open]);
 
   if (!open) return null;

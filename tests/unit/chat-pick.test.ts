@@ -52,6 +52,11 @@ describe('the chats "Send to another chat" lists', () => {
     ]);
   });
 
+  it('finds ChatGPT by its name and by the one it had', () => {
+    const chats = [chat(2, 'Login page', { provider: 'codex' }), chat(3, 'Forecast')];
+    for (const words of ['chatgpt', 'Codex']) expect(ids(words, chats)).toEqual([['found', 2]]);
+  });
+
   it('lists every chat, not only the last few', () => {
     const many = Array.from({ length: 80 }, (_, i) => chat(i + 2, `Chat number ${i}`));
     expect(pickChats('', from, many).flatMap((g) => g.chats)).toHaveLength(80);

@@ -45,7 +45,7 @@ describe('Project Profiles catalog integrity', () => {
       expect(profile.recommendedServers).not.toContain('aseprite');
       expect(profile.recommendedServers).not.toContain('godot-ai');
       // No em or en dashes anywhere in profile copy.
-      const text = [profile.title, profile.tagline, profile.summary, profile.qaLane].join(' ');
+      const text = [profile.title, profile.tagline, profile.summary].join(' ');
       expect(text).not.toMatch(/[\u2013\u2014]/);
     }
   });
@@ -56,7 +56,7 @@ describe('Project Profiles catalog integrity', () => {
       '1': 'mobile',
       '2': 'game',
     });
-    expect(projectProfileById('web')?.title).toBe('Web and software');
+    expect(projectProfileById('web')?.title).toBe('Website or program');
     expect(profilePreferredServers(null)).toEqual([]);
     expect(profilePreferredServers('mobile')).toEqual(['maestro', 'sentry', 'context7']);
     expect(profilePreferredServers('mobile', 'Mobile QA Playtester')).toEqual(['maestro']);

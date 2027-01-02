@@ -82,10 +82,13 @@ function ConfirmView({ ask, onDone }: { ask: Ask; onDone(ok: boolean): void }) {
 
   useLayoutEffect(() => {
     // A real modal: it opens above any other dialog, which a plain layer would sit under, unseen.
-    if (dialog.current && !dialog.current.open) dialog.current.showModal();
+    const modal = dialog.current;
+    if (modal && !modal.open) modal.showModal();
     box.current?.querySelector<HTMLButtonElement>(ask.danger ? '[data-cancel]' : '[data-confirm]')?.focus();
     const back = from.current;
     return () => {
+      // While it is open, the page behind it takes no focus.
+      modal?.close();
       if (back?.isConnected) back.focus();
     };
   }, [ask.danger]);

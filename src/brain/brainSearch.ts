@@ -110,3 +110,20 @@ export function projectsByLatest(nodes: readonly GraphNode[]): ProjectLine[] {
   }
   return [...lines.values()].sort((a, b) => b.time - a.time || a.node.label.localeCompare(b.node.label));
 }
+
+const WEEK_MS = 7 * 86_400_000;
+
+/** A project in three numbers: its chats, its notes and docs, and its files that changed in the last seven days. */
+export function projectThisWeek(
+  graph: KnowledgeGraph,
+  project: GraphNode,
+  now = Date.now(),
+): { chats: number; notes: number; files: number } {
+  const out = { chats: 0, notes: 0, files: 0 };
+  for (const n of nodesOfProject(graph, project)) {
+    if (n.type === 'chat') out.chats++;
+    else if (n.type === 'note' || n.type === 'doc') out.notes++;
+    else if (n.type === 'file' && n.time >= now - WEEK_MS) out.files++;
+  }
+  return out;
+}

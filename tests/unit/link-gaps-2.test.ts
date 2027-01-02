@@ -215,7 +215,7 @@ describe('phone gaps part 2: #5 guest chat approvals', () => {
     expect(huddles[0]!.waiting).toHaveLength(1);
     const w = huddles[0]!.waiting[0]!;
     expect(w.chatId).toBe('42');
-    expect(w.name).toBe('Codex');
+    expect(w.name).toBe('ChatGPT');
     expect(w.provider).toBe('codex');
     expect(w.request.requestId).toBe('req-guest-1');
     expect(w.request.risk).toEqual({ label: 'Deletes files', once: true });
@@ -303,7 +303,11 @@ describe('phone gaps part 2: #5 guest chat approvals', () => {
     const answer = (allow: boolean) =>
       request('POST', port, key, '/api/v1/chats/42/permission', { requestId: 'req-long', allow });
     const yes = await answer(true);
-    expect(yes).toMatchObject({ status: 403, code: 'forbidden', error: expect.stringContaining('allow it on the PC') });
+    expect(yes).toMatchObject({
+      status: 403,
+      code: 'forbidden',
+      error: expect.stringContaining('allow it on your computer'),
+    });
     expect(calls.some((c) => c.channel === 'chats:answerPermission')).toBe(false);
     expect((await answer(false)).status).toBe(200);
     expect(calls.filter((c) => c.channel === 'chats:answerPermission')).toHaveLength(1);

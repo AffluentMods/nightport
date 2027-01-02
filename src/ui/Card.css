@@ -1,0 +1,29 @@
+.ui-card {
+  background: var(--color-raised);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 14px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ui-card.is-padded {
+  padding: 20px;
+}
+
+.ui-card.tone-ok {
+  border-color: color-mix(in oklch, var(--color-ok) 40%, var(--color-border-subtle));
+}
+
+.ui-card.tone-warn {
+  border-color: color-mix(in oklch, var(--color-warn) 45%, var(--color-border-subtle));
+  background: color-mix(in oklch, var(--color-warn-soft) 55%, var(--color-raised));
+}
+
+.ui-card.tone-danger {
+  border-color: color-mix(in oklch, var(--color-danger) 45%, var(--color-border-subtle));
+  background: color-mix(in oklch, var(--color-danger-soft) 50%, var(--color-raised));
+}
+
+.ui-card.tone-brand {
+  border-color: color-mix(in oklch, var(--color-brand) 45%, var(--color-border-subtle));
+}

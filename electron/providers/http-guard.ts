@@ -34,7 +34,7 @@ export async function providerFetch(
     }
     if (!addresses.length || addresses.some((a) => !isLocalHost(a.address)))
       throw new TransportError(
-        `${u.hostname} isn't on this PC or its local network, so it needs https:// (plain http only goes to local addresses).`,
+        `${u.hostname} isn't on this computer or its local network, so it needs https:// (plain http only goes to local addresses).`,
       );
   } else if (u.protocol !== 'https:') throw new TransportError('Only http and https addresses can be used.');
   return fetchImpl(url, { ...init, redirect: 'error' });

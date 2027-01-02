@@ -4,63 +4,58 @@
 	import { page } from '$app/state';
 	import Mark from '$lib/components/Mark.svelte';
 	import { DISCORD_URL, LEGAL_LINE, REPO_URL, SPONSORS_URL } from '$lib/site.js';
+	import { DEMO_URL, HAS_DEMO } from '$lib/demo.js';
 	import { LATEST_VERSION } from '$lib/latest.js';
 
 	let { children } = $props();
 
 	const version = $derived(page.data?.release?.version ?? LATEST_VERSION);
 
-	const product = $derived([
-		{ href: '/start', label: 'Set up with AI', note: 'Copy a prompt and browse the help library' },
-		{ href: '/compare', label: 'Compare', note: 'Orca, T3 Code and other AI tools' },
-		{ href: '/features', label: 'Features', note: 'Everything it does, on one page' },
-		{ href: '/#tour', label: 'Tour', note: 'Explore five real workflows' },
-		{ href: '/docs/security', label: 'Privacy and security', note: 'What leaves your computer, and what never does' },
-		{ href: '/download', label: 'Download', note: 'Windows, macOS and Linux, with checksums' }
-	].filter((item) => item.href !== '/#tour' || page.url.pathname !== '/'));
-
 	const nav = [
+		{ href: '/features', label: 'Features' },
+		{ href: '/start', label: 'Get started' },
+		{ href: '/compare', label: 'Compare' },
 		{ href: '/pricing', label: 'Pricing' },
-		{ href: '/changelog', label: 'Changelog' },
-		{ href: '/docs', label: 'Docs' },
-		{ href: '/support', label: 'Support' }
+		{ href: '/docs', label: 'Docs' }
 	];
+	// The small menu has room for what the bar leaves to the footer.
+	const more = [
+		{ href: '/download', label: 'Download' },
+		{ href: '/support', label: 'Support' },
+		{ href: '/changelog', label: "What's new" }
+	];
+	const demo = HAS_DEMO ? [{ href: DEMO_URL, label: 'Live demo', rel: 'external' }] : [];
 
 	const footer = [
 		{
-			title: 'Product',
+			title: 'The app',
 			links: [
+				...demo,
 				{ href: '/features', label: 'Features' },
-				{ href: '/compare', label: 'Compare apps' },
-				{ href: '/pricing', label: 'Pricing' },
 				{ href: '/download', label: 'Download' },
-				{ href: '/changelog', label: 'Changelog' }
+				{ href: '/pricing', label: 'Pricing' },
+				{ href: '/compare', label: 'Compare' },
+				{ href: '/changelog', label: "What's new" }
 			]
 		},
 		{
-			title: 'Resources',
+			title: 'Help',
 			links: [
-				{ href: '/start', label: 'Set up with AI' },
-				{ href: '/docs', label: 'Your first ten minutes' },
-				{ href: '/faq', label: 'Questions and answers' },
+				{ href: '/start', label: 'Get started' },
+				{ href: '/docs', label: 'Docs' },
+				{ href: '/faq', label: 'Questions' },
 				{ href: '/support', label: 'Support' },
-				{ href: DISCORD_URL, label: 'Discord', external: true },
-				{ href: REPO_URL, label: 'Source on GitHub', external: true }
+				{ href: DISCORD_URL, label: 'Discord', external: true }
 			]
 		},
 		{
-			title: 'Trust',
+			title: 'Privacy and terms',
 			links: [
-				{ href: '/docs/security', label: 'Privacy and security in the app' },
-				{ href: '/security-disclosure', label: 'Report a security problem' },
-				{ href: '/subprocessors', label: 'Outside services' }
-			]
-		},
-		{
-			title: 'Legal',
-			links: [
+				{ href: '/docs/security', label: 'What leaves your computer' },
 				{ href: '/privacy', label: 'Privacy' },
 				{ href: '/terms', label: 'Terms' },
+				{ href: '/subprocessors', label: 'Outside services' },
+				{ href: '/security-disclosure', label: 'Report a security problem' },
 				{ href: '/account', label: 'Your account' },
 				{ href: '/delete-account', label: 'Delete your account' }
 			]
@@ -82,21 +77,6 @@
 
 		<nav class="nav-wide" aria-label="Main">
 			<ul>
-				<li>
-					<div class="menu">
-						<button popovertarget="products">Product <span class="caret" aria-hidden="true"></span></button>
-						<ul class="menu-panel" id="products" popover="auto">
-							{#each product as p (p.href)}
-								<li>
-									<a href={p.href}>
-										<span class="menu-label">{p.label}</span>
-										<span class="menu-note">{p.note}</span>
-									</a>
-								</li>
-							{/each}
-						</ul>
-					</div>
-				</li>
 				{#each nav as item (item.href)}
 					<li>
 						<a href={item.href} aria-current={current(item.href) ? 'page' : undefined}>{item.label}</a>
@@ -115,14 +95,13 @@
 			</ul>
 		</nav>
 
-		<a class="build" href="/changelog#v{version}" aria-label="Release notes for version {version}">v{version}</a>
 		<a class="btn btn-small dl" href="/download">Download</a>
 
 		<div class="menu menu-small">
 			<button popovertarget="navigation">Menu</button>
 			<ul class="menu-panel" id="navigation" popover="auto">
-				{#each [...product, ...nav] as p (p.href)}
-					<li><a href={p.href}><span class="menu-label">{p.label}</span></a></li>
+				{#each [...demo, ...nav, ...more] as p (p.href)}
+					<li><a href={p.href} rel={'rel' in p ? p.rel : undefined}><span class="menu-label">{p.label}</span></a></li>
 				{/each}
 				<li><a href={REPO_URL} rel="noopener noreferrer"><span class="menu-label">GitHub</span></a></li>
 			</ul>
@@ -142,8 +121,7 @@
 				<span>Nightport</span>
 			</a>
 			<p class="muted small">
-				One desktop for your AI team. Free and open source under the
-				GPL-3.0.
+				Claude, ChatGPT, Gemini and a free AI on your computer, in one app. Free and open source under the GPL-3.0.
 			</p>
 			<p class="small"><a href={SPONSORS_URL} rel="noopener noreferrer">Sponsor Nightport on GitHub</a></p>
 		</div>
@@ -154,7 +132,7 @@
 					<ul>
 						{#each col.links as l (l.href)}
 							<li>
-								<a href={l.href} rel={'external' in l && l.external ? 'noopener noreferrer' : undefined}>{l.label}</a>
+								<a href={l.href} rel={'rel' in l ? l.rel : 'external' in l && l.external ? 'noopener noreferrer' : undefined}>{l.label}</a>
 							</li>
 						{/each}
 					</ul>
@@ -173,20 +151,14 @@
 		position: sticky;
 		top: 0;
 		z-index: 20;
-		background: rgb(9 10 14 / 0.92);
+		background: #0a0c19;
 		border-bottom: 1px solid var(--color-border-subtle);
-	}
-	@supports (backdrop-filter: blur(1px)) {
-		.site-header {
-			background: rgb(9 10 14 / 0.78);
-			backdrop-filter: blur(12px) saturate(140%);
-		}
 	}
 	.bar {
 		display: flex;
 		align-items: center;
 		gap: 14px;
-		min-height: 74px;
+		min-height: 64px;
 	}
 	.brand {
 		min-height:44px;
@@ -234,25 +206,11 @@
 		color: var(--color-text);
 	}
 	.menu > button { background: transparent; border: 0; font-family: inherit; }
-	.caret {
-		width: 7px;
-		height: 7px;
-		border-right: 1.5px solid currentColor;
-		border-bottom: 1.5px solid currentColor;
-		transform: translateY(-2px) rotate(45deg);
-		transition: transform 160ms var(--ease);
-	}
-	.menu:has(:popover-open) .caret {
-		transform: translateY(1px) rotate(225deg);
-	}
-	.nav-wide button { anchor-name: --product-button; }
 	.menu-panel:popover-open { display: grid; }
 	.menu-panel {
 		position: fixed;
-		inset: 68px auto auto 40%;
-		left: anchor(--product-button left, 40%);
+		inset: 60px 14px auto auto;
 		gap: 2px;
-		width: 300px;
 		max-height: calc(100dvh - 84px);
 		overflow-y:auto;
 		margin: 0;
@@ -279,11 +237,6 @@
 		font-weight: 550;
 		font-size: 15px;
 	}
-	.menu-note {
-		color: var(--color-text-3);
-		font-size: 13.5px;
-		line-height: 1.4;
-	}
 	.gh svg {
 		flex: none;
 	}
@@ -294,8 +247,6 @@
 		display: none;
 	}
 	.menu-small .menu-panel {
-		left: auto;
-		right: 14px;
 		width: min(300px, calc(100vw - 32px));
 	}
 
@@ -316,7 +267,7 @@
 	}
 
 	.site-footer {
-		margin-top: var(--section-sm);
+		margin-top: clamp(56px, 4vw + 32px, 96px);
 		background: var(--color-ground-deep);
 		border-top: 1px solid var(--color-border-subtle);
 	}
@@ -335,7 +286,7 @@
 	}
 	.foot-links {
 		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 32px;
 	}
 	.foot-col h2 {
@@ -382,16 +333,9 @@
 		}
 	}
 
-	.dl { min-height:44px; border-radius:10px; background:var(--color-brand); color:#0b1020; box-shadow:0 3px 16px #8ab3ff20; font-weight:620; }
-	.dl:hover { background:#c6d5ff; color:#0b1430; }
+	.dl { min-height: 44px; background: var(--color-brand); border-color: var(--color-brand); color: var(--color-on-brand); font-weight: 600; }
+	.dl:hover { background: var(--color-brand-hover); border-color: var(--color-brand-hover); }
 	@media(max-width:420px) { .bar { gap:8px; padding-inline:14px } .brand { font-size:18px; gap:6px } .dl { padding-inline:10px } }
 
-	main:has(:global(.harbor)) + .site-footer { margin-top:0 }
 	@media(max-width:360px) { .menu-small > button { padding-inline:4px } .bar { gap:5px } }
-	.build {display:none}
-	@media(min-width:1100px){
-		.build {display:inline-flex;align-items:center;gap:8px;color:var(--color-text-2);font:13px ui-monospace,monospace;text-decoration:none;min-height:44px;margin-left:auto}
-		.build::before {content:'';width:6px;height:6px;background:#70dda9;box-shadow:0 0 9px #55e69e66;border-radius:100%}
-		.build:hover {color:white}
-	}
 </style>

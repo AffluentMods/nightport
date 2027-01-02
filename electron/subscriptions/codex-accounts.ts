@@ -4,7 +4,7 @@
 // (cli_auth_credentials_store = "file"), so it never shares the system keyring with another
 // account. Nightport never reads the sign-in itself, and nothing switches accounts on its own. No
 // Electron imports.
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { type Store, UserError } from '../store/repo';
 
@@ -29,7 +29,22 @@ const slug = (name: string) =>
 export const CODEX_ACCOUNT_CONFIG =
   '# Made by Nightport for this Codex account. Its sign-in stays in this folder.\ncli_auth_credentials_store = "file"\n';
 
+/** Only an empty folder goes, or one that holds nothing but what Nightport wrote: whatever a program left stays. */
+function removeEmpty(dir: string): void {
+  try {
+    const config = path.join(dir, 'config.toml');
+    if (readdirSync(dir).join() === 'config.toml' && readFileSync(config, 'utf8') === CODEX_ACCOUNT_CONFIG)
+      rmSync(config);
+    rmdirSync(dir);
+  } catch {
+    // Not empty, or gone already.
+  }
+}
+
 export class CodexAccounts {
+  /** Added while Nightport runs and not signed in to yet, and whether its folder was made for it. */
+  private readonly fresh = new Map<string, boolean>();
+
   constructor(
     private readonly store: Store,
     /** Where the added accounts live: <data folder>\codex-accounts\<id>. */
@@ -50,7 +65,7 @@ export class CodexAccounts {
   get(id: string | null): CodexAccount {
     const want = id ?? CODEX_DEFAULT_ID;
     const a = this.list().find((x) => x.id === want);
-    if (!a) throw new UserError("That Codex account isn't in Settings any more.");
+    if (!a) throw new UserError("That ChatGPT account isn't in Settings any more.");
     return a;
   }
 
@@ -65,13 +80,15 @@ export class CodexAccounts {
     if (!clean) throw new UserError('Give the account a name.');
     const extra = this.extra();
     if (this.list().some((a) => a.name.toLowerCase() === clean.toLowerCase()))
-      throw new UserError(`There's already a Codex account called ${clean}.`);
+      throw new UserError(`There's already a ChatGPT account called ${clean}.`);
     let id = `codex-${slug(clean)}`;
     for (let n = 2; id === CODEX_DEFAULT_ID || extra.some((a) => a.id === id); n++) id = `codex-${slug(clean)}-${n}`;
     const dir = path.join(this.root, id);
+    const made = !existsSync(dir);
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, 'config.toml'), CODEX_ACCOUNT_CONFIG);
     this.store.setSetting(LIST_KEY, [...extra, { id, name: clean }]);
+    this.fresh.set(id, made);
     return this.get(id);
   }
 
@@ -79,7 +96,7 @@ export class CodexAccounts {
     const clean = name.trim();
     if (!clean) throw new UserError('Give the account a name.');
     if (this.list().some((a) => a.id !== id && a.name.toLowerCase() === clean.toLowerCase()))
-      throw new UserError(`There's already a Codex account called ${clean}.`);
+      throw new UserError(`There's already a ChatGPT account called ${clean}.`);
     if (id === CODEX_DEFAULT_ID) this.store.setSetting('codexDefaultName', clean);
     else {
       this.get(id);
@@ -103,6 +120,30 @@ export class CodexAccounts {
       LIST_KEY,
       this.extra().filter((a) => a.id !== id),
     );
+    this.fresh.delete(id);
     rmSync(dir, { recursive: true, force: true });
+  }
+
+  isNew(id: string): boolean {
+    return this.fresh.has(id);
+  }
+
+  settled(id: string): void {
+    this.fresh.delete(id);
+  }
+
+  /** The sign-in it was added for didn't happen: out of the list again, and its folder when it is ours and empty. */
+  takeBack(id: string): boolean {
+    const made = this.fresh.get(id);
+    if (made === undefined) return false;
+    this.fresh.delete(id);
+    const all = this.extra();
+    if (!all.some((a) => a.id === id)) return false;
+    this.store.setSetting(
+      LIST_KEY,
+      all.filter((a) => a.id !== id),
+    );
+    if (made) removeEmpty(path.join(this.root, id));
+    return true;
   }
 }

@@ -25,6 +25,7 @@ import { GAME_PROOF_DEF, GAME_PROOF_TOOL, proofArgs } from '../games/proof-tool'
 import { GAME_RUN_TOOL, GAME_STATE_TOOL, GAME_TOOL_DEFS, gameRunArgs, gameStateArgs } from '../games/tools';
 import { TEAM_GAME_DEF, TEAM_TOOL, TEAM_TOOL_DEF, teamArgs } from './team-tool';
 import type { CrewBridge } from './crew-bridge';
+import type { ReadingTools } from '../subscriptions/codex-reading';
 import { CATALOG_FIND, CATALOG_USE, catalogToolDefs, findTools, foundText, type McpHub } from '../mcp/hub';
 
 /** What a Codex or Gemini chat can reach through Nightport's pipe. */
@@ -61,6 +62,8 @@ export class ChatSeat {
     private readonly onEvent: (e: ChatEvent) => void,
     /** The chat's project: it gets the Settings servers that are for every chat or for this project. */
     private readonly projectId?: number,
+    /** The tools it reads with, for as long as it has no shell of its own. */
+    private readonly reading?: () => ReadingTools | null,
   ) {}
 
   get address(): string {
@@ -115,9 +118,16 @@ export class ChatSeat {
         defs.unshift((game ? TEAM_GAME_DEF : TEAM_TOOL_DEF) as unknown as PipeToolDef);
       // The same for a game's project, its checks and what its work has to show.
       if (game) defs.unshift(...([...GAME_TOOL_DEFS, GAME_PROOF_DEF] as unknown as PipeToolDef[]));
+      defs.unshift(...(this.reading?.()?.defs ?? []));
       return JSON.stringify(defs);
     }
     if (tool === PIPE_CALL_TOOL) {
+      const reading = this.reading?.();
+      if (reading?.has(args.name)) {
+        const said = await reading.run(args.name as string, (args.arguments ?? {}) as Record<string, unknown>);
+        if (!said.ok) throw new Error(said.text);
+        return said.text;
+      }
       if (args.name === ASSISTANT_TOOL) {
         const crewNow = this.access.link.tools;
         if (!crewNow?.assistant) throw new Error("Nightport's assistant isn't ready yet.");
@@ -145,7 +155,13 @@ export class ChatSeat {
         // It builds and runs the project's code, as a command would: the chat's own mode says whether that asks.
         const input = gameRunArgs(given);
         if (!this.toolsAllowed.has(GAME_RUN_TOOL)) {
-          const answer = await this.ask(CREW_TOOLS.gameRun, input, true, gone);
+          const answer = await this.ask(
+            CREW_TOOLS.gameRun,
+            input,
+            true,
+            gone,
+            "Allows running this project's checks in this chat without asking, until this session restarts. Other tools and other chats still ask.",
+          );
           if (!answer.allow)
             throw new Error(`the user said no to the checks.${answer.message ? ` They said: ${answer.message}` : ''}`);
           if (answer.remember) this.toolsAllowed.add(GAME_RUN_TOOL);
@@ -225,7 +241,15 @@ export class ChatSeat {
     const gated = t.server === 'browser' || t.server === 'android_device';
     // Android's reading tools go to that rule too: on a phone on USB even looking asks.
     if ((!t.readOnly || t.server === 'android_device') && (gated || !this.toolsAllowed.has(t.name))) {
-      const answer = await this.ask(`mcp__${t.server}__${t.tool}`, input, !gated, gone);
+      const answer = await this.ask(
+        `mcp__${t.server}__${t.tool}`,
+        input,
+        !gated,
+        gone,
+        !gated
+          ? `Allows ${t.tool} from ${t.server} in this chat without asking, until this session restarts. Other tools and other chats still ask.`
+          : undefined,
+      );
       if (!answer.allow)
         throw new Error(`the user said no to ${t.tool}.${answer.message ? ` They said: ${answer.message}` : ''}`);
       if (answer.remember && !gated) this.toolsAllowed.add(t.name);
@@ -236,7 +260,13 @@ export class ChatSeat {
   }
 
   /** A card, for as long as the model waits for it: once its call has given up, a yes would do nothing. */
-  private ask(tool: string, input: unknown, canRemember = true, gone?: AbortSignal): Promise<PermissionAnswer> {
+  private ask(
+    tool: string,
+    input: unknown,
+    canRemember = true,
+    gone?: AbortSignal,
+    rememberSummary?: string,
+  ): Promise<PermissionAnswer> {
     const requestId = randomUUID();
     if (gone?.aborted) return Promise.resolve({ allow: false });
     return new Promise((resolve) => {
@@ -254,7 +284,14 @@ export class ChatSeat {
       );
       this.onEvent({
         kind: 'permission',
-        request: { requestId, toolUseId: requestId, tool, input, canRemember },
+        request: {
+          requestId,
+          toolUseId: requestId,
+          tool,
+          input,
+          canRemember,
+          ...(rememberSummary ? { rememberSummary } : {}),
+        },
       });
     });
   }

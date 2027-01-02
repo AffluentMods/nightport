@@ -22,6 +22,10 @@ const TOOL_WORDS: Record<string, string> = {
   ToolSearch: 'Loading its tools',
   TodoWrite: 'Updating its to-do list',
   Shell: 'Running a command',
+  mcp__switchboard__list_files: 'Finding files',
+  mcp__switchboard__read_file: 'Reading a file',
+  mcp__switchboard__search_files: 'Searching the code',
+  mcp__switchboard__git_look: 'Looking at git',
   mcp__switchboard__search_vault: 'Searching the vault',
   mcp__switchboard__read_note: 'Reading a note',
   mcp__switchboard__graph_map: 'Looking at the map',
@@ -68,7 +72,20 @@ const TOOL_WORDS: Record<string, string> = {
 /** A server's tool (mcp__brave_search__web_search) by its own name; server names may hold an underscore. */
 export const toolWords = (tool: string) => TOOL_WORDS[tool] ?? `Using ${tool.replace(/^mcp__.+?__/, '')}`;
 
-export function activityWords(a: TurnActivity): string {
+/** "24 min", "1 h 5 min", "3 days". */
+export function howLong(ms: number): string {
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return 'under a minute';
+  const rest = min % 60;
+  if (min < 60) return `${min} min`;
+  const hours = Math.floor(min / 60);
+  return hours < 48 ? `${hours} h${rest ? ` ${rest} min` : ''}` : `${Math.floor(hours / 24)} days`;
+}
+
+/** What is said of a turn that gives no sign any more, wherever it else says what the chat works on. */
+export const quietWords = (since: number, now = Date.now()) => `Nothing new for ${howLong(Math.max(0, now - since))}`;
+
+export function activityWords(a: TurnActivity, now = Date.now()): string {
   switch (a.kind) {
     case 'starting':
       return 'Starting';
@@ -80,5 +97,7 @@ export function activityWords(a: TurnActivity): string {
       return toolWords(a.tool);
     case 'waiting':
       return `Waiting for your OK to use ${a.tool}`;
+    case 'quiet':
+      return quietWords(a.since, now);
   }
 }

@@ -3,12 +3,13 @@
 // phone what may hold a key or a sign-in, and a phone never starts a skill it couldn't finish. Every file here
 // is made up and holds one plain word.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ArchiveCheck,
+  Chat,
   ChatFiles,
   FileDiff,
   FileHit,
@@ -76,13 +77,14 @@ const partly = <T extends object>(known: Partial<T>): T =>
 
 const PRIVATE = ['.npmrc', 'server.pem', 'key.properties', 'google-services.json', 'service-account.json', 'app.jks'];
 const ORDINARY = ['README.md', '.env.example', 'keyboard.ts'];
-const KEPT = /may hold (a key|keys)|stay on the PC/;
+const KEPT = /may hold (a key|keys)|stay on your computer/;
 const log: Logger = { file: '', info: () => undefined, warn: () => undefined, error: () => undefined };
 
 let tmp: string;
 let project: string;
 let folders: ChatFolders;
 let chatId: number;
+let switched: unknown[];
 let store: Store;
 let ipc: ReturnType<typeof registerIpc>;
 let closeDb: () => void;
@@ -95,7 +97,7 @@ const pc = async <T>(channel: string, input: unknown): Promise<T> => {
   return r.data;
 };
 const phone = async <T>(channel: string, input: unknown): Promise<T> => {
-  if (!remoteAllowed(channel)) throw new Error('That can only be done on the PC.');
+  if (!remoteAllowed(channel)) throw new Error('That can only be done on your computer.');
   const r = (await phoneCalls.get(channel)!(input)) as Result<T>;
   if (!r.ok) throw new Error(r.error);
   return r.data;
@@ -131,6 +133,7 @@ beforeEach(() => {
   const gitOps = new GitOps(path.join(tmp, 'hooks'));
   chatId = store.createChat(store.addProject(project, 'Harbor').id, 'Docks', 'claude').id;
   let working = false;
+  switched = [];
   const deps = partly<IpcDeps>({
     db,
     store,
@@ -139,7 +142,7 @@ beforeEach(() => {
     git: gitOps,
     worktrees: new Worktrees(store, gitOps, path.join(tmp, 'worktrees'), log),
     log,
-    vault: { root, writeHome: () => undefined } as never,
+    vault: { root, writeHome: () => undefined, writeProjectIndex: () => undefined } as never,
     isTrustedSender: () => true,
     window: () => null,
     remoteCalls: phoneCalls,
@@ -160,8 +163,12 @@ beforeEach(() => {
       snapshot: () => ({ items: [] }) as never,
       note: () => undefined,
       onChatIdle: () => () => undefined,
+      switchTo: (id, to) => (
+        switched.push(to), store.retargetChat(id, { projectId: store.getChat(id).projectId, ...to })
+      ),
     }),
     tickMs: 3_600_000,
+    watch: () => ({ opening: null, close: () => undefined }),
   });
   ipc = registerIpc(deps);
 });
@@ -325,13 +332,102 @@ describe('names of private files on the phone page', () => {
     await commit(phone, false);
     expect(last()).toBe('README.md');
     git('add', 'server.pem');
-    await expect(commit(phone, false)).rejects.toThrow(/Commit on the PC/);
+    await expect(commit(phone, false)).rejects.toThrow(/Commit on your computer/);
     await commit(pc, true);
     expect(last()).toBe('server.pem');
     // Nothing private changed: everything goes, as before.
     writeFileSync(path.join(project, 'src', 'keyboard.ts'), 'other\n');
     await commit(phone, true);
     expect(last()).toBe('src/keyboard.ts');
+  });
+
+  it('git:commit, stage and discard: a phone names changed files one by one, never a folder or what is in it', async () => {
+    // Files that say the same could each be the other's old name to git.
+    writeFileSync(path.join(project, 'app.jks'), 'store\n');
+    writeFileSync(path.join(project, 'src', 'README.md'), 'read me\n');
+    git('commit', '-q', '-a', '-m', 'second');
+    mkdirSync(path.join(project, 'config'));
+    for (const n of ['config/app.ts', 'config/.env', 'src/keyboard.ts', 'README.md'])
+      writeFileSync(path.join(project, n), 'other\n');
+    git('mv', 'app.jks', 'plain.txt');
+    git('mv', 'src/README.md', 'server.key');
+    const before = git('status', '--porcelain=v1', '-uall').toString();
+    const commit = (rel: string) => phone('git:commit', { chatId, message: 'Pier', all: false, paths: [rel] });
+    const others = (rel: string) => [
+      () => phone('git:commit', { chatId, message: 'Pier', all: true, paths: ['README.md', rel] }),
+      () => phone('git:stage', { chatId, paths: [rel], stage: true }),
+      () => phone('git:discard', { chatId, path: rel }),
+    ];
+    for (const rel of ['config', 'config/', 'src', 'conf', './README.md', 'src/../config', '*', ':/'])
+      await expect(commit(rel), rel).rejects.toThrow(/not one of the changed files/);
+    // A key, one that got an ordinary name, by both its names, and one that became a key.
+    for (const rel of ['config/.env', 'CONFIG\\.ENV', 'plain.txt', 'app.jks', 'server.key', 'src/README.md'])
+      await expect(commit(rel), rel).rejects.toThrow(KEPT);
+    for (const rel of ['config', '.', 'config/.env', 'plain.txt'])
+      for (const ask of others(rel)) await expect(ask(), rel).rejects.toThrow();
+    expect(git('status', '--porcelain=v1', '-uall').toString()).toBe(before);
+    expect(git('log', '-1', '--format=%s').toString().trim()).toBe('second');
+
+    // Each by its own name goes, and nothing else with it. The PC may still name a folder.
+    await phone('git:commit', { chatId, message: 'Pier', all: false, paths: ['config/app.ts', 'src\\keyboard.ts'] });
+    expect(sorted(git('show', '--name-only', '--format=', 'HEAD').toString().trim().split('\n'))).toEqual([
+      'config/app.ts',
+      'src/keyboard.ts',
+    ]);
+    await phone('git:discard', { chatId, path: 'README.md' });
+    expect((await pc<GitStatus>('git:status', { chatId })).files.map((f) => f.path)).not.toContain('README.md');
+    await pc('git:stage', { chatId, paths: ['config'], stage: true });
+    expect(git('diff', '--cached', '--name-only').toString()).toContain('config/.env');
+  });
+
+  it('git:commit: a renamed file goes with either name, and a project inside this one only on the PC', async () => {
+    git('mv', 'README.md', 'READ.md');
+    await phone('git:commit', { chatId, message: 'Pier', all: false, paths: ['README.md', 'READ.md'] });
+    expect(git('show', '--name-status', '--format=', 'HEAD').toString().trim()).toMatch(
+      /^R100\s+README\.md\s+READ\.md$/,
+    );
+    const inner = path.join(project, 'inner');
+    mkdirSync(inner);
+    git('-C', inner, 'init', '-q');
+    writeFileSync(path.join(inner, '.env'), 'word\n');
+    for (const rel of ['inner', 'inner/'])
+      await expect(phone('git:commit', { chatId, message: 'x', all: false, paths: [rel] }), rel).rejects.toThrow();
+    // A folder where a file was is listed by the file's name.
+    rmSync(path.join(project, 'READ.md'));
+    mkdirSync(path.join(project, 'READ.md'));
+    writeFileSync(path.join(project, 'READ.md', '.env'), 'word\n');
+    await expect(phone('git:commit', { chatId, message: 'x', all: false, paths: ['READ.md'] })).rejects.toThrow(
+      /whole folder/,
+    );
+    expect(git('log', '--format=%s').toString().trim()).toBe('Pier\nfirst');
+  });
+
+  it('chatFiles:moveToLibrary: a phone moves nothing there that it may not open here', async () => {
+    const dir = path.join(folders.ensure(chatId), 'artifacts');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'server.pem'), 'word');
+    const at = (await pc<ChatFiles>('chatFiles:list', { chatId })).artifacts.find((f) => f.name === 'server.pem')!;
+    await expect(phone('chatFiles:moveToLibrary', { chatId, path: at.path })).rejects.toThrow(KEPT);
+  });
+
+  it('chats:switchTo: asked from a phone it holds the chat to what it may now, from the window it does not', async () => {
+    const asPhone = (input: unknown) => phoneCalls.get('chats:switchTo')!(input) as Promise<Result<Chat>>;
+    const local = store.createChat(store.getChat(chatId).projectId, 'Local', 'ollama').id;
+    expect(store.getSetting('chats.newChatMode', null)).toBeNull();
+    expect(await asPhone({ chatId: local, provider: 'gemini' })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('on your computer'),
+    });
+    expect(switched).toEqual([]);
+    expect(await asPhone({ chatId: local, provider: 'codex' })).toMatchObject({
+      ok: true,
+      data: { provider: 'codex', permissionMode: 'plan' },
+    });
+    // The PC decides there itself, as before.
+    expect(await pc<Chat>('chats:switchTo', { chatId: local, provider: 'ollama' })).toBeTruthy();
+    expect(await pc<Chat>('chats:switchTo', { chatId: local, provider: 'gemini' })).toMatchObject({
+      permissionMode: 'auto',
+    });
   });
 
   it("a chat's own copy: what would be lost is counted on the phone, and not named", async () => {
@@ -389,11 +485,11 @@ describe('names of private files on the phone page', () => {
     // Clean, as the page saw it; then only a private file changes, and the page isn't read again.
     expect(await seen()).toEqual({ files: [], hiddenChanges: false });
     put('server.pem', 'other\n');
-    await stopped(/Review them on the PC/);
+    await stopped(/Review them on your computer/);
     expect(await seen()).toEqual({ files: [], hiddenChanges: true });
     // An ordinary one beside it.
     put('README.md', 'other\n');
-    await stopped(/Review them on the PC/);
+    await stopped(/Review them on your computer/);
     expect(await seen()).toEqual({ files: ['README.md'], hiddenChanges: true });
     // The ordinary one alone.
     put('server.pem', 'word\n');
@@ -548,7 +644,7 @@ describe('skills and the phone page', () => {
     };
     const before = there();
     const skill = { name: 'weekly-report', description: 'Writes the Friday report.' };
-    await expect(phone('skills:create', skill)).rejects.toThrow(/only be done on the PC/);
+    await expect(phone('skills:create', skill)).rejects.toThrow(/only be done on your computer/);
     expect(there()).toEqual(before);
     for (const c of ['skills:create', 'skills:draft', 'skills:draftStatus', 'skills:draftEnd', 'vault:save'])
       expect(DESKTOP_ONLY.has(c), c).toBe(true);
@@ -557,5 +653,39 @@ describe('skills and the phone page', () => {
       expect(remoteAllowed(c), c).toBe(true);
     await pc('skills:create', skill);
     expect(there()).toContain('weekly-report');
+  });
+});
+
+describe('"Chats" on a PC without Git', () => {
+  const general = () => pc<{ id: number; path: string; name: string }>('projects:general', undefined);
+  const before = process.env.PATH;
+  afterEach(() => {
+    process.env.PATH = before;
+  });
+
+  it('is there without a history, which the next chat starts once Git is found, and no file is touched', async () => {
+    process.env.PATH = project;
+    const first = await general();
+    expect(first.name).toBe('Chats');
+    expect(existsSync(path.join(first.path, '.git'))).toBe(false);
+    const made = await pc<{ projectId: number }>('chats:create', { projectId: first.id });
+    expect(made.projectId).toBe(first.id);
+    writeFileSync(path.join(first.path, 'kept.txt'), 'word\n');
+    // Left half made, as by a PC that went off between the two steps.
+    mkdirSync(path.join(first.path, '.git'));
+
+    process.env.PATH = before;
+    expect(await Promise.all([general(), general()])).toMatchObject([{ id: first.id }, { id: first.id }]);
+    const say = (...args: string[]) => execFileSync('git', args, { cwd: first.path, encoding: 'utf8' }).trim();
+    expect(say('log', '--format=%s')).toBe('Chats outside any project');
+    expect(say('status', '--porcelain')).toBe('?? kept.txt');
+  });
+
+  it('turns on a history only on the PC, and leaves private files out of it', async () => {
+    rmSync(path.join(project, '.git'), { recursive: true, force: true, maxRetries: 5 });
+    await expect(phone('git:startHistory', { chatId })).rejects.toThrow('only be done on your computer');
+    await pc('git:startHistory', { chatId });
+    const kept = git('ls-files').toString().trim().split('\n');
+    expect(kept.sort()).toEqual([...ORDINARY, ...ORDINARY.map((f) => `src/${f}`)].sort());
   });
 });

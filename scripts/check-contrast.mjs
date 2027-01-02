@@ -218,8 +218,8 @@ function themes() {
     const P = { ...T };
     for (const c of m[2].matchAll(/--color-([a-z0-9-]+):\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)\s*;/g))
       P[c[1]] = [Number(c[2]), Number(c[3]), Number(c[4])];
-    // The hover wash over this theme's sidebar.
-    P.hover = [P.chrome[0] + 0.054, P.chrome[1], P.chrome[2]];
+    // The hover wash over this theme's sidebar (darkens on light themes, lightens on dark themes).
+    P.hover = [P.chrome[0] > 0.6 ? P.chrome[0] - 0.05 : P.chrome[0] + 0.054, P.chrome[1], P.chrome[2]];
     out.push({ name: m[1], P });
   }
   return out;

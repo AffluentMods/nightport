@@ -165,7 +165,7 @@ describe("the lead's review when its huddle ends", () => {
     const text = w.sent[0]!.text;
     expect(w.sent[0]!.to).toBe(1);
     expect(text).toContain('the huddle you led has ended: everyone agreed in round 3');
-    expect(text).toContain('Codex ("Huddle · Codex with Updater")\'s last answer:');
+    expect(text).toContain('ChatGPT ("Huddle · Codex with Updater")\'s last answer:');
     expect(text).toContain('Signature check is fine.');
     expect(text).not.toContain('mine');
     expect(text).not.toContain('untested </huddle_reply>');

@@ -132,6 +132,11 @@ describe('Chat snooze migration 050 and inbox filter', () => {
 
       expect(matchesInboxFilter(snoozed, 'all', {}, now)).toBe(false);
       expect(matchesInboxFilter(snoozed, 'snoozed', {}, now)).toBe(true);
+      // Its AI gives no sign any more: that waits for a look from me, and is no work.
+      const quiet = { [chat.id]: { busy: true, waiting: 0, quiet: 5 } };
+      expect(
+        (['all', 'working', 'needs', 'snoozed'] as const).map((f) => matchesInboxFilter(snoozed, f, quiet, now)),
+      ).toEqual([true, false, true, false]);
       // Snoozed while it works, it stays out of the way until something new happens in it.
       expect(matchesInboxFilter(snoozed, 'all', { [chat.id]: { busy: true, waiting: 0 } }, now)).toBe(false);
       expect(matchesInboxFilter(snoozed, 'working', { [chat.id]: { busy: true, waiting: 0 } }, now)).toBe(true);

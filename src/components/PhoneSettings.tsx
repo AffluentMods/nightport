@@ -6,6 +6,7 @@ import { LoadFailed } from './LoadFailed';
 import { SettingNote, SettingRow, SettingsGroup } from './SettingsKit';
 import { isRemote } from '../remote/bridge';
 import { useRedactor } from '../recording';
+import { HERE } from '../systemWords';
 import { useLoadingPhase } from './loadingPhase';
 import { Select } from './Select';
 
@@ -69,7 +70,7 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
     return (
       <SettingsGroup
         title="Phone access"
-        description="You're using Nightport from your phone. Pairing and removing phones is done on the PC."
+        description="You're using Nightport from your phone. Pairing and removing phones is done on your computer."
       />
     );
 
@@ -96,14 +97,14 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
     <SettingsGroup
       title="A phone's browser"
       id="settings-phone-access"
-      description="For a phone without the app: open Nightport in its browser, with everything the PC can do. Only a paired phone gets in, and Nightport has to be open on the PC."
+      description="For a phone without the app: open Nightport in its browser, with everything your computer can do. Only a paired phone gets in, and Nightport has to be open on your computer."
     >
       {status && statusPhase === 'ready' ? (
         <>
           <SettingRow
             label="Open Nightport in a phone's browser"
             htmlFor="remote-enabled"
-            hint="It listens on one address of this PC: its Tailscale address, or its LAN address if your VPN routes into your network."
+            hint="It listens on one address of this computer: its Tailscale address, or its LAN address if your VPN routes into your network."
           >
             <input
               id="remote-enabled"
@@ -148,7 +149,7 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
                 }
                 data-testid="remote-listen"
               >
-                <option value="">This PC's Tailscale address</option>
+                <option value="">This computer's Tailscale address</option>
                 {status.listen && !status.addresses.some((a) => a.address === status.listen) && (
                   <option value={status.listen}>{host(status.listen)} (gone)</option>
                 )}
@@ -194,9 +195,8 @@ export function PhoneSettings({ onError }: { onError(message: string): void }) {
             status.listen &&
             !status.addresses.find((a) => a.address === status.listen)?.tailscale && (
               <SettingNote testId="remote-lan-note">
-                Between your VPN's router and this PC the traffic is plain HTTP on your LAN, so pick a network only your
-                own devices are on. Windows may ask once to let Nightport through its firewall: allow it on private
-                networks.
+                Between your VPN's router and this computer the traffic is plain HTTP on your LAN, so pick a network
+                only your own devices are on. {HERE.firewall}
               </SettingNote>
             )}
 

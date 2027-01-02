@@ -280,6 +280,9 @@ function CloseHandle(Handle: THandle): BOOL;
 function CreateFileW(Name: String; Access, Share: Cardinal; Security: THandle; Disposition, Flags: Cardinal; Template: THandle): THandle;
   external 'CreateFileW@kernel32.dll stdcall';
 
+function GetTickCount: Cardinal;
+  external 'GetTickCount@kernel32.dll stdcall';
+
 function WantRelaunch: Boolean;
 begin
   Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
@@ -448,14 +451,16 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Open, Rest: TPids;
-  Waited, I: Integer;
+  Began, Now, Waited: Cardinal;
+  I: Integer;
 begin
   Result := '';
   if not (AtQuit or WantRelaunch) then
     exit;
   AppFolder := RemoveBackslash(ExpandConstant('{app}'));
   HoldMark;
-  Waited := 0;
+  { By the clock: on a busy computer with many processes, asking Windows takes seconds each time. }
+  Began := GetTickCount;
   while RunningFromFolder(Open, Rest) and (GetArrayLength(Open) + GetArrayLength(Rest) > 0) do
   begin
     if AtQuit and (GetArrayLength(Open) > 0) then
@@ -464,10 +469,14 @@ begin
       PutOff(Result);
       exit;
     end;
+    Now := GetTickCount;
+    { Windows starts this count again every 49 days. }
+    if Now < Began then
+      Began := Now;
+    Waited := Now - Began;
     if (Waited >= 30000) or ((Waited >= 8000) and (GetArrayLength(Open) = 0)) then
       break;
     Sleep(500);
-    Waited := Waited + 500;
   end;
   if GetArrayLength(Open) = 0 then
     for I := 0 to GetArrayLength(Rest) - 1 do

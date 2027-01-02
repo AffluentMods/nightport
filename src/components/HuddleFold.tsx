@@ -14,9 +14,9 @@ export function huddlePromptOf(item: HistoryItem): 'round' | 'ask' | null {
   return null;
 }
 
-/** The topic's first line, from a huddle's first message. */
+/** The topic's first line, from a huddle's first message, however an older version named whose topic it is. */
 export function huddleTopicOf(text: string): string {
-  const m = /the user's topic:\n"""\n([\s\S]*?)\n"""/.exec(text);
+  const m = / topic:\n"""\n([\s\S]*?)\n"""/.exec(text);
   const line = (m?.[1] ?? '').trim().split(/\r?\n/)[0] ?? '';
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 }
@@ -45,7 +45,7 @@ export function HuddleFold({
     <div className={`huddle-fold${open ? ' open' : ''}`} data-testid="huddle-fold">
       <button type="button" className="huddle-fold-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <Icon name="users" size={14} />
-        <span className="huddle-fold-title">Huddle{topic ? `: ${topic}` : ''}</span>
+        <span className="huddle-fold-title">Talk it over{topic ? `: ${topic}` : ''}</span>
         <span className="huddle-fold-meta">
           {live ? 'going now' : `${rounds} ${rounds === 1 ? 'round' : 'rounds'}`}
         </span>

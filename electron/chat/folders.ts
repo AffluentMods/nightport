@@ -57,6 +57,7 @@ import { insideFolder } from './inside';
 import { NOT_OPENED, opensInApp } from '../shared/file-kinds';
 import { onNetwork } from './links';
 import { isPhoneSecretPath } from '../link/phone-safe';
+import { namesStream } from '../providers/read-guard';
 
 export { insideFolder };
 
@@ -277,7 +278,7 @@ export function folderNoteMarkdown(
     `These chats are all in the user's **${name}** folder in Nightport: they belong to the same work. ` +
       "Each one's folder sits beside this file, with its transcript (named after the folder), the user's notes.md, " +
       "the files the user attached (files) and what the models made (artifacts). Read another chat's transcript to see " +
-      'what it knows or has done before repeating it. Claude, Codex and Gemini chats can also send one a message with ' +
+      'what it knows or has done before repeating it. Claude, ChatGPT and Gemini chats can also send one a message with ' +
       'message_chat.',
     '',
     `The \`${SHARED_DIR}\` folder here belongs to all of them: a file every chat should use (the current plan, the latest build) goes there.`,
@@ -392,8 +393,7 @@ export function refusedSource(
 function oddPath(file: string, resolved: string): string | null {
   if (/^[\\/]{2}[?.][\\/]/.test(file)) return "Device paths can't be attached.";
   // A colon after the drive is an NTFS stream on Windows; elsewhere it is an ordinary file name.
-  if (process.platform === 'win32' && resolved.slice(path.parse(resolved).root.length).includes(':'))
-    return "Alternate data streams can't be attached.";
+  if (namesStream(resolved)) return "Alternate data streams can't be attached.";
   return null;
 }
 

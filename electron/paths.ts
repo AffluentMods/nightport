@@ -4,6 +4,7 @@ import path from 'node:path';
 import { adoptedOr } from './adopt-folder';
 import { EDITION } from './edition';
 import { adoptInPlace, chooseDataFolder, markEdition, type MoveResult } from './edition-folders';
+import { closeToOthers } from './linux';
 
 /** What the app was called before it was Nightport: its folders move over once (adopt-folder.ts). */
 const OLD_NAME = 'Switchboard';
@@ -56,6 +57,7 @@ export function configureUserData(): string {
   }
   const dir = app.getPath('userData');
   mkdirSync(dir, { recursive: true });
+  closeToOthers(dir);
   markEdition(dir, EDITION);
   return dir;
 }

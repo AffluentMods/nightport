@@ -1,7 +1,8 @@
 // Who can answer a chat: each AI I'm signed in to (by account, when there's more than one), and my
 // model profiles. For moving a chat from one to another.
-import { useMemo } from 'react';
-import type { Chat, ProviderId } from '../electron/shared/types';
+import { useCallback, useMemo } from 'react';
+import type { AiVersion, ModelProfile } from '../electron/shared/profiles';
+import { PROVIDER_NAMES, type Chat, type ProviderId } from '../electron/shared/types';
 import { useClaudeAccounts, useProviderAccounts } from './claudeAccounts';
 import { useProfilesStore } from './public-ui/profilesStore';
 import { useRecording } from './recording';
@@ -15,10 +16,45 @@ export interface Answerer {
   profileId?: string | null;
 }
 
+/** My own version of an AI I am signed in to, as who answers: its AI and account, and the version itself. */
+export const versionTarget = (v: AiVersion) => ({
+  provider: v.on.provider as ProviderId,
+  ...(v.on.provider === 'claude' ? { claudeAccount: v.on.account } : {}),
+  ...(v.on.provider === 'codex' ? { codexAccount: v.on.account } : {}),
+  profileId: v.id,
+});
+
+/** Whether this is such a version: what makes teams and comparisons can't take one yet. */
+export const isVersion = (a: Pick<Answerer, 'provider' | 'profileId'>): boolean =>
+  a.provider !== 'api' && Boolean(a.profileId);
+
+/** Whether the account a version runs on was removed. While the accounts are still being read: not yet. */
+export function useAccountGone(): (v: ModelProfile) => boolean {
+  const accounts = useProviderAccounts();
+  return useCallback(
+    (v) =>
+      Boolean(v.on?.account) &&
+      accounts.length > 0 &&
+      !accounts.some((a) => a.provider === v.on!.provider && a.id === v.on!.account),
+    [accounts],
+  );
+}
+
+/** The same AI on the same account: it knows the chat already, and has the same plan. */
+export const sameAi = (
+  a: Pick<Answerer, 'provider' | 'claudeAccount' | 'codexAccount'>,
+  b: Pick<Answerer, 'provider' | 'claudeAccount' | 'codexAccount'>,
+): boolean =>
+  a.provider !== 'api' &&
+  a.provider === b.provider &&
+  (a.provider !== 'claude' || (a.claudeAccount ?? null) === (b.claudeAccount ?? null)) &&
+  (a.provider !== 'codex' || (a.codexAccount ?? null) === (b.codexAccount ?? null));
+
 export function useAnswerers(): Answerer[] {
   const claude = useClaudeAccounts();
   const accounts = useProviderAccounts();
-  const { profiles } = useProfilesStore();
+  const { profiles, versions } = useProfilesStore();
+  const gone = useAccountGone();
   const { redactor: r, version } = useRecording();
   return useMemo(() => {
     const codex = accounts.filter((a) => a.provider === 'codex');
@@ -34,34 +70,33 @@ export function useAnswerers(): Answerer[] {
       ...(codex.length > 1
         ? codex.map((a) => ({
             key: `codex-${a.id}`,
-            name: `Codex (${r.name(a.name)})`,
+            name: `${PROVIDER_NAMES.codex} (${r.name(a.name)})`,
             provider: 'codex' as const,
             codexAccount: a.builtIn ? null : a.id,
           }))
-        : [{ key: 'codex', name: 'Codex', provider: 'codex' as const, codexAccount: null }]),
+        : [{ key: 'codex', name: PROVIDER_NAMES.codex, provider: 'codex' as const, codexAccount: null }]),
       { key: 'gemini', name: 'Gemini', provider: 'gemini' as const },
-      { key: 'ollama', name: 'Ollama (on this PC)', provider: 'ollama' as const },
+      { key: 'ollama', name: 'Ollama (on this computer)', provider: 'ollama' as const },
       ...profiles.map((p) => ({
         key: `profile-${p.id}`,
         name: r.name(p.name),
         provider: 'api' as const,
         profileId: p.id,
       })),
+      ...versions
+        .filter((v) => !gone(v))
+        .map((v) => ({ key: `version-${v.id}`, name: r.name(v.name), ...versionTarget(v) })),
     ];
-  }, [claude, accounts, profiles, r, version]);
+  }, [claude, accounts, profiles, versions, gone, r, version]);
 }
 
-/** Whether this is who answers the chat now. A profile chat changes profile in its own list. */
-export function isAnswering(a: Answerer, chat: Pick<Chat, 'provider' | 'claudeAccount' | 'codexAccount'>): boolean {
-  if (a.provider !== chat.provider) return false;
-  if (a.provider === 'api') return true;
-  const same = (x: Answerer) =>
-    a.provider === 'claude'
-      ? (x.claudeAccount ?? null) === (chat.claudeAccount ?? null)
-      : (x.codexAccount ?? null) === (chat.codexAccount ?? null);
-  if (a.provider !== 'claude' && a.provider !== 'codex') return true;
-  // A removed account must not hide every replacement from that provider.
-  return same(a);
+/** Whether this is who answers the chat now: the same AI and account, and the same version of mine or none. */
+export function isAnswering(
+  a: Answerer,
+  chat: Pick<Chat, 'provider' | 'claudeAccount' | 'codexAccount' | 'profileId'>,
+): boolean {
+  if (a.provider !== chat.provider || (a.profileId ?? null) !== (chat.profileId ?? null)) return false;
+  return a.provider === 'api' || sameAi(a, chat);
 }
 
 const about = (n: number) =>

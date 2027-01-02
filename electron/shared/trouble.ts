@@ -1,5 +1,5 @@
 // When a chat's last turn ended badly: a plan that is used up, with when it is back, or anything else.
-import type { PlanUsage } from './types';
+import type { PlanUsage, ProviderId } from './types';
 
 /**
  * A turn's error that means the plan's limit is reached: Claude Code's usage limit, Codex's, Gemini's
@@ -10,6 +10,13 @@ export function isUsageLimit(error: string): boolean {
     error,
   );
 }
+
+/** The AIs that run on a plan of mine: only their limit is a plan that is used up. */
+const PLANS: readonly ProviderId[] = ['claude', 'codex', 'gemini'];
+
+/** Whether this error of this AI says that my plan is used up. */
+export const isPlanUsedUp = (provider: ProviderId, error: string): boolean =>
+  PLANS.includes(provider) && isUsageLimit(error);
 
 /** When every window that is used up now has reset; null when none is, or when it isn't known. */
 export function planBackAt(plan: PlanUsage | null, now = Date.now()): number | null {

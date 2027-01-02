@@ -2,4 +2,4 @@
 	import Comparison from '$lib/components/Comparison.svelte';
 </script>
 
-<Comparison slug="orca" />
+<Comparison app="orca" />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanUsage } from '../../electron/shared/types';
-import { goOnText, isGoOn, isUsageLimit, planBackAt } from '../../electron/shared/trouble';
+import { goOnText, isGoOn, isPlanUsedUp, isUsageLimit, planBackAt } from '../../electron/shared/trouble';
 
 const NOW = Date.UTC(2026, 11, 25, 12);
 const hours = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -36,4 +36,11 @@ it('knows a used-up plan from another error, and its own message from others', (
   expect(goOnText(null)).not.toContain('last message');
   expect(goOnText('x'.repeat(5000)).length).toBeLessThan(2000);
   expect(isGoOn('Check the build')).toBe(false);
+});
+
+it('a used-up plan is one of mine, not the limit of a key or any other error', () => {
+  for (const p of ['claude', 'codex', 'gemini'] as const)
+    expect(isPlanUsedUp(p, "You've hit your usage limit"), p).toBe(true);
+  expect(isPlanUsedUp('api', '429 Too many requests')).toBe(false);
+  expect(isPlanUsedUp('claude', 'The connection was closed')).toBe(false);
 });

@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { EffortLevel, ModelOption, RewindPreview } from '../shared/types';
 import { readFileSync } from 'node:fs';
+import { ANSWERS_AT_ONCE } from '../free-ai/catalog';
 import type { MemoryScope } from '../memory/tools';
 import type { ChatEvent, PermissionAnswer, Provider, ProviderSession, SendAttachment, StartOptions } from './types';
 import { imageBase64, isInlineImage } from './attachments';
@@ -266,7 +267,10 @@ export class OllamaProvider implements Provider {
     callsUsed?: number;
   }): Promise<Completion> {
     const model = o.model ?? (await this.defaultModel());
-    if (!model) throw new Error('No Ollama models are installed. Run `ollama pull <model>` first.');
+    if (!model)
+      throw new Error(
+        'No local AI model is installed yet. Download the free AI in Settings, Your AIs, or pick a model in Ollama.',
+      );
     let calls = Math.max(0, o.callsUsed ?? 0);
     let input = 0;
     let output = 0;
@@ -286,6 +290,7 @@ export class OllamaProvider implements Provider {
           model,
           messages: o.messages,
           stream: true,
+          ...(ANSWERS_AT_ONCE.has(model) ? { think: false } : {}),
           ...(withTools
             ? {
                 tools: tier2ToolsFor(o.tools?.deps).map((t) => ({
@@ -396,6 +401,7 @@ export class OllamaProvider implements Provider {
             { role: 'user', content: prompt },
           ],
           stream: false,
+          ...(ANSWERS_AT_ONCE.has(model) ? { think: false } : {}),
         }),
       });
     } catch (e) {

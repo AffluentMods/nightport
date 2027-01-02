@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ProviderId } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
+import { withReadiness } from '../aiReady';
 import { Icon, MODEL_NAMES } from './Icon';
 import { useDraft } from './useDraft';
 import { Select } from './Select';
@@ -69,7 +70,7 @@ export function AskPanel({ chatId, chatProvider, onError, onClose }: Props) {
       >
         {others.map((p) => (
           <option key={p} value={p}>
-            {NAMES[p]}
+            {withReadiness(NAMES[p], ready ? ready.includes(p) : undefined)}
           </option>
         ))}
       </Select>

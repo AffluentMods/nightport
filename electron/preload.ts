@@ -2,14 +2,19 @@
 // channel each. The main process validates every input (electron/ipc/contract.ts).
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { BroadcastSnapshot } from './shared/broadcast';
+import type { FreeAiStatus } from './shared/free-ai';
 import type {
   AndroidFrameEvent,
+  PreviewState,
   AppAsk,
   ChatEventEnvelope,
+  FirstCopy,
   NightportApi,
   ResourceLockSnapshot,
   TerminalEvent,
+  SignInStatus,
   UpdateStatus,
+  TypedPairingView,
 } from './shared/types';
 
 const call = (channel: string, input?: unknown) => ipcRenderer.invoke(channel, input);
@@ -32,6 +37,12 @@ const api: NightportApi = {
     list: () => call('projects:list'),
     pickFolder: () => call('projects:pickFolder'),
     add: (input) => call('projects:add', input),
+    place: () => call('projects:place'),
+    pickPlace: () => call('projects:pickPlace'),
+    create: (input) => call('projects:create', input),
+    clone: (input) => call('projects:clone', input),
+    stopClone: () => call('projects:stopClone'),
+    folders: () => call('projects:folders'),
     remove: (input) => call('projects:remove', input),
     move: (input) => call('projects:move', input),
     setPinned: (input) => call('projects:setPinned', input),
@@ -116,6 +127,7 @@ const api: NightportApi = {
     queueMove: (input) => call('chats:queueMove', input),
     queueReorder: (input) => call('chats:queueReorder', input),
     interrupt: (input) => call('chats:interrupt', input),
+    silent: (input) => call('chats:silent', input),
     answerPermission: (input) => call('chats:answerPermission', input),
     setOptions: (input) => call('chats:setOptions', input),
     rewind: (input) => call('chats:rewind', input),
@@ -175,6 +187,7 @@ const api: NightportApi = {
     extend: (input) => call('huddle:extend', input),
     add: (input) => call('huddle:add', input),
     stopMember: (input) => call('huddle:stopMember', input),
+    leaveOut: (input) => call('huddle:leaveOut', input),
     get: (input) => call('huddle:get', input),
     list: () => call('huddle:list'),
     members: (input) => call('huddle:members', input),
@@ -292,6 +305,7 @@ const api: NightportApi = {
   },
   git: {
     status: (input) => call('git:status', input),
+    startHistory: (input) => call('git:startHistory', input),
     diffStat: (input) => call('git:diffStat', input),
     projectDiffStat: (input) => call('git:projectDiffStat', input),
     diff: (input) => call('git:diff', input),
@@ -322,6 +336,9 @@ const api: NightportApi = {
       call('attachments:addPaths', { chatId, paths: files.map((f) => webUtils.getPathForFile(f)).filter(Boolean) }),
     addData: (input) => call('attachments:addData', input),
     pick: (input) => call('attachments:pick', input),
+    snipScreen: (input) => call('attachments:snipScreen', input),
+    cancelSnip: (input) => call('attachments:cancelSnip', input),
+    canSnipScreen: process.platform === 'win32',
     unsent: (input) => call('attachments:unsent', input),
     remove: (input) => call('attachments:remove', input),
   },
@@ -333,6 +350,34 @@ const api: NightportApi = {
     download: () => call('voice:download'),
     cancelDownload: () => call('voice:cancelDownload'),
     removeModel: () => call('voice:removeModel'),
+  },
+  freeAi: {
+    look: () => call('freeAi:look'),
+    get: (input) => call('freeAi:get', input),
+    pause: () => call('freeAi:pause'),
+    resume: () => call('freeAi:resume'),
+    cancel: () => call('freeAi:cancel'),
+    remove: (input) => call('freeAi:remove', input),
+    checkNewer: () => call('freeAi:checkNewer'),
+    update: () => call('freeAi:update'),
+    openPage: () => call('freeAi:openPage'),
+    onChanged: (listener) => {
+      const handler = (_event: IpcRendererEvent, status: FreeAiStatus) => listener(status);
+      ipcRenderer.on('freeAi:changed', handler);
+      return () => {
+        ipcRenderer.removeListener('freeAi:changed', handler);
+      };
+    },
+  },
+  firstStart: {
+    get: () => call('firstStart:get'),
+    save: (input) => call('firstStart:save', input),
+  },
+  practice: {
+    prepare: () => call('practice:prepare'),
+    apply: () => call('practice:apply'),
+    undo: () => call('practice:undo'),
+    cleanup: () => call('practice:cleanup'),
   },
   preview: {
     page: (input) => call('preview:page', input),
@@ -388,16 +433,23 @@ const api: NightportApi = {
   },
   data: {
     exportChat: (input) => call('data:exportChat', input),
-    backup: () => call('data:backup'),
     storage: () => call('data:storage'),
     cleanCopy: (input) => call('data:cleanCopy', input),
+  },
+  backup: {
+    status: () => call('backup:status'),
+    make: () => call('backup:make'),
+    choose: () => call('backup:choose'),
+    putBack: (input) => call('backup:putBack', input),
+    work: () => call('backup:work'),
+    forget: () => call('backup:forget'),
+    seen: () => call('backup:seen'),
   },
   accounts: {
     list: (input) => call('accounts:list', input),
     add: (input) => call('accounts:add', input),
     rename: (input) => call('accounts:rename', input),
     remove: (input) => call('accounts:remove', input),
-    signIn: (input) => call('accounts:signIn', input),
     setForNewChats: (input) => call('accounts:setForNewChats', input),
     openFolder: (input) => call('accounts:openFolder', input),
   },
@@ -405,7 +457,6 @@ const api: NightportApi = {
     list: (input) => call('claudeAccounts:list', input),
     add: (input) => call('claudeAccounts:add', input),
     remove: (input) => call('claudeAccounts:remove', input),
-    signIn: (input) => call('claudeAccounts:signIn', input),
     setHelper: (input) => call('claudeAccounts:setHelper', input),
   },
   profile: {
@@ -433,12 +484,16 @@ const api: NightportApi = {
     setDenyRules: (input) => call('settings:setDenyRules', input),
     setAlwaysAllowedFiles: (input) => call('settings:setAlwaysAllowedFiles', input),
     setDefaults: (input) => call('settings:setDefaults', input),
+    setNewChatMode: (input) => call('settings:setNewChatMode', input),
+    setNotices: (input) => call('settings:setNotices', input),
     setWhenPlanEmpty: (input) => call('settings:setWhenPlanEmpty', input),
     setToolEventLog: (input) => call('settings:setToolEventLog', input),
     setApiKey: (input) => call('settings:setApiKey', input),
     setTier2Cap: (input) => call('settings:setTier2Cap', input),
     setVaultExcluded: (input) => call('settings:setVaultExcluded', input),
+    chooseVaultExcluded: () => call('settings:chooseVaultExcluded'),
     setProjectProfile: (input) => call('settings:setProjectProfile', input),
+    setSimpleView: (input) => call('settings:setSimpleView', input),
   },
   mcp: {
     list: () => call('mcp:list'),
@@ -486,7 +541,15 @@ const api: NightportApi = {
     status: () => call('link:status'),
     setEnabled: (input) => call('link:setEnabled', input),
     setListen: (input) => call('link:setListen', input),
+    usePort: () => call('link:usePort'),
     pair: () => call('link:pair'),
+    answerTyped: (input) => call('link:answerTyped', input),
+    hideTyped: () => call('link:hideTyped'),
+    onTyped: (listener) => {
+      const fn = (_: unknown, view: TypedPairingView) => listener(view);
+      ipcRenderer.on('link:typed', fn);
+      return () => ipcRenderer.removeListener('link:typed', fn);
+    },
     revoke: (input) => call('link:revoke', input),
     setApproveRemote: (input) => call('link:setApproveRemote', input),
     relay: () => call('link:relay'),
@@ -532,6 +595,26 @@ const api: NightportApi = {
       };
     },
   },
+  aiSignIn: {
+    ready: (input) => call('aiSignIn:ready', input),
+    start: (input) => call('aiSignIn:start', input),
+    status: (input) => call('aiSignIn:status', input),
+    openAgain: (input) => call('aiSignIn:openAgain', input),
+    copyLink: (input) => call('aiSignIn:copyLink', input),
+    giveCode: (input) => call('aiSignIn:giveCode', input),
+    check: (input) => call('aiSignIn:check', input),
+    cancel: (input) => call('aiSignIn:cancel', input),
+    openPage: (input) => call('aiSignIn:openPage', input),
+    hello: (input) => call('aiSignIn:hello', input),
+    addKey: (input) => call('aiSignIn:addKey', input),
+    onChanged: (listener) => {
+      const handler = (_event: IpcRendererEvent, status: SignInStatus) => listener(status);
+      ipcRenderer.on('aiSignIn:changed', handler);
+      return () => {
+        ipcRenderer.removeListener('aiSignIn:changed', handler);
+      };
+    },
+  },
   connections: {
     list: () => call('connections:list'),
     add: (input) => call('connections:add', input),
@@ -542,15 +625,64 @@ const api: NightportApi = {
   },
   profiles: {
     list: () => call('profiles:list'),
+    forNewChats: () => call('profiles:forNewChats'),
+    setForNewChats: (input) => call('profiles:setForNewChats', input),
     add: (input) => call('profiles:add', input),
     update: (input) => call('profiles:update', input),
     remove: (input) => call('profiles:remove', input),
     reorder: (input) => call('profiles:reorder', input),
   },
+  versions: {
+    list: () => call('versions:list'),
+    add: (input) => call('versions:add', input),
+    update: (input) => call('versions:update', input),
+    remove: (input) => call('versions:remove', input),
+    reorder: (input) => call('versions:reorder', input),
+  },
   crews: {
     list: () => call('crews:list'),
     save: (input) => call('crews:save', input),
     remove: (input) => call('crews:remove', input),
+  },
+  undo: {
+    copying: () => call('undo:copying'),
+    onCopying: (listener) => {
+      const handler = (_event: IpcRendererEvent, now: FirstCopy[]) => listener(now);
+      ipcRenderer.on('undo:copying', handler);
+      return () => {
+        ipcRenderer.removeListener('undo:copying', handler);
+      };
+    },
+    startWithout: (input) => call('undo:startWithout', input),
+    messages: (input) => call('undo:messages', input),
+    files: (input) => call('undo:files', input),
+    answer: (input) => call('undo:answer', input),
+    lines: (input) => call('undo:lines', input),
+    turns: (input) => call('undo:turns', input),
+    plan: (input) => call('undo:plan', input),
+    planTo: (input) => call('undo:planTo', input),
+    beyond: (input) => call('undo:beyond', input),
+    undo: (input) => call('undo:undo', input),
+    undoTo: (input) => call('undo:undoTo', input),
+    bringBack: (input) => call('undo:bringBack', input),
+    finish: (input) => call('undo:finish', input),
+    canUndo: (input) => call('undo:canUndo', input),
+    notKept: (input) => call('undo:notKept', input),
+    phoneList: (input) => call('undo:phoneList', input),
+    phonePlan: (input) => call('undo:phonePlan', input),
+    phoneUndo: (input) => call('undo:phoneUndo', input),
+    promise: (input) => call('undo:promise', input),
+    space: () => call('undo:space'),
+    setLimits: (input) => call('undo:setLimits', input),
+    forget: (input) => call('undo:forget', input),
+    freeBig: () => call('undo:freeBig'),
+    onChanged: (listener) => {
+      const handler = (_event: IpcRendererEvent, message: { chatId: number; messageId: number }) => listener(message);
+      ipcRenderer.on('undo:changed', handler);
+      return () => {
+        ipcRenderer.removeListener('undo:changed', handler);
+      };
+    },
   },
   locks: {
     list: () => call('locks:list'),
@@ -613,6 +745,27 @@ const api: NightportApi = {
     requestJob: (input) => call('createStudio:requestJob', input),
     approveJob: (input) => call('createStudio:approveJob', input),
     denyJob: (input) => call('createStudio:denyJob', input),
+    makePicture: (input) => call('createStudio:makePicture', input),
+  },
+  running: {
+    find: (input) => call('running:find', input),
+    show: (input) => call('running:show', input),
+    place: (input) => call('running:place', input),
+    cover: (input) => call('running:cover', input),
+    again: (input) => call('running:again', input),
+    enter: (input) => call('running:enter', input),
+    pick: (input) => call('running:pick', input),
+    stopPick: (input) => call('running:stopPick', input),
+    picture: (input) => call('running:picture', input),
+    openOutside: (input) => call('running:openOutside', input),
+    close: (input) => call('running:close', input),
+    onState: (listener) => {
+      const handler = (_event: IpcRendererEvent, state: PreviewState) => listener(state);
+      ipcRenderer.on('running:state', handler);
+      return () => {
+        ipcRenderer.removeListener('running:state', handler);
+      };
+    },
   },
   android: {
     status: () => call('android:status'),

@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Author, FileHit, Project, ProviderId, SearchHit, VaultHit } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
-import { useRedactor } from '../recording';
-import { Icon, ModelTag, isModelId } from './Icon';
 import { formatWhen } from '../format';
+import { commandRank, near } from '../fuzzy';
+import { useRecording } from '../recording';
+import { Button, Card, Fold, Page, Row, SearchField, Segments, Select } from '../ui';
 import { KIND_LABELS, isoForFormat } from '../vault';
-import { Select } from './Select';
+import { ChatMark } from './ChatMark';
+import { isModelId } from './Icon';
+import { useAiName } from './needs/useAiName';
 import { ReadArchivedDialog } from './ReadArchivedDialog';
 import './search.css';
 
@@ -22,21 +25,13 @@ interface Props {
 
 const PROVIDERS: { id: ProviderId; name: string }[] = [
   { id: 'claude', name: 'Claude' },
-  { id: 'codex', name: 'Codex' },
+  { id: 'codex', name: 'ChatGPT' },
   { id: 'gemini', name: 'Gemini' },
-  { id: 'ollama', name: 'Ollama' },
-  { id: 'claude-api', name: 'Claude (API)' },
-  { id: 'api', name: 'Model profiles' },
+  { id: 'ollama', name: 'Private AI' },
+  { id: 'claude-api', name: 'Claude with a key' },
+  { id: 'api', name: 'Your own versions' },
 ];
-
-const AUTHORS: { id: Author; name: string }[] = [
-  { id: 'affluent', name: 'You' },
-  ...PROVIDERS.filter((p) => p.id !== 'claude-api' && p.id !== 'api').map((p) => ({
-    id: p.id as Author,
-    name: p.name,
-  })),
-];
-
+const AUTHORS = PROVIDERS.filter((p) => p.id !== 'claude-api' && p.id !== 'api');
 const SINCE: { days: number | null; label: string }[] = [
   { days: null, label: 'Any time' },
   { days: 1, label: 'Last day' },
@@ -56,81 +51,166 @@ export function Snippet({ text }: { text: string }) {
   );
 }
 
-type Where = 'all' | 'files' | 'notes' | 'starred' | 'archived';
-const WHERE: { id: Where; label: string }[] = [
-  { id: 'all', label: 'Everything' },
-  { id: 'files', label: 'Files' },
-  { id: 'notes', label: 'Notes' },
-  { id: 'starred', label: 'Favorites' },
-  { id: 'archived', label: 'Archived' },
+type Where = 'all' | 'chats' | 'files' | 'notes' | 'archived';
+const WHERE: { value: Where; label: string; testId: string }[] = [
+  { value: 'all', label: 'Everything', testId: 'search-where-all' },
+  { value: 'chats', label: 'Chats', testId: 'search-where-chats' },
+  { value: 'files', label: 'Files', testId: 'search-where-files' },
+  { value: 'notes', label: 'Notes', testId: 'search-where-notes' },
+  { value: 'archived', label: 'Archived', testId: 'search-where-archived' },
 ];
-/** Under Everything, files and notes show this many, so the messages stay in sight. */
-const FIRST = 4;
+/** Under Everything each kind shows this many, so the next kind stays in sight. */
+const FIRST = { chats: 6, files: 4, notes: 4 };
 
-interface Search {
-  where: Where;
-  query: string;
+interface Filters {
   projectId: string;
   provider: string;
   author: string;
   days: string;
+  /** Only the chats I keep at the top. */
+  starred: boolean;
+}
+const NO_FILTERS: Filters = { projectId: '', provider: '', author: '', days: '', starred: false };
+
+interface Search {
+  where: Where;
+  query: string;
+  filters: Filters;
   hits: SearchHit[] | null;
   notes: VaultHit[] | null;
   files: FileHit[] | null;
 }
-const NOTHING: Search = {
-  where: 'all',
-  query: '',
-  projectId: '',
-  provider: '',
-  author: '',
-  days: '',
-  hits: null,
-  notes: null,
-  files: null,
-};
+const NOTHING: Search = { where: 'all', query: '', filters: NO_FILTERS, hits: null, notes: null, files: null };
 /** The last search, for as long as Nightport is open: back from a result, it's as I left it. */
 let last: Search = NOTHING;
+const STARTED = 'nightport:search-for';
 
-/** The next search starts here: with the words of one chat's find bar, or among the archived chats. */
+/** The next search starts here: with words from a chat's find bar or the box at the top, or among archived chats. */
 export function searchFor(words: string, where: Where = 'all'): void {
-  if (words.trim() || where !== 'all') last = { ...NOTHING, query: words, where };
+  if (!words.trim() && where === 'all') return;
+  last = { ...NOTHING, query: words, where };
+  window.dispatchEvent(new Event(STARTED));
+}
+
+/** A chat by its name, for the ones whose name has the words (the messages are searched on their own). */
+interface Named {
+  id: number;
+  title: string;
+  projectId: number;
+  projectName: string;
+  provider: ProviderId;
+  profileId: string | null;
+  starred: boolean;
+  archived: boolean;
+  /** When it was last used. */
+  at: string;
+}
+interface FoundChat extends Pick<
+  Named,
+  'id' | 'title' | 'projectId' | 'projectName' | 'provider' | 'profileId' | 'at'
+> {
+  hits: SearchHit[];
 }
 
 export function SearchPane({ projects, onOpen, onOpenNote, onOpenChat, onAsk, onError }: Props) {
-  // The search runs on what I typed and the real text; only the names in the results are masked.
-  const r = useRedactor();
+  // The search runs on what I typed and the real text; only what the results show is masked.
+  const { redactor: r, state: recording } = useRecording();
+  const aiName = useAiName();
   const [where, setWhere] = useState(last.where);
   const [query, setQuery] = useState(last.query);
-  const [projectId, setProjectId] = useState(last.projectId);
-  const [provider, setProvider] = useState(last.provider);
-  const [author, setAuthor] = useState(last.author);
-  const [days, setDays] = useState(last.days);
-  const [hits, setHits] = useState<SearchHit[] | null>(last.hits);
+  const [filters, setFilters] = useState(last.filters);
+  const [hits, setHits] = useState(last.hits);
+  const [notes, setNotes] = useState(last.notes);
+  const [files, setFiles] = useState(last.files);
   const [searching, setSearching] = useState(false);
-  const [notes, setNotes] = useState<VaultHit[] | null>(last.notes);
-  const [files, setFiles] = useState<FileHit[] | null>(last.files);
-  const [reading, setReading] = useState<SearchHit | null>(null);
+  const [named, setNamed] = useState<Named[]>([]);
+  const [reading, setReading] = useState<{ id: number; title: string; projectId: number; at?: number } | null>(null);
+  /** The chats shown with every message that has the words, not only the best one. */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(new Set());
   useEffect(() => {
-    last = { where, query, projectId, provider, author, days, hits, notes, files };
+    last = { where, query, filters, hits, notes, files };
   });
+  useEffect(() => {
+    // Started again from the box at the top while this page is open.
+    const again = () => {
+      setWhere(last.where);
+      setQuery(last.query);
+      setFilters(last.filters);
+      setHits(null);
+      setNotes(null);
+      setFiles(null);
+    };
+    window.addEventListener(STARTED, again);
+    return () => window.removeEventListener(STARTED, again);
+  }, []);
 
+  const { projectId, provider, author, days, starred } = filters;
+  const filtered = Boolean(projectId || provider || author || days || starred);
+  // Open when something is narrowed down, and it stays so: undoing the last choice must not shut it under the mouse.
+  const [narrowed, setNarrowed] = useState(filtered);
+  if (filtered && !narrowed) setNarrowed(true);
   // Notes and files have no model or author, so those filters search messages only.
-  const plain = !provider && !author;
+  const plain = !provider && !author && !starred;
   const wantsMessages = where !== 'files' && where !== 'notes';
   const wantsNotes = where === 'notes' || (where === 'all' && plain);
   const wantsFiles = where === 'files' || (where === 'all' && plain);
+  const since = days ? new Date(Date.now() - Number(days) * 86_400_000).toISOString().slice(0, 10) : undefined;
+
+  const report = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
+  useEffect(() => {
+    let here = true;
+    const open = Promise.all(
+      projects.map(async (p) =>
+        (await unwrap(api.chats.list({ projectId: p.id }))).map(
+          (c): Named => ({
+            id: c.id,
+            title: c.title,
+            projectId: p.id,
+            projectName: p.name,
+            provider: c.provider,
+            profileId: c.profileId ?? null,
+            starred: c.starred,
+            archived: false,
+            at: c.activeAt ?? c.createdAt,
+          }),
+        ),
+      ),
+    );
+    void Promise.all([open, unwrap(api.chats.archived())])
+      .then(([lists, archived]) => {
+        if (!here) return;
+        setNamed([
+          ...lists.flat(),
+          ...archived.map(
+            (c): Named => ({
+              id: c.id,
+              title: c.title,
+              projectId: c.projectId,
+              projectName: c.projectName,
+              provider: c.provider,
+              profileId: null,
+              starred: false,
+              archived: true,
+              at: c.archivedAt,
+            }),
+          ),
+        ]);
+      })
+      .catch(report);
+    return () => {
+      here = false;
+    };
+  }, [projects, report]);
 
   /** Counts searches, so an older one that answers late is dropped. */
   const asked = useRef(0);
   const run = async () => {
     if (!query.trim()) return;
     const mine = ++asked.current;
-    const since = days ? new Date(Date.now() - Number(days) * 86_400_000).toISOString().slice(0, 10) : undefined;
     const project = projectId ? Number(projectId) : undefined;
     setSearching(true);
     try {
-      // Files come from the Brain's map, which may first have to be brought up to date: they don't hold up the rest.
+      // Files come from the map, which may first have to be brought up to date: they don't hold up the rest.
       const changed = wantsFiles ? unwrap(api.search.files({ query, projectId: project })) : Promise.resolve(null);
       changed.catch(() => undefined);
       const [messages, vault] = await Promise.all([
@@ -142,12 +222,12 @@ export function SearchPane({ projects, onOpen, onOpenNote, onOpenChat, onAsk, on
                 provider: (provider || undefined) as ProviderId | undefined,
                 author: (author || undefined) as Author | undefined,
                 since,
-                where: where === 'starred' || where === 'archived' ? where : undefined,
+                where: where === 'archived' ? 'archived' : starred ? 'starred' : undefined,
               }),
             )
           : null,
         wantsNotes ? unwrap(api.vault.search({ query, projectId: project })) : null,
-        // Mostly they come at once; a list that grows above the messages would move what I'm about to press.
+        // Mostly they come at once; rows that grow above the notes would move what I'm about to press.
         Promise.race([changed.catch(() => null), new Promise((done) => setTimeout(done, 300))]),
       ]);
       if (asked.current !== mine) return;
@@ -163,26 +243,25 @@ export function SearchPane({ projects, onOpen, onOpenNote, onOpenChat, onAsk, on
       const found = await changed;
       if (asked.current === mine) setFiles(found && found.filter(recent));
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      report(e);
     } finally {
       if (asked.current === mine) setSearching(false);
     }
   };
 
-  // Results follow what I type and the filters, a moment after I stop. Enter and Search still work.
+  // Results follow what I type and the filters, a moment after I stop. Enter still works.
   useEffect(() => {
     if (query.trim().length < 2) {
       asked.current++;
-      if (!query.trim()) {
-        setHits(null);
-        setNotes(null);
-        setFiles(null);
-      }
+      setSearching(false);
+      setHits(null);
+      setNotes(null);
+      setFiles(null);
       return;
     }
     const t = setTimeout(() => void run(), 250);
     return () => clearTimeout(t);
-  }, [where, query, projectId, provider, author, days]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [where, query, filters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Another place to look: what the last one gave goes, since a press on it means something else there. */
   const pick = (next: Where) => {
@@ -193,260 +272,367 @@ export function SearchPane({ projects, onOpen, onOpenNote, onOpenChat, onAsk, on
     setFiles(null);
     setWhere(next);
   };
+  const set = (part: Partial<Filters>) => setFilters((f) => ({ ...f, ...part }));
 
   // Ctrl+F here is this page's own box.
-  const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.key.toLowerCase() !== 'f') return;
       if (document.querySelector('dialog:modal, [aria-modal="true"]')) return;
+      const box = document.querySelector<HTMLInputElement>('[data-testid="search-input"]');
+      if (!box) return;
       e.preventDefault();
-      input.current?.focus();
-      input.current?.select();
+      box.focus();
+      box.select();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const shownNotes = where === 'all' ? notes?.slice(0, FIRST) : notes;
-  const shownFiles = where === 'all' ? files?.slice(0, FIRST) : files;
-  const total = (hits?.length ?? 0) + (notes?.length ?? 0) + (files?.length ?? 0);
-  const answered = Boolean(hits || notes || files);
-  /** "Files 12", and under Everything the way to all of them. */
-  const title = (label: string, count: number, all?: Where) => (
-    <h2 className="hits-title">
-      {label} <span className="count">{count}</span>
-      {all && where === 'all' && count > FIRST && (
-        <button type="button" className="ghost small" onClick={() => pick(all)} data-testid={`search-all-${all}`}>
-          Show all
-        </button>
-      )}
-    </h2>
+  /** One row a chat: the ones whose name has the words first, then by their best message. */
+  const chats = useMemo<FoundChat[] | null>(() => {
+    if (!hits) return null;
+    const found = new Map<number, FoundChat>();
+    const rank = (title: string) => {
+      const exact = commandRank(query, { label: title });
+      return exact !== null && exact < 100 ? exact : near(query, title) ? 10 : null;
+    };
+    // Who said it is about messages, not names.
+    if (!author)
+      named
+        .filter(
+          (c) =>
+            c.archived === (where === 'archived') &&
+            (!projectId || c.projectId === Number(projectId)) &&
+            (!provider || c.provider === provider) &&
+            (!starred || c.starred) &&
+            (!since || c.at >= since),
+        )
+        .flatMap((c) => {
+          const n = rank(c.title);
+          return n === null ? [] : [{ c, n }];
+        })
+        .sort((a, b) => a.n - b.n || b.c.at.localeCompare(a.c.at))
+        .forEach(({ c }) => found.set(c.id, { ...c, hits: [] }));
+    for (const h of hits) {
+      const c = found.get(h.chatId);
+      if (c) c.hits.push(h);
+      else
+        found.set(h.chatId, {
+          id: h.chatId,
+          title: h.chatTitle,
+          projectId: h.projectId,
+          projectName: h.projectName,
+          provider: h.chatProvider,
+          profileId: null,
+          at: h.createdAt,
+          hits: [h],
+        });
+    }
+    return [...found.values()];
+  }, [hits, named, query, where, projectId, provider, author, starred, since]);
+
+  const all = where === 'all';
+  const shownChats = all ? chats?.slice(0, FIRST.chats) : chats;
+  const shownFiles = all ? files?.slice(0, FIRST.files) : files;
+  const shownNotes = all ? notes?.slice(0, FIRST.notes) : notes;
+  const total = (chats?.length ?? 0) + (files?.length ?? 0) + (notes?.length ?? 0);
+  const answered = Boolean(chats || notes || files);
+
+  const openChat = (c: FoundChat, h?: SearchHit) => {
+    if (where === 'archived') setReading({ id: c.id, title: c.title, projectId: c.projectId, at: h?.messageId });
+    else if (h) onOpen(h);
+    else onOpenChat(c.projectId, c.id);
+  };
+  // A name can lie half inside the marks, so while recording the words come without them.
+  const words = (snippet: string) =>
+    recording.on ? r.text(snippet.replace(/\[\[|\]\]/g, '')) : <Snippet text={snippet} />;
+  const said = (h: SearchHit) => (
+    <span className="find-said">
+      {h.author === 'affluent'
+        ? 'You'
+        : isModelId(h.author)
+          ? aiName({ provider: h.author, profileId: null })
+          : 'Nightport'}
+      : {words(h.snippet)}
+    </span>
   );
+  /** "Show all 12 files", under a list cut short. */
+  const showAll = (kind: 'chats' | 'files' | 'notes', count: number) =>
+    all &&
+    count > FIRST[kind] && (
+      <li className="find-more">
+        <Button kind="quiet" size="sm" onClick={() => pick(kind)} testId={`search-all-${kind}`}>
+          Show all {count} {kind}
+        </Button>
+      </li>
+    );
+  const unfold = (id: number) =>
+    setUnfolded((old) => {
+      const next = new Set(old);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
   return (
-    <section className="settings search" data-testid="search-pane">
-      <div className="page search-page">
-        <h1>Search</h1>
-        <p className="page-intro">
-          Every message, note and changed file, from every AI. The search stays on this computer.
-        </p>
-        <div className="search-bar">
-          <div className="search-input-wrap">
-            <Icon name="search" />
-            <input
-              ref={input}
-              className="text-input search-input"
-              value={query}
-              autoFocus
-              placeholder="Words from a message, a note or a file name"
-              aria-label="Search"
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void run();
-              }}
-              data-testid="search-input"
-            />
-          </div>
-          <button type="button" onClick={() => void run()} disabled={!query.trim()} data-testid="search-run">
-            {searching ? 'Searching' : 'Search'}
-          </button>
-        </div>
-        <div className="search-where">
-          <div className="seg" role="group" aria-label="Look in">
-            {WHERE.map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                className={where === w.id ? 'on' : ''}
-                aria-pressed={where === w.id}
-                onClick={() => pick(w.id)}
-                data-testid={`search-where-${w.id}`}
-              >
-                {w.label}
-              </button>
-            ))}
-          </div>
-          {onAsk && (
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => onAsk(query.trim())}
-              title="Puts your words in Ask Nightport. Nothing is sent until you press Send."
-              data-testid="search-ask"
+    <Page title="Search" subtitle="Chats, files and notes. Nothing leaves this computer." testId="search-pane">
+      <div className="find-head">
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          label="Search"
+          placeholder="Words from a chat, a note or a file name"
+          autoFocus
+          onSubmit={() => void run()}
+          testId="search-input"
+        />
+        <Segments options={WHERE} value={where} onChange={pick} label="Look in" />
+        <Fold summary="Narrow it down" defaultOpen={narrowed} testId="search-filters">
+          <div className="find-filters">
+            <Select
+              value={projectId}
+              onChange={(e) => set({ projectId: e.target.value })}
+              aria-label="Project"
+              data-testid="search-project"
             >
-              <Icon name="sparkle" size={13} />
-              Ask Nightport instead
-            </button>
+              <option value="">All projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {r.name(p.name)}
+                </option>
+              ))}
+            </Select>
+            {wantsMessages && (
+              <>
+                <Select
+                  value={provider}
+                  onChange={(e) => set({ provider: e.target.value })}
+                  aria-label="Which AI the chat is with"
+                  data-testid="search-provider"
+                >
+                  <option value="">Chats with any AI</option>
+                  {PROVIDERS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  value={author}
+                  onChange={(e) => set({ author: e.target.value })}
+                  aria-label="Who said it"
+                  data-testid="search-author"
+                >
+                  <option value="">Said by anyone</option>
+                  <option value="affluent">Said by you</option>
+                  {AUTHORS.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      Said by {a.name}
+                    </option>
+                  ))}
+                </Select>
+              </>
+            )}
+            <Select value={days} onChange={(e) => set({ days: e.target.value })} aria-label="When">
+              {SINCE.map((s) => (
+                <option key={s.label} value={s.days ?? ''}>
+                  {s.label}
+                </option>
+              ))}
+            </Select>
+            {wantsMessages && where !== 'archived' && (
+              <label className="find-starred">
+                <input
+                  type="checkbox"
+                  checked={starred}
+                  onChange={(e) => set({ starred: e.target.checked })}
+                  data-testid="search-starred"
+                />
+                Only chats kept at the top
+              </label>
+            )}
+            {filtered && (
+              <Button kind="quiet" size="sm" onClick={() => setFilters(NO_FILTERS)} testId="search-clear-filters">
+                Clear
+              </Button>
+            )}
+          </div>
+        </Fold>
+      </div>
+
+      <div className="visually-hidden" role="status">
+        {searching ? 'Searching' : answered ? `${total} found` : ''}
+      </div>
+
+      {total > 0 && (
+        <Card padded={false} className="find-card">
+          {shownChats && shownChats.length > 0 && (
+            <ul data-testid="search-results" aria-label="Chats">
+              {shownChats.map((c) => {
+                const open = unfolded.has(c.id);
+                const [best, ...rest] = c.hits;
+                return (
+                  <li key={c.id} data-testid={`found-chat-${c.id}`}>
+                    <Row
+                      leading={
+                        <span className="ui-row-icon" aria-hidden="true">
+                          <ChatMark chat={c} size={17} />
+                        </span>
+                      }
+                      title={r.name(c.title)}
+                      subtitle={best ? said(best) : `${r.name(c.projectName)}, ${aiName(c)}`}
+                      trailing={
+                        <span className="find-when">
+                          {best && <span>{r.name(c.projectName)}</span>}
+                          <span>{formatWhen(best?.createdAt ?? c.at)}</span>
+                        </span>
+                      }
+                      onClick={() => openChat(c, best)}
+                      testId={best ? `hit-${best.messageId}` : undefined}
+                    />
+                    {rest.length > 0 && (
+                      <Button
+                        kind="quiet"
+                        size="sm"
+                        className="find-rest"
+                        aria-expanded={open}
+                        onClick={() => unfold(c.id)}
+                        testId={`found-rest-${c.id}`}
+                      >
+                        {open ? 'Show fewer' : `${rest.length} more in this chat`}
+                      </Button>
+                    )}
+                    {open &&
+                      rest.map((h) => (
+                        <Row
+                          key={h.messageId}
+                          className="find-inner"
+                          title={said(h)}
+                          trailing={<span className="find-when">{formatWhen(h.createdAt)}</span>}
+                          onClick={() => openChat(c, h)}
+                          testId={`hit-${h.messageId}`}
+                        />
+                      ))}
+                  </li>
+                );
+              })}
+              {showAll('chats', chats!.length)}
+            </ul>
           )}
-        </div>
-        <div className="search-filters">
-          <Select
-            value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-            aria-label="Project"
-            data-testid="search-project"
-          >
-            <option value="">All projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {r.name(p.name)}
-              </option>
-            ))}
-          </Select>
-          {wantsMessages && (
-            <>
-              <Select
-                value={provider}
-                onChange={(e) => setProvider(e.target.value)}
-                aria-label="Chat model"
-                data-testid="search-provider"
-              >
-                <option value="">Any chat model</option>
-                {PROVIDERS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} chats
-                  </option>
-                ))}
-              </Select>
-              <Select
-                value={author}
-                onChange={(e) => setAuthor(e.target.value)}
-                aria-label="Who said it"
-                data-testid="search-author"
-              >
-                <option value="">Anyone</option>
-                {AUTHORS.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </Select>
-            </>
-          )}
-          <Select value={days} onChange={(e) => setDays(e.target.value)} aria-label="When">
-            {SINCE.map((s) => (
-              <option key={s.label} value={s.days ?? ''}>
-                {s.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-        {shownFiles && shownFiles.length > 0 && (
-          <>
-            {title('Files', files!.length, 'files')}
-            <ul className="hits" data-testid="file-results">
+          {shownFiles && shownFiles.length > 0 && (
+            <ul data-testid="file-results" aria-label="Files">
               {shownFiles.map((f) => (
-                <li key={f.id} className="hit file-hit">
-                  <Icon name="file" size={16} />
-                  <div className="file-hit-text">
-                    <strong title={r.path(f.path)}>{r.name(f.name)}</strong>
-                    <span>
-                      {r.path(f.path)} in {r.name(f.projectName)}, changed{' '}
-                      {formatWhen(isoForFormat(new Date(f.changedAt).toISOString())).replace('Just', 'just')}
-                      {f.chatTitle && ` by ${r.name(f.chatTitle)}`}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="secondary small"
-                    aria-label={`Open ${r.name(f.name)}`}
-                    onClick={() =>
-                      void unwrap(api.graph.open({ id: f.id })).catch((e: unknown) =>
-                        onError(e instanceof Error ? e.message : String(e)),
-                      )
+                <li key={f.id}>
+                  <Row
+                    icon="file"
+                    title={<span title={r.path(f.path)}>{r.name(f.name)}</span>}
+                    subtitle={
+                      <>
+                        {r.name(f.projectName)}, changed{' '}
+                        {formatWhen(isoForFormat(new Date(f.changedAt).toISOString())).replace('Just', 'just')}
+                        {f.chatTitle && ` by ${r.name(f.chatTitle)}`}
+                      </>
                     }
-                  >
-                    Open file
-                  </button>
-                  {f.chatId !== null && (
-                    <button
-                      type="button"
-                      className="ghost small"
-                      aria-label={`Open the chat ${r.name(f.chatTitle ?? '')}`}
-                      onClick={() => onOpenChat(f.projectId, f.chatId!)}
-                    >
-                      Open chat
-                    </button>
-                  )}
+                    trailing={
+                      <>
+                        {f.chatId !== null && (
+                          <Button
+                            kind="quiet"
+                            size="sm"
+                            aria-label={`Open the chat ${r.name(f.chatTitle ?? '')}`}
+                            onClick={() => onOpenChat(f.projectId, f.chatId!)}
+                          >
+                            Open chat
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          aria-label={`Open ${r.name(f.name)}`}
+                          onClick={() => void unwrap(api.graph.open({ id: f.id })).catch(report)}
+                        >
+                          Open file
+                        </Button>
+                      </>
+                    }
+                  />
                 </li>
               ))}
+              {showAll('files', files!.length)}
             </ul>
-          </>
-        )}
-        {shownNotes && shownNotes.length > 0 && (
-          <>
-            {title('Notes', notes!.length, 'notes')}
-            <ul className="hits" data-testid="note-results">
+          )}
+          {shownNotes && shownNotes.length > 0 && (
+            <ul data-testid="note-results" aria-label="Notes">
               {shownNotes.map((n) => (
                 <li key={n.path}>
-                  <button
-                    type="button"
-                    className="hit"
+                  <Row
+                    icon="notes"
+                    title={<span title={r.path(n.path)}>{r.name(n.title)}</span>}
+                    subtitle={<span className="find-said">{words(n.snippet)}</span>}
+                    trailing={
+                      <span className="find-when">
+                        <span>{KIND_LABELS[n.kind]}</span>
+                        <span>{formatWhen(isoForFormat(n.modifiedAt))}</span>
+                      </span>
+                    }
                     onClick={() => onOpenNote(n.path)}
-                    data-testid={`note-hit-${n.path}`}
-                    title={r.path(n.path)}
-                  >
-                    <div className="hit-meta">
-                      <span className="badge">{KIND_LABELS[n.kind]}</span>
-                      <span className="hit-title">{r.name(n.title)}</span>
-                      {n.chatTitle && <span>from {r.name(n.chatTitle)}</span>}
-                      {n.projectName && <span>{r.name(n.projectName)}</span>}
-                      <span className="spacer" />
-                      <span>{formatWhen(isoForFormat(n.modifiedAt))}</span>
-                    </div>
-                    <Snippet text={n.snippet} />
-                  </button>
+                    testId={`note-hit-${n.path}`}
+                  />
                 </li>
               ))}
+              {showAll('notes', notes!.length)}
             </ul>
-          </>
-        )}
-        {hits && hits.length > 0 && total > hits.length && title('Messages', hits.length)}
-        {hits && hits.length > 0 && (
-          <ul className="hits" data-testid="search-results">
-            {hits.map((h) => (
-              <li key={h.messageId}>
-                <button
-                  type="button"
-                  className="hit"
-                  onClick={() => (where === 'archived' ? setReading(h) : onOpen(h))}
-                  data-testid={`hit-${h.messageId}`}
-                >
-                  <div className="hit-meta">
-                    {isModelId(h.author) ? (
-                      <ModelTag provider={h.author} model={h.model} />
-                    ) : (
-                      <span>{h.author === 'affluent' ? 'You' : 'Nightport'}</span>
-                    )}
-                    <span>in {r.name(h.chatTitle)}</span>
-                    <span>{r.name(h.projectName)}</span>
-                    <span className="spacer" />
-                    <span>{formatWhen(h.createdAt)}</span>
-                  </div>
-                  <Snippet text={h.snippet} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {answered && total === 0 && !searching && (
-          <p className="hint" data-testid="search-results">
-            {where === 'all'
-              ? 'Nothing found. Try fewer or different words, or look in Archived.'
-              : 'Nothing found here. Try fewer or different words, or look in Everything.'}
+          )}
+        </Card>
+      )}
+
+      {answered && total === 0 && !searching && (
+        <div className="find-none" data-testid="search-none">
+          <p>
+            <strong>Nothing found{filtered || !all ? ' here' : ''}.</strong> Try fewer words, or other ones.
           </p>
-        )}
-      </div>
+          {(filtered || !all) && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setFilters(NO_FILTERS);
+                pick('all');
+              }}
+              testId="search-wider"
+            >
+              Search everywhere
+            </Button>
+          )}
+          {where !== 'archived' && (
+            <Button size="sm" onClick={() => pick('archived')} testId="search-look-archived">
+              Look in archived chats
+            </Button>
+          )}
+        </div>
+      )}
+      {onAsk && query.trim() && (
+        <p className="find-ask">
+          Not it?
+          <Button
+            kind="quiet"
+            size="sm"
+            icon="sparkle"
+            onClick={() => onAsk(query.trim())}
+            title="Puts your words in Ask Nightport. Nothing is sent until you press Send."
+            testId="search-ask"
+          >
+            Ask Nightport to find it
+          </Button>
+        </p>
+      )}
       {reading && (
         <ReadArchivedDialog
-          chat={{ id: reading.chatId, title: reading.chatTitle, projectId: reading.projectId }}
-          focusMessageId={reading.messageId}
+          chat={reading}
+          focusMessageId={reading.at}
           onRestored={onOpenChat}
           onClose={() => setReading(null)}
           onError={onError}
         />
       )}
-    </section>
+    </Page>
   );
 }

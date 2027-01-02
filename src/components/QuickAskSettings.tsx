@@ -1,18 +1,18 @@
 import { useEffect, useState } from 'react';
 import type { QuickAskMode, QuickAskStatus } from '../../electron/shared/types';
 import { api, unwrap } from '../api';
-import { SettingRow, SettingsGroup } from './SettingsKit';
+import { onMac, quickKeys } from '../quickKeys';
+import { Button } from '../ui/Button';
+import { FoldingRow } from '../settings/parts';
+import { SettingRow } from './SettingsKit';
 import { Select } from './Select';
 
 const DEFAULT_ACCELERATOR = 'CommandOrControl+Alt+Space';
 
-function isMacPlatform(): boolean {
-  return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
-}
-
+/** In words that can be typed into the field. What is only read has the keyboard's own signs (quickKeys). */
 function displayShortcut(accelerator: string): string {
   if (!accelerator) return 'Off';
-  const mac = isMacPlatform();
+  const mac = onMac();
   return accelerator
     .split('+')
     .map((p) => {
@@ -45,8 +45,8 @@ function acceleratorFromKeyEvent(e: KeyboardEvent): string | null {
 }
 
 /**
- * Settings -> Workspace -> Quick Ask: configure the global shortcut (default Ctrl+Alt+Space)
- * and whether answers show in the floating overlay or open directly in the main chat window.
+ * Settings, Extra tools: the keys for a quick question from any app (Ctrl+Alt+Space at first), and whether its
+ * answer shows in the small window or opens the chat.
  */
 export function QuickAskSettings({ onError }: { onError(message: string): void }) {
   const [status, setStatus] = useState<QuickAskStatus | null>(null);
@@ -95,13 +95,28 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
   if (!status) return null;
 
   return (
-    <section className="qa-settings" id="quick-ask-settings" data-testid="quick-ask-settings">
-      <SettingsGroup
-        title="Shortcut and answers"
-        description="Ask Nightport a question, or attach a screenshot of part of the screen, from any app. Ctrl+Shift+Space is kept for voice."
-      >
+    <FoldingRow
+      id="settings-quickask"
+      testId="quick-ask-settings"
+      icon="search"
+      title="Quick question"
+      subtitle={
+        status.shortcut && status.registered
+          ? `Press ${quickKeys(status.shortcut)} anywhere on this computer`
+          : status.shortcut
+            ? 'Its keys do not work just now. Press Change'
+            : 'Its keys are off'
+      }
+      button="Change"
+      trailing={
+        <Button size="sm" onClick={() => void api.quickAsk.open()} testId="quick-ask-open-btn">
+          Try it
+        </Button>
+      }
+    >
+      <>
         <SettingRow
-          label="Shortcut"
+          label="Keys"
           stack
           htmlFor="quick-ask-shortcut-input"
           hint={
@@ -109,9 +124,9 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
               <span data-testid="quick-ask-shortcut-status">
                 {status.shortcut
                   ? status.registered
-                    ? `Active: ${displayShortcut(status.shortcut)}`
-                    : (status.error ?? 'Shortcut is not active.')
-                  : 'The shortcut is off.'}
+                    ? `These work now: ${quickKeys(status.shortcut)}`
+                    : (status.error ?? 'These keys do not work just now. Another program may use them.')
+                  : 'Off. Type keys, or press Choose keys.'}
               </span>
               {localError && (
                 <div className="qa-settings-error" role="alert" data-testid="quick-ask-shortcut-error">
@@ -125,7 +140,7 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
             <input
               id="quick-ask-shortcut-input"
               className="text-input mono"
-              value={recording ? 'Press shortcut keys... (Esc to cancel)' : draftShortcut}
+              value={recording ? 'Press the new keys now. Esc stops' : draftShortcut}
               readOnly={recording}
               spellCheck={false}
               onChange={(e) => setDraftShortcut(e.target.value)}
@@ -152,7 +167,7 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
               onClick={() => setRecording((r) => !r)}
               data-testid="quick-ask-record-btn"
             >
-              {recording ? 'Listening...' : 'Record'}
+              {recording ? 'Waiting' : 'Choose keys'}
             </button>
             <button
               type="button"
@@ -160,7 +175,7 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
               onClick={() => void save({ shortcut: DEFAULT_ACCELERATOR })}
               data-testid="quick-ask-reset-btn"
             >
-              Reset
+              As at first
             </button>
             {status.shortcut && (
               <button
@@ -169,7 +184,7 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
                 onClick={() => void save({ shortcut: '' })}
                 data-testid="quick-ask-disable-btn"
               >
-                Disable
+                Turn off
               </button>
             )}
           </div>
@@ -182,22 +197,11 @@ export function QuickAskSettings({ onError }: { onError(message: string): void }
             onChange={(e) => void save({ defaultMode: e.target.value as QuickAskMode })}
             data-testid="quick-ask-mode-select"
           >
-            <option value="overlay">Show the answer in the overlay</option>
+            <option value="overlay">Show the answer in the small window</option>
             <option value="chat">Open the chat in Nightport</option>
           </Select>
         </SettingRow>
-
-        <SettingRow label="Try it">
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => void api.quickAsk.open()}
-            data-testid="quick-ask-open-btn"
-          >
-            Open Quick Ask now
-          </button>
-        </SettingRow>
-      </SettingsGroup>
-    </section>
+      </>
+    </FoldingRow>
   );
 }

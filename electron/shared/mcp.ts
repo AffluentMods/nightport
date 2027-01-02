@@ -1,4 +1,4 @@
-// MCP servers I add in Settings, Tools and MCP: the shapes the page and the main process share,
+// MCP servers I add in Settings, Extra tools: the shapes the page and the main process share,
 // and the pure helpers both use (a server's name, its command line, a config pasted from a README).
 // No Node or Electron imports.
 
@@ -75,14 +75,22 @@ export interface McpState {
   };
 }
 
+/**
+ * How a test connection failed: the program isn't on this computer, it stopped, nobody answers at the address, no
+ * answer came in time, the server said no, or something answered that is no tool.
+ */
+export type McpProbeTrouble = 'missing' | 'stopped' | 'nobody' | 'late' | 'refused' | 'other';
+
 /** What a test connection found. */
 export interface McpProbeResult {
   ok: boolean;
   tools: { name: string; description: string; readOnly: boolean }[];
   /** About how many tokens the list of its tools takes in a chat that is given all of it. */
   tokens?: number;
-  /** Why it failed, in words. */
+  /** Why it failed, in the words of whatever said so. */
   error: string | null;
+  /** Which kind of failure it was, for a plain sentence on top of those (src/settings/tool-trouble.ts). */
+  why?: McpProbeTrouble;
   /** True when the remote server asked for a sign-in (HTTP 401 / OAuth challenge). */
   needsAuth?: boolean;
 }

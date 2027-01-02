@@ -1,6 +1,6 @@
 // UI catalog aligned with electron/shared/profiles.ts (docs/contracts.md v1).
 // Plain geometric icons (never vendor logos), accessible labels for the offered hex colors,
-// fallback model lists per public connection kind, and Settings sections.
+// fallback model lists per public connection kind.
 import {
   CONNECTION_KIND_NAMES,
   DEFAULT_ICON,
@@ -8,40 +8,9 @@ import {
   PROFILE_ICONS,
   PUBLIC_CONNECTION_KINDS,
   type ConnectionKind,
-  type Edition,
   type ProfileIcon,
   type PublicConnectionKind,
 } from '../../electron/shared/profiles';
-import type { IconName } from '../components/Icon';
-
-export type SettingsSectionId =
-  | 'connect'
-  | 'connections'
-  | 'subscriptions'
-  | 'profiles'
-  | 'crews'
-  | 'folder'
-  | 'safety'
-  | 'tools'
-  | 'browser'
-  | 'images'
-  | 'voice'
-  | 'quickask'
-  | 'profile'
-  | 'phone'
-  | 'updates'
-  | 'appearance'
-  | 'storage'
-  | 'about';
-
-/** The groups the pages stand in, each under its name in the list. */
-export type SettingsGroupId = 'models' | 'workspace' | 'app' | 'nightport';
-export const SETTINGS_GROUP_LABELS: Record<SettingsGroupId, string> = {
-  models: 'Models',
-  workspace: 'Workspace',
-  app: 'App',
-  nightport: 'Nightport',
-};
 
 export interface ProviderUiMeta {
   kind: PublicConnectionKind;
@@ -249,156 +218,6 @@ export function softTint(hex: string): string {
 
 export function borderTint(hex: string): string {
   return `color-mix(in oklch, ${hex} 44%, transparent)`;
-}
-
-export interface SettingsSectionMeta {
-  id: SettingsSectionId;
-  label: string;
-  icon: IconName;
-  group: SettingsGroupId;
-  /** One plain line under the page's title: what is on it. */
-  summary: string;
-  privateOnly?: boolean;
-  /** Only where Nightport runs on this computer (not in a browser or on the phone). */
-  desktopOnly?: boolean;
-}
-
-const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
-  {
-    id: 'connections',
-    label: 'AIs and accounts',
-    icon: 'bolt',
-    group: 'models',
-    summary:
-      'The AIs your chats use: plans you sign in to, API keys, and model servers on this computer. You need at least one.',
-  },
-  {
-    id: 'profiles',
-    label: 'Model profiles',
-    icon: 'sparkle',
-    group: 'models',
-    summary:
-      'Named models, each with its own shape and color, and crews of them that answer together in folders and huddles.',
-  },
-  {
-    id: 'tools',
-    label: 'Tools and MCP',
-    icon: 'plug',
-    group: 'workspace',
-    summary:
-      'More your chats can do: ZestSSH, tool servers, plugins and project profiles. Normal chats need none of it.',
-    desktopOnly: true,
-  },
-  {
-    id: 'browser',
-    label: 'Browser',
-    icon: 'external',
-    group: 'workspace',
-    summary: 'Let your chats open, read and use pages in Chrome or Edge, through the Nightport extension.',
-    desktopOnly: true,
-  },
-  {
-    id: 'folder',
-    label: 'Memory and vault',
-    icon: 'book',
-    group: 'workspace',
-    summary: 'Where chats keep their files, and what every model knows before your first message.',
-    desktopOnly: true,
-  },
-  {
-    id: 'images',
-    label: 'Images and local AI',
-    icon: 'image',
-    group: 'workspace',
-    summary: 'Making images with Gemini or ComfyUI, and the local model that takes quick jobs.',
-    desktopOnly: true,
-  },
-  {
-    id: 'voice',
-    label: 'Voice and Quick Ask',
-    icon: 'mic',
-    group: 'workspace',
-    summary: 'Talking instead of typing, and a small prompt you can open from anywhere.',
-    desktopOnly: true,
-  },
-  {
-    id: 'appearance',
-    label: 'Appearance',
-    icon: 'eye',
-    group: 'app',
-    summary: 'How Nightport looks on this computer: its colors and how much fits on the screen.',
-  },
-  {
-    id: 'safety',
-    label: 'Recording and privacy',
-    icon: 'shield',
-    group: 'app',
-    summary: 'Hiding names and paths for screen recordings, and what models may never read or do.',
-  },
-  {
-    id: 'phone',
-    label: 'Devices and phone',
-    icon: 'phone',
-    group: 'app',
-    summary: 'How Nightport shows you, and using it from your phone over your own network.',
-  },
-  {
-    id: 'storage',
-    label: 'Storage and backup',
-    icon: 'archive',
-    group: 'nightport',
-    summary: 'Data backups, Google Drive asset archives and space used by finished chats.',
-    desktopOnly: true,
-  },
-  {
-    id: 'about',
-    label: 'About and updates',
-    icon: 'info',
-    group: 'nightport',
-    summary: 'Version, updates, license and support. Join Discord or contact us privately.',
-  },
-] as const;
-
-export function settingsSectionsFor(edition: Edition | null, desktop = true): readonly SettingsSectionMeta[] {
-  return ALL_SETTINGS_SECTIONS.filter((s) => (edition === 'private' || !s.privateOnly) && (desktop || !s.desktopOnly));
-}
-
-/** Maps Settings deep-link element ids (from Command Palette, Brain, or operator cards) to their section. */
-export const SETTINGS_ANCHOR_TO_SECTION: Record<string, SettingsSectionId> = {
-  'settings-connect': 'connections',
-  'settings-voice': 'voice',
-  'settings-quickask': 'voice',
-  'settings-connections': 'connections',
-  'voice-settings': 'voice',
-  'settings-subscriptions': 'connections',
-  'settings-models': 'connections',
-  'settings-keys': 'connections',
-  'settings-claude-accounts': 'connections',
-  'settings-profiles': 'profiles',
-  'settings-crews': 'profiles',
-  'settings-workspace': 'folder',
-  'settings-folder': 'folder',
-  'settings-recording': 'safety',
-  'settings-appearance': 'appearance',
-  'settings-safety': 'safety',
-  'quick-ask-settings': 'voice',
-  'mcp-servers': 'tools',
-  'project-profiles': 'tools',
-  'lab-for-claude': 'tools',
-  'browser-settings': 'browser',
-  'settings-images': 'images',
-  'settings-profile': 'phone',
-  'settings-phone': 'phone',
-  'desktop-link': 'phone',
-  'settings-storage': 'storage',
-  'settings-copies': 'storage',
-  'settings-auto-archive': 'storage',
-  'settings-updates': 'about',
-  'settings-about': 'about',
-};
-
-export function settingsPageFor(id: SettingsSectionId): SettingsSectionId {
-  return SETTINGS_ANCHOR_TO_SECTION[`settings-${id}`] ?? id;
 }
 
 export const COPYRIGHT_LINE = '© 2026 Affluent Labs LLC. All rights reserved.';

@@ -4,7 +4,10 @@ import type { HistoryItem, ToolDecision } from '../../electron/shared/types';
 import { useRevealed } from '../chat/find';
 import { useRedactor } from '../recording';
 import { stepsWords, toolWords } from '../words';
+import { failureReason } from './failureReason';
 import { Icon } from './Icon';
+import { plainStepSummary } from './chat20/aiPermissions';
+import { LiveStepsContext } from './chat20/StepsCard';
 
 type ToolItem = Extract<HistoryItem, { type: 'tool' }>;
 type Input = Record<string, unknown>;
@@ -203,7 +206,8 @@ function DiffLines({ before, after }: { before: string; after: string }) {
 /** The part of a tool call worth showing before it runs: the full command, or the edit as a diff. */
 export function ToolDetails({ tool, input }: { tool: string; input: unknown }) {
   const i = asInput(input);
-  if (tool === 'Bash' || tool === 'PowerShell') return <pre className="tool-io">{s(i.command)}</pre>;
+  if (tool === 'Bash' || tool === 'PowerShell' || tool === 'Shell')
+    return <pre className="tool-io">{s(i.command)}</pre>;
   if (tool === 'Read') return <pre className="tool-io">{readToolDetail(i)}</pre>;
   if (tool === 'Edit') return <DiffLines before={s(i.old_string)} after={s(i.new_string)} />;
   if (tool === 'MultiEdit' && Array.isArray(i.edits)) {
@@ -323,7 +327,12 @@ export function ToolCard({ item }: { item: ToolItem }) {
           {stepLabel(item.tool) !== item.tool && <div className="tool-file-path">{item.tool}</div>}
           <StepActions item={item} shownFile={shownFile} />
           {wrote && shownFile && <div className="tool-file-path">{shownFile}</div>}
-          <ToolDetails tool={item.tool} input={displayInput} />
+          <details className="permission-exact" open={item.tool !== 'Bash' && item.tool !== 'PowerShell'}>
+            <summary>
+              {item.tool === 'Bash' || item.tool === 'PowerShell' ? 'Show the exact command' : 'Details'}
+            </summary>
+            <ToolDetails tool={item.tool} input={displayInput} />
+          </details>
           {displayResult !== null && (
             <>
               <div className="small-label">Output</div>
@@ -347,6 +356,7 @@ export function ToolCard({ item }: { item: ToolItem }) {
  * Open, it lists each step's card.
  */
 export function ToolGroup({ items }: { items: ToolItem[] }) {
+  const liveToolIds = useContext(LiveStepsContext);
   const [open, setOpen] = useState(false);
   const [onlyFailures, setOnlyFailures] = useState(false);
   const rec = useRedactor();
@@ -357,25 +367,31 @@ export function ToolGroup({ items }: { items: ToolItem[] }) {
       setOpen(true);
     },
   );
+  // While the current turn is running, StepsCard renders its live steps in one bordered card.
+  // Once the turn finishes, liveToolIds clears and this group shows the folded one-line summary.
+  if (liveToolIds && items.length > 0 && items.every((i) => liveToolIds.has(i.id))) return null;
   const running = items.find((i) => i.ok === null && !i.decision.endsWith('denied'));
   const problems = items.filter(stepFailed);
   const failed = problems.length;
   const last = problems.at(-1);
-  const reason = last?.result?.trim().split('\n', 1)[0]?.trim();
+  const reason = failureReason(last?.result);
   const filtered = onlyFailures && failed > 0;
   const completed = items.filter((i) => i.ok === true);
   const blocked = items.filter((i) => i.decision === 'rule_denied').length;
   const refused = items.filter((i) => i.decision === 'denied').length;
   const words = stepsWords(completed.map((i) => i.tool));
+  const plain = plainStepSummary(items);
   const text = running
     ? toolWords(running.tool)
     : failed > 0
-      ? `${items.length} ${items.length === 1 ? 'step' : 'steps'}`
+      ? plain
       : !completed.length
         ? 'Activity'
-        : words.length > 64
-          ? `${completed.length} steps completed`
-          : words;
+        : items.length > 1 && plain.includes('changed')
+          ? plain
+          : words.length > 64
+            ? plain
+            : words;
   return (
     <div
       className={`tool-group ${open ? 'open' : ''}`}

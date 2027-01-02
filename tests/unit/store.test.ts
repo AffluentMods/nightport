@@ -30,6 +30,33 @@ describe('projects', () => {
     expect(store.listChats(p.id).map((c) => c.id)).toEqual([chat.id]);
   });
 
+  it('names the folders nobody works in any more, and the ones in use', () => {
+    const a = store.addProject('C:\\code\\alpha', 'alpha');
+    const b = store.addProject('C:\\code\\beta', 'beta');
+    const own = (p: number, folder: string) => {
+      const c = store.createChat(p, folder, 'claude');
+      store.setChatWorktree(c.id, folder, 'x', 'main');
+      return c.id;
+    };
+    own(a.id, 'C:\\copies\\1');
+    const put = own(b.id, 'C:\\copies\\2');
+    own(b.id, 'C:\\copies\\3');
+    expect(store.goneFolders()).toEqual([]);
+    store.archiveChat(put);
+    expect(store.goneFolders()).toEqual(['C:\\copies\\2']);
+    store.removeProject(a.id);
+    expect(store.goneFolders(a.id).sort()).toEqual(['C:\\code\\alpha', 'C:\\copies\\1']);
+    expect(store.goneFolders(b.id)).toEqual(['C:\\copies\\2']);
+    expect(store.goneFolders()).toHaveLength(3);
+    expect(store.workFolders()).toEqual([
+      { projectId: b.id, folder: 'C:\\code\\beta' },
+      { projectId: b.id, folder: 'C:\\copies\\3' },
+    ]);
+    // Added again, it is in use again.
+    store.addProject('C:\\code\\alpha', 'alpha');
+    expect(store.goneFolders()).toEqual(['C:\\copies\\2']);
+  });
+
   it('reports a missing project as a user error', () => {
     expect(() => store.removeProject(404)).toThrow(UserError);
     expect(() => store.createChat(404, 'x', 'claude')).toThrow(UserError);

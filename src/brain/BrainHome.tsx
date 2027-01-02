@@ -273,7 +273,7 @@ export function BrainHome({
     <div className="bh" ref={root} data-testid="brain-home">
       <div className="bh-page">
         <header className="bh-head">
-          <h1>{project ? project.label : 'What are you looking for?'}</h1>
+          <h2>{project ? project.label : 'What are you looking for?'}</h2>
           <div className="bh-search">
             <Icon name="search" size={16} />
             <input
@@ -318,7 +318,7 @@ export function BrainHome({
                     data-testid="core-knowledge"
                   >
                     <Icon name="book" size={14} />
-                    Knowledge guides
+                    Guides
                   </button>
                 )}
                 <button
@@ -329,7 +329,7 @@ export function BrainHome({
                   data-testid="core-notes"
                 >
                   <Icon name="notes" size={14} />
-                  What your AIs remember
+                  What they remember
                 </button>
                 <button
                   type="button"

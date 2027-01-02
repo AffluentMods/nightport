@@ -4,6 +4,7 @@
 // system message). No Electron imports.
 import { mkdirSync, readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
+import { PROVIDER_NAMES } from '../shared/types';
 import { MEMORY_FILES, VAULT, absOf, transcriptRelOf } from './layout';
 import { inertLine } from './inert';
 import { databaseBorn } from './indexes';
@@ -24,7 +25,7 @@ import {
 export const MEMORY_MAX_CHARS = 20_000;
 
 export const ABOUT_ME_TEMPLATE = `<!--
-About you, for every model. Claude, Codex, Gemini and Ollama read this file at the start of every chat.
+About you, for every model. Claude, ChatGPT, Gemini and Ollama read this file at the start of every chat.
 Write what you work on, how you like answers, the tools and setup you use. Nightport never changes it.
 This hint is a comment, so models never see it.
 -->
@@ -92,7 +93,7 @@ interface NoteRow {
 
 const SOURCE_NAMES: Record<string, string> = {
   claude: 'Claude',
-  codex: 'Codex',
+  codex: PROVIDER_NAMES.codex,
   gemini: 'Gemini',
   ollama: 'Ollama',
   affluent: 'you',

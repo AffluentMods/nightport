@@ -1,85 +1,88 @@
-/* Search and Archived chats, and the window an archived chat is read in. */
-.settings > .page.search-page {
-  max-width: 920px;
-}
-
-.settings > .page.search-page,
-.settings > .page.archived-page {
-  gap: 16px;
-}
-
-.search-page .page-intro,
-.archived-page .page-intro {
-  margin: -8px 0 0;
-}
-
-.search-where {
+/* Search (SearchPane.tsx), and the window an archived chat is read in. */
+.find-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-}
-
-.search-page .hits-title {
-  align-items: center;
-  margin: 12px 0 -6px;
-}
-
-.search-page .hits-title .ghost {
-  margin-left: auto;
-}
-
-.hit.file-hit {
-  flex-direction: row;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 12px;
 }
 
-.hit.file-hit:hover {
-  background: var(--color-raised);
-}
-
-.file-hit > .icon {
-  flex-shrink: 0;
-  color: var(--color-text-2);
-}
-
-.file-hit > button {
-  flex-shrink: 0;
-}
-
-.file-hit-text {
+.find-filters {
   display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
-.file-hit-text > * {
+.find-starred {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 4px;
+}
+
+.find-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.find-card ul + ul,
+.find-card li + li {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.find-said {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-.file-hit-text > strong {
-  font-weight: 550;
-}
-
-.file-hit-text > span {
+.find-when {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   color: var(--color-text-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
+  text-align: right;
 }
 
-.archived-find {
+.find-rest {
+  margin: -6px 0 8px 58px;
+}
+
+.ui-row.find-inner {
+  min-height: 44px;
+  padding-left: 66px;
+}
+
+.ui-row.find-inner .ui-row-title {
+  font-weight: 400;
+}
+
+.find-more {
+  padding: 6px 10px;
+}
+
+.find-none,
+.find-ask {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+  margin: 0;
+  color: var(--color-text-2);
 }
 
-.archived-find .search-input-wrap {
-  max-width: 420px;
+.find-none p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.find-none strong {
+  color: var(--color-text);
 }
 
 .modal-dialog.read-archived {

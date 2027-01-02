@@ -2,13 +2,14 @@
    right panels under it, and a status bar along the bottom. Settings is a dialog over the window. */
 
 :root {
+  --titlebar-h: 48px;
   --statusbar-h: 28px;
-  --sidebar-w: 300px;
+  --sidebar-w: 272px;
 }
 
 .app {
   display: grid;
-  grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h);
+  grid-template-rows: var(--titlebar-h) minmax(0, 1fr) auto;
   height: 100%;
   overflow: hidden;
 }
@@ -16,6 +17,15 @@
 .app > .layout {
   height: auto;
   min-height: 0;
+}
+
+/* Keep the narrow sidebar drawer and backdrop below the unified top bar so the toggle stays clickable. */
+.app.narrow .sidebar {
+  inset: var(--titlebar-h) auto 0 0;
+}
+
+.app.narrow .sidebar-backdrop {
+  inset: var(--titlebar-h) 0 0 0;
 }
 
 /* ---------- Title bar ---------- */
@@ -63,20 +73,6 @@
   flex: none;
 }
 
-.window-bar-left > .project-switcher {
-  flex: 0 1 auto;
-  min-width: 64px;
-}
-
-.window-bar .project-switcher-name {
-  min-width: 0;
-  white-space: nowrap;
-}
-
-.window-bar .project-switcher .icon {
-  flex: none;
-}
-
 .window-bar-center {
   display: flex;
   align-items: center;
@@ -110,15 +106,6 @@
   align-items: center;
   gap: 0;
   margin-left: 2px;
-}
-
-/* The project switcher: a quiet button with the project and its profile. */
-.window-bar .project-switcher {
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-raised);
-  font-weight: 600;
 }
 
 /* The window-wide buttons on the right: small bordered ones, as in the mockup. */
@@ -183,13 +170,6 @@
   }
 }
 
-/* The sidebar says the project's kind too. */
-@container windowbar (max-width: 1250px) {
-  .window-bar .project-switcher-profile {
-    display: none;
-  }
-}
-
 /* An update's button is one more in the row: the switches there keep their dots and names (for
    readers and on hover) and give it their words' room. Recording mode's words take some more. */
 @container windowbar (max-width: 1600px) {
@@ -215,7 +195,8 @@
 /* The update's button is new to me, so it keeps its words the longest. */
 @container windowbar (max-width: 1100px) {
   .window-bar-end button:not(.update-pill) .btn-label,
-  .window-brand span {
+  .window-brand span,
+  .window-brand-btn span {
     display: none;
   }
 }
@@ -337,257 +318,9 @@ span.profile-usage {
 
 /* ---------- Settings, a dialog over the window ---------- */
 
-.settings-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* Never under the title bar, which stays above the dim. */
-  padding: calc(var(--titlebar-h) + 12px) 20px 20px;
-  background: oklch(0 0 0 / 0.56);
-}
-
-.settings.settings-dialog {
-  position: relative;
-  flex: none;
-  width: 100%;
-  max-width: 980px;
-  height: min(84vh, 100%);
-  max-height: 780px;
-  overflow: hidden;
-  display: flex;
-  background: var(--color-chrome);
-  border: 1px solid var(--color-border-button);
-  border-radius: 12px;
-  box-shadow: 0 24px 64px oklch(0 0 0 / 0.58);
-  outline: none;
-}
-
-.settings-dialog .settings-layout {
-  grid-template-columns: 225px minmax(0, 1fr);
-}
-
-.settings-dialog .settings-nav {
-  padding: 16px 10px 14px;
-  background: var(--color-page);
-}
-
-.settings-nav-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 4px 10px;
-}
-
-.settings-dialog .settings-nav h1 {
-  padding: 0;
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.settings-version {
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-overlay);
-  color: var(--color-text-2);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.settings-dialog .settings-search .text-input {
-  min-height: 30px;
-  font-size: 12.5px;
-}
-
 /* Group names in sentence case at the 12px floor, not tiny capitals. */
-.settings-dialog .settings-nav-group {
-  padding: 14px 8px 4px;
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
 
 /* Help text under a setting: never under 12px. */
-.settings-dialog small {
-  font-size: var(--text-xs);
-}
-
-.settings-dialog button.settings-nav-item {
-  min-height: 32px;
-  padding: 0 9px;
-  gap: 9px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.settings-dialog button.settings-nav-item.active {
-  background: var(--color-brand-soft);
-  color: var(--color-brand-text);
-  font-weight: 600;
-}
-
-.settings-dialog button.settings-nav-item.active .settings-nav-icon {
-  color: var(--color-brand-text);
-}
-
-.settings-dialog .settings-content {
-  background: var(--color-chrome);
-}
-
-.settings-dialog .page {
-  max-width: none;
-  padding: 16px 24px 48px;
-}
-
-.settings-dialog .settings-page-head.sticky {
-  margin: -16px -24px 18px;
-  padding: 16px 56px 0 24px;
-  background: var(--color-chrome);
-}
-
-.settings-dialog .page h2.settings-page-title {
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.settings-dialog .settings-page-desc {
-  margin-top: 2px;
-  font-size: 12.5px;
-}
-
-.settings-dialog .settings-page-head.sticky .settings-page-desc {
-  padding-bottom: 10px;
-}
-
-button.settings-close {
-  position: absolute;
-  top: 14px;
-  right: 16px;
-  z-index: 5;
-  width: 30px;
-  min-height: 30px;
-  color: var(--color-text-2);
-}
-
-button.settings-close:hover {
-  color: var(--color-text);
-}
-
-.settings-dialog.settings-onboarding-host {
-  overflow-y: auto;
-}
-
-@media (max-width: 760px) {
-  .settings-backdrop {
-    padding: var(--titlebar-h) 0 0;
-  }
-  .settings.settings-dialog {
-    height: 100%;
-    max-height: none;
-    border-radius: 0;
-  }
-  .settings-dialog .settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* ---------- Project mode in the sidebar ---------- */
-
-.scope-header .scope-card {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  margin: 4px 0 8px;
-  padding: 8px 10px 10px;
-}
-
-.scope-card button.scope-back {
-  min-height: 28px;
-  padding: 2px 4px;
-  margin-bottom: 2px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--color-text-2);
-  background: transparent;
-}
-
-.scope-card button.scope-back:hover {
-  color: var(--color-text);
-  background: transparent;
-}
-
-.scope-card-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.scope-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-2);
-  font-size: 12px;
-}
-
-.scoped-agents .section-title h2 {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0;
-  color: var(--color-text-3);
-}
-
-.agent-state {
-  margin-left: auto;
-  font-size: var(--text-xs);
-  font-weight: 500;
-}
-
-.agent-state.is-working {
-  color: var(--color-brand-text);
-}
-
-.agent-state.is-waiting {
-  color: var(--color-warn);
-}
-
-.agent-state.is-idle {
-  color: var(--color-text-3);
-}
-
-/* Idle agents get a quiet dot too, so every row in the list shows its state the same way. */
-.agent-state.is-idle::after {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: 6px;
-  border-radius: 50%;
-  background: var(--color-text-3);
-  opacity: 0.6;
-  vertical-align: middle;
-}
-
-.scope-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr auto;
-  gap: 8px;
-  padding: 10px 2px 4px;
-}
-
-.scope-actions button.small {
-  min-height: 30px;
-  justify-content: center;
-  font-weight: 600;
-}
 
 /* ---------- The device panel, as the mockup's inspector ---------- */
 
@@ -746,27 +479,8 @@ button.settings-close:hover {
 
 /* While Settings is open the title bar stays above the dim (the window can still be dragged), shown
    dimmed; a click on one of its controls closes Settings first (TitleBar.tsx). */
-.app:has(> .settings-backdrop) > .window-bar {
-  position: relative;
-  z-index: 71;
-}
-
-.app:has(> .settings-backdrop) > .window-bar > * {
-  opacity: 0.45;
-}
 
 /* An error while Settings is open shows over it, at the top. */
-.app:has(> .settings-backdrop) .main > .banner[role='alert'] {
-  position: fixed;
-  top: calc(var(--titlebar-h) + 10px);
-  left: 50%;
-  z-index: 80;
-  width: min(640px, calc(100vw - 40px));
-  margin: 0;
-  transform: translateX(-50%);
-  background: color-mix(in oklch, var(--color-danger) 14%, var(--color-chrome));
-  box-shadow: var(--shadow-overlay);
-}
 
 /* ---------- Long chats stay fast ---------- */
 
@@ -875,8 +589,7 @@ button.settings-close:hover {
 
 .chat-line.selected .row-note,
 .chat-line.selected .schedule-next,
-.chat-line.selected .bg-running,
-.chat-line.selected .agent-state.is-idle {
+.chat-line.selected .bg-running {
   color: var(--color-text-2);
 }
 
@@ -1123,16 +836,26 @@ button.settings-close:hover {
   }
 }
 
-/* Preserve space for window controls and the project picker at high zoom. */
+/* Preserve space for window controls and the project picker at narrow widths and 200% text. */
+@media (max-width: 820px) {
+  .window-bar {
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+    gap: 6px;
+  }
+}
+
 @container windowbar (max-width: 620px) {
   .window-bar button.asst-search {
-    width: 28px;
+    width: 32px;
+    min-width: 32px;
+    flex: 0 0 32px;
     justify-content: center;
     padding: 0;
   }
 
+  .asst-search-long,
   .asst-search-short,
-  .window-brand {
+  .asst-search .asst-field-key {
     display: none;
   }
 
@@ -1142,16 +865,10 @@ button.settings-close:hover {
   }
 }
 
-@media (max-width: 640px) {
-  .window-bar {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 4px;
-  }
-}
-
 @container windowbar (max-width: 420px) {
   .window-bar button.asst-field {
-    width: 28px;
+    width: 32px;
+    min-width: 32px;
     padding: 0;
     justify-content: center;
     position: relative;
@@ -1173,9 +890,20 @@ button.settings-close:hover {
     background: currentColor;
     border-radius: 50%;
   }
+}
 
-  .window-bar-left > .project-switcher {
-    min-width: 0;
-    padding-inline: 4px;
+@container windowbar (max-width: 340px) {
+  .window-brand,
+  .window-brand-btn {
+    display: none;
+  }
+
+  .window-bar-end button.tasks-top.is-working-chip {
+    padding: 0 8px;
+    gap: 5px;
+  }
+
+  .window-bar-end button.tasks-top.is-working-chip .btn-label {
+    display: none;
   }
 }

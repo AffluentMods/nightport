@@ -8,6 +8,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { asOpened } from '../providers/read-guard';
 import {
   PROFILE_COLORS,
   PROFILE_ICONS,
@@ -21,7 +22,7 @@ import {
 export const PROPOSAL_TTL_MS = 24 * 60 * 60 * 1000;
 /** The answer to anything that tries to hand Nightport a key. */
 export const KEYS_ARE_TYPED =
-  'Keys are typed into Nightport by you, in Settings, AIs and accounts. This tool never takes a key, token or password.';
+  'Keys are typed into Nightport by you, in Settings, Your AIs. This tool never takes a key, token or password.';
 
 // ---------- get_setup_state ----------
 
@@ -201,6 +202,43 @@ export function checkProjectFolder(
   return why ? { ok: false, message: `"${real}" is ${why}, so it can't be a project.` } : { ok: true, real };
 }
 
+/** Folders of keys, wherever they are. */
+const KEY_FOLDERS = new Set(['.ssh', '.aws', '.gnupg', '.azure', '.kube', '.docker', '.password-store']);
+/** Folders in my home folder that hold sign-ins among other things. What is inside them may be a project. */
+const HOLD_SIGN_INS = ['.config', 'AppData', 'AppData/Roaming', 'AppData/Local'];
+/** Here nothing inside is one: sign-ins, and the transcripts and settings of the programs that answer. */
+const ALL_SIGN_INS = ['.claude', '.codex', '.gemini'];
+
+/**
+ * Why a phone may not add this folder (its real path) as a project, or null. Every AI would work in it. On the PC I
+ * see where I am, so there only refusedFolder counts.
+ */
+export function refusedFromPhone(real: string, home: string): string | null {
+  const fold = (p: string) => (process.platform === 'linux' ? p : p.toLowerCase());
+  // A short name of Windows (CLAUDE~1) names the same folder.
+  const whole = (p: string) => {
+    try {
+      return realpathSync.native(p);
+    } catch {
+      // Not there: its name still counts.
+      return p;
+    }
+  };
+  const dir = whole(asOpened(path.resolve(real)));
+  const parts = dir.slice(path.parse(dir).root.length).split(path.sep).filter(Boolean);
+  if (!parts.length) return 'a drive';
+  if (parts.some((p) => KEY_FOLDERS.has(p.toLowerCase()))) return 'a folder of keys';
+  const mine = whole(home);
+  // Above it is as much as all of it.
+  if (fold(`${mine}${path.sep}`).startsWith(fold(`${dir}${path.sep}`))) return 'your whole home folder';
+  if (
+    HOLD_SIGN_INS.some((f) => fold(path.join(mine, f)) === fold(dir)) ||
+    ALL_SIGN_INS.some((f) => fold(`${dir}${path.sep}`).startsWith(fold(`${path.join(mine, f)}${path.sep}`)))
+  )
+    return 'a folder that holds your sign-ins';
+  return null;
+}
+
 /**
  * A proposal as given, checked: a key anywhere is refused first, then the shape (zod, with sizes
  * capped), then each project folder (absolute, there, a folder, not a refused one), then that it
@@ -340,8 +378,7 @@ export function applyProposal(p: StoredProposal, d: ApplyDeps): string[] {
   const existing = d.profiles();
   const plan = (p.proposal.profiles ?? []).map((pr, i) => {
     const c = conns.find((x) => x.id === pr.connection || x.label.toLowerCase() === pr.connection.toLowerCase());
-    if (!c)
-      throw new Error(`There is no connection called "${pr.connection}". Add it in Settings, AIs and accounts first.`);
+    if (!c) throw new Error(`There is no connection called "${pr.connection}". Add it in Settings, Your AIs first.`);
     if (existing.some((x) => x.name.toLowerCase() === pr.name.toLowerCase()))
       throw new Error(`There is already a profile called "${pr.name}".`);
     const color =

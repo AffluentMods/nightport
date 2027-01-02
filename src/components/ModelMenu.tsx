@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { currentModel } from '../../electron/shared/models';
 import type { EffortLevel, ModelOption } from '../../electron/shared/types';
 import type { Answerer } from '../answerers';
+import { isReady, useReadiness, withReadiness } from '../aiReady';
 import { Icon } from './Icon';
 
 // The model button under the message box and its menu, as Claude's app has them: this chat's
@@ -161,6 +162,7 @@ function ModelMenu({
   onSwitch?(to: Answerer): void;
   onClose(giveBack: boolean): void;
 }) {
+  const readiness = useReadiness();
   const menu = useRef<HTMLDivElement>(null);
   const sideMenu = useRef<HTMLUListElement>(null);
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
@@ -491,7 +493,7 @@ function ModelMenu({
                   }}
                   data-testid={`switch-to-${o.key}`}
                 >
-                  <span className="menu-label">{o.name}</span>
+                  <span className="menu-label">{withReadiness(o.name, isReady(readiness, o))}</span>
                 </button>
               </li>
             ))}

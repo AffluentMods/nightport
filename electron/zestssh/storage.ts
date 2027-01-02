@@ -1,7 +1,7 @@
 // Protected token storage and non-secret state storage interfaces for the ZestSSH connector.
 // Keeps tokens strictly in OS-backed protected storage (safeStorage / Keychain / DPAPI / Secret Service)
 // and never in SQLite, plain JSON settings, renderer state, prompts, or logs. No Electron imports.
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import type { Cipher } from '../secrets';
@@ -24,6 +24,8 @@ export interface ZestSshStateStore {
 export interface ZestSshSecretStore {
   /** Whether OS encryption is currently available. When false, token writes MUST fail closed. */
   isAvailable(): boolean;
+  /** Whether a root token is kept, without opening it. Asks the OS for nothing. */
+  hasRootToken?(): boolean;
   /** Reads the root ZestSSH token, or null when unset. Throws on read/decrypt error. */
   getRootToken(): Promise<string | null> | string | null;
   /** Writes the root ZestSSH token, or deletes it when null. */
@@ -72,6 +74,10 @@ export class CipherZestSshSecretStore implements ZestSshSecretStore {
 
   isAvailable(): boolean {
     return this.cipher.available();
+  }
+
+  hasRootToken(): boolean {
+    return existsSync(this.rootPath());
   }
 
   private rootPath(): string {

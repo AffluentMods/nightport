@@ -1,0 +1,140 @@
+.sch-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.sch-note > svg {
+  flex: none;
+  color: var(--color-text-2);
+}
+
+.sch-note p {
+  margin: 0;
+  color: var(--color-text-2);
+  line-height: 1.45;
+}
+
+.sch-asked {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sch-what {
+  margin: 8px 0 2px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sch-prompt {
+  max-width: 78ch;
+  max-height: 9em;
+  margin: 8px 0 0;
+  overflow-y: auto;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.sch-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.sch-last {
+  display: block;
+  margin-top: 2px;
+}
+
+.sch-words {
+  white-space: pre-wrap;
+}
+
+/* ---------- The form ---------- */
+
+.schd-lines {
+  display: flex;
+  flex-direction: column;
+}
+
+.schd-line {
+  padding: 12px 16px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.schd-line:first-child {
+  border-top: 0;
+}
+
+.schd-line-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.schd-line-top > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.schd-line-top strong {
+  display: block;
+  font-weight: 600;
+}
+
+.schd-line-top span.schd-said {
+  display: block;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.schd-line-top .ui-btn {
+  flex: none;
+}
+
+.schd-more {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.schd-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.schd-pair > .ui-field {
+  flex: 1 1 150px;
+}
+
+.schd-pair select {
+  width: 100%;
+  min-height: 44px;
+}
+
+.schd-read {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 20px;
+  margin: -6px 0 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.schd-read.is-warn {
+  color: var(--color-warn);
+}
+
+.schd-read > svg {
+  flex: none;
+  margin-top: 2px;
+}

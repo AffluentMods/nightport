@@ -19,7 +19,7 @@
 		'The Nightport desktop app, its in-app updater and its signed update file',
 		'Desktop link between the phone and the computer, and the relay',
 		'The Nightport account service and its sign-in, including this site\'s sign-in page',
-		'The phone apps, once they are out',
+		'The Android app, and the iPhone app once it is out',
 		'This website, nightport.affluentlabs.dev'
 	];
 

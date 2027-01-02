@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Chat, Team } from '../shared/types';
 import { ENGINE_NAMES, type GameEngine, type GameInfo, type GameRun, type GameStatus } from '../shared/game';
-import { runGit } from '../git';
+import { gitLook } from '../git-look';
 import { robloxCan, robloxOn } from '../roblox/capabilities';
 import { findOnPath } from '../providers/find';
 import { UserError } from '../store/repo';
@@ -88,7 +88,7 @@ export class GameService {
       db: d.db,
       logs: path.join(d.userData, 'game-checks'),
       look: realLook((exe) => findOnPath(process.platform === 'win32' ? `${exe}.exe` : exe)),
-      git: (cwd, args) => runGit(args, { cwd, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }),
+      git: (cwd, args) => gitLook(args, { cwd, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }),
       picked: (engine) => d.store.getSetting<Partial<Record<GameEngine, string>>>(ENGINE_KEY, {})[engine] ?? null,
       testsOf: (id) => this.choice(id).tests ?? '',
       roblox: (projectId) => {

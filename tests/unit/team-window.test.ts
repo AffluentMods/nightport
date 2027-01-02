@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { TeamTask } from '../../electron/shared/types';
+import type { HistoryItem, TeamTask } from '../../electron/shared/types';
 
 vi.mock('../../src/api', () => ({ api: {}, unwrap: async (p: Promise<unknown>) => p }));
 
@@ -9,6 +9,9 @@ import {
   gameTeam,
   inOrder,
   jobsOf,
+  leadState,
+  missingAis,
+  missingWords,
   newSeat,
   planWords,
   saveTeam,
@@ -146,9 +149,56 @@ describe('who a new team starts with', () => {
     vi.unstubAllGlobals();
   });
 
-  it('says whether there is a plan to read yet', () => {
-    expect(planWords([])).toContain('writing the plan');
-    expect(planWords([task(1, 'waiting'), task(2, 'dropped')])).toContain('ready: 1 task.');
+  it('says what is true about a plan that is not there yet', () => {
+    expect(planWords([], 'unasked')).toMatch(/^Nothing is sent yet\. Tell the lead/);
+    expect(planWords([], 'writing')).toContain('writing the plan');
+    expect(planWords([], 'stopped')).toMatch(/^The lead stopped/);
+    expect(planWords([], 'answered')).toMatch(/^The lead answered, and there is no plan yet/);
+    for (const lead of ['unasked', 'writing', 'stopped', 'answered'] as const)
+      expect(planWords([task(1, 'waiting'), task(2, 'dropped')], lead)).toContain('ready: 1 part.');
+  });
+
+  it('reads from the lead’s chat whether it was asked, is writing or broke off', () => {
+    const say = (author: string, text = 'x', more = {}) =>
+      ({ type: 'message', author, text, kind: 'text', ...more }) as HistoryItem;
+    const note = say('app', 'Now on Codex', { kind: 'note' });
+    const error = say('app', 'Not signed in', { kind: 'error' });
+    const step = { type: 'tool' } as HistoryItem;
+    const state = (items: HistoryItem[], more = {}) => leadState({ items, busy: false, interrupted: false, ...more });
+    expect(state([])).toBe('unasked');
+    expect(state([note, say('affluent', 'later', { held: true })])).toBe('unasked');
+    expect(state([say('affluent')], { busy: true })).toBe('writing');
+    for (const end of [[], [error], [say('claude'), step], [say('claude', 'I w\n\n*(stopped)*')]])
+      expect(state([say('affluent'), ...end])).toBe('stopped');
+    expect(state([say('affluent'), say('claude')], { interrupted: true })).toBe('stopped');
+    expect(state([say('affluent'), say('claude', 'Which engine?'), note])).toBe('answered');
+  });
+
+  it('names each place whose AI is not connected, and what to do', () => {
+    const choices = [
+      { key: 'claude:default', label: 'Claude' },
+      { key: 'codex', label: 'ChatGPT' },
+      { key: 'codex:two', label: 'ChatGPT (Two)' },
+    ];
+    const at = (id: number, provider: 'claude' | 'codex', codexAccount: string | null = null) => ({
+      id,
+      provider,
+      claudeAccount: null,
+      codexAccount,
+    });
+    const off = (connected: Record<string, boolean>, ...seats: string[]) =>
+      missingWords(missingAis(seats, choices, connected, [at(7, 'claude'), at(8, 'codex', 'two')]));
+    const claude = newSeat('claude:default');
+    expect(off({ 'claude:default': false, codex: true }, claude, claude, newSeat('codex'), claude)).toBe(
+      "Claude isn't connected. Connect it in Settings, Your AIs, or pick another AI for the lead, builder 1 and builder 3.",
+    );
+    // A chat I have already is no better off than a new one.
+    expect(off({ 'claude:default': false, 'codex:two': false }, chatSeat(7), chatSeat(8))).toBe(
+      "Claude and ChatGPT (Two) aren't connected. Connect them in Settings, Your AIs, or pick another AI for the lead (Claude) and builder 1 (ChatGPT (Two)).",
+    );
+    expect(off({ 'claude:default': true }, claude)).toBeNull();
+    // Not known isn't the same as not there.
+    expect(off({}, claude)).toBeNull();
   });
 
   it('turns a place into what is sent', () => {

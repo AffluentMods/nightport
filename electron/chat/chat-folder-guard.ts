@@ -3,6 +3,7 @@
 // every permission mode instead of being refused. artifacts stays the chat's own.
 // No Electron.
 import path from 'node:path';
+import { asOpened } from '../providers/read-guard';
 import { stepFiles } from './made-files';
 
 const slash = (p: string) => p.split('\\').join('/');
@@ -31,7 +32,7 @@ export function touchesChatRecords(tool: string, input: unknown, chatsDir: strin
   if (!chatsDir) return false;
   const root = fold(slash(path.resolve(chatsDir))).replace(/\/+$/, '');
   for (const f of stepFiles(tool, input)) {
-    const abs = fold(slash(path.resolve(cwd, f)));
+    const abs = fold(slash(asOpened(path.resolve(cwd, f))));
     if (abs.startsWith(`${root}/`) && isRecord(abs.slice(root.length + 1))) return true;
   }
   const i = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};

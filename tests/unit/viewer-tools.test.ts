@@ -103,15 +103,25 @@ test('chat workflow lookup gives the check and sources on demand and respects pr
 
 test('production research is discoverable and reads as guidance with primary links', async () => {
   const { knowledgeTool } = await import('../../electron/knowledge/chat');
-  for (const [query, id] of [
-    ['Tripo Meshy Blender mesh handoff', 'game/asset-pipeline/generated-mesh-handoff'],
-    ['false pass controls Playwright test inventory', 'tools/testing/false-pass-controls'],
-    ['console approval Godot Xbox PS5', 'game/release/engine-readiness'],
+  for (const [query, id, proof, checks] of [
+    [
+      'Tripo Meshy Blender mesh handoff',
+      'game/asset-pipeline/generated-models-worth-keeping',
+      '| tested;',
+      '## Checks',
+    ],
+    [
+      'false pass controls Playwright test inventory',
+      'tools/testing/false-pass-controls',
+      'from its sources, not run',
+      '## Failure checks',
+    ],
+    ['console approval Godot Xbox PS5', 'game/release/port-plan-by-what-blocks', '| tested;', '## Checks'],
   ] as const) {
     expect(knowledgeTool({}, { query })).toContain(id);
     const body = knowledgeTool({}, { ids: [id] });
-    expect(body).toContain('from its sources, not run');
-    expect(body).toContain('## Failure checks');
+    expect(body).toContain(proof);
+    expect(body).toContain(checks);
     expect(body).toContain('https://');
   }
 });

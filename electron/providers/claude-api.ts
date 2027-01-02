@@ -10,6 +10,7 @@ import { EFFORT_LEVELS } from '../shared/types';
 import { imageBase64, isInlineImage } from './attachments';
 import { OLLAMA_SYSTEM, ollamaUserMessage, type OllamaMessage, type OllamaProvider } from './ollama';
 import { Asides } from '../knowledge/chat';
+import { apiCost } from './prices';
 import { MAX_TOOL_CALLS, TRUST_RULES, runTier2Tool, tier2ToolsFor } from './tier2';
 import type {
   OneShotUsage,
@@ -25,26 +26,7 @@ import { CLASSIFIER_SCHEMA, CLASSIFIER_SYSTEM, type Classifier } from '../router
 export const DEFAULT_TIER2_MODEL = 'claude-sonnet-5-5';
 const BUSY_MS = 10 * 60_000;
 
-/**
- * Published prices in US dollars per million tokens (checked 18 Nov 2026 against the Claude API
- * reference, and the 5.6 ones on 22 Dec 2026). Cache writes are 1.25 times input (5-minute cache).
- */
-const PRICES: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
-  'claude-sonnet-5-6': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-  'claude-sonnet-5': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
-  'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
-  'claude-opus-5-6': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-};
-
-export function apiCost(
-  model: string,
-  u: { input: number; output: number; cacheRead: number; cacheWrite: number },
-): number {
-  const p = PRICES[model] ?? PRICES[DEFAULT_TIER2_MODEL]!;
-  return (u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.cacheWrite) / 1e6;
-}
+export { apiCost };
 
 type Message = Anthropic.Beta.BetaMessage;
 type MessageParam = Anthropic.Beta.BetaMessageParam;

@@ -614,23 +614,6 @@ describe('the AI guides', () => {
     await expect(ask('q')).rejects.toThrow('main');
   });
 
-  it('local models: the arithmetic of the guide (no model is run)', async () => {
-    const { memoryNeeded, longestContext, speed } = await code('ai/local-inference/fit-to-memory');
-    const m = { parameters: 8e9, bitsPerWeight: 4.5, layers: 32, kvHeads: 8, headSize: 128, maxContext: 131072 };
-    expect(memoryNeeded(m, { context: 8192 }).cache).toBe(1);
-    expect(memoryNeeded(m, { context: 131072 }).cache).toBe(16);
-    expect(memoryNeeded(m, { context: 8192 }).weights).toBeCloseTo(4.19, 2);
-    expect(memoryNeeded(m, { context: 8192, parallel: 4 }).cache).toBe(4);
-    const fits = longestContext(m, 8);
-    expect(memoryNeeded(m, { context: fits }).total).toBeLessThanOrEqual(8);
-    expect(memoryNeeded(m, { context: fits + 1024 }).total).toBeGreaterThan(8);
-    expect([longestContext(m, 4), longestContext(m, 100)]).toEqual([0, 131072]);
-    expect(speed({ eval_count: 120, eval_duration: 4e9, load_duration: 2e9 })).toEqual({
-      perSecond: 30,
-      loadSeconds: 2,
-    });
-  });
-
   it('privacy: marked people never leave, the answer gets them back, and every store has an end', async () => {
     const { redact, due } = await code('ai/privacy/redact-and-retain');
     const at = '@';

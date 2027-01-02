@@ -7,9 +7,11 @@ import {
   Menu,
   Notification,
   app,
+  clipboard,
   dialog,
   nativeImage,
   nativeTheme,
+  net,
   powerSaveBlocker,
   safeStorage,
   screen,
@@ -23,11 +25,14 @@ import { watchActivity } from './graph/watch';
 import os from 'node:os';
 import path from 'node:path';
 import { huddleOutput, setDownloadsFolder } from './providers/attachments';
+import { readGuard } from './providers/read-guard';
 import started from 'electron-squirrel-startup';
 import { CodexAccounts } from './subscriptions/codex-accounts';
+import { makeClosed, onWayland, windowIcon } from './linux';
 import { MoveRefused, configureUserData, moveFromPrivateThisStart, switchboardFolder } from './paths';
 import { createLogger, type Logger } from './log';
 import { endProgramThread, onProgramThreadFailed, runProgram } from './programs';
+import { anyLeft, endAll } from './process-tree';
 import { ghProgram, nodeProgram } from './providers/find';
 import { type SmallFiles, smallFilesApart } from './small-files';
 import { watchApart } from './watches';
@@ -41,6 +46,9 @@ import { graphChanged } from './graph/build';
 import { MessageQueue } from './store/queue';
 import type { AskOptions } from './ipc/ask';
 import { GENERAL_PROJECT_KEY, registerIpc } from './ipc/handlers';
+import { Backups } from './backup/service';
+import { READ_WINDOW, bringWindowBack, theirChoices } from './backup/window';
+import { Stuck, type SwapPlace, atStart, confirm as confirmPutBack, undo as undoPutBack } from './backup/swap';
 import { closeQuestion } from './chat/busy-guard';
 import { spentThisMonth } from './brain/assistant';
 import { otherProjectFolders, startText, toolNote } from './projects-note';
@@ -51,12 +59,15 @@ import { EventLoopMonitor } from './perf-monitor';
 import { KeepAwakeController } from './power-awake';
 import { ResourceLockManager } from './chat/resource-lock';
 import { AndroidService } from './android/service';
+import { listeningPorts, Previews } from './preview/service';
 import { type PtyModule, Terminals } from './terminal/terminals';
+import { keepEdgesSteady } from './steady-edges';
 import { placeWindow } from './window-bounds';
 import { WINDOW_KEY, denyRules, providerDefaults, savedWindowBounds, tier2Cap, toolEventLogEnabled } from './settings';
 import { redactValue } from './store/redact';
 import { appendFileSync, chmodSync, cpSync, existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { keepAhead, lowerChatPrograms } from './chat-priority';
+import { guardStarts } from './lying-programs';
 import { UpdateError, Updater } from './update/updater';
 import {
   SETUP_LOG,
@@ -83,14 +94,16 @@ import { CreateStudioService } from './create/service';
 // lab, or nothing in the public build. Picked when the app is bundled (edition.config.ts).
 import { layer } from '#edition-layer';
 import type { BudgetLink } from './budgets/pacer';
-import type { BrowserApi, LabApi, McpLink } from './edition-layer';
+import type { BrowserApi, LabApi, McpLink, StepCopies } from './edition-layer';
 import { EDITION, OFFICIAL_BUILD } from './edition';
 import { AccountService, type AccountEndpoints } from './account/account';
 import { officialAccountEndpoints, relayUrlFor } from './account/endpoints';
 import { Profiles } from './store/profiles';
 import { apiTargetFor } from './chat/api-target';
+import { newAccounts } from './sign-in/new-accounts';
+import { SignIns } from './sign-in/service';
 import { grantedWorkspace } from './chat/workspace-grant';
-import { ApiProvider } from './providers/api-chat';
+import { ApiProvider, Spending } from './providers/api-chat';
 import { providerStatuses } from './providers/status';
 import { createMemoryService, type MemoryService } from './memory/service';
 import type { Provider } from './providers/types';
@@ -105,7 +118,12 @@ import { MemoryHistory } from './vault/memory-history';
 import { Vault } from './vault/vault';
 import { VaultIndexer } from './vault/indexer';
 import { accountFolderRules, excludedReadRules, secretFolderRules, vaultDenyRules } from './vault/rules';
-import { excludedFolders } from './vault/search';
+import { openUndoCopies, undoWorkerFile } from './undo/copies';
+import { UNDO_KEEP, undoCap, undoKeep } from './undo/keep';
+import { undoKey } from './undo/key';
+import { type MessageChat, UndoMessages } from './undo/messages';
+import { healClosed } from './vault/closed';
+import { EXCLUDED_KEY, excludedFolders } from './vault/search';
 import { claudeOwnSkills, rememberSkills, skillsHeard, syncSkillsPlugin } from './vault/skills';
 import {
   SKILL_DIRS_KEY,
@@ -238,6 +256,7 @@ function createMainWindow(store: Store, log?: Logger): BrowserWindow {
     titleBarStyle: 'hidden',
     titleBarOverlay: { ...CHROME, height: TITLE_BAR_HEIGHT },
     backgroundColor: PAGE_COLOR,
+    ...windowIcon(app.isPackaged, app.getAppPath(), process.resourcesPath),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -253,6 +272,7 @@ function createMainWindow(store: Store, log?: Logger): BrowserWindow {
       devTools: !app.isPackaged,
     },
   });
+  keepEdgesSteady(win, WINDOW_SIZES.min, screen);
   // Shown once, on its first paint: never a white or half-drawn window. Should that paint never be
   // reported (a page that failed to load, a display that went away under it), it is shown anyway,
   // so the app can't sit running with no window.
@@ -270,10 +290,12 @@ function createMainWindow(store: Store, log?: Logger): BrowserWindow {
     // doing on this PC.
     if (!app.isPackaged && process.env.SWITCHBOARD_E2E_QUIET === '1') win.showInactive();
     else win.show();
-    if (why !== 'ready') log?.warn('window_shown_without_first_paint', { why });
+    if (why !== 'ready' && why !== 'loaded') log?.warn('window_shown_without_first_paint', { why });
   };
   const fallback = setTimeout(() => show('timeout'), SHOW_FALLBACK_MS);
   win.once('ready-to-show', () => show('ready'));
+  // There nothing is painted in a window before it is shown, so nothing is reported either.
+  if (onWayland()) win.webContents.once('did-finish-load', () => show('loaded'));
   win.webContents.once('did-fail-load', () => show('load-failed'));
   // Where it is, kept as it changes and not only on a clean close: its unmaximised bounds, and
   // whether it is maximised, separately. A minimised window keeps what it had.
@@ -384,10 +406,10 @@ function toolEventWriter(files: SmallFiles, file: string, enabled: () => boolean
   };
 }
 
-/** The stdio memory server runs under the system Node, which can't read inside app.asar. */
-function memoryServerScript(): string {
+/** What runs under the system Node, which can't read inside app.asar: the memory server, and Codex's step hook. */
+function scriptForNode(name: 'stdio-server.cjs' | 'step-hook.cjs'): string {
   return path
-    .join(__dirname, 'stdio-server.cjs')
+    .join(__dirname, name)
     .replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
 }
 
@@ -400,6 +422,7 @@ function buildProviders(
   mcp: McpLink,
   pipe: PipeAccess,
   agyHome: string,
+  steps: StepCopies,
 ): Partial<Record<ProviderId, Provider>> {
   if (fakeProviders) {
     log.warn('fake_providers_enabled');
@@ -415,10 +438,21 @@ function buildProviders(
   const ollama = new OllamaProvider();
   return {
     // Claude, Codex and Gemini on their subscriptions, through the edition's layer.
-    ...layer.providers({ log, appVersion: app.getVersion(), memory, localAi, crew, mcp, pipe, agyHome }),
+    ...layer.providers({
+      log,
+      appVersion: app.getVersion(),
+      memory,
+      localAi,
+      crew,
+      mcp,
+      pipe,
+      agyHome,
+      steps,
+      stepHook: scriptForNode('step-hook.cjs'),
+    }),
     ollama,
     // Model profiles: API keys typed into Settings, any provider.
-    api: new ApiProvider(),
+    api: new ApiProvider(fetch, new Spending(tier2.budget)),
     'claude-api': new ClaudeApiProvider({
       log,
       key: tier2.key,
@@ -505,12 +539,14 @@ function main(): void {
   let db: DatabaseSync | null = null;
   let endCopying: (() => void) | null = null;
   let chats: ChatManager | null = null;
+  let signIns: SignIns | null = null;
   let indexer: VaultIndexer | null = null;
   let lab: LabApi | null = null;
   let memoryHistory: MemoryHistory | null = null;
   /** ComfyUI, when Nightport started it for an image: stopped on the way out. */
   let comfy: Comfy | null = null;
   let crewBridge: CrewBridge | null = null;
+  let undo: UndoMessages | null = null;
   /** The Settings MCP servers Nightport runs for Codex and Gemini chats: stopped on the way out. */
   let mcpHub: McpHub | null = null;
   /** My browser through the Nightport extension: its port closes on the way out. */
@@ -530,10 +566,14 @@ function main(): void {
   let account: AccountService | null = null;
   /** The public edition's updater (electron/update): its timers stop on the way out. */
   let updater: Updater | null = null;
+  /** A backup being made or looked into ends with Nightport. */
+  let backups: Backups | null = null;
   /** Installs a downloaded update as Nightport closes, once everything else is shut (null: not here). */
   let installAtQuit: (() => (() => void) | null) | null = null;
   /** "Restart to update" was pressed, and stopping what works was agreed to. */
   let restarting = false;
+  /** I opened Nightport again while it was quitting. */
+  let openAgain = false;
   /** Global Quick-Ask overlay and shortcut manager. */
   let quickAsk: QuickAskManager | null = null;
   let chatFolders: ChatFolders | null = null;
@@ -544,6 +584,8 @@ function main(): void {
 
   app.on('second-instance', () => {
     log.info('second_instance');
+    // Opened again while it was still ending what it ran: it opens once that is done.
+    if (closing) openAgain = true;
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
@@ -553,21 +595,39 @@ function main(): void {
   // The overlay hides instead of closing; on the way out it must close, or it would cancel the quit.
   app.on('before-quit', () => quickAsk?.dispose());
   // Not on before-quit: "Keep Nightport open" can still call that off, and these would stay shut.
-  app.on('will-quit', () => {
-    closing = true;
-    // Read and noted while the database is open; put in place once nothing of Nightport's is left.
-    let putInPlace: (() => void) | null = null;
-    try {
-      if (!restarting) putInPlace = installAtQuit?.() ?? null;
-    } catch (e) {
-      log.error('update_at_quit_failed', { error: e instanceof Error ? e.message : String(e) });
+  // Twice, when an AI, a tool server or ComfyUI runs: first everything stops and the chats save, with the window
+  // already closed, for QUIT_MAX_MS at most. Then, with none of them left, the database closes.
+  let quitStep: 'open' | 'ending' | 'ended' = 'open';
+  app.on('will-quit', (e) => {
+    if (quitStep === 'ending') return e.preventDefault();
+    if (quitStep === 'open') {
+      closing = true;
+      if (anyLeft()) {
+        e.preventDefault();
+        quitStep = 'ending';
+        const from = Date.now();
+        void endAll().finally(() => {
+          log.info('programs_ended', { ms: Date.now() - from });
+          quitStep = 'ended';
+          if (openAgain && !restarting)
+            app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE } : undefined);
+          app.quit();
+        });
+      }
+      stopWork();
+      if (quitStep === 'ending') return;
     }
+    closeBooks();
+  });
+  /** What runs is told to stop. */
+  const stopWork = () => {
     endProgramThread();
     void browser?.dispose();
     void android?.dispose();
     terminals?.dispose();
     disposeIpc?.();
     account?.cancelSignIn();
+    signIns?.dispose();
     perfMonitor?.stop();
     keepAwake?.dispose();
     coalescer?.dispose();
@@ -575,6 +635,7 @@ function main(): void {
     void remote?.stop();
     void link?.close();
     updater?.stop();
+    backups?.dispose();
     crewBridge?.close();
     mcpHub?.close();
     void lab?.dispose();
@@ -582,6 +643,17 @@ function main(): void {
     indexer?.close();
     memoryHistory?.close();
     chats?.closeAll();
+  };
+  const closeBooks = () => {
+    // Read and noted while the database is open; put in place once nothing of Nightport's is left.
+    let putInPlace: (() => void) | null = null;
+    try {
+      if (!restarting) putInPlace = installAtQuit?.() ?? null;
+    } catch (e) {
+      log.error('update_at_quit_failed', { error: e instanceof Error ? e.message : String(e) });
+    }
+    // Only now: until here an AI may still have been in the middle of a step.
+    undo?.close();
     chatFolders?.flushPendingSync();
     vault?.finish();
     removeHuddleChats?.();
@@ -593,8 +665,10 @@ function main(): void {
     } catch (e) {
       log.error('update_at_quit_failed', { error: e instanceof Error ? e.message : String(e) });
     }
-  });
+  };
 
+  // Before the first program is started.
+  guardStarts();
   void app.whenReady().then(() => {
     // Before any chat can start: typing here goes before the builds and renders chats run.
     lowerChatPrograms();
@@ -604,12 +678,27 @@ function main(): void {
         .map((w) => w.webContents.getOSProcessId()),
     );
     const dbFile = path.join(userData, 'switchboard.db');
+    // A backup I chose before this start goes in place now, while nothing has the database open. When it can't be
+    // opened after all, what was here comes back.
+    const place: SwapPlace = { userData, dbFile, vaultRoot: switchboardFolder(userData) };
+    let onTrial = false;
     try {
-      db = openDatabase(dbFile);
+      onTrial = atStart(place);
+      if (onTrial) log.info('backup_put_in_place');
+      try {
+        db = openDatabase(dbFile);
+      } catch (e) {
+        if (!onTrial) throw e;
+        log.error('backup_db_open_failed', { error: e instanceof Error ? e.message : String(e) });
+        undoPutBack(place, 'Its database could not be opened.');
+        onTrial = false;
+        db = openDatabase(dbFile);
+      }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       log.error('db_open_failed', { error: message });
-      dialog.showErrorBox("Nightport can't open its database", `${message}\n\nDatabase: ${dbFile}`);
+      if (e instanceof Stuck) dialog.showErrorBox('Nightport is not done moving your data back', message);
+      else dialog.showErrorBox("Nightport can't open its database", `${message}\n\nDatabase: ${dbFile}`);
       files.end();
       app.exit(1);
       return;
@@ -622,14 +711,23 @@ function main(): void {
     if (app.isPackaged) Menu.setApplicationMenu(null);
 
     const store = new Store(db);
+    // First of all: what is new here and what was here before is told by what is kept already.
+    store.settleNewChatMode({
+      noFirstStart: !app.isPackaged && process.env.SWITCHBOARD_SKIP_FIRST_START === '1',
+    });
     const history = new History(db);
     keepAwake = new KeepAwakeController(store, powerSaveBlocker);
-    const git = new GitOps(path.join(userData, 'empty-hooks'));
+    const git = new GitOps(userData);
     const worktrees = new Worktrees(store, git, worktreesRoot(userData), log);
     const interrupted = store.recoverInterrupted();
     if (interrupted.length) log.warn('chats_interrupted', { chatIds: interrupted });
     const toolEventLogFile = path.join(userData, 'logs', 'tool-events.jsonl');
     const root = switchboardFolder(userData);
+    makeClosed(root);
+    // Before 2.0 a closed folder could be kept as a whole path, and then closed nothing.
+    const closedBefore = excludedFolders(db);
+    const closedNow = healClosed(root, closedBefore);
+    if (closedNow.join('\n') !== closedBefore.join('\n')) store.setSetting(EXCLUDED_KEY, closedNow);
     // My Claude accounts beyond the default: each signs in to a folder of its own here.
     const claudeAccounts = layer.accounts(store, path.join(userData, 'claude-accounts'));
     // My Codex accounts: each its own CODEX_HOME here. No model may read or change anything in them.
@@ -674,7 +772,7 @@ function main(): void {
     };
     void sweepPasted();
     setInterval(sweepPasted, 24 * 60 * 60 * 1000).unref();
-    // Working files of chats untouched for 30 days go to the vault's .trash (Undo in Settings, Memory and vault).
+    // Working files of chats untouched for 30 days go to the vault's .trash (Undo in Settings, Storage and backup).
     const oldChats = () => workingChats(store.chatFolderUse());
     const sweepWorking = async (sweep: () => CleanupResult | Promise<CleanupResult>) => {
       try {
@@ -694,7 +792,7 @@ function main(): void {
         // Only ever a folder under .huddles: nothing of mine is in one.
         const dir = c.folder?.startsWith('.huddles/') ? folders.existing(c)?.dir : undefined;
         try {
-          chats?.closeChat(c.id);
+          void chats?.endChat(c.id);
           // Anything a model still put in the temporary artifacts folder goes to my Downloads first.
           const left = dir ? path.join(dir, 'artifacts') : null;
           const out = dir ? huddleOutput(dir) : null;
@@ -747,14 +845,17 @@ function main(): void {
     const memory = createMemoryService({
       db,
       dbFile,
-      script: memoryServerScript(),
+      script: scriptForNode('stdio-server.cjs'),
       dataDir: userData,
       vaultRoot: root,
       op: (name) => perfMonitor?.beginOp(name) ?? (() => undefined),
     });
     const cipher: Cipher = {
-      // On Linux, Electron falls back to a fixed, built-in password ("basic_text") when there's no
-      // keyring: that isn't protection, so it counts as unavailable.
+      // On Linux without a keyring, Chromium has only a fixed password anyone can look up. These calls
+      // then answer false and refuse to encrypt (Electron 45.3.3, tests/qa/linux-keyring). The Async
+      // ones, which replace them in Electron 46, answer true and use that password, and the backend's
+      // name doesn't tell: after a switch to them, a value whose sealed bytes start with "v10" must
+      // count as unavailable.
       available: () =>
         safeStorage.isEncryptionAvailable() &&
         !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'),
@@ -762,12 +863,74 @@ function main(): void {
       decrypt: (b) => safeStorage.decryptString(b),
     };
     const secrets = new Secrets(path.join(userData, 'keys'), cipher);
+    // Undo: a copy of a project's files, in a thread of its own, and a look at them around each message.
+    const undoDir = path.join(userData, 'undo');
+    const copiesRoot = worktreesRoot(userData);
+    const keep = undoKeep(store.getSetting(UNDO_KEEP, null));
+    const undoes = new UndoMessages({
+      copies: openUndoCopies(
+        undoWorkerFile(__dirname),
+        undoDir,
+        () => undoKey(secrets),
+        {
+          // None of Nightport's own data, wherever a link of mine moved a part of it.
+          never: [userData, ...secretDirs, claudeAccounts.root, codexAccounts.root],
+          // A test run has its projects' copies and its vault in there too.
+          except: [copiesRoot, root],
+          days: keep.days,
+          capBytes: undoCap(keep),
+          // A message waits this long for its look, at most.
+          waitMs: 15_000,
+        },
+        (error) => log.warn('undo_thread_ended', { error }),
+      ),
+      say: (chatId, text) => chats?.note(chatId, text),
+      copying: (now) => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('undo:copying', now);
+      },
+      changed: (chatId, messageId) => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('undo:changed', { chatId, messageId });
+      },
+      words: (chatId, messageId) => {
+        const m = history.getMessage(chatId, messageId);
+        return m?.type === 'message' ? m.text : null;
+      },
+      title: (chatId) => {
+        try {
+          return store.getChat(chatId).title;
+        } catch {
+          return null;
+        }
+      },
+      log,
+    });
+    undo = undoes;
+    // Nothing stays of a project I removed, also when Nightport ended before its copies were gone.
+    const tidy = async () => {
+      await undoes.forgetGone(
+        store.goneFolders(),
+        store.workFolders().map((w) => w.folder),
+      );
+      await undoes.tidy();
+    };
+    setTimeout(() => void tidy(), 5 * 60_000).unref();
+    setInterval(() => void tidy(), 24 * 60 * 60_000).unref();
+    const undoChat = (chatId: number): MessageChat => {
+      const c = store.getChat(chatId);
+      return {
+        id: c.id,
+        provider: c.provider,
+        projectId: c.projectId,
+        folder: worktrees.cwd(c),
+        own: c.worktreePath !== null,
+      };
+    };
     const zestssh = new ZestSshConnector({
       stateStore: store,
       secretStore: new CipherZestSshSecretStore(path.join(userData, 'keys'), cipher),
       transport: desktopTransport,
     });
-    void zestssh.init().catch(() => log.warn('zestssh_init_failed', {}));
+    void zestssh.wake().catch(() => log.warn('zestssh_init_failed', {}));
     store.onForgetZestSsh = (id) => {
       void zestssh.forgetChat(id).catch(() => log.warn('zestssh_cleanup_failed', { chatId: id }));
     };
@@ -1041,9 +1204,12 @@ function main(): void {
     };
     expireHandoffs();
     setInterval(expireHandoffs, 60 * 60_000).unref();
-    // The Claude API key's spend this month: chats and the router on it, and the Brain's assistant.
+    // What Claude with a key cost this month: chats on it (my own versions too: 'api' has a cost only for a key from
+    // Anthropic), the router's key apart, and the Brain's assistant.
     const tier2Spent = () =>
-      history.spentSince('claude-api', monthStart()) + (db ? spentThisMonth(db, monthStart()) : 0);
+      history.spentSince('claude-api', monthStart()) +
+      history.spentSince('api', monthStart()) +
+      (db ? spentThisMonth(db, monthStart()) : 0);
     // The pipe Codex's and Gemini's tool server uses for the other chats and my Settings servers
     // (electron/chat/crew-bridge.ts, electron/chat/seat.ts).
     const bridge = new CrewBridge();
@@ -1093,6 +1259,7 @@ function main(): void {
       mcpLink,
       { bridge, link: crew, hub, editMemory: (args) => memory.editMemory('update_memory', args) },
       path.join(userData, 'agy'),
+      undoes,
     );
     onMcpTokenUpdated = () => providers.claude?.refreshMcp?.();
     if (!fakeProviders) {
@@ -1104,7 +1271,7 @@ function main(): void {
     // No model reads or changes Nightport's keys or a Claude account's sign-in.
     const fixedRules = [
       ...vaultDenyRules(root),
-      ...secretFolderRules(secretDirs),
+      ...secretFolderRules([...secretDirs, undoDir]),
       ...accountFolderRules(claudeAccounts.root),
       ...secretFolderRules([codexAccounts.root]),
     ];
@@ -1201,6 +1368,8 @@ function main(): void {
       return brief ? sent + '\n\n' + brief : sent;
     };
     chats = new ChatManager({
+      // Without the internet a chat that says nothing isn't hanging.
+      silence: { online: () => net.isOnline() },
       folderExists: existsSync,
       turnUsage: (chatId, usage) => budgetLink.usage?.(chatId, usage),
       budgetGuard: (chatId) => budgetLink.guard?.(chatId) ?? null,
@@ -1243,9 +1412,20 @@ function main(): void {
             ),
       typedByMe: (chatId, text) => goAhead.isTyped(chatId, text),
       isAssistant: (chatId) => crew.assistantChatId === chatId,
-      onTurnStarting: (chatId, itemId) =>
-        worktrees.beforeTurn(store.getChat(chatId), itemId, (text) => chats?.note(chatId, text)),
+      onTurnStarting: (chatId, itemId) => {
+        const moved = worktrees.beforeTurn(store.getChat(chatId), itemId, (text) => chats?.note(chatId, text));
+        // The assistant changes no files, and chats of a huddle that only give ideas don't either.
+        if (crew.assistantChatId === chatId || crew.onlyReads?.(chatId)) return moved;
+        const look = () => undoes.before(undoChat(chatId), itemId);
+        if (!moved) return look();
+        // Not when it was stopped meanwhile: nobody would end that turn.
+        return moved.then(() => (chats?.isBusy(chatId) && chats.turnItem(chatId) === itemId ? look() : undefined));
+      },
+      onOwnTurn: (chatId, itemId) => {
+        if (crew.assistantChatId !== chatId && !crew.onlyReads?.(chatId)) undoes.byItself(undoChat(chatId), itemId);
+      },
       onTurnEnded: (chatId, stopped) => {
+        undoes.after(chatId);
         if (crew.assistantChatId === chatId) crew.assistantTurnEnded?.(chatId, stopped);
         crew.turnEnded?.(chatId, stopped);
         resourceLocks.releaseForChat(chatId, { force: stopped });
@@ -1294,6 +1474,7 @@ function main(): void {
           : [];
       },
       apiTarget: (chat) => apiTargetFor(profiles, secrets, chat.profileId),
+      versionWords: (chat) => profiles.findVersion(chat.profileId)?.always ?? null,
       workspaceRoot: (chat, cwd) => grantedWorkspace(store, profiles, chat, cwd),
       reviewDiff: (cwd, base) => git.reviewDiff(cwd, base),
       preamble: (projectId, provider) =>
@@ -1370,8 +1551,8 @@ function main(): void {
       leadNote: (chatId, start) => crew.leadNote?.(chatId, start) ?? (() => ''),
       mayHuddle: (chatId) => crew.mayHuddle?.(chatId) ?? false,
       onlyReads: (chatId) => crew.onlyReads?.(chatId) ?? false,
-      notify: (title, body, chatId) => {
-        if (mainWindow?.isFocused() || !Notification.isSupported()) return;
+      notify: (title, body, chatId, about = 'needsMe') => {
+        if (mainWindow?.isFocused() || !Notification.isSupported() || !store.notices()[about]) return;
         // Recording mode: a Windows notification is on screen too, and it would name the chat.
         const hide = store.getSetting<{ on?: unknown } | null>('recordingMode', null)?.on === true;
         const n = new Notification({ title, body: hide ? 'A chat has something for you.' : body, silent: false });
@@ -1602,6 +1783,36 @@ function main(): void {
         })
       : null;
 
+    // Claude, ChatGPT and Gemini, through their own programs. The tests put one script in the place of all three.
+    const pretendAi = fakeProviders ? (process.env.NIGHTPORT_PRETEND_AI ?? null) : null;
+    const theSignIns = (signIns = new SignIns({
+      find: async (ai) => (fakeProviders ? pretendAi : layer.signInPrograms[ai].again()),
+      folder: (ai, id) =>
+        ai === 'claude' ? claudeAccounts.configDir(id) : ai === 'codex' ? codexAccounts.home(id) : null,
+      model: (ai) => providerDefaults(store)[ai]?.model ?? null,
+      open: async (url) => {
+        if (recordOpen) appendFileSync(recordOpen, `${JSON.stringify({ kind: 'ai-sign-in', target: url })}\n`);
+        else await shell.openExternal(url);
+      },
+      copy: (text) => {
+        if (recordOpen) appendFileSync(recordOpen, `${JSON.stringify({ kind: 'ai-sign-in-copy', target: text })}\n`);
+        else clipboard.writeText(text);
+      },
+      // Any answer means there is a way to it. Asked through Electron, which knows the system's proxy.
+      reach: async (url) =>
+        fakeProviders ||
+        net.fetch(url, { method: 'HEAD', credentials: 'omit', signal: AbortSignal.timeout(6000) }).then(
+          () => true,
+          () => false,
+        ),
+      changed: (status) => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('aiSignIn:changed', status);
+      },
+      forget: () => layer.forgetStatuses(),
+      added: newAccounts(store, claudeAccounts, codexAccounts),
+      log,
+    }));
+
     // The phone app's Desktop link (docs/contracts.md, section 3): pinned TLS, its own pairing,
     // and the same checked calls, mapped to the v1 shapes.
     link = new LinkService({
@@ -1610,6 +1821,7 @@ function main(): void {
       call: (channel, raw) => remoteCalls.get(channel)?.(raw),
       isTemp: (chatId) => store.isTemp(chatId),
       isHuddleChat: (chatId) => store.isHuddleChat(chatId),
+      putAway: (chatId) => store.putAway(chatId),
       log,
       notify: (title, body) => {
         if (!Notification.isSupported()) return;
@@ -1620,6 +1832,11 @@ function main(): void {
       changed: () => {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('computers:changed');
       },
+      typed: (view) => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('link:typed', view);
+      },
+      // Never in a real app: for the tests and the emulator while the switch is off.
+      ...(fakeProviders && process.env.NIGHTPORT_TYPED_PAIRING === '1' ? { typedPairing: true } : {}),
       computersCache: new SnapshotCache(path.join(userData, 'computers'), cipher),
       appVersion: app.getVersion(),
       edition: EDITION,
@@ -1748,12 +1965,55 @@ function main(): void {
     link.resumeRelay();
     if (account?.status().signedIn) void account.accessToken().catch(() => undefined);
 
+    const profile = new ProfileStore(store, path.join(userData, 'profile'));
+    backups = new Backups({
+      userData,
+      dbFile,
+      vaultRoot: root,
+      app: app.getVersion(),
+      store,
+      log,
+      look: async () => {
+        // Without a window there would be none of them, and putting that back would take them all away.
+        if (!mainWindow || mainWindow.isDestroyed()) throw new Error('There is no window to ask.');
+        return {
+          choices: theirChoices(await mainWindow.webContents.executeJavaScript(READ_WINDOW)),
+          picture: profile.pictureForBackup(),
+        };
+      },
+      script: path
+        .join(__dirname, 'backup-worker.cjs')
+        .replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`),
+    });
+    const previews = new Previews({
+      window: () => mainWindow,
+      log,
+      ownPorts: () => [...listeningPorts(), ...oauthProxy.ports],
+      closed: async (file) =>
+        (await folders.refusedSoon(file)) !== null ||
+        readGuard([...fixedRules, ...denyRules(store)], os.homedir()).deniedLater(file),
+      send: (state) => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('running:state', state);
+      },
+    });
     const ipc = registerIpc({
+      previews,
       zestssh,
+      undo: undoes,
       perfOp: (name) => perfMonitor?.beginOp(name) ?? (() => undefined),
       watch: watchFolders,
       keepAwake,
       updater,
+      backups,
+      restart: () => {
+        restarting = true;
+        // A test starts it again itself. A little later, so the page hears that it worked.
+        if (!fakeProviders) {
+          if (appImage) openOnceClosed(appImage, process.pid);
+          else app.relaunch();
+        }
+        setTimeout(() => app.quit(), 300);
+      },
       quickAsk,
       link,
       ...(account ? { account } : {}),
@@ -1826,34 +2086,18 @@ function main(): void {
         !app.isPackaged && process.env.SWITCHBOARD_OBSIDIAN_CONFIG
           ? process.env.SWITCHBOARD_OBSIDIAN_CONFIG
           : path.join(app.getPath('appData'), 'obsidian', 'obsidian.json'),
-      profile: new ProfileStore(store, path.join(userData, 'profile')),
+      profile,
       localAi,
       comfy,
       crew,
       claudeAccounts,
       claudeAccountStatus: (folder) =>
         fakeProviders ? Promise.resolve({ signedIn: true, detail: 'Fake provider' }) : layer.accountStatus(folder),
-      // Claude Code's own sign-in, in a console window of its own, with the account's folder. I finish
-      // it in the browser it opens; Nightport never sees the sign-in.
-      claudeSignIn: async (folder) => {
-        if (recordOpen) {
-          appendFileSync(recordOpen, `${JSON.stringify({ kind: 'claude-sign-in', target: folder ?? 'default' })}\n`);
-          return;
-        }
-        await layer.claudeSignIn(folder);
-      },
       codexAccounts,
       codexAccountStatus: (folder) =>
         fakeProviders ? Promise.resolve({ signedIn: true, detail: 'Fake provider' }) : layer.codexAccountStatus(folder),
       forgetStatuses: () => layer.forgetStatuses(),
-      // Codex's own sign-in (codex login), in a console window, with the account's CODEX_HOME.
-      codexSignIn: async (folder) => {
-        if (recordOpen) {
-          appendFileSync(recordOpen, `${JSON.stringify({ kind: 'codex-sign-in', target: folder ?? 'default' })}\n`);
-          return;
-        }
-        await layer.codexSignIn(folder);
-      },
+      signIns: theSignIns,
       git,
       // Tests: one script in every engine's place.
       fakeEngine:
@@ -1898,6 +2142,7 @@ function main(): void {
         packaged: app.isPackaged,
         officialBuild: OFFICIAL_BUILD,
         lastSeenVersion: initialLastSeen,
+        newChatMode: store.newChatMode(),
         userData,
         database: dbFile,
         electron: process.versions.electron,
@@ -1918,6 +2163,33 @@ function main(): void {
     // Dark only: the page's prefers-color-scheme and native menus and dialogs follow this, not Windows.
     nativeTheme.themeSource = 'dark';
     mainWindow = createMainWindow(store, log);
+    const page = mainWindow.webContents;
+    page.once('did-finish-load', () => {
+      if (onTrial)
+        try {
+          confirmPutBack(place);
+          log.info('backup_put_back_done');
+        } catch (e) {
+          // Still on trial: the next start moves everything back.
+          log.error('backup_confirm_failed', { error: e instanceof Error ? e.message : String(e) });
+          return;
+        }
+      // Only now: what the window keeps can't be moved back.
+      bringWindowBack({
+        store,
+        run: (script) => page.executeJavaScript(script),
+        reload: () => page.reload(),
+        setPicture: (png) => {
+          if (!png) return profile.removePicture();
+          // Drawn anew, as when it was chosen: a backup may come from anybody.
+          const img = nativeImage.createFromBuffer(png);
+          if (!img.isEmpty()) profile.setPicture(img.resize({ width: 256, height: 256 }).toPNG());
+        },
+      }).then(
+        (back) => back && log.info('backup_window_back'),
+        (e: unknown) => log.error('backup_window_failed', { error: e instanceof Error ? e.message : String(e) }),
+      );
+    });
     // Windows is shutting down or signing me out: nothing is installed under it. The next quit does.
     mainWindow.on('session-end', () => {
       installAtQuit = null;
@@ -1930,6 +2202,12 @@ function main(): void {
       ipc.ask.ask,
       fakeProviders ? (process.env.NIGHTPORT_CLOSE_ANSWER ?? 'close') : undefined,
     );
+    // The letters to pair a phone with go with the page that showed them (leaving the page tells it itself).
+    const codeUnseen = () => link?.typed?.stop();
+    mainWindow.webContents.on('did-start-navigation', (e) => {
+      if (e.isMainFrame && !e.isSameDocument) codeUnseen();
+    });
+    mainWindow.webContents.on('render-process-gone', codeUnseen);
     // A reload or a crashed page drops the in-app questions it showed: the native box asks them.
     mainWindow.webContents.on('did-start-loading', () => ipc.ask.reset());
     let crashes: number[] = [];

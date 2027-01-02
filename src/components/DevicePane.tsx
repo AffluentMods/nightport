@@ -541,7 +541,7 @@ export function DevicePane({
 
       {status && !status.adbFound && (
         <div className="device-empty" data-testid="android-missing-sdk">
-          <p>The Android SDK wasn't found on this PC.</p>
+          <p>The Android SDK wasn't found on this computer.</p>
           <p className="muted">
             Install the SDK's Platform Tools and Emulator (Android Studio does this), or set{' '}
             <code>ANDROID_SDK_ROOT</code>, then press the round arrow above to look again.

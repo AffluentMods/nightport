@@ -185,7 +185,7 @@ describe('provenance', () => {
     const text = readFileSync(path.join(root, ...rel.split('/')), 'utf8');
     const mineAt = text.indexOf('Please add retries, small.');
     const divider = text.indexOf('\n---\n', text.indexOf('# Add retries'));
-    const draftAt = text.indexOf("## Codex's draft");
+    const draftAt = text.indexOf("## ChatGPT's draft");
     expect(mineAt).toBeGreaterThan(0);
     expect(divider).toBeGreaterThan(mineAt);
     expect(draftAt).toBeGreaterThan(divider);

@@ -1,6 +1,6 @@
 // Which chats "Send to another chat" lists, and in what order. No React.
 import type { ChatCandidate } from '../electron/shared/chat-resolver';
-import { PROVIDER_NAMES } from '../electron/shared/types';
+import { searchNames } from '../electron/shared/ai-names';
 
 export interface PickGroup {
   /** The chats of the folder (or project) I'm in come first. With something typed there is one list. */
@@ -34,7 +34,7 @@ export function pickRank(query: string, c: ChatCandidate): number | null {
     title,
     c.folderLabel,
     c.projectName,
-    PROVIDER_NAMES[c.provider],
+    searchNames(c.provider),
     c.model,
     c.account,
     c.profileName,

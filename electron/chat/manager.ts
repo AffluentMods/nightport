@@ -1,16 +1,18 @@
 // Runs chats: starts and resumes provider sessions, stores everything they report, and pushes UI
 // events to the renderer. One live provider session per open chat.
+import { askedFor } from './ask-words';
 import { assistantMayUse } from './assistant';
 import type { OwnedTurnHandle, OwnedTurnOutcome } from './broadcast';
 import { canEdit } from '../editors';
 import type { SessionHas } from '../projects-note';
-import { formatTeamRole, NO_CHATS } from './roles';
+import { alwaysNote, formatTeamRole, NO_CHATS } from './roles';
 import type { SessionStart } from './project-lead';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { ApiTarget } from '../providers/api-chat';
 import type { Logger } from '../log';
+import { chatFamily, endChatFamily, listPrograms, type Row } from '../process-tree';
 import type {
   ChatEvent,
   PermissionAnswer,
@@ -46,7 +48,9 @@ import { REVIEW_REQUEST, askRequest, packContext } from '../providers/context';
 import { Store, UserError } from '../store/repo';
 import type { ChatFolders } from './folders';
 import { parseProposal, type Proposal } from './proposal';
+import { SILENCE_EVERY_MS, SilenceWatch } from './silence';
 import { TaskBoard } from './tasks';
+import { quietWords } from '../shared/activity-words';
 import { addAlwaysAllowed, isAlwaysAllowed, requestFile } from './always-allow';
 import { stepFiles } from './made-files';
 import { SameFiles } from './same-files';
@@ -60,6 +64,7 @@ import {
   addAlwaysAllowedServer,
   forgetChatServers,
   isServerAlwaysAllowed,
+  isUntrustedMcp,
   mcpAskText,
   mcpServerOf,
   serverKey,
@@ -115,18 +120,14 @@ interface Live {
   stopRequested?: boolean;
   /** This Stop's own deadline (a later Stop, in a later turn, has its own). */
   stopToken?: object;
+  /** What its turn was given, to give it once more. Nothing for a turn the model began by itself. */
+  given?: { itemId: number; text: string; files: SendAttachment[] };
   /** Stop was forced on a session that never said it stopped: whatever it sends later is dropped. */
   forcedStop?: boolean;
 }
 
-/** An MCP tool (mcp__<server>__<tool>) of a server not in `trusted`. */
-export function isUntrustedMcp(tool: string, trusted: readonly string[]): boolean {
-  const m = /^mcp__(.+?)__/.exec(tool);
-  return Boolean(m && !trusted.includes(m[1]!));
-}
-
-/** Claude's hook gives this reason for every such step (claude.ts); the card says which one it is. */
-const FULL_AUTO_REASON = /^Full auto still asks before /;
+/** What Claude's hook says of every such step (claude.ts); the card says more exactly what it is about. */
+const HOOK_REASON = /^(?:Full auto still asks before |Nightport asks before each )/;
 
 /** The provider's own word that a person has to answer. */
 const personSays = (provider: ProviderId, own?: string): string =>
@@ -144,7 +145,7 @@ function whyAsks(a: {
   viaLead: boolean;
 }): string | null {
   const { tool, description } = a.request;
-  const own = description && !FULL_AUTO_REASON.test(description) ? description : undefined;
+  const own = description && !HOOK_REASON.test(description) ? description : undefined;
   if (a.must) return personSays(a.provider, own);
   const and = (why: string) => (own ? `${why} ${own}` : why);
   if (tool === CREW_TOOLS.huddle) return and('Opening a huddle asks every time, in every mode: it starts other chats.');
@@ -154,7 +155,7 @@ function whyAsks(a: {
   if (!a.stops || a.once) return null;
   const mode = a.viaLead ? "This task goes by its team lead's Full auto, which" : 'Full auto';
   const what = a.published
-    ? 'this publishes or sends something out of this PC'
+    ? 'this publishes or sends something out of this computer'
     : "this tool's name or what it was given says it deletes, sends, publishes or pays";
   return and(`${mode} runs routine steps by itself, but ${what}, so your yes covers this one step.`);
 }
@@ -178,7 +179,8 @@ export interface ManagerDeps {
   /** Where a chat sits when it's outside another's folder (crew-reach.ts); null when they're together. */
   outside?(fromChatId: number, toChatId: number): string | null;
   /** A Windows notification, when Nightport isn't in front; a click on it opens the chat it is about. */
-  notify(title: string, body: string, chatId?: number): void;
+  /** `about`: whether it waits for me, or only tells me that it is done. */
+  notify(title: string, body: string, chatId?: number, about?: 'needsMe' | 'finished'): void;
   /** A message ([itemId]) as the model gets it: a go-ahead's ticket swapped for this chat's code (go-ahead.ts). */
   forModel?(chatId: number, text: string, itemId: number): string;
   /** A chat was cut back to before this message of it: what forModel put in front of what's gone is unsaid. */
@@ -223,6 +225,8 @@ export interface ManagerDeps {
    * over, however it ends; with none it gets it at once.
    */
   onTurnStarting?(chatId: number, itemId: number): Promise<void> | undefined;
+  /** The model began a turn by itself (its background job ended), after the stored message `itemId`. */
+  onOwnTurn?(chatId: number, itemId: number): void;
   /** A tool server from Settings by name, for what a yes to it covers (mcp-grants.ts). */
   toolServer?(
     name: string,
@@ -280,6 +284,14 @@ export interface ManagerDeps {
   memoryWritten?(files: string[]): string[];
   /** How long Stop waits before the chat counts as stopped anyway (tests shorten it). */
   stopGraceMs?: number;
+  /** For turns that give no sign of life any more (silence.ts). Tests move the clock. */
+  silence?: {
+    online?(): boolean;
+    programs?(): Promise<Row[] | null>;
+    now?(): number;
+    afterMs?: number;
+    everyMs?: number;
+  };
   /** Optional: a tool call worth recording outside the database (the tool log). */
   toolEvent?(entry: Record<string, unknown>): void;
   /** What every model is told at a chat's start: about me, my rules, approved notes, its tier's job. */
@@ -302,6 +314,8 @@ export interface ManagerDeps {
   claudeConfigDir?(chat: Chat): string | null;
   /** An API chat's model, connection and key, from its profile. Throws a UserError when it has none. */
   apiTarget?(chat: Chat): ApiTarget;
+  /** What my own version of its AI should always do, for a chat on one (not an API chat: its target has that). */
+  versionWords?(chat: Chat): string | null;
   /** The folder an API chat may read now (its project access), or null. */
   workspaceRoot?(chat: Chat, cwd: string): string | null;
   /** Whether a chat's working folder is there (existsSync in the app; left out in tests). */
@@ -320,6 +334,25 @@ export interface ManagerDeps {
    */
   proposeHandoff?(p: Proposal & { chat: Chat; sourceMessageId: number }): void;
 }
+
+/** How long the system has to say what runs, for a step that may hang: a PC where many chats build is slow to answer. */
+const PROGRAMS_MS = 90_000;
+
+/** What an AI says or does, as against news of its session: a turn with any of it did something. */
+const WORKED: ReadonlySet<ChatEvent['kind']> = new Set([
+  'text-delta',
+  'message',
+  'tool-start',
+  'tool-end',
+  'permission',
+  'task',
+  'plan',
+]);
+
+/** Before a message that goes to an AI again, which had begun on it. */
+const SENT_AGAIN =
+  '[From Nightport: you had begun on the message below and then gave no answer any more, so it is sent to you once more. ' +
+  'Look first at what you did already, and do nothing twice.]';
 
 /** How much context each provider gets for a second opinion, in characters (about 4 per token). */
 /** At most this much of the chat goes into a recap: its end, when it's longer. */
@@ -452,7 +485,186 @@ export class ChatManager {
   }
 
   constructor(private readonly deps: ManagerDeps) {
-    this.board = new TaskBoard((chatId) => this.deps.emit(chatId, { kind: 'tasks' }));
+    this.board = new TaskBoard((chatId) => this.deps.emit(chatId, { kind: 'tasks' }), this.now);
+    this.silence = new SilenceWatch(
+      {
+        beats: () => this.board.beats(),
+        cards: (id) => Boolean(this.live.get(id)?.pending.size),
+        online: () => this.deps.silence?.online?.() ?? true,
+        programs: () => this.deps.silence?.programs?.() ?? listPrograms(PROGRAMS_MS),
+        members: (id, rows) => chatFamily(id).members(rows),
+        itself: (id) =>
+          chatFamily(id)
+            .alive()
+            .flatMap((p) => (p.pid ? [p.pid] : [])),
+        rest: (id) => this.board.restPulse(id),
+        quiet: (id) => this.fellSilent(id),
+        tell: (id) => this.deps.emit(id, { kind: 'tasks' }),
+        neverBegan: (id) => {
+          const live = this.live.get(id);
+          if (!live?.given || live.starting || !live.busy || this.deps.store.getChat(id).pausedAt) return false;
+          this.giveAgain(live, true);
+          return true;
+        },
+      },
+      this.now,
+      this.deps.silence?.afterMs,
+    );
+  }
+
+  private readonly now = (): number => this.deps.silence?.now?.() ?? Date.now();
+
+  // ---------- A turn that gives no sign any more (silence.ts) ----------
+
+  private readonly silence: SilenceWatch;
+  private silenceTimer: ReturnType<typeof setInterval> | null = null;
+
+  private watchSilence(): void {
+    if (this.silenceTimer) return;
+    this.silence.look();
+    this.silenceTimer = setInterval(() => this.lookForSilence(), this.deps.silence?.everyMs ?? SILENCE_EVERY_MS);
+    this.silenceTimer.unref?.();
+  }
+
+  /** Looks at every running turn once; stops looking when none runs. */
+  lookForSilence(): void {
+    if ([...this.live.values()].some((l) => l.busy)) {
+      try {
+        this.silence.look();
+      } catch (e) {
+        this.deps.log.warn('silence_look_failed', { error: e instanceof Error ? e.message : String(e) });
+      }
+      return;
+    }
+    if (this.silenceTimer) clearInterval(this.silenceTimer);
+    this.silenceTimer = null;
+    this.silence.pause();
+  }
+
+  private fellSilent(chatId: number): void {
+    const live = this.live.get(chatId);
+    if (!live) return;
+    this.board.setQuiet(chatId);
+    const quiet = this.board.quietOf(chatId);
+    this.deps.log.warn('turn_silent', { chatId, provider: live.provider, worked: quiet?.worked });
+    this.deps.notify(
+      'Nightport',
+      `${this.deps.store.getChat(chatId).title}: ${quietWords(quiet!.since, this.now())} from ${PROVIDER_NAMES[live.provider]}. Look at it, or stop it there.`,
+      chatId,
+      'needsMe',
+    );
+  }
+
+  /** Since when a chat's turn gives no sign of life; null while it works, or when none runs. */
+  silentSince(chatId: number): number | null {
+    return this.board.quietOf(chatId)?.since ?? null;
+  }
+
+  /** "Nothing new for 25 min", for what other chats are told of one; '' while it works. */
+  silentWords(chatId: number): string {
+    const since = this.silentSince(chatId);
+    return since === null ? '' : quietWords(since, this.now());
+  }
+
+  /**
+   * Ends a turn that fell silent, without asking its AI, which doesn't answer: its program is ended and the chat is
+   * free. What waited there goes out. False when it gives signs again, or when nothing runs: then nothing is done.
+   */
+  endSilent(chatId: number): boolean {
+    const live = this.live.get(chatId);
+    const since = this.silentSince(chatId);
+    if (!live?.busy || since === null) return false;
+    const why = `${quietWords(since, this.now())}, so it was stopped.`;
+    this.deps.log.info('turn_silent_ended', { chatId, provider: live.provider });
+    this.keepDraft(live);
+    this.note(chatId, why);
+    live.activeTurnError = why;
+    this.letGoOf(live);
+    this.onEvent(live, { kind: 'done', reason: 'silent', isError: true });
+    this.goOn(chatId);
+    return true;
+  }
+
+  /** The same message once more for a turn that fell silent, in place of the one that hangs. */
+  sendSilentAgain(chatId: number): boolean {
+    const live = this.live.get(chatId);
+    if (!live?.busy || !live.given || this.silentSince(chatId) === null) return false;
+    this.giveAgain(live, false);
+    return true;
+  }
+
+  /** It hangs: nothing it still says counts, and its session ends with the turn, whatever it has running. */
+  private letGoOf(live: Live): void {
+    live.starting = undefined;
+    live.restartAfterTurn = true;
+    live.forcedStop = true;
+    this.board.sessionClosed(live.chatId);
+  }
+
+  /**
+   * A new session of the same conversation gets the same message. For everybody else the turn goes on: its task stays
+   * with the chat, and who waits for the answer still gets it. One that did something is told so, or it did it twice.
+   */
+  private giveAgain(live: Live, byItself: boolean): void {
+    const { chatId, provider } = live;
+    const { itemId, text, files } = live.given!;
+    const since = this.board.heardAt(chatId) ?? this.now();
+    const worked = this.board.quietOf(chatId)?.worked ?? false;
+    const waiters = live.turnWaiters;
+    const owned = live.activeTurnId;
+    this.deps.log.info('turn_silent_again', { chatId, provider, byItself, worked });
+    this.keepDraft(live);
+    live.turnWaiters = new Map();
+    live.starting = undefined;
+    live.forcedStop = true;
+    this.drop(live, true);
+    this.board.sessionClosed(chatId);
+    this.note(
+      chatId,
+      `${quietWords(since, this.now())} from ${PROVIDER_NAMES[provider]}${byItself ? ', and it had not begun' : ''}. It was stopped, and the message was sent again.`,
+    );
+    try {
+      const next = this.ensure(chatId, itemId);
+      next.turnWaiters = waiters;
+      this.startTurn(next, itemId, text, randomUUID(), files, owned, { worked });
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      const item = this.deps.history.addMessage({ chatId, author: 'app', kind: 'error', text: why });
+      this.deps.emit(chatId, { kind: 'item', item });
+      for (const resolve of waiters.values()) resolve({ kind: 'error', reason: why });
+      waiters.clear();
+      this.turnOver(chatId, 'error', why);
+      this.board.turnEnded(chatId, 'error', why);
+      this.deps.store.setRunning(chatId, false);
+      this.deps.emit(chatId, { kind: 'busy', busy: false });
+      this.deps.onTurnEnded?.(chatId, false);
+      for (const fn of this.idleListeners) fn(chatId);
+    }
+  }
+
+  /** What had come of a reply that was cut off stays in the chat. */
+  private keepDraft(live: Live): void {
+    if (!live.draft) return;
+    const item = this.deps.history.addMessage({
+      chatId: live.chatId,
+      author: authorOf(live.provider),
+      kind: 'text',
+      text: `${live.draft}\n\n*(stopped)*`,
+    });
+    this.flushDraft(live);
+    this.deps.emit(live.chatId, { kind: 'item', item });
+  }
+
+  /** The next message that waits, once what just happened has fully wound down. */
+  private goOn(chatId: number): void {
+    clearTimeout(this.goingOn.get(chatId));
+    this.goingOn.set(
+      chatId,
+      setTimeout(() => {
+        this.goingOn.delete(chatId);
+        if (!this.closed) this.sendNext(chatId);
+      }, 0),
+    );
   }
 
   /** Every running turn and Claude Code task, what finished today (11.3), and the messages that wait. */
@@ -1253,9 +1465,13 @@ export class ChatManager {
         toolNote: (has) => this.deps.toolNote?.(chat.provider, has) ?? '',
         skills: this.deps.skills?.(chat.provider),
         memoryFiles: this.deps.memoryFiles?.() ?? [],
+        trustedServers: this.deps.trustedMcpServers,
         chatsDir: this.deps.chatsDir?.(),
+        onSign: () => {
+          if (this.live.get(chatId) === live) this.board.sign(chatId);
+        },
         onEvent: (e) => {
-          // A session whose Stop was forced or whose chat was switched, and that has since been replaced, is no longer heard.
+          // A session whose Stop was forced or whose chat was switched or ended, and that has since been replaced, is no longer heard.
           if (live.forcedStop && this.live.get(chatId) !== live) return;
           try {
             this.onEvent(live, e);
@@ -1284,6 +1500,7 @@ export class ChatManager {
    */
   private roleNote(chat: Chat, chats: boolean, leads?: (chats: boolean) => string): string {
     const team = this.deps.teamNote?.(chat.id, chats) ?? '';
+    const always = chat.provider === 'api' ? null : (this.deps.versionWords?.(chat) ?? null);
     const said = [
       // On a team a role of its own counts; a bare name ("Builder 2", or the job its lead gave it) is in the team's note.
       !team || chat.teamRolePrompt?.trim() ? formatTeamRole(chat.teamRoleName, chat.teamRolePrompt) : '',
@@ -1291,7 +1508,9 @@ export class ChatManager {
       this.deps.studioNote?.(chat.id, chats) ?? '',
       leads?.(chats) ?? '',
     ].filter(Boolean);
-    return (said.length && !chats ? [...said, NO_CHATS] : said).join('\n\n');
+    return [...(always ? [alwaysNote(always)] : []), ...said, ...(said.length && !chats ? [NO_CHATS] : [])].join(
+      '\n\n',
+    );
   }
 
   /**
@@ -1396,15 +1615,20 @@ export class ChatManager {
     messageId: string,
     files: SendAttachment[],
     ownedTurnId?: string,
+    /** The same message once more, after a turn on it that hung. Never by itself a second time. */
+    again?: { worked: boolean },
   ): void {
     live.lastReply = undefined;
+    live.given = { itemId, text, files };
     this.turnItems.set(live.chatId, itemId);
     if (live.mcpOnceTimer) clearTimeout(live.mcpOnceTimer);
-    this.setBusy(live, true, ownedTurnId);
+    this.setBusy(live, true, ownedTurnId, Boolean(again));
     this.deps.store.setRunning(live.chatId, true);
+    const words = () => this.deps.forModel?.(live.chatId, text, itemId) ?? text;
     const give = () =>
       live.session.send(
-        this.deps.forModel?.(live.chatId, text, itemId) ?? text,
+        // A command of the AI's own (/compact) works only as the first thing in a message.
+        again?.worked && !text.startsWith('/') ? `${SENT_AGAIN}\n\n${words()}` : words(),
         messageId,
         files,
         // Only in my own words, before anything is added to them: never another chat's, a reminder's or a huddle's.
@@ -1412,7 +1636,8 @@ export class ChatManager {
       );
     let first: Promise<void> | undefined;
     try {
-      first = this.deps.onTurnStarting?.(live.chatId, itemId);
+      // Sent again, the turn goes on for everybody else: what comes before it was done the first time.
+      first = again ? undefined : this.deps.onTurnStarting?.(live.chatId, itemId);
       if (!first) give();
     } catch (e) {
       live.activeTurnError = e instanceof Error ? e.message : String(e);
@@ -1477,10 +1702,28 @@ export class ChatManager {
   }
 
   /** Every chat's waiting permission cards themselves, for Needs you (read only: answering stays per card). */
-  pendingCards(): { chatId: number; pending: PermissionRequest[] }[] {
+  pendingCards(): { chatId: number; pending: PermissionRequest[]; askedAt: Record<string, number> }[] {
     return [...this.live.values()]
       .filter((l) => l.pending.size > 0)
-      .map((l) => ({ chatId: l.chatId, pending: [...l.pending.values()] }));
+      .map((l) => {
+        const pending = [...l.pending.values()];
+        const askedAt = Object.fromEntries(pending.map((p) => [p.requestId, this.askedAt.get(p) ?? Date.now()]));
+        return { chatId: l.chatId, pending, askedAt };
+      });
+  }
+
+  /** One request that still waits, or null once it was answered or its session ended. */
+  pendingCard(chatId: number, requestId: string): PermissionRequest | null {
+    return this.live.get(chatId)?.pending.get(requestId) ?? null;
+  }
+
+  /** When each waiting card was asked. */
+  private readonly askedAt = new WeakMap<PermissionRequest, number>();
+
+  /** From here on this request waits for me. */
+  private hold(live: Live, request: PermissionRequest): void {
+    this.askedAt.set(request, Date.now());
+    live.pending.set(request.requestId, request);
   }
 
   /** Re-sends a message's current state to the page (after the router adds its chip). */
@@ -1606,6 +1849,12 @@ export class ChatManager {
     // Stop always frees the chat: a session that never says it stopped (a stuck process, a turn the
     // model started itself and never ended) counts as stopped after STOP_GRACE_MS. The deadline starts
     // before the interrupt, which may itself never return.
+    if (this.silentSince(chatId) !== null) {
+      // It gives no sign any more, so it isn't asked first.
+      this.letGoOf(live);
+      this.onEvent(live, { kind: 'done', reason: 'interrupted', isError: false });
+      return;
+    }
     const token = {};
     live.stopToken = token;
     setTimeout(() => {
@@ -1766,6 +2015,11 @@ export class ChatManager {
     }
   }
 
+  /** The mode this chat's steps go by now, for the card that says why it asks. */
+  permissionModeOf(chat: Chat): ChatPermissionMode {
+    return this.modeOf(chat).mode;
+  }
+
   /**
    * The mode a chat's steps go by: its own, or on a task of a team its lead's as that is now. Only on that
    * task's own turn, and never over a builder in Plan or Accept edits.
@@ -1829,7 +2083,7 @@ export class ChatManager {
       const before = this.deps.store.getChat(chatId);
       if (before.provider !== 'gemini') {
         throw new UserError(
-          'Only Gemini chats have an editing switch. Claude and Codex go by the mode in the message box; Tier 1 never acts.',
+          'Only Gemini chats have an editing switch. Claude and ChatGPT go by the mode in the message box; Tier 1 never acts.',
           'sb_never_edits',
         );
       }
@@ -1891,6 +2145,22 @@ export class ChatManager {
     const chat = this.deps.store.setChatOptions(chatId, { model: null });
     this.restartWhenFree(chatId);
     this.deps.emit(chatId, { kind: 'chat', chat });
+    return chat;
+  }
+
+  /**
+   * Puts a chat on my own version of the AI that answers it already, or takes it off one (null). The conversation
+   * goes on: its session starts again with the version's words, now or after the current turn.
+   */
+  async setVersion(
+    chatId: number,
+    to: { id: string; model: string | null; effort: EffortLevel | null } | null,
+  ): Promise<Chat> {
+    if (this.deps.store.getChat(chatId).provider === 'api') throw new UserError('This chat runs on a key.');
+    this.deps.onModelChanges?.(chatId);
+    this.deps.store.setChatProfile(chatId, to?.id ?? null);
+    const chat = await this.setOptions(chatId, { model: to?.model ?? null, effort: to?.effort ?? null });
+    this.restartWhenFree(chatId);
     return chat;
   }
 
@@ -1979,7 +2249,16 @@ export class ChatManager {
    */
   switchTo(
     chatId: number,
-    to: { provider: ProviderId; claudeAccount: string | null; codexAccount: string | null; profileId: string | null },
+    to: {
+      provider: ProviderId;
+      claudeAccount: string | null;
+      codexAccount: string | null;
+      profileId: string | null;
+      /** The model and effort of my own version, when that is what `profileId` is. */
+      version?: { model: string | null; effort: EffortLevel | null };
+      /** The loosest mode it may have with the next one. */
+      atMost?: ChatPermissionMode;
+    },
   ): Chat {
     if (this.isBusy(chatId)) throw new UserError('Wait for the answer, or stop it, before switching.');
     if (this.board.hasRunning(chatId))
@@ -2206,6 +2485,22 @@ export class ChatManager {
     const live = this.live.get(chatId);
     if (!again) this.grants.delete(chatId);
     if (!live) return;
+    this.drop(live, again);
+    if (live.busy) this.turnOver(chatId, 'stopped', null);
+    for (const resolve of live.turnWaiters.values()) {
+      resolve({ kind: 'error', reason: 'Chat closed before the turn finished.' });
+    }
+    live.turnWaiters.clear();
+    live.activeTurnId = undefined;
+    this.board.turnEnded(chatId, 'stopped');
+    this.board.sessionClosed(chatId);
+    this.deps.onTurnEnded?.(chatId, true);
+    for (const fn of this.idleListeners) fn(chatId);
+  }
+
+  /** Ends a chat's session, with its cards. What becomes of its turn is for whoever calls this. */
+  private drop(live: Live, again: boolean): void {
+    const { chatId } = live;
     if (again)
       this.grants.set(chatId, {
         at: live.idleSince,
@@ -2226,16 +2521,20 @@ export class ChatManager {
     live.pending.clear();
     live.session.close();
     this.live.delete(chatId);
-    if (live.busy) this.turnOver(chatId, 'stopped', null);
-    for (const resolve of live.turnWaiters.values()) {
-      resolve({ kind: 'error', reason: 'Chat closed before the turn finished.' });
-    }
-    live.turnWaiters.clear();
-    live.activeTurnId = undefined;
-    this.board.turnEnded(chatId, 'stopped');
-    this.board.sessionClosed(chatId);
-    this.deps.onTurnEnded?.(chatId, true);
-    for (const fn of this.idleListeners) fn(chatId);
+  }
+
+  /** The chat goes away: its session ends, and with it all its AI started and left running (a dev server). */
+  endChat(chatId: number): Promise<void> {
+    const ended = endChatFamily(chatId);
+    this.hush(chatId);
+    this.closeChat(chatId);
+    return ended;
+  }
+
+  /** What its session still says while it ends (that its step was stopped) isn't for the chat any more. */
+  private hush(chatId: number): void {
+    const live = this.live.get(chatId);
+    if (live) live.forcedStop = true;
   }
 
   closeAll(): void {
@@ -2245,7 +2544,12 @@ export class ChatManager {
     this.renameTimers.clear();
     if (this.restTimer) clearInterval(this.restTimer);
     this.restTimer = null;
-    for (const id of [...this.live.keys()]) this.closeChat(id);
+    if (this.silenceTimer) clearInterval(this.silenceTimer);
+    this.silenceTimer = null;
+    for (const id of [...this.live.keys()]) {
+      this.hush(id);
+      this.closeChat(id);
+    }
   }
 
   /** A Tier 2 turn that ended in PROPOSE_HANDOFF becomes a draft handoff; anything else is just a reply. */
@@ -2269,7 +2573,7 @@ export class ChatManager {
     }
   }
 
-  private setBusy(live: Live, busy: boolean, ownedTurnId?: string): void {
+  private setBusy(live: Live, busy: boolean, ownedTurnId?: string, resent = false): void {
     const wasBusy = live.busy;
     live.busy = busy;
     live.usedAt = live.idleSince = Date.now();
@@ -2279,11 +2583,13 @@ export class ChatManager {
         live.stopToken = undefined;
         live.activeTurnError = undefined;
         live.activeTurnId = ownedTurnId ?? randomUUID();
-        this.board.turnStarted(live.chatId, live.provider);
+        this.board.turnStarted(live.chatId, live.provider, Boolean(live.given), resent);
+        this.watchSilence();
       }
     } else {
       const finishedId = live.activeTurnId;
       live.activeTurnId = undefined;
+      live.given = undefined;
       const errReason = live.activeTurnError;
       live.activeTurnError = undefined;
       const outcome = live.stopRequested ? 'stopped' : errReason ? 'error' : 'done';
@@ -2318,7 +2624,10 @@ export class ChatManager {
     if (!live.busy && (e.kind === 'text-delta' || e.kind === 'tool-start' || e.kind === 'permission')) {
       this.setBusy(live, true);
       this.deps.store.setRunning(chatId, true);
+      const last = this.turnItems.get(chatId);
+      if (last !== undefined) this.deps.onOwnTurn?.(chatId, last);
     }
+    this.board.sign(chatId, WORKED.has(e.kind));
     switch (e.kind) {
       case 'session': {
         if (e.providerSessionId) h.setProviderSession(chatId, provider, e.providerSessionId);
@@ -2368,6 +2677,8 @@ export class ChatManager {
         this.flushDraft(live);
         this.board.toolUsed(chatId);
         this.board.planToolStart(chatId, e.tool, e.input, e.toolUseId);
+        this.board.recordToolStep(chatId, e.toolUseId, e.tool);
+        this.board.stepBegan(chatId, e.toolUseId, e.tool);
         this.board.activity(chatId, { kind: 'tool', tool: e.tool });
         if (e.tool === 'CronCreate' || e.tool === 'ScheduleWakeup') live.hasTimer = true;
         const item = h.addToolEvent({ chatId, provider, toolUseId: e.toolUseId, tool: e.tool, input: e.input });
@@ -2377,6 +2688,7 @@ export class ChatManager {
       case 'tool-end': {
         this.deps.toolEvent?.({ chatId, provider, event: 'tool_end', toolUseId: e.toolUseId, ok: e.ok });
         this.board.planToolEnd(chatId, e.toolUseId, e.ok, e.output);
+        this.board.stepEnded(chatId, e.toolUseId);
         this.board.activity(chatId, { kind: 'thinking' });
         const item = h.updateToolEvent(chatId, e.toolUseId, { result: e.output, ok: e.ok });
         if (item) emit({ kind: 'item', item });
@@ -2496,8 +2808,13 @@ export class ChatManager {
                     : must
                       ? `${g.description} ${personSays(provider, e.request.description)}`
                       : g.description;
-                const request = { ...e.request, canRemember: false, description };
-                live.pending.set(request.requestId, request);
+                const request = {
+                  ...e.request,
+                  canRemember: false,
+                  description,
+                  descriptionSource: 'app' as const,
+                };
+                this.hold(live, request);
                 if (g.decide) live.studioDecide.set(request.requestId, g.decide);
                 if (onAuto && phone && !must) live.androidAsks.set(request.requestId, phone);
                 this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
@@ -2515,8 +2832,9 @@ export class ChatManager {
                   ...e.request,
                   canRemember: false,
                   description: personSays(provider, e.request.description),
+                  descriptionSource: 'app' as const,
                 };
-                live.pending.set(request.requestId, request);
+                this.hold(live, request);
                 this.deps.log.info('permission_asked', { chatId, tool: request.tool });
                 this.board.activity(chatId, { kind: 'waiting', tool: request.tool });
                 emit({ kind: 'permission', request });
@@ -2623,15 +2941,22 @@ export class ChatManager {
               ...e.request,
               canRemember: false,
               description: `This changes your memory (about-me or rules), which every chat reads. It always asks.${e.request.description ? ` ${e.request.description}` : ''}`,
+              descriptionSource: 'app' as const,
             }
           : huddle
-            ? { ...e.request, canRemember: false, description: explains ?? e.request.description }
+            ? {
+                ...e.request,
+                canRemember: false,
+                description: explains ?? e.request.description,
+                ...(explains ? { descriptionSource: 'app' as const } : {}),
+              }
             : browser
               ? // Never "Allow for this chat" on browser steps; non-guarded sites offer "Always allow <site>".
                 {
                   ...e.request,
                   canRemember: false,
                   ...(browserSite ? { browserSite } : {}),
+                  descriptionSource: 'app' as const,
                   description: must
                     ? `${browser.description} ${personSays(provider, e.request.description)}`
                     : stops && sensitive
@@ -2652,15 +2977,21 @@ export class ChatManager {
                     canRemember: false,
                     mcpServer: server,
                     description: mcpAskText(server).replace('This chat is on Auto', onAuto),
+                    descriptionSource: 'app' as const,
                   }
                 : must || (stops && dangerous)
-                  ? { ...e.request, canRemember: false, description: explains ?? e.request.description }
+                  ? {
+                      ...e.request,
+                      canRemember: false,
+                      description: explains ?? e.request.description,
+                      ...(explains ? { descriptionSource: 'app' as const } : {}),
+                    }
                   : // A step that may only be allowed once carries no file: a yes to that file would answer it too.
                     file && !once
                     ? { ...e.request, file }
                     : e.request;
         const request: PermissionRequest = risk ? { ...asks, risk, canRemember: asks.canRemember && !once } : asks;
-        live.pending.set(request.requestId, request);
+        this.hold(live, request);
         const discard = browser?.discard;
         if (discard)
           this.discardTarget.set(request, () => {
@@ -2676,7 +3007,7 @@ export class ChatManager {
         const title = chat.title;
         this.deps.notify(
           'Nightport needs your OK',
-          `${title}: ${PROVIDER_NAMES[provider]} wants to use ${e.request.tool.replace(/^mcp__(.+?)__(.+)$/, '$2 ($1)')}.${risk ? ` ${risk.label}.` : ''}`,
+          `${title}: ${PROVIDER_NAMES[provider]} ${askedFor(e.request.tool)}.${risk ? ` ${risk.label}.` : ''}`,
           chatId,
         );
         return;
@@ -2748,6 +3079,9 @@ export class ChatManager {
         this.board.live(chatId, provider, e);
         this.afterTasks(live);
         return;
+      case 'plan':
+        this.board.setPlan(chatId, e.steps, e.left);
+        return;
       case 'notice':
         this.deps.log.info('chat_notice', { chatId, text: e.text });
         emit({ kind: 'notice', text: e.text, ...(e.action ? { action: e.action } : {}) });
@@ -2777,17 +3111,8 @@ export class ChatManager {
       case 'done': {
         // Stop counts even when the turn ended on its own a moment before: the queue waits for me.
         const stopped = e.reason === 'interrupted' || live.stopRequested === true;
-        if (live.draft) {
-          // Interrupted mid-reply: keep what arrived.
-          const item = h.addMessage({
-            chatId,
-            author: authorOf(provider),
-            kind: 'text',
-            text: `${live.draft}\n\n*(stopped)*`,
-          });
-          this.flushDraft(live);
-          emit({ kind: 'item', item });
-        }
+        // Interrupted mid-reply: keep what arrived.
+        this.keepDraft(live);
         if (!e.isError && !stopped) this.checkProposal(live);
         live.lastReply = undefined;
         if (stopped) live.stopRequested = true;
@@ -2805,24 +3130,18 @@ export class ChatManager {
         this.whenFree(live);
         // Not while a queued message goes next: the chat isn't done then.
         const goesOn = !e.isError && this.deps.queue && this.nextUp(chatId, false).length > 0;
-        if (!stopped && !goesOn && !this.deps.inHuddle?.(chatId)) {
+        if (!stopped && !goesOn && e.reason !== 'silent' && !this.deps.inHuddle?.(chatId)) {
           const title = this.deps.store.getChat(chatId).title;
           this.deps.notify(
             'Nightport',
             `${title}: ${PROVIDER_NAMES[provider]} ${e.isError ? 'stopped on an error.' : 'finished.'}`,
             chatId,
+            'finished',
           );
         }
         // The next queued message, once this turn has fully wound down. Not after a stop or an error:
         // then the queue waits for me.
-        if (!e.isError && !stopped)
-          this.goingOn.set(
-            chatId,
-            setTimeout(() => {
-              this.goingOn.delete(chatId);
-              if (!this.closed) this.sendNext(chatId);
-            }, 0),
-          );
+        if (!e.isError && !stopped) this.goOn(chatId);
         return;
       }
     }

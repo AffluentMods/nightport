@@ -12,6 +12,7 @@ import {
 import { CreateStudioService } from '../../electron/create/service';
 import { Secrets, type Cipher } from '../../electron/secrets';
 import { openDatabase, parseMigrations } from '../../electron/store/db';
+import { UserError } from '../../electron/store/repo';
 
 const temps: string[] = [];
 function makeTmp(prefix: string): string {
@@ -343,5 +344,51 @@ describe('Create: what goes to each provider', () => {
   it('counts triangles, and says 0 for a file it cannot read', () => {
     expect(glbTriangles(glb(42))).toBe(42);
     expect(glbTriangles(Buffer.from('glTF'))).toBe(0);
+  });
+});
+
+describe('a picture for a project', () => {
+  const png = { bytes: Buffer.from('png'), mime: 'image/png', model: 'gemini-x', costUsd: 0.03 };
+  const ask = { projectId: 7, prompt: 'A lighthouse | at night', maker: 'gemini', estimatedUsd: 0.0336 } as const;
+
+  it('starts at once, lands in its assets with where it came from, and counts as spent', async () => {
+    const { db, service } = setup(made([]));
+    const repo = makeTmp('np-picture-');
+    const job = service.makePicture({ ...ask, repo, make: async () => png });
+    expect(job).toMatchObject({ status: 'running', assetKind: 'picture', gameId: '7', approvalToken: null });
+    await service.settled();
+    const done = service.getJob(job.id)!;
+    expect(done).toMatchObject({ status: 'completed', actualUsd: 0.03, provenanceLogged: true });
+    expect(path.dirname(done.outputPath!)).toBe(path.join(repo, 'assets', 'generated'));
+    expect(path.extname(done.outputPath!)).toBe('.png');
+    const row = readFileSync(path.join(repo, 'assets', 'provenance.md'), 'utf8');
+    expect(row).toContain('Made with Gemini');
+    expect(row).toContain('A lighthouse / at night');
+    expect(service.getSpendCap('global_daily').spentUsd).toBeCloseTo(0.03);
+    db.close();
+  });
+
+  it('says why it failed, and asks nobody once the cap is reached', async () => {
+    const { db, service } = setup(made([]));
+    const repo = makeTmp('np-picture-');
+    const job = service.makePicture({
+      ...ask,
+      repo,
+      make: async () => {
+        throw new UserError('Gemini said no.');
+      },
+    });
+    await service.settled();
+    expect(service.getJob(job.id)).toMatchObject({ status: 'failed', error: 'Gemini said no.', actualUsd: 0 });
+    service.setSpendCap('global_daily', 0.01);
+    let asked = 0;
+    const make = async () => (asked++, png);
+    expect(() => service.makePicture({ ...ask, repo, make })).toThrow(/daily cap/i);
+    expect(asked).toBe(0);
+    // This PC's own maker is free.
+    service.makePicture({ ...ask, maker: 'local', estimatedUsd: 0, repo, make });
+    await service.settled();
+    expect(asked).toBe(1);
+    db.close();
   });
 });

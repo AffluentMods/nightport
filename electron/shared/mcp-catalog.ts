@@ -176,7 +176,7 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
     maintainer: 'official',
     auth: 'api_key',
     blurb:
-      'Create sound effects, voiceovers, and audio assets using ElevenLabs. Runs its own server on this PC with your ElevenLabs API key; jobs use your ElevenLabs quota.',
+      'Create sound effects, voiceovers, and audio assets using ElevenLabs. Runs its own server on this computer with your ElevenLabs API key; jobs use your ElevenLabs quota.',
     canDo: [
       'Generate speech, sound effects, and voice clips from prompts',
       'List available voices and manage ElevenLabs audio tasks',
@@ -210,7 +210,7 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
       'Create meshes, assign materials, adjust modifiers, and render previews',
     ],
     cannotDo: [
-      'Requires Blender open on this PC with the companion add-on enabled',
+      'Requires Blender open on this computer with the companion add-on enabled',
       'Every scene-editing tool asks for your approval on a card first',
     ],
     setupUrl: 'https://github.com/ahujasid/mcp-for-blender',
@@ -254,7 +254,7 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
       'Launch the editor or run a scene and read console errors when approved',
     ],
     cannotDo: [
-      'Requires Godot installed on this PC (and Node.js for npx)',
+      'Requires Godot installed on this computer (and Node.js for npx)',
       'Cannot export store builds without your explicit approval',
     ],
     setupUrl: 'https://github.com/Coding-Solo/godot-mcp',
@@ -496,7 +496,10 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
       'Open web pages, click buttons, fill forms, and read console errors',
       'Capture screenshots and inspect accessibility snapshots',
     ],
-    cannotDo: ['Runs a separate clean browser profile, not your personal Chrome logins', 'Requires Node.js on this PC'],
+    cannotDo: [
+      'Runs a separate clean browser profile, not your personal Chrome logins',
+      'Requires Node.js on this computer',
+    ],
     setupUrl: 'https://github.com/microsoft/playwright-mcp',
     setupSite: 'github.com/microsoft/playwright-mcp',
     needs: 'Node.js (for npx)',
@@ -517,7 +520,7 @@ export const MCP_PLUGIN_CATALOG: readonly McpPluginEntry[] = [
       'Tap buttons, enter text, and run repeatable Maestro YAML flows when you approve',
     ],
     cannotDo: [
-      'Requires Maestro CLI and Java 17+ (JAVA_HOME) installed on this PC with a simulator or emulator running',
+      'Requires Maestro CLI and Java 17+ (JAVA_HOME) installed on this computer with a simulator or emulator running',
       'Cannot sign or upload builds to the App Store or Google Play',
     ],
     setupUrl: 'https://docs.maestro.dev/getting-started/maestro-mcp',

@@ -336,35 +336,6 @@
     "evidence": "tested"
   },
   {
-    "id": "ai/local-inference/fit-to-memory",
-    "title": "Work out if a local model fits before downloading it",
-    "summary": "Add weights, context cache and room to spare, then measure speed and quality on the weakest PC you support.",
-    "when": "You want a model to run on people's own machines, it is slow or runs out of memory, or you choose a quantization.",
-    "keywords": [
-      "local model",
-      "offline",
-      "ollama",
-      "llama.cpp",
-      "gguf",
-      "quantization",
-      "vram",
-      "gpu",
-      "out of memory",
-      "context length",
-      "tokens per second",
-      "on-device"
-    ],
-    "body": "## Decision\nMemory needed is the weights, plus the context cache, plus working room. The cache grows with context length and with the number of requests at once, and people forget it: a model that fits at 4,000 tokens may not at 64,000. When part of the model lands in normal memory, speed falls sharply, so \"fits fully on the card\" is the line to plan for.\n\nChoose the smallest model that clears your bar on your own cases, then the strongest compression that still does. Decide on the weakest machine you support, not on yours.\n\n## Alternatives\n- A hosted model: better quality and no memory problem, but text leaves the PC, it costs per use and needs a network. Offer the choice where privacy is the reason.\n- A bigger model with heavier compression against a smaller one with less: test both at the same file size.\n- For sorting, search or finding names, a small special model or plain code beats a chat model.\n\n## Worked example\n```js\nconst GIB = 1024 ** 3;\n\n/** Weights: parameters x bits. Cache: 2 (key and value) x layers x heads x size x tokens x bytes. */\nexport function memoryNeeded(m, { context, parallel = 1, cacheBytes = 2, spare = 0.15 }) {\n  const weights = (m.parameters * m.bitsPerWeight) / 8;\n  const cache = 2 * m.layers * m.kvHeads * m.headSize * context * parallel * cacheBytes;\n  return { weights: weights / GIB, cache: cache / GIB, total: ((weights + cache) * (1 + spare)) / GIB };\n}\n\n/** The longest context that fits, in steps of 1,024 tokens. 0 means the model itself doesn't. */\nexport function longestContext(m, freeGib, options = {}) {\n  let context = 0;\n  while (context < m.maxContext && memoryNeeded(m, { ...options, context: context + 1024 }).total <= freeGib) context += 1024;\n  return context;\n}\n\n/** From the counts Ollama sends with an answer. Durations are in nanoseconds. */\nexport const speed = (r) => ({\n  perSecond: r.eval_count / (r.eval_duration / 1e9),\n  loadSeconds: r.load_duration / 1e9,\n});\n```\n8 billion parameters at 4.5 bits, 32 layers, 8 key and value heads of size 128: 4.2 GiB of weights. The cache is 1 GiB for 8,192 tokens and 16 GiB for 131,072. This is a first estimate for plain attention. Sliding windows, shared layers and a compressed cache change it, so read the real use afterwards.\n\n## Failure modes\n- The context is cut without a word and the model forgets its instructions. Set the length yourself and count tokens.\n- Compressing an already compressed file again can cost a lot of quality. Start from the original weights.\n- The first answer takes a minute because the model loads. Show \"loading the model\" as a state of its own.\n- It takes the graphics card while someone plays or edits. Ask before the first load, and free it after a few idle minutes.\n- The licence of the weights doesn't allow your use. Read it before you ship them.\n\n## Checks\n- On the weakest supported PC: peak memory, seconds to load, tokens a second and the score on your cases, each measured 3 times.\n- Take away memory until it can't load: a clear message with a smaller choice, and 0 crashes.\n- `ollama ps` shows how the model is split between card and processor. Expect 100% on the card if that is what you promised.\n- tests/unit/data-ai-knowledge.test.ts runs this arithmetic only. No model was run for this guide, so speeds and quality are yours to measure.",
-    "sources": [
-      "https://docs.ollama.com/context-length",
-      "https://docs.ollama.com/faq",
-      "https://docs.ollama.com/api/usage",
-      "https://github.com/ggml-org/llama.cpp/blob/master/tools/quantize/README.md"
-    ],
-    "reviewed": "2026-12-29",
-    "evidence": "source"
-  },
-  {
     "id": "ai/privacy/redact-and-retain",
     "title": "Keep personal data out of prompts and logs, and delete on time",
     "summary": "Send only the fields a task needs, swap names for placeholders, and give every copy an end date.",

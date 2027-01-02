@@ -4,7 +4,7 @@ import type { ProviderId, ProviderStatus } from '../shared/types';
 import type { OllamaProvider } from './ollama';
 
 export const SIGN_IN: Record<ProviderId, string> = {
-  api: 'Add a connection with your API key in Settings, AIs and accounts.',
+  api: 'Add a connection with your API key in Settings, Your AIs.',
   claude:
     "Install Claude Code (claude.com/claude-code) if it isn't, then in a terminal run `claude`, type `/login` and finish the sign-in.",
   // Installed for good, so Nightport finds it later (a one-off npx run leaves nothing on PATH). The
@@ -12,7 +12,7 @@ export const SIGN_IN: Record<ProviderId, string> = {
   codex: 'In a terminal, run `npm install -g @openai/codex`, then `codex login`, and sign in with ChatGPT.',
   gemini:
     "Install Google's Antigravity CLI (in PowerShell: irm https://antigravity.google/cli/install.ps1 | iex), then run agy once in a terminal and sign in with your Google account.",
-  ollama: 'Start Ollama, and pull a model with `ollama pull <model>`.',
+  ollama: 'Get the free AI on this computer in Settings, Your AIs (or start Ollama if you installed it yourself).',
   'claude-api': 'Not set up: Tier 2 answers with Ollama.',
 };
 
@@ -35,7 +35,7 @@ export async function providerStatuses(
         ? 'No API key yet; Ollama answers for Tier 2'
         : claudeApi.busy
           ? 'Resting after errors; Ollama answers for now'
-          : 'API key set (kept with Windows safeStorage)',
+          : 'API key set (kept encrypted on this computer)',
       signIn: SIGN_IN['claude-api'],
     }),
   ]);

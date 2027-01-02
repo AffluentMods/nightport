@@ -1,0 +1,121 @@
+.gd-demos {
+  display: grid;
+  gap: 12px;
+  container: gd-demos / inline-size;
+}
+
+.gd-demo {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+
+.gd-stage {
+  display: grid;
+  place-items: center;
+  min-height: 170px;
+  padding: 12px;
+  background: var(--color-selected);
+  color: var(--color-text-2);
+}
+
+.gd-device {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 6px;
+  width: min(90%, 220px);
+  height: 112px;
+  padding: 8px;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  background: var(--color-page);
+}
+
+.gd-device div {
+  border-radius: 4px;
+  background: currentColor;
+  opacity: 0.35;
+}
+
+.gd-device div:first-child {
+  grid-row: span 2;
+  opacity: 0.2;
+}
+
+.gd-device.is-compact {
+  grid-template-columns: 1fr;
+  width: 80px;
+}
+
+.gd-device.is-compact div:first-child {
+  grid-row: auto;
+}
+
+.gd-swatch {
+  width: min(90%, 220px);
+  padding: 14px 8px;
+  border-radius: 10px;
+  background: white;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.gd-swatch strong {
+  display: block;
+  font:
+    600 2.75rem/1.2 Georgia,
+    serif;
+}
+
+.gd-words {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px 20px;
+}
+
+.gd-words h3 {
+  margin: 0;
+  font-size: var(--text-nav);
+  font-weight: 600;
+}
+
+.gd-words p {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}
+
+.gd-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gd-acts .ui-btn[aria-pressed='true'] {
+  border-color: var(--color-brand);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+}
+
+.gd-tone {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: var(--text-sm);
+}
+
+.gd-tone input {
+  flex: 1 1 100px;
+  min-width: 0;
+  min-height: 32px;
+  accent-color: var(--color-brand-text);
+}
+
+@container gd-demos (max-width: 560px) {
+  .gd-demo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

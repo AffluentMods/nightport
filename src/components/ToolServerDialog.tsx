@@ -16,6 +16,7 @@ import { useRedactor } from '../recording';
 import { Icon } from './Icon';
 import { EXAMPLES_CHECKED, authLabel, type McpRegistryEntry, type ToolServerExample } from './toolServerExamples';
 import { Select } from './Select';
+import { ToolTrouble } from './ToolTrouble';
 
 // Add or edit a tool server, top to bottom in one dialog: what its page gives me (setup text, a
 // command or a web address), its key, a test, and which chats may use it. Nothing is saved until
@@ -475,7 +476,7 @@ export function ToolServerDialog({
                     Name <strong>{savedAs || 'none yet'}</strong>
                   </span>
                   <span>
-                    Runs <strong>{d.kind === 'command' ? 'a program on this PC' : 'at a web address'}</strong>
+                    Runs <strong>{d.kind === 'command' ? 'a program on this computer' : 'at a web address'}</strong>
                   </span>
                   <span>
                     Needs <strong>{d.secrets.length ? plural(d.secrets.length, valueWord) : `no ${valueWord}`}</strong>
@@ -526,7 +527,7 @@ export function ToolServerDialog({
                   data-testid="mcp-url"
                 />
                 <span className="ts-help" id={`${id}-url-help`}>
-                  Use https:// for anything that isn't on this PC.
+                  Use https:// for anything that isn't on this computer.
                 </span>
               </div>
               <div className="ts-field">
@@ -572,7 +573,7 @@ export function ToolServerDialog({
                   <strong>{d.oauthSignedIn ? 'Signed in through your browser' : 'Browser sign-in (OAuth)'}</strong>
                   <span className="ts-help">
                     {d.oauthSignedIn
-                      ? 'Your sign-in token is saved encrypted on this PC and shared across Claude, Codex, and Gemini.'
+                      ? 'Your sign-in token is saved encrypted on this computer and shared across Claude, ChatGPT and Gemini.'
                       : 'Many hosted servers (Tripo3D, ElevenLabs, Cloudflare, Linear, Notion) sign in through your browser with no API key to copy.'}
                   </span>
                 </div>
@@ -663,8 +664,8 @@ export function ToolServerDialog({
               <Icon name="shield" size={14} />
               <span>
                 A key lets the server use your account with that service, so it can spend your credits there. It is kept
-                encrypted on this PC and never shown again. It goes only to this server when it starts, never into a
-                chat or a log.
+                encrypted on this computer and never shown again. It goes only to this server when it starts, never into
+                a chat or a log.
               </span>
             </p>
           </div>
@@ -699,9 +700,7 @@ export function ToolServerDialog({
           </div>
           {test.state === 'done' && !test.result.ok && (
             <>
-              <pre className="mcp-error" role="alert" data-testid="mcp-probe-error">
-                {test.result.error}
-              </pre>
+              <ToolTrouble result={test.result} url={d.kind === 'url' ? d.url : null} testId="mcp-probe-error" />
               {test.result.needsAuth && d.kind === 'url' && (
                 <div>
                   <button
@@ -749,8 +748,8 @@ export function ToolServerDialog({
               <span>
                 All chats
                 <small>
-                  Claude, Codex and Gemini chats in every project. Codex and Gemini reach it through Nightport, so the
-                  key stays here.
+                  Claude, ChatGPT and Gemini chats in every project. ChatGPT and Gemini reach it through Nightport, so
+                  the key stays here.
                 </small>
               </span>
             </label>

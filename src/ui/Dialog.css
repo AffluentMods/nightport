@@ -1,0 +1,140 @@
+.ui-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 20px;
+  border: 0;
+  background: var(--color-scrim);
+  display: grid;
+  place-items: center;
+  z-index: 90;
+}
+
+.ui-dialog-discard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-warn);
+  background: var(--color-warn-soft);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.ui-dialog-discard-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-dialog {
+  width: 540px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  container-type: scroll-state;
+  /* What the keyboard goes to is never under the buttons. */
+  scroll-padding-bottom: 90px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  border-radius: 16px;
+  border: 1px solid var(--color-border-control);
+  background: var(--color-overlay);
+  color: var(--color-text);
+  box-shadow: var(--shadow-overlay);
+  outline: none;
+}
+
+.ui-dialog.is-wide {
+  width: 720px;
+}
+
+.ui-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ui-dialog-head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-dialog-title {
+  margin: 0;
+  font-size: calc(21px * var(--text-scale, 1));
+  line-height: 1.25;
+  font-weight: 620;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.ui-dialog-sub {
+  margin: 6px 0 0;
+  font-size: var(--text-base);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.ui-dialog-close {
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-2);
+}
+
+.ui-dialog-close:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.ui-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.ui-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  /* The buttons stay in sight, whatever is above them. */
+  position: sticky;
+  bottom: -24px;
+  z-index: 1;
+  margin: -6px -24px -24px;
+  padding: 10px 24px 24px;
+  border-top: 1px solid transparent;
+  background: var(--color-overlay);
+}
+
+@container scroll-state(scrollable: bottom) {
+  .ui-dialog-foot {
+    border-top-color: var(--color-border-control);
+  }
+}
+
+/* A very small window, or very large text: there the room is for what they are about. */
+@media (max-height: 560px) {
+  .ui-dialog {
+    scroll-padding-bottom: 0;
+  }
+
+  .ui-dialog-foot {
+    position: static;
+  }
+}

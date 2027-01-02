@@ -8,7 +8,9 @@ import { randomUUID } from 'node:crypto';
 import { createWriteStream, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { endTree, tail } from '../games/runner';
+import { tail } from '../games/runner';
+import { AS_IT_WAS } from '../lying-programs';
+import { appFamily, endSparing, endTree } from '../process-tree';
 import { changedSince, type Git, type Standing, standing } from '../games/state';
 import type { VerifyPlan, VerifyResult, VerifyRun } from '../shared/verification';
 import { verifyState } from '../shared/verification';
@@ -328,7 +330,7 @@ export class Verification {
       let size = 0;
       const child = spawn(start.file, start.args, {
         cwd: f.cwd,
-        env: checkEnv(),
+        env: { ...checkEnv(), ...AS_IT_WAS },
         windowsHide: true,
         windowsVerbatimArguments: start.verbatim,
         // Its own group, so all it started can be ended with it.
@@ -355,9 +357,10 @@ export class Verification {
       const cut = (because: string) => {
         if (why !== null) return;
         why = because;
-        endTree(child);
+        void endSparing(child);
       };
       job.child = child;
+      appFamily.add(child);
       const timer = setTimeout(
         () => cut(`It took longer than ${Math.max(1, Math.round(ms / 60_000))} min, so Nightport ended it.`),
         ms,
@@ -390,7 +393,7 @@ export class Verification {
     if (!job || job.stopped) return;
     job.stopped = true;
     job.stop();
-    if (job.child) endTree(job.child);
+    if (job.child) void endSparing(job.child);
     if (job !== this.line[0]) {
       // It never began: it leaves the line at once.
       this.line.splice(this.line.indexOf(job), 1);
@@ -422,7 +425,8 @@ export class Verification {
     for (const job of this.line) {
       job.stopped = true;
       job.stop();
-      if (job.child) endTree(job.child, true);
+      // At quit it ends with everything else Nightport started.
+      if (job.child && !appFamily.noting) endTree(job.child, true);
     }
   }
 

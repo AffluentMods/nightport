@@ -124,7 +124,7 @@ Exec=Nightport %U
 Icon=nightport
 Terminal=false
 Categories=Development;Utility;
-StartupWMClass=Nightport
+StartupWMClass=nightport
 X-AppImage-Version=$VERSION
 EOF
 # Chromium's sandbox needs unprivileged user namespaces in an AppImage: its setuid helper cannot be

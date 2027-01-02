@@ -241,10 +241,52 @@ describe('model catalogs', () => {
     const outside = async () => [{ address: '8.8.8.8' }];
     const inside = async () => [{ address: '192.168.1.20' }];
     const conn = { kind: 'openai-compatible' as const, baseUrl: 'http://box.lan:8080/v1' };
-    await expect(listModels(conn, 'sk', ok, 15_000, outside)).rejects.toThrow("isn't on this PC or its local network");
+    await expect(listModels(conn, 'sk', ok, 15_000, outside)).rejects.toThrow(
+      "isn't on this computer or its local network",
+    );
     expect(await listModels(conn, 'sk', ok, 15_000, inside)).toEqual([]);
     // Decimal and hex spellings of a public address are normalized first, so they're refused too.
     const dec = { kind: 'openai-compatible' as const, baseUrl: 'http://134744072/v1' };
-    await expect(listModels(dec, 'sk', ok, 15_000, inside)).rejects.toThrow("isn't on this PC");
+    await expect(listModels(dec, 'sk', ok, 15_000, inside)).rejects.toThrow("isn't on this computer");
+  });
+});
+
+describe('what a version should always do', () => {
+  it('is kept, changed, left alone by a page that does not know of it, and gone with the version', () => {
+    const c = profiles.addConnection({ kind: 'ollama', label: 'Here' });
+    const p = profiles.addProfile(profile(c.id, { always: '  Short answers. ' }));
+    expect(p.always).toBe('Short answers.');
+    expect(profiles.listProfiles()[0]!.always).toBe('Short answers.');
+    // An older page or phone sends the rest without it.
+    profiles.updateProfile(p.id, { ...profile(c.id), name: 'Other' });
+    expect(profiles.listProfiles()[0]).toMatchObject({ name: 'Other', always: 'Short answers.' });
+    profiles.updateProfile(p.id, profile(c.id, { always: '' }));
+    expect(profiles.listProfiles()[0]!.always).toBeUndefined();
+    expect(() => profiles.addProfile(profile(c.id, { always: 'x'.repeat(601) }))).toThrow(/too long/);
+    profiles.updateProfile(p.id, profile(c.id, { always: 'Gone with it' }));
+    profiles.removeProfile(p.id);
+    expect(new Store(db).getSetting('profiles.always', null)).toEqual({});
+  });
+});
+
+describe('what Settings chooses for this computer', () => {
+  it('tells me everything until I say otherwise, and starts new chats as it did', () => {
+    const store = new Store(db);
+    expect(store.notices()).toEqual({ needsMe: true, finished: true });
+    expect(store.setNotices({ needsMe: true, finished: false })).toEqual({ needsMe: true, finished: false });
+    expect(store.notices()).toEqual({ needsMe: true, finished: false });
+    // Off and on again: what I had chosen, also after a restart.
+    store.setNotices({ needsMe: false, finished: false });
+    expect(store.notices()).toEqual({ needsMe: false, finished: false });
+    store.setNotices({ needsMe: false, finished: false });
+    expect(new Store(db).noticesBefore()).toEqual({ needsMe: true, finished: false });
+    store.setSetting('notices.computer', { needsMe: false, finished: false });
+    expect(store.noticesBefore()).toEqual({ needsMe: true, finished: true });
+    store.setSetting('notices.computer', 'broken');
+    expect(store.notices()).toEqual({ needsMe: true, finished: true });
+    store.setNewChatMode('auto');
+    expect(store.newChatMode()).toBe('auto');
+    store.setNewChatMode('default');
+    expect(store.newChatMode()).toBe('default');
   });
 });

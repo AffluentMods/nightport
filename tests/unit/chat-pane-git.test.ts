@@ -29,7 +29,7 @@ vi.mock('../../src/chat/useChat', () => ({
   useChat: () => ({ snap: asked.snap, replaceChat: vi.fn(), loadMore: vi.fn(), failed: false, retry: vi.fn() }),
 }));
 vi.mock('../../src/public-ui/profilesStore', () => ({
-  useProfilesStore: () => ({ loaded: true, profiles: [], profileById: new Map() }),
+  useProfilesStore: () => ({ loaded: true, profiles: [], versions: [], profileById: new Map() }),
 }));
 
 import type { DiffStat, HelperInfo } from '../../electron/shared/types';

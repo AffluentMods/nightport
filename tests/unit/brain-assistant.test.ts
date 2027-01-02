@@ -72,7 +72,7 @@ describe("The Brain's assistant", () => {
   it('the snapshot says who is working, who is waiting, the huddles, the latest replies and the map', () => {
     const s = statusSnapshot(db, live());
     expect(s).toContain('Working right now (1):\n- "Skylark 1" (Claude, project Skylark)');
-    expect(s).toContain('Waiting for the user\'s OK (1):\n- "Skylark" (Codex, project Skylark): 2 request(s)');
+    expect(s).toContain('Waiting for the user\'s OK (1):\n- "Skylark" (ChatGPT, project Skylark): 2 request(s)');
     expect(s).toContain('folder Skylark: running, round 2, 14 min left');
     expect(s).toContain('"Reconnect now backs off exponentially."');
     expect(s).toContain('Projects (1): Skylark');

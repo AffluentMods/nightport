@@ -1,0 +1,61 @@
+.ui-page-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 24px;
+  border-radius: 14px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-raised);
+  min-width: 0;
+}
+
+.ui-page-state.is-failed {
+  border-color: color-mix(in oklch, var(--color-danger) 42%, var(--color-border-subtle));
+  background: color-mix(in oklch, var(--color-danger-soft) 45%, var(--color-raised));
+}
+
+.ui-page-state-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ui-page-state-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--color-selected);
+  color: var(--color-text-2);
+  flex: none;
+}
+
+.ui-page-state.is-failed .ui-page-state-icon {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.ui-page-state-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 620;
+  color: var(--color-text);
+}
+
+.ui-page-state-body {
+  margin: 0;
+  font-size: var(--text-base);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+
+.ui-page-state-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}

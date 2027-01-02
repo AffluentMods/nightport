@@ -29,10 +29,12 @@ import type {
   SendAttachment,
   StartOptions,
 } from '../providers/types';
+import type { StepCopies } from '../edition-layer';
 import type { MemoryService } from '../memory/service';
 import { Asides } from '../knowledge/chat';
 import { ChatSeat, type PipeAccess } from '../chat/seat';
 import { AcpConnection } from './acp';
+import { appFamily, chatFamily, endTree, type Family, whenNoted } from '../process-tree';
 import { askedAt, keepReading } from './plan-reading';
 import { touchesMemory } from '../chat/memory-guard';
 import { commandOf } from '../shared/risk';
@@ -259,6 +261,23 @@ export class AcpMapper {
         }
         return out;
       }
+      case 'plan': {
+        const entries = Array.isArray(u.entries) ? u.entries : [];
+        const steps = entries
+          .map((raw) => {
+            const e = obj(raw);
+            const text = str(e.content)?.trim() ?? '';
+            if (!text) return null;
+            const st = str(e.status);
+            const status: 'completed' | 'in_progress' | 'pending' =
+              st === 'completed' || st === 'done' ? 'completed' : st === 'in_progress' ? 'in_progress' : 'pending';
+            return { text, doing: null, status };
+          })
+          .filter(
+            (s): s is { text: string; doing: null; status: 'completed' | 'in_progress' | 'pending' } => s !== null,
+          );
+        return [{ kind: 'plan', steps }];
+      }
       default:
         return [];
     }
@@ -403,8 +422,7 @@ export function agyVerdict(
     )
       return { allow: false, refused: `change ${HUMAN_RULES_DIR} (only you change it)` };
   }
-  const writes =
-    kind === 'edit' || kind === 'delete' || kind === 'move' || /write|edit|replace|delete|move|rename/.test(name);
+  const writes = changesFiles(kind, name);
   // A file my rules say no model may change: no, before any card.
   if (edit.on && edit.closed && writes) {
     const shut = agyPaths(call).find((p) => edit.closed!.denied(p, { cwd, folder: true }));
@@ -441,6 +459,27 @@ export function agyVerdict(
     return bad ? { allow: false, refused: `read ${path.basename(bad.replace(/[\\/]+$/, ''))}` } : { allow: true };
   }
   return { allow: false, refused: `use ${name}` };
+}
+
+/** What writes, by its kind or its name. */
+const changesFiles = (kind: string, name: string): boolean =>
+  kind === 'edit' || kind === 'delete' || kind === 'move' || /write|edit|replace|delete|move|rename/.test(name);
+
+/** A step of agy as undo knows steps: the files it changes, or a command. Null for one that only reads. */
+export function agyStep(asked: Json): { tool: string; input: unknown } | null {
+  const call = agyRealCall(asked);
+  const name = str(call.name) ?? str(call.title) ?? '';
+  const kind = str(call.kind) ?? 'other';
+  // A tool server's tool is covered by the looks around the message only, as Claude's are.
+  if (name.startsWith('mcp_')) return null;
+  const command = agyCommand(call);
+  if (kind === 'execute' || name === 'run_command') return { tool: 'Shell', input: { command: command || name } };
+  if (!changesFiles(kind, name)) return null;
+  const paths = agyPaths(call);
+  // A folder that is moved or deleted holds more than the path says, and so does a step that names nothing.
+  if (!paths.length || kind === 'delete' || kind === 'move' || /delete|move|rename/.test(name))
+    return { tool: 'Shell', input: { command: name || kind } };
+  return { tool: 'Patch', input: { changes: paths.map((p) => ({ path: p })) } };
 }
 
 /** What agy refused by its own deny rules (editing is off) without asking Nightport, as it does since 1.6. */
@@ -512,6 +551,8 @@ export interface AgyDeps {
   memory?: MemoryService;
   /** The other chats and the Settings servers, through Nightport's pipe. */
   pipe?: PipeAccess;
+  /** A copy before each step, for undo. */
+  steps?: StepCopies;
   /** How long agy's own turn may go without an update before it counts as over (tests shorten it). */
   ownTurnQuietMs?: number;
   /** Optional: resolves a base model + effort choice into agy's concrete suffixed model slug. */
@@ -553,11 +594,14 @@ export class AgySession implements ProviderSession {
   private readonly guard: ReadGuard;
   private readonly closed: ReadGuard;
   private readonly seat: ChatSeat | null;
+  /** Its agy, and what that starts. */
+  private readonly family: Family;
 
   constructor(
     private readonly opts: StartOptions,
     private readonly deps: AgyDeps,
   ) {
+    this.family = chatFamily(opts.scope.chatId);
     this.sessionId = opts.resume ?? null;
     this.model = opts.model ?? null;
     this.effort = opts.effort ?? null;
@@ -667,6 +711,7 @@ export class AgySession implements ProviderSession {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, NO_COLOR: '1' },
     });
+    this.family.add(child);
     this.child = child;
     this.stderr = '';
     child.stderr!.setEncoding('utf8');
@@ -682,11 +727,13 @@ export class AgySession implements ProviderSession {
     const conn = new AcpConnection(child, {
       notification: (method, params) => {
         if (method !== 'session/update' || params.sessionId !== this.sessionId) return;
+        this.opts.onSign?.();
         const update = obj(params.update);
         const events = this.mapper.update(update);
         const ruled = agyRuledOut(update);
         if (ruled) this.refused.add(ruled);
         if (!this.turn && events.length) this.ownTurnGoesOn();
+        this.stepDone(update);
         for (const e of events) this.emit(e);
       },
       request: async (method, params) => {
@@ -748,6 +795,10 @@ export class AgySession implements ProviderSession {
 
   /** Writes outside the parent folder waiting on the person's Allow or Deny, by request id. */
   private readonly asking = new Map<string, { resolve: (allow: boolean) => void; toolUseId: string }>();
+  /** Steps that got their yes, and their copy before it, by agy's id: what undo hears of when they are done. */
+  private readonly copied = new Map<string, { tool: string; input: unknown }>();
+  /** Steps agy told of: whether each changes something and is not over yet. */
+  private readonly seen = new Map<string, boolean>();
   /** How often everything open was declined: a request still being looked up then is one of them. */
   private declined = 0;
 
@@ -775,6 +826,9 @@ export class AgySession implements ProviderSession {
     });
     let allow: boolean;
     if (verdict.allow === 'ask') {
+      // The question says whether Undo could take the step back, so the copy is there before it.
+      await this.copyBefore(call);
+      if (this.declined !== declined) return { outcome: { outcome: 'cancelled' } };
       allow = await this.ask(call, verdict.path, verdict.memory);
       if (!allow)
         this.refused.add(
@@ -784,9 +838,41 @@ export class AgySession implements ProviderSession {
       allow = verdict.allow;
       if (verdict.allow === false) this.refused.add(verdict.refused);
     }
-    if (!allow) this.refusals++;
+    if (allow) {
+      // Also after a question: the file may have changed while it waited.
+      await this.copyBefore(call);
+      // Stopped while the copy was made: the step must not begin any more.
+      if (this.declined !== declined) return { outcome: { outcome: 'cancelled' } };
+    } else this.refusals++;
     const pick = options.find((o) => o.kind === (allow ? 'allow_once' : 'reject_once'));
     return pick ? { outcome: { outcome: 'selected', optionId: pick.optionId } } : { outcome: { outcome: 'cancelled' } };
+  }
+
+  /** For undo: agy waits for this answer, so the copy is made before its step begins. It never fails. */
+  private async copyBefore(call: Json): Promise<void> {
+    const { chatId } = this.opts.scope;
+    const step = this.deps.steps && chatId !== undefined ? agyStep(call) : null;
+    if (!step) return;
+    const id = str(call.toolCallId);
+    if (id) this.copied.set(id, step);
+    await this.deps.steps!.beforeStep(chatId!, step.tool, step.input, this.opts.cwd);
+  }
+
+  /** One of its steps is over. One that changed something without having asked had no copy before it. */
+  private stepDone(update: Json): void {
+    const { chatId } = this.opts.scope;
+    const id = str(update.toolCallId);
+    if (!this.deps.steps || chatId === undefined || !id) return;
+    if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return;
+    // Only its first word says what the step is.
+    if (!this.seen.has(id)) this.seen.set(id, agyStep(update) !== null);
+    if (update.status !== 'completed' && update.status !== 'failed') return;
+    const step = this.copied.get(id);
+    this.copied.delete(id);
+    if (step) this.deps.steps.afterStep(chatId, step.tool, step.input, this.opts.cwd);
+    // What it reports between my messages began, and asked, before.
+    else if (update.status === 'completed' && this.turn && this.seen.get(id)) this.deps.steps.missed(chatId, 'Gemini');
+    this.seen.set(id, false);
   }
 
   /**
@@ -961,7 +1047,10 @@ export class AgySession implements ProviderSession {
     this.mapper.setModel(resolved);
     const conn = this.conn;
     if (conn && this.sessionId && resolved)
-      await conn.request('session/set_model', { sessionId: this.sessionId, modelId: resolved }).catch(() => null);
+      // One that hangs must not hold up the change: it is set again when agy next starts.
+      await conn
+        .request('session/set_model', { sessionId: this.sessionId, modelId: resolved }, START_ANSWER_MS)
+        .catch(() => null);
   }
 
   /** Another model: set at once when agy runs, or when it next starts. */
@@ -999,7 +1088,15 @@ export class AgySession implements ProviderSession {
     this.child = null;
     this.conn = null;
     this.ready = null;
-    c?.kill();
+    if (!c) return;
+    whenNoted(this.family, () => {
+      c.kill();
+      // On macOS and Linux that only asks, and one that hangs doesn't hear it.
+      if (process.platform !== 'win32')
+        setTimeout(() => {
+          if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL');
+        }, KILL_AFTER_MS).unref();
+    });
   }
 
   close(): void {
@@ -1008,7 +1105,13 @@ export class AgySession implements ProviderSession {
     this.ownTurn = null;
     this.declineAsking();
     this.seat?.close();
-    this.stop();
+    const { child, conn } = this;
+    if (!child || !this.family.noting) return this.stop();
+    // The chat goes, or Nightport does: agy stops its step, and its input ends. It has a moment to save then.
+    this.interrupting = true;
+    if (conn && this.sessionId) conn.notify('session/cancel', { sessionId: this.sessionId });
+    this.stops++;
+    whenNoted(this.family, () => child.stdin?.end());
   }
 }
 
@@ -1236,9 +1339,10 @@ function run(cmd: AgyCommand, args: string[], o: { cwd?: string; input?: string;
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, NO_COLOR: '1' },
     });
+    appFamily.add(child);
     let stdout = '';
     let stderr = '';
-    const timer = setTimeout(() => child.kill(), o.timeoutMs);
+    const timer = setTimeout(() => endTree(child), o.timeoutMs);
     child.stdout!.setEncoding('utf8');
     child.stdout!.on('data', (d: string) => (stdout += d));
     child.stderr!.setEncoding('utf8');
@@ -1262,6 +1366,7 @@ const defaultAgy = async (): Promise<AgyCommand | null> => {
 };
 
 /** How long agy has for each step of starting: one that hangs says so instead of thinking for ever. */
+const KILL_AFTER_MS = 3000;
 const START_ANSWER_MS = 90_000;
 
 export class AntigravityProvider implements Provider {
@@ -1276,6 +1381,7 @@ export class AntigravityProvider implements Provider {
       home: deps.home ?? path.join(os.tmpdir(), 'nightport-agy'),
       memory: deps.memory,
       pipe: deps.pipe,
+      steps: deps.steps,
       ownTurnQuietMs: deps.ownTurnQuietMs,
     };
   }

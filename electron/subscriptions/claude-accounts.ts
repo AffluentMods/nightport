@@ -3,7 +3,7 @@
 // Claude Code with CLAUDE_CONFIG_DIR pointing at it. The default account is the `claude` command's
 // own sign-in (no CLAUDE_CONFIG_DIR). I choose the account per chat; nothing switches accounts on
 // its own (in particular, never to get round one account's usage limits). No Electron imports.
-import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { ClaudeAccount } from '../shared/types';
 import { type Store, UserError } from '../store/repo';
@@ -19,7 +19,19 @@ const slug = (name: string) =>
     .replace(/^-|-$/g, '')
     .slice(0, 24) || 'account';
 
+/** Only an empty folder goes: whatever a program left in it stays. */
+function removeEmpty(dir: string): void {
+  try {
+    rmdirSync(dir);
+  } catch {
+    // Not empty, or gone already.
+  }
+}
+
 export class ClaudeAccounts {
+  /** Added while Nightport runs and not signed in to yet, and whether its folder was made for it. */
+  private readonly fresh = new Map<string, boolean>();
+
   constructor(
     private readonly store: Store,
     /** Where the extra accounts' sign-ins live: <data folder>\claude-accounts\<id>. */
@@ -61,8 +73,11 @@ export class ClaudeAccounts {
       throw new UserError(`There's already an account called ${clean}.`);
     let id = slug(clean);
     for (let n = 2; id === DEFAULT_ACCOUNT_ID || extra.some((a) => a.id === id); n++) id = `${slug(clean)}-${n}`;
-    mkdirSync(path.join(this.root, id), { recursive: true });
+    const dir = path.join(this.root, id);
+    const made = !existsSync(dir);
+    mkdirSync(dir, { recursive: true });
     this.store.setSetting(LIST_KEY, [...extra, { id, name: clean }]);
+    this.fresh.set(id, made);
     return this.get(id);
   }
 
@@ -97,7 +112,32 @@ export class ClaudeAccounts {
       this.store.getSetting<{ id: string; name: string }[]>(LIST_KEY, []).filter((a) => a.id !== id),
     );
     if (this.helper() === id) this.setHelper(null);
+    this.fresh.delete(id);
     rmSync(dir, { recursive: true, force: true });
+  }
+
+  isNew(id: string): boolean {
+    return this.fresh.has(id);
+  }
+
+  settled(id: string): void {
+    this.fresh.delete(id);
+  }
+
+  /** The sign-in it was added for didn't happen: out of the list again, and its folder when it is ours and empty. */
+  takeBack(id: string): boolean {
+    const made = this.fresh.get(id);
+    if (made === undefined) return false;
+    this.fresh.delete(id);
+    const all = this.store.getSetting<{ id: string; name: string }[]>(LIST_KEY, []);
+    if (!all.some((a) => a.id === id)) return false;
+    if (this.helper() === id) this.setHelper(null);
+    this.store.setSetting(
+      LIST_KEY,
+      all.filter((a) => a.id !== id),
+    );
+    if (made) removeEmpty(path.join(this.root, id));
+    return true;
   }
 
   /** The account /helper uses: null for the default. */

@@ -13,6 +13,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Logger } from '../log';
+import { appFamily, endTree } from '../process-tree';
 import { UserError } from '../store/repo';
 
 export const COMFY_PORT = 8188;
@@ -189,7 +190,7 @@ export class Comfy {
     const folder = this.deps.config().folder;
     if (!folder || !isComfyFolder(folder))
       throw new UserError(
-        "ComfyUI isn't running and Nightport doesn't know where it is. Choose its folder in Settings, Images and local AI.",
+        "ComfyUI isn't running and Nightport doesn't know where it is. Choose its folder in Settings, Extra tools.",
       );
     const python = path.join(folder, 'python_embeded', 'python.exe');
     // As the portable build's own .bat files start it, but on 127.0.0.1 only, no browser, some memory
@@ -209,6 +210,7 @@ export class Comfy {
     this.deps.log.info('comfy_starting', { folder });
     const child = (this.deps.spawn ?? spawn)(python, args, { cwd: folder, windowsHide: true, stdio: 'ignore' });
     this.child = child;
+    appFamily.add(child);
     child.on('exit', (code) => {
       if (this.child === child) this.child = null;
       this.deps.log.info('comfy_exited', { code });
@@ -234,7 +236,7 @@ export class Comfy {
     const child = this.child;
     this.child = null;
     if (child && child.exitCode === null) {
-      child.kill();
+      endTree(child);
       this.deps.log.info('comfy_stopped', {});
     }
   }

@@ -11,6 +11,7 @@ import {
   type CompareSummary,
   type TestRun,
 } from '../shared/compare';
+import { nameOfToday } from '../shared/ai-names';
 import type { GitOps } from '../git-ops';
 import type { Chat, FileDiff } from '../shared/types';
 import { UserError } from '../store/repo';
@@ -194,7 +195,7 @@ export class Compare {
 
   private async attempt(run: Saved, e: Entry): Promise<CompareAttempt> {
     const chat = this.deps.chat(e.chatId);
-    const base = { chatId: e.chatId, name: e.name, provider: e.provider, ms: e.end?.ms || null };
+    const base = { chatId: e.chatId, name: nameOfToday(e.name), provider: e.provider, ms: e.end?.ms || null };
     if (!chat?.worktreePath)
       return { ...base, branch: null, state: 'gone', reason: null, files: [], reply: null, tests: null };
     const state = this.deps.waiting(e.chatId)
@@ -271,5 +272,5 @@ const summary = ({ entries, id, task, projectId, createdAt, kept }: Saved): Comp
   projectId,
   createdAt,
   kept,
-  names: entries.map((e) => e.name),
+  names: entries.map((e) => nameOfToday(e.name)),
 });

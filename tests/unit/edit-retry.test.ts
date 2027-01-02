@@ -179,10 +179,10 @@ describe('retry', () => {
     await turn('paint it', boat);
     await turn('how far?');
     const heard = () => claude.sessions.at(-1)!.sent.at(-1)!.text;
-    expect(heard()).toContain('"Boat" (Codex): Echo from codex: paint it');
+    expect(heard()).toContain('"Boat" (ChatGPT): Echo from codex: paint it');
     manager.retry(chatId);
     await idle();
-    expect(heard()).toContain('"Boat" (Codex): Echo from codex: paint it');
+    expect(heard()).toContain('"Boat" (ChatGPT): Echo from codex: paint it');
     await turn('and now?');
     expect(heard()).toBe('and now?');
     // An answer from a model of mine, in a chat I then move to a company's.
@@ -232,9 +232,15 @@ describe('moving a chat to another AI', () => {
     expect(s.opts.recap).toContain('one');
     expect(s.opts.recap).toContain('Claude (another model): Echo from claude: one');
     expect(s.opts.recap).not.toContain('Switched from');
-    expect(texts()).toContain('app: Switched from Claude to Codex, which reads this chat with your next message.');
+    expect(texts()).toContain('app: Switched from Claude to ChatGPT, which reads this chat with your next message.');
     await turn('three');
     expect(codex.sessions).toHaveLength(1);
+  });
+
+  it('may be held to the loosest way it may work then, whatever new chats start in', () => {
+    const to = { claudeAccount: null, codexAccount: null, profileId: null };
+    expect(manager.switchTo(chatId, { provider: 'codex', ...to, atMost: 'plan' }).permissionMode).toBe('plan');
+    expect(manager.switchTo(chatId, { provider: 'claude', ...to, atMost: 'default' }).permissionMode).toBe('default');
   });
 
   it("how full the chat was with the last one isn't said of the new one", async () => {

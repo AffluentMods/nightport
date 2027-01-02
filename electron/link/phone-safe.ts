@@ -2,7 +2,7 @@
 // permission request, with the PC's absolute paths cut to a folder and a name, anything that looks
 // like a key hidden, and long text cut. No Electron, and nothing is read from the disk.
 import type { PermissionRequest } from '../shared/types';
-import { holdsSecrets } from '../providers/read-guard';
+import { holdsSecrets, withoutStreams } from '../providers/read-guard';
 
 /** The longest one string of a tool's input that is sent. */
 const MAX_FIELD = 2000;
@@ -28,8 +28,8 @@ const SIGN_IN_NAME =
  * and in a diff. On top of what the app itself keeps closed (ChatFolders.refused).
  */
 export function isPhoneSecretPath(rel: string): boolean {
-  // Windows opens `.env.` and `.env ` as `.env`.
-  const parts = rel
+  // Windows opens `.env.`, `.env ` and `.env::$DATA` as `.env`.
+  const parts = withoutStreams(rel)
     .split(/[\\/]+/)
     .map((p) => p.toLowerCase().replace(/[. ]+$/, ''))
     .filter(Boolean);
@@ -223,7 +223,7 @@ export function phonePath(path: string, home?: string): string {
   const parts = p.split('/').filter(Boolean);
   // Whose PC it is ("Users/name", "home/name") is never part of what is sent.
   if (/^(users|home)$/i.test(parts[0] ?? '')) parts.splice(0, 2);
-  if (!parts.length) return 'the PC';
+  if (!parts.length) return 'your computer';
   return parts.slice(-2).join('/');
 }
 
@@ -312,6 +312,9 @@ const WRITES_A_FILE = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 /** A tool's output for a phone. */
 export const phoneOutput = (output: string, home?: string): string => phoneText(output, MAX_OUTPUT, home);
 
+/** The wire keeps the label from before 2.0: a phone compares it, and its app can be older than this one. */
+const wireLabel = (label: string): string => (label === 'Changes this computer' ? 'Changes this PC' : label);
+
 /**
  * A permission request for a phone: the same card, without the PC's paths or anything like a key. One that doesn't
  * fit whole is `answerOnPc`: nobody says yes to a command whose end they can't see (LinkService refuses it too).
@@ -327,7 +330,7 @@ export function phonePermission(r: PermissionRequest, home?: string): Record<str
     ...(r.title !== undefined ? { title: phoneText(r.title, 300, home, true) } : {}),
     ...(r.description !== undefined ? { description: phoneText(r.description, 1000, home, true) } : {}),
     canRemember: r.canRemember,
-    ...(r.risk ? { risk: { label: r.risk.label, once: r.risk.once } } : {}),
+    ...(r.risk ? { risk: { label: wireLabel(r.risk.label), once: r.risk.once } } : {}),
     ...(r.file !== undefined ? { file: phonePath(r.file, home) } : {}),
   };
 }

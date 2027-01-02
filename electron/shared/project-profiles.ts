@@ -1,4 +1,4 @@
-// Swappable workspace presets (Mobile App, Game / Steam, Web & Software).
+// What kind a project can be (Mobile app, Game, Website or program).
 // Product-neutral (no app-specific branding or Electron/Node imports) so shared cores can reuse it.
 // Every recommended MCP server name MUST exist in electron/shared/mcp-catalog.ts (enforced by unit tests).
 
@@ -16,18 +16,14 @@ export interface ProjectProfileDef {
   recommendedServers: readonly string[];
   /** Optional role keyword -> prioritized subset of verified servers for per-role Catalog Mode. */
   roleServers: readonly { keywords: readonly string[]; servers: readonly string[] }[];
-  /** Recommended Vault playbook tags for this workspace type. */
-  vaultTags: readonly string[];
-  /** Short description of the visual QA review lane. */
-  qaLane: string;
 }
 
 export const PROJECT_PROFILES: readonly ProjectProfileDef[] = [
   {
     id: 'mobile',
     title: 'Mobile app',
-    tagline: 'iOS and Android apps, Flutter, React Native, native Swift or Kotlin.',
-    summary: 'Prioritizes mobile UI automation, crash triage, and SDK lookup while loading other servers on demand.',
+    tagline: 'For phones and tablets.',
+    summary: 'First come tools that try out the screens, find crashes and look up how things are done.',
     recommendedServers: ['maestro', 'sentry', 'context7'],
     roleServers: [
       {
@@ -48,15 +44,12 @@ export const PROJECT_PROFILES: readonly ProjectProfileDef[] = [
       { keywords: ['debug', 'crash', 'triage', 'ops'], servers: ['sentry'] },
       { keywords: ['docs', 'research', 'architect'], servers: ['context7'] },
     ],
-    vaultTags: ['mobile-ui', 'app-store-review', 'play-console', 'revenuecat'],
-    qaLane: 'Android Emulator pane and Maestro flow Before/After screenshots (iOS Simulator on Mac).',
   },
   {
     id: 'game',
-    title: 'Game / Steam',
-    tagline: 'Unity, Godot, Unreal Engine, Blender, and BYOK 3D or audio tools.',
-    summary:
-      'Keeps verified engine bridges and 3D/audio servers ready behind approval cards, without deprecated relays.',
+    title: 'Game',
+    tagline: 'Made with Unity, Godot, Unreal or Blender.',
+    summary: 'First come tools that work inside your game engine, and those that make 3D models and sounds.',
     recommendedServers: ['unity', 'godot', 'unreal', 'blender', 'tripo', 'meshy', 'elevenlabs_key'],
     roleServers: [
       { keywords: ['art', '3d', 'mesh', 'model', 'asset', 'texture'], servers: ['blender', 'tripo', 'meshy'] },
@@ -66,14 +59,12 @@ export const PROJECT_PROFILES: readonly ProjectProfileDef[] = [
         servers: ['unity', 'godot', 'unreal'],
       },
     ],
-    vaultTags: ['game-loop', 'steam-store', 'cc0-assets', 'shader-perf'],
-    qaLane: 'Viewport Before/After capture, console error summary, and editor resource lock.',
   },
   {
     id: 'web',
-    title: 'Web and software',
-    tagline: 'Web apps, APIs, desktop tools, and headless browser visual checks.',
-    summary: 'Pairs Playwright browser QA with repo, cloud, and database servers while trimming unused schemas.',
+    title: 'Website or program',
+    tagline: 'Websites, programs and the services behind them.',
+    summary: 'First come a browser that tries your pages, and tools for GitHub, hosting and databases.',
     recommendedServers: ['playwright', 'github', 'cloudflare', 'vercel', 'supabase', 'context7'],
     roleServers: [
       { keywords: ['qa', 'test', 'tester', 'testing', 'browser', 'ui', 'visual', 'e2e'], servers: ['playwright'] },
@@ -83,8 +74,6 @@ export const PROJECT_PROFILES: readonly ProjectProfileDef[] = [
       },
       { keywords: ['code', 'review', 'repo', 'docs'], servers: ['github', 'context7'] },
     ],
-    vaultTags: ['web-security', 'accessibility', 'release-checklist'],
-    qaLane: 'Playwright desktop and mobile viewport Before/After diff and console log check.',
   },
 ];
 

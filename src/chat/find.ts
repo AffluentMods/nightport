@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { FindHit } from '../../electron/shared/types';
 import { hasKeys } from './page';
+import { REATTACH_GAP } from '../components/useSmartScroll';
 import { BLOCK, foldQuery, foldText, placesOf, type Place } from '../../electron/shared/find-text';
 
 // Ctrl+F in a chat or a huddle: every place with these letters is marked on the page (the CSS Highlight API, so
@@ -32,7 +33,7 @@ const MARKS = 3000;
 const TOP_ROOM = 64;
 const BOTTOM_ROOM = 32;
 /** So near the end of the chat I'm at its end (useSmartScroll follows from there too). */
-const AT_END = 24;
+const AT_END = REATTACH_GAP;
 /** After typing stops this long, the chat is asked for. */
 const TYPING_MS = 120;
 /** And after this much more, an older item or closed step is fetched/opened: not at every letter. */
