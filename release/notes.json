@@ -1,5 +1,15 @@
 [
   {
+    "version": "2.0.1",
+    "date": "2027-01-01",
+    "items": [
+      "If an AI's program isn't on your computer yet, Nightport shows how to install it: copy one line, run it, and press I installed it, check again. No restart needed.",
+      "The AIs you sign in to are found right after you install them, also while Nightport is open.",
+      "The buttons under a question stay until you answer it yourself. A message from another chat or a reminder no longer takes them away.",
+      "Chats can make pictures on your Google plan, without an API key. Sign in with Google, then ask for a picture or type /image."
+    ]
+  },
+  {
     "version": "2.0.0",
     "date": "2027-01-01",
     "items": [

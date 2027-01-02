@@ -163,6 +163,7 @@ import { Comfy, findComfy } from './local-ai/comfy';
 import { BUILTIN_WORKFLOW } from './local-ai/builtin-workflow';
 import { GeminiImages } from './local-ai/gemini-images';
 import { LocalAi, madeImageText } from './local-ai/service';
+import { PlanPictures } from './subscriptions/plan-pictures';
 import { type LocalAiTools, firstLocalModel } from './local-ai/ask';
 import { fakeLocalFetch } from './local-ai/fake';
 import type { CrewLink } from './chat/crew';
@@ -545,6 +546,8 @@ function main(): void {
   let memoryHistory: MemoryHistory | null = null;
   /** ComfyUI, when Nightport started it for an image: stopped on the way out. */
   let comfy: Comfy | null = null;
+  /** Ends the pictures being made on the Google plan. */
+  let stopPictures: (() => void) | null = null;
   let crewBridge: CrewBridge | null = null;
   let undo: UndoMessages | null = null;
   /** The Settings MCP servers Nightport runs for Codex and Gemini chats: stopped on the way out. */
@@ -640,6 +643,7 @@ function main(): void {
     mcpHub?.close();
     void lab?.dispose();
     comfy?.stop();
+    stopPictures?.();
     indexer?.close();
     memoryHistory?.close();
     chats?.closeAll();
@@ -1089,6 +1093,16 @@ function main(): void {
         model: () => localAi.geminiModel(),
         fetch: localFetch,
       }),
+      // Without a key, on the person's Google plan. Test builds never start Google's program for it.
+      plan: fakeProviders
+        ? undefined
+        : new PlanPictures({
+            agy: async () => {
+              const command = await layer.signInPrograms.gemini.find();
+              return command ? { command, prefix: [] } : null;
+            },
+            home: path.join(userData, 'agy-pictures'),
+          }),
       chatFolder: (chatId) => folders.ensure(chatId),
       localModel: async () =>
         fakeProviders ? 'fake-local' : (providerDefaults(store).ollama?.model ?? (await firstLocalModel())),
@@ -1103,6 +1117,7 @@ function main(): void {
             ]),
       fetch: localFetch,
     });
+    stopPictures = () => localAi.stopPictures();
     // Claude's crew tools (other chats, helpers): the IPC layer fills them in once chats exist.
     const crew: CrewLink = {
       tools: null,
@@ -1368,6 +1383,7 @@ function main(): void {
       return brief ? sent + '\n\n' + brief : sent;
     };
     chats = new ChatManager({
+      stopped: (chatId) => localAi.stopPictures(chatId),
       // Without the internet a chat that says nothing isn't hanging.
       silence: { online: () => net.isOnline() },
       folderExists: existsSync,

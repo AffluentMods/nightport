@@ -1,6 +1,7 @@
 // Signing in to an AI, the hello that proves it answers, and adding a key: what the window is told. One service for
 // the first start and for Settings; the work is in electron/sign-in. No runtime imports.
 import type { Connection } from './profiles';
+import type { System } from './system-words';
 
 /** The AIs a person signs in to with an account. Their own programs do it; Nightport never sees the login. */
 export const SIGN_IN_AIS = ['claude', 'codex', 'gemini'] as const;
@@ -8,6 +9,28 @@ export type SignInAi = (typeof SIGN_IN_AIS)[number];
 
 /** What people call them. */
 export const SIGN_IN_NAMES: Record<SignInAi, string> = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Gemini' };
+
+/**
+ * The makers' own one-line installers, as their pages give them. Shown to be copied and run by the person: Nightport
+ * never runs one itself.
+ */
+export const INSTALL_LINES: Record<SignInAi, Record<'windows' | 'other', string>> = {
+  claude: {
+    windows: 'irm https://claude.ai/install.ps1 | iex',
+    other: 'curl -fsSL https://claude.ai/install.sh | bash',
+  },
+  codex: {
+    windows: 'irm https://chatgpt.com/codex/install.ps1 | iex',
+    other: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
+  },
+  gemini: {
+    windows: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    other: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+  },
+};
+
+export const installLine = (ai: SignInAi, system: System): string =>
+  INSTALL_LINES[ai][system === 'windows' ? 'windows' : 'other'];
 
 /**
  * How an AI stands on this computer. `missing`: its program isn't here. `too-old`: the program can't say. `unsure`:

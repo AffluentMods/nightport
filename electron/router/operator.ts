@@ -275,8 +275,9 @@ export class Operator {
                 link: { kind: 'chatFile', path: `artifacts/${name}` },
               },
               {
-                text:
-                  m.maker === 'gemini'
+                text: m.onPlan
+                  ? 'Made by Gemini, on your Google plan.'
+                  : m.maker === 'gemini'
                     ? `Made by Gemini (${m.model}), about ${money(m.costUsd)}.`
                     : 'Made by ComfyUI on this computer, free.',
               },

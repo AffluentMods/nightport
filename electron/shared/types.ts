@@ -1915,12 +1915,14 @@ export interface ImportSummary {
 }
 
 /** How I appear in Nightport: a display name and a picture (a PNG data URL), shown only. */
-/** Who makes an image: Gemini through its API (paid), or ComfyUI on this PC (free). */
+/** Who makes an image: Gemini (on a key, paid, or without one on the Google plan), or ComfyUI on this PC (free). */
 export type ImageMaker = 'gemini' | 'local';
 
 /** Settings, Extra tools. The Gemini key itself never reaches the page: only whether it's set. */
 export interface ImageSettings {
   geminiKey: boolean;
+  /** Gemini's own program is here: without a key, chats' pictures are made on the plan it is signed in with. */
+  geminiPlan: boolean;
   geminiModel: string;
   /** Gemini images allowed a day, by anyone; and how many were made today. */
   geminiDailyLimit: number;
@@ -1946,6 +1948,8 @@ export interface MadeImage {
   model: string;
   aspect: string;
   costUsd: number;
+  /** Made on the Google plan, without a key: it has no price. */
+  onPlan?: boolean;
 }
 
 export interface Profile {

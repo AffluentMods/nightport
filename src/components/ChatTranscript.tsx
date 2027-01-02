@@ -12,6 +12,7 @@ import { aiDisplayName } from './chat20/aiPermissions';
 import { HuddleFold, huddlePromptOf, huddleTopicOf } from './HuddleFold';
 import { Icon, MODEL_NAMES, ModelTag, isModelId, type ModelId } from './Icon';
 import { AnswerNext, type AnswerNextProps } from './changes/AnswerNext';
+import { openFrom } from '../nextSteps';
 import { GrowingMarkdown, Markdown } from './Markdown';
 import { ProfileTag } from './ProfileGlyph';
 import { RouteChip } from './Router';
@@ -273,6 +274,7 @@ const ReplyFooter = memo(function ReplyFooter({
   at,
   retry,
   next,
+  onAnswer,
 }: {
   text: string;
   provider: string;
@@ -283,6 +285,8 @@ const ReplyFooter = memo(function ReplyFooter({
   retry: ReactNode;
   /** Under the last answer: the next steps, with Copy and Try again among them. */
   next?: Omit<AnswerNextProps, 'text'> | undefined;
+  /** Under an answer further up that I haven't answered: sends my answer to what it asks. */
+  onAnswer?: AnswerNextProps['onSend'];
 }) {
   const [copied, setCopied] = useState(false);
   const footer = (
@@ -338,7 +342,10 @@ const ReplyFooter = memo(function ReplyFooter({
       {footer}
     </>
   ) : (
-    footer
+    <>
+      {onAnswer && <AnswerNext earlier text={text} onSend={onAnswer} />}
+      {footer}
+    </>
   );
 });
 
@@ -379,6 +386,8 @@ export interface SettledTranscriptProps {
   onReviewOpinion(opinion: { reviewer: ModelId; text: string }): void;
   /** The next steps under the last finished answer; the same object while nothing in it changed. */
   answerNext?: Omit<AnswerNextProps, 'text' | 'onRetry'> | undefined;
+  /** A message of mine waits in the queue: I have said something, so older questions ask no more. */
+  iAnswered?: boolean;
 }
 
 /**
@@ -408,11 +417,13 @@ export const SettledTranscript = memo(function SettledTranscript({
   onChangeRoute,
   onReviewOpinion,
   answerNext,
+  iAnswered = false,
 }: SettledTranscriptProps) {
   const rendered = useMemo(() => {
     const laterCounts = computeLaterCounts(items);
     const lastMine = items.findLastIndex((i) => i.type === 'message' && i.author === 'affluent');
     const canEdit = !busy && !paused;
+    const stillOpen = iAnswered ? items.length : openFrom(items);
     let runText: string[] = [];
 
     const isLastReplyInTurn = (at: number): boolean => {
@@ -566,6 +577,7 @@ export const SettledTranscript = memo(function SettledTranscript({
                   ? { ...answerNext, onRetry: retryInFooter ? onRetry : undefined }
                   : undefined
               }
+              onAnswer={!last && !huddleKind && n >= stillOpen ? answerNext?.onSend : undefined}
             />
           )}
         </div>
@@ -662,6 +674,7 @@ export const SettledTranscript = memo(function SettledTranscript({
     retryInFooter,
     saidBelow,
     answerNext,
+    iAnswered,
     onRetry,
     onEditMessage,
     onRewindMessage,

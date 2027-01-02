@@ -8,7 +8,7 @@ import { Select } from './Select';
 const KEY = /^[A-Za-z0-9_.-]{20,200}$/;
 
 /**
- * Images and local AI: the Gemini key, model and daily limit; ComfyUI's folder and workflow; and the
+ * Images and local AI: Gemini on the Google plan or on a key, its model and daily limit; ComfyUI's folder and workflow; the
  * local model Claude and Codex hand quick jobs to. Only this page changes them; no model can.
  */
 export function ImageSettings({ onError }: { onError(message: string): void }) {
@@ -60,11 +60,15 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
           ? s.comfyFolder
             ? 'Gemini makes them, about 3 cents each. Say "local", and this computer makes them for free'
             : 'Gemini makes them, about 3 cents each'
-          : s.comfyFolder
-            ? 'This computer makes them, for free'
-            : 'Nobody makes them yet. Gemini can, for about 3 cents each, or this computer for free'
+          : s.geminiPlan
+            ? s.comfyFolder
+              ? 'Gemini makes them on your Google plan, once you are signed in to it. Say "local", and this computer makes them for free'
+              : 'Gemini makes them on your Google plan, once you are signed in to it'
+            : s.comfyFolder
+              ? 'This computer makes them, for free'
+              : 'Nobody makes them yet. Gemini can, on your Google plan, or this computer for free'
       }
-      button={s.geminiKey || s.comfyFolder ? 'More' : 'Set up'}
+      button={s.geminiKey || s.geminiPlan || s.comfyFolder ? 'More' : 'Set up'}
     >
       <p className="set-note">
         Type <code>/image</code> in a chat, or ask an AI for a picture. Pictures are kept in the chat&apos;s own folder,
@@ -72,7 +76,7 @@ export function ImageSettings({ onError }: { onError(message: string): void }) {
       </p>
       <SettingsGroup
         title="With Gemini"
-        description="Needs a key from Google AI Studio with billing on. Google charges about 3 cents a picture. The key stays on this computer, locked away, and goes only to Google."
+        description="Sign in to Gemini under Your AIs, and chats make pictures on your Google plan: no key, no extra price, and they count toward the plan's limits. With a key from Google AI Studio saved here, that is used instead: it needs billing on, and Google charges about 3 cents a picture. The key stays on this computer, locked away, and goes only to Google."
       >
         <div className="image-settings">
           <SettingRow

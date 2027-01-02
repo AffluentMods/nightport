@@ -28,10 +28,14 @@ export const ASK_LOCAL_DEF = {
 
 export const MAKE_IMAGE_DESCRIPTION =
   "Make an image and save it in this chat's artifacts folder (never in the project). with: 'gemini' (Google's " +
-  'Nano Banana: the best quality, for reference images before 3D work; about 3 cents an image) or ' +
+  'Nano Banana: the best quality, for reference images before 3D work) or ' +
   "'local' (ComfyUI with Qwen-Image on the user's PC: free, slow the first time while it loads). Leave it out " +
-  'to use Gemini when its key is set, else local. aspect: 1:1 (default), 4:3, 3:4, 16:9 or 9:16. Describe the ' +
-  'picture fully in the prompt. Returns the saved file. Images only: there is no video maker yet.';
+  'to use Gemini when it has a key or is on this computer, else local. aspect: 1:1 (default), 4:3, 3:4, 16:9 or 9:16. Describe the ' +
+  'picture fully in the prompt. Returns the saved file. Images only: there is no video maker yet. ' +
+  'Gemini needs no API key: without one the picture is made on the Google plan Gemini is signed in with. That ' +
+  "takes about a minute, one picture at a time, and counts toward the plan's limits. With a key it costs about 3 " +
+  "cents. If it says that Gemini isn't signed in or the plan's limit is reached, tell the user so: don't go to the " +
+  'Gemini website instead.';
 
 /** make_image's input, as JSON Schema (MCP, Ollama's function parameters). */
 export const MAKE_IMAGE_SCHEMA = {

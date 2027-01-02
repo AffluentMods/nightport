@@ -9,6 +9,7 @@ import { Comfy, checkWorkflow, findComfy, patchWorkflow } from '../../electron/l
 import { fakeLocalFetch } from '../../electron/local-ai/fake';
 import { GEMINI_KEY, GeminiImages } from '../../electron/local-ai/gemini-images';
 import { ASK_LOCAL_DEF, askLocal } from '../../electron/local-ai/ask';
+import { NoPlanPicture, type PlanImages } from '../../electron/local-ai/plan-images';
 import { LocalAi, imageFileName, madeImageText } from '../../electron/local-ai/service';
 import { handle, toolsFor, type ServerState } from '../../electron/memory/stdio-server';
 import { MAKE_IMAGE_TOOL, runTier2Tool, tier2ToolsFor, type Tier2ToolDeps } from '../../electron/providers/tier2';
@@ -219,8 +220,9 @@ describe('local AI and images', () => {
   let geminiKey: string | null;
   const now = new Date(2026, 10, 19, 15, 30, 5);
 
-  const make = () =>
+  const make = (plan?: PlanImages) =>
     new LocalAi({
+      plan,
       store,
       db,
       history,
@@ -275,6 +277,94 @@ describe('local AI and images', () => {
     geminiKey = null;
     const m = await ai.makeImage({ chatId, prompt: 'a harbor', by: 'claude' });
     expect(m).toMatchObject({ maker: 'local', model: 'comfyui', costUsd: 0 });
+  });
+
+  describe('without a key, on the Google plan', () => {
+    const PICTURE = { bytes: Buffer.from('\x89PNG made on the plan', 'latin1'), mime: 'image/png' };
+    const planThat = (generate: PlanImages['generate'], there = true) => ({
+      there: async () => there,
+      generate: vi.fn(generate),
+    });
+
+    it('Gemini makes it, asked for or not, and it has no price', async () => {
+      geminiKey = null;
+      const plan = planThat(async () => PICTURE);
+      const ai = make(plan);
+      const m = await ai.makeImage({ chatId, prompt: 'a harbor', aspect: '4:3', by: 'claude' });
+      expect(m).toMatchObject({ maker: 'gemini', onPlan: true, costUsd: 0 });
+      expect(path.dirname(m.path)).toBe(path.join(dir, `chat-${chatId}`, 'artifacts'));
+      expect(readFileSync(m.path)).toEqual(PICTURE.bytes);
+      expect(madeImageText(m)).toBe(`Saved ${m.path} (Gemini, on your Google plan, 4:3). Tell the user the file name.`);
+      await ai.makeImage({ chatId, prompt: 'a harbor', maker: 'gemini', by: 'claude' });
+      expect(plan.generate).toHaveBeenCalledTimes(2);
+      const rows = db.prepare('SELECT provider, cost_usd FROM usage_events WHERE chat_id = ?').all(chatId);
+      expect(rows).toEqual([
+        { provider: 'images', cost_usd: 0 },
+        { provider: 'images', cost_usd: 0 },
+      ]);
+      // The day's limit counts these too.
+      expect(ai.geminiToday()).toBe(2);
+      expect((await ai.settings()).geminiPlan).toBe(true);
+    });
+
+    it('a saved key and an explicit local stay as they were', async () => {
+      const plan = planThat(async () => PICTURE);
+      const ai = make(plan);
+      expect(await ai.makeImage({ chatId, prompt: 'x', by: 'claude' })).toMatchObject({
+        maker: 'gemini',
+        model: 'gemini-nano-banana-2.1',
+      });
+      geminiKey = null;
+      expect((await ai.makeImage({ chatId, prompt: 'x', maker: 'local', by: 'claude' })).maker).toBe('local');
+      expect(plan.generate).not.toHaveBeenCalled();
+    });
+
+    it('a limit that is reached is said, and nobody else makes it', async () => {
+      geminiKey = null;
+      const ai = make(planThat(() => Promise.reject(new NoPlanPicture('limit', 'the limit is reached'))));
+      await expect(ai.makeImage({ chatId, prompt: 'x', by: 'claude' })).rejects.toThrow('the limit is reached');
+      expect(ai.geminiToday()).toBe(0);
+    });
+
+    it('not signed in: said when Gemini was asked for, else this PC makes it for free', async () => {
+      geminiKey = null;
+      const ai = make(planThat(() => Promise.reject(new NoPlanPicture('not-signed-in', 'sign in first'))));
+      await expect(ai.makeImage({ chatId, prompt: 'x', maker: 'gemini', by: 'claude' })).rejects.toThrow('sign in');
+      const m = await ai.makeImage({ chatId, prompt: 'x', by: 'claude' });
+      expect(m).toMatchObject({ maker: 'local', costUsd: 0 });
+      expect(m.onPlan).toBeUndefined();
+      ai.setComfyFolder(null);
+      await expect(ai.makeImage({ chatId, prompt: 'x', by: 'claude' })).rejects.toThrow('sign in first');
+    });
+
+    it("is stopped with its own chat, not with another's", async () => {
+      geminiKey = null;
+      let heard: AbortSignal | undefined;
+      const ai = make(
+        planThat(
+          ({ signal }) =>
+            new Promise((_, reject) => {
+              heard = signal;
+              signal!.addEventListener('abort', () => reject(new NoPlanPicture('stopped', 'Stopped.')));
+            }),
+        ),
+      );
+      const made = ai.makeImage({ chatId, prompt: 'x', by: 'claude' });
+      made.catch(() => undefined);
+      await vi.waitFor(() => expect(heard).toBeDefined());
+      ai.stopPictures(chatId + 1);
+      expect(heard!.aborted).toBe(false);
+      ai.stopPictures(chatId);
+      await expect(made).rejects.toThrow('Stopped.');
+    });
+
+    it('without Gemini on this computer it says what a key or the plan would need', async () => {
+      geminiKey = null;
+      const ai = make(planThat(async () => PICTURE, false));
+      await expect(ai.makeImage({ chatId, prompt: 'x', maker: 'gemini', by: 'claude' })).rejects.toThrow(
+        /no Gemini API key.*signed in to Gemini/,
+      );
+    });
   });
 
   it('holds Gemini to the daily limit, for models and for me alike', async () => {

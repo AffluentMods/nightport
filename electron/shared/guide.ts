@@ -142,7 +142,7 @@ export const GUIDE: GuideGroup[] = [
           'Nightport says hello to the AI to see that it answers. Then it says **Ready**, and you can pick it on Home.',
         ],
         notes: [
-          "Each one works through a free program from its maker. If that program is not on this computer yet, the popup says so, and **Open the page** takes you to the maker's page. Install it, then come back.",
+          "Each one works through a free program from its maker. If that program is not on this computer yet, the popup shows the steps: copy one line, run it, come back and press **I installed it, check again**. **Open the page** takes you to the maker's page.",
           'Claude and ChatGPT use the plan you pay for. Gemini uses your Google account.',
           'To use two accounts of the same AI (work and personal), press **Sign in** beside **Add another AI or account**.',
           'For the questions from the first start once more, press **Start** beside **Set up again**. Nothing you have is changed.',
@@ -1091,8 +1091,8 @@ export const GUIDE: GuideGroup[] = [
         title: 'Make images',
         what: 'Ask for a picture in any chat, or type /image and describe it.',
         steps: [
-          'Open **Settings**, **Extra tools**, and press **Set up** beside **Make pictures**.',
-          'Paste a Gemini key and press **Save key**. The key needs billing turned on.',
+          'Signed in to Gemini? Then there is nothing to set up: your Google plan makes the pictures, and they count toward its limits.',
+          'To use a Gemini key instead, open **Settings**, **Extra tools**, **Make pictures**, paste it and press **Save key**. The key needs billing turned on.',
           'Or choose the folder of ComfyUI, a free program you install yourself, to make pictures on your own computer.',
           'In a chat, type **/image** and what you want. The picture is saved with the chat.',
         ],

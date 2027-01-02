@@ -94,7 +94,7 @@ export function problemFor(cause: AiCause, during: 'sign-in' | 'hello' | 'key', 
       return {
         cause,
         title: `${name} needs its own program first`,
-        text: `Nightport works with ${name} through a free program from its maker, and it is not on this computer yet. Get it from their page, then come back.`,
+        text: `Nightport works with ${name} through a free program from its maker, and it is not on this computer yet. Install it once, then come back here.`,
         step: 'get-program',
         button: 'Open the page',
       };

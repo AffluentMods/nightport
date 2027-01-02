@@ -1,6 +1,6 @@
 // Under the last finished answer: the next steps that fit it, as buttons. What has no function isn't there.
 import { useMemo, useState } from 'react';
-import { extractQuestionChoices, nextSteps } from '../../nextSteps';
+import { extractQuestionChoices, nextSteps, toEarlier } from '../../nextSteps';
 import { useRedactor } from '../../recording';
 import { Button, Card } from '../../ui';
 import { type AnswerCopies, answerNotes, changedWords, isPage } from './answerCopies';
@@ -27,6 +27,8 @@ export interface AnswerNextProps {
   /** True for read-only AIs (Private AI / key AIs): offers switching to an AI that can save files. */
   readOnly?: boolean | undefined;
   onSwitchEditor?: (() => void) | undefined;
+  /** No longer the last answer, but I haven't answered it: only what it asks, and each button says what it is for. */
+  earlier?: boolean | undefined;
 }
 
 export function AnswerNext({
@@ -43,55 +45,80 @@ export function AnswerNext({
   onReport,
   readOnly = false,
   onSwitchEditor,
+  earlier = false,
 }: AnswerNextProps) {
   const questionChoices = useMemo(() => (onSend ? extractQuestionChoices(text) : null), [text, onSend]);
   const steps = useMemo(() => (onSend && !questionChoices ? nextSteps(text) : []), [text, onSend, questionChoices]);
   const [copied, setCopied] = useState(false);
   /** One press sends one message. */
   const [sent, setSent] = useState(false);
+  const say = (send: string, question: string) => {
+    setSent(true);
+    onSend!(earlier ? toEarlier(send, question) : send);
+  };
+  const stepButtons = (main: boolean) =>
+    steps.map((s, i) => (
+      <Button
+        key={s.id}
+        kind={i === 0 && main ? 'main' : 'plain'}
+        size="sm"
+        disabled={sent}
+        title={`Sends: ${earlier ? toEarlier(s.send, s.question) : s.send}`}
+        onClick={() => say(s.send, s.question)}
+        testId={`next-${s.id}`}
+      >
+        {s.label}
+      </Button>
+    ));
   const show = changed > 0 && onShowChanges;
   const stands = copies && copies.files.length > 0 ? copies : null;
   const large = stands && onSeeLarge && (onPreview || stands.files.some(isPage)) ? onSeeLarge : null;
   const offerEditorAi = Boolean(readOnly && changed === 0 && onSwitchEditor && /```|<!doctype html/i.test(text));
+  const choiceCard = questionChoices && (
+    <Card padded className="answer-question-card" testId="answer-question-card">
+      <strong>{questionChoices.question}</strong>
+      <p className="muted" style={{ margin: '4px 0 12px' }}>
+        Pick one, or write your own answer below.
+      </p>
+      <div className="answer-question-choices">
+        {questionChoices.choices.map((c, idx) => (
+          <Button
+            key={idx}
+            kind="plain"
+            size="sm"
+            disabled={sent}
+            onClick={() => say(c.send, questionChoices.question)}
+            testId={`answer-choice-${idx}`}
+          >
+            {c.label}
+          </Button>
+        ))}
+        <Button
+          kind="quiet"
+          size="sm"
+          disabled={sent}
+          onClick={() => say('You decide.', questionChoices.question)}
+          testId="answer-choice-decide"
+        >
+          You decide
+        </Button>
+      </div>
+    </Card>
+  );
+  if (earlier)
+    return questionChoices || steps.length > 0 ? (
+      <div className="answer-next-wrap" data-testid="answer-open">
+        {choiceCard}
+        {steps.length > 0 && (
+          <div className="answer-next" role="group" aria-label="Answer this question">
+            {stepButtons(true)}
+          </div>
+        )}
+      </div>
+    ) : null;
   return (
     <div className="answer-next-wrap">
-      {questionChoices && (
-        <Card padded className="answer-question-card" testId="answer-question-card">
-          <strong>{questionChoices.question}</strong>
-          <p className="muted" style={{ margin: '4px 0 12px' }}>
-            Pick one, or write your own answer below.
-          </p>
-          <div className="answer-question-choices">
-            {questionChoices.choices.map((c, idx) => (
-              <Button
-                key={idx}
-                kind="plain"
-                size="sm"
-                disabled={sent}
-                onClick={() => {
-                  setSent(true);
-                  onSend!(c.send);
-                }}
-                testId={`answer-choice-${idx}`}
-              >
-                {c.label}
-              </Button>
-            ))}
-            <Button
-              kind="quiet"
-              size="sm"
-              disabled={sent}
-              onClick={() => {
-                setSent(true);
-                onSend!('You decide.');
-              }}
-              testId="answer-choice-decide"
-            >
-              You decide
-            </Button>
-          </div>
-        </Card>
-      )}
+      {choiceCard}
       {stands && <AnswerChanged copies={stands} onUndo={onUndo} onSeeLarge={large} onShowChanges={onShowChanges} />}
       {copies?.justKept && (
         <p className="answer-copies-note" role="status" data-testid="next-kept">
@@ -105,22 +132,7 @@ export function AnswerNext({
         </p>
       )}
       <div className="answer-next" role="group" aria-label="Next steps" data-testid="answer-next">
-        {steps.map((s, i) => (
-          <Button
-            key={s.id}
-            kind={i === 0 && !stands ? 'main' : 'plain'}
-            size="sm"
-            disabled={sent}
-            title={`Sends: ${s.send}`}
-            onClick={() => {
-              setSent(true);
-              onSend!(s.send);
-            }}
-            testId={`next-${s.id}`}
-          >
-            {s.label}
-          </Button>
-        ))}
+        {stepButtons(!stands)}
         {show && (
           <Button size="sm" onClick={onShowChanges} testId="next-changes">
             {changed === 1 ? 'See what changed in 1 file' : `See what changed in ${changed} files`}

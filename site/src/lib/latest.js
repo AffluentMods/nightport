@@ -16,6 +16,7 @@ export const LATEST_VERSION = list[0]?.version ?? '';
  * @type {Record<string, string>}
  */
 export const HEADLINES = {
+	'2.0.1': 'Clear steps when an AI is not installed yet, and pictures without a key',
 	'2.0.0': 'Say what you want done on Home, and undo what an AI changed',
 	'1.8.1': 'Start without Git, and see every command before you allow it',
 	'1.8.0': 'Search your Brain, start a chat and follow your team',

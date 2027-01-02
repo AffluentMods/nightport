@@ -51,10 +51,11 @@ const obj = (v: unknown): Json => (v && typeof v === 'object' ? (v as Json) : {}
 
 export const CREDENTIAL = 'Google AI plan (Antigravity)';
 
-/** Where Google's installer puts agy on Windows, or agy on PATH. */
+/** Where Google's installer puts agy, or agy on PATH. */
 export const AGY = new Program(() => [
   ...(process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe')] : []),
   ...placesOnPath(process.platform === 'win32' ? 'agy.exe' : 'agy'),
+  ...(process.platform === 'win32' ? [] : [path.join(os.homedir(), '.local', 'bin', 'agy')]),
 ]);
 
 /** How to run agy: the program, and anything before agy's own arguments (tests run a script). */
@@ -89,13 +90,20 @@ export function editRoot(cwd: string): string {
 // When I let Gemini edit, agy's own deny rules for writes and commands go; `strict` stays, so agy
 // still asks Nightport before each one, and Nightport's rules decide (agyVerdict).
 export function writeAgySettings(home: string, editor = false): void {
-  const dir = path.join(home, 'antigravity-cli');
-  const file = path.join(dir, 'settings.json');
   // An editor may reach outside its workspace: strict still makes agy ask Nightport first, and a write
   // outside the parent folder comes to me as an Allow or Deny card.
-  const settings = editor
-    ? { ...AGY_ACP_SETTINGS, allowNonWorkspaceAccess: true, permissions: { deny: [] as string[] } }
-    : AGY_ACP_SETTINGS;
+  writeSettings(
+    home,
+    editor
+      ? { ...AGY_ACP_SETTINGS, allowNonWorkspaceAccess: true, permissions: { deny: [] as string[] } }
+      : AGY_ACP_SETTINGS,
+  );
+}
+
+/** These settings for an agy folder; a file that says the same already is left alone. */
+export function writeSettings(home: string, settings: typeof AGY_ACP_SETTINGS): void {
+  const dir = path.join(home, 'antigravity-cli');
+  const file = path.join(dir, 'settings.json');
   const want = `${JSON.stringify(settings, null, 2)}\n`;
   try {
     if (readFileSync(file, 'utf8') === want) return;

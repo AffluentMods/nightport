@@ -111,7 +111,12 @@ describe('the next steps under an answer', () => {
     '1. **Load smaller pictures on phones.** One small change.\n2. Keep the pictures.\n3. Load only what you see.';
   it('offers the first of a list of options', () => {
     expect(nextSteps(`The map is slow. Three ways to fix it, easiest first:\n\n${list}`)).toEqual([
-      { id: 'first', label: 'Do the first one', send: 'Do the first one: Load smaller pictures on phones' },
+      {
+        id: 'first',
+        label: 'Do the first one',
+        send: 'Do the first one: Load smaller pictures on phones',
+        question: 'The map is slow. Three ways to fix it, easiest first:',
+      },
     ]);
   });
   it.each([

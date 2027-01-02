@@ -59,6 +59,19 @@ function one(part: string, head: RegExp): Relayed | null {
   };
 }
 
+/**
+ * A message that stands as mine in a chat though I didn't write it: from other chats, a reminder, a schedule, or
+ * Nightport's own (a huddle, the team's list, a check that ended).
+ */
+export function sentForMe(text: string): boolean {
+  return (
+    /^\[?From Nightport\b/.test(text) ||
+    /^Scheduled run of "/.test(text) ||
+    /^A reminder [^\n]* \(Nightport sent it /.test(text) ||
+    relayedMessages(text) !== null
+  );
+}
+
 /** The messages from other chats that a turn carried, or null for any other text. */
 export function relayedMessages(text: string): Relayed[] | null {
   const tag = /^\d+ messages from other chats waited here [^\n]*? marked \[([0-9a-f]{6})\]/.exec(text)?.[1];

@@ -144,9 +144,17 @@ async function hasCodexApp(env: NodeJS.ProcessEnv): Promise<boolean> {
   return !!packages && (await list(packages)).some((d) => d.startsWith('OpenAI.Codex_'));
 }
 
-/** Codex as the person installed it: on PATH as a program, else codexElsewhere. */
-export const codexOnPath = (env: NodeJS.ProcessEnv = process.env) =>
-  placesOnPath(WIN ? 'codex.exe' : 'codex', env.PATH ?? '');
+/**
+ * Codex as the person installed it: on PATH as a program, or where OpenAI's installer puts it. A Nightport that was
+ * open during the install still has the old PATH. Else codexElsewhere.
+ */
+export function codexOnPath(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string[] {
+  const name = WIN ? 'codex.exe' : 'codex';
+  const own = WIN
+    ? env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin')
+    : path.join(home, '.local', 'bin');
+  return [...placesOnPath(name, env.PATH ?? ''), ...(own ? [path.join(own, name)] : [])];
+}
 
 /**
  * Inside npm's global @openai/codex, or inside the Codex desktop app (Windows). `storeFolders` stands

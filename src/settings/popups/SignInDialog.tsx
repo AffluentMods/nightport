@@ -5,6 +5,7 @@ import { SIGN_IN_NAMES, type HelloResult, type SignInAi, type SignInStatus } fro
 import { checkReadiness } from '../../aiReady';
 import { api, unwrap } from '../../api';
 import { claudeAccountsChanged } from '../../claudeAccounts';
+import { InstallSteps } from '../../components/InstallSteps';
 import { Button, Card, Dialog, Field, Fold, Row, TextInput } from '../../ui';
 import { wordsOf } from '../parts';
 
@@ -50,7 +51,7 @@ export function SignInDialog({
       .finally(() => setBusy(false));
   }, []);
   const start = useCallback(
-    () =>
+    (again = true) =>
       run(async () => {
         let to = account;
         if (to && added && ai !== 'gemini') {
@@ -60,7 +61,7 @@ export function SignInDialog({
             setAccount(to);
           }
         }
-        return unwrap(api.aiSignIn.start({ ai, account: to, again: true }));
+        return unwrap(api.aiSignIn.start({ ai, account: to, again }));
       }),
     [run, ai, account, added],
   );
@@ -98,10 +99,17 @@ export function SignInDialog({
 
   const problem =
     status?.state === 'failed' ? status.problem : hello && hello !== 'asking' && !hello.ok ? hello.problem : null;
+  const needsProgram = problem?.step === 'get-program' || problem?.step === 'update-program';
+  const [checked, setChecked] = useState(false);
+  const checkProgram = () => {
+    setChecked(false);
+    setHello(null);
+    // Somebody who is signed in already needs no browser.
+    void start(false).then(() => setChecked(true));
+  };
   const help = () => {
     if (!problem) return;
-    if (problem.step === 'get-program' || problem.step === 'update-program')
-      return void unwrap(api.aiSignIn.openPage({ ai })).catch((e: unknown) => setSaid(wordsOf(e)));
+    if (needsProgram) return void unwrap(api.aiSignIn.openPage({ ai })).catch((e: unknown) => setSaid(wordsOf(e)));
     if (problem.step === 'other-ai') return onClose();
     if (problem.step === 'free-ai') return onFreeAi ? onFreeAi() : onClose();
     if (problem.step === 'try-again' && done) return sayHello();
@@ -151,9 +159,18 @@ export function SignInDialog({
             <Button kind="quiet" onClick={onClose}>
               Close
             </Button>
-            <Button kind="main" disabled={busy} onClick={help} testId="sign-in-help">
+            <Button kind={needsProgram ? 'plain' : 'main'} disabled={busy} onClick={help} testId="sign-in-help">
               {problem.button}
             </Button>
+            {needsProgram && (
+              <Button kind="main" disabled={busy} onClick={checkProgram} testId="sign-in-check-again">
+                {busy
+                  ? 'Checking'
+                  : problem.step === 'update-program'
+                    ? 'I updated it, check again'
+                    : 'I installed it, check again'}
+              </Button>
+            )}
           </>
         ) : (
           <>
@@ -192,6 +209,12 @@ export function SignInDialog({
         <div role="alert" data-testid="sign-in-problem">
           <strong>{problem.title}</strong>
           <p className="sp-note">{problem.text}</p>
+          {needsProgram && <InstallSteps ai={ai} update={problem.step === 'update-program'} />}
+          {needsProgram && checked && !busy && (
+            <p className="sp-note" role="status" data-testid="sign-in-not-there">
+              Not there yet. Wait until the installer says it is done, then check again.
+            </p>
+          )}
         </div>
       ) : done ? (
         <div role="status" data-testid="sign-in-hello">

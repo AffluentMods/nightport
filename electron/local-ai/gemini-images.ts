@@ -5,6 +5,11 @@
 import { providerDetail } from '../store/redact';
 import { UserError } from '../store/repo';
 
+/** Read by me and by a model, when Gemini can't make it on the plan either (plan-images.ts). */
+export const NO_IMAGE_KEY =
+  'There is no Gemini API key. In a chat, make_image and /image need none: signed in to Gemini (Settings, Your AIs), ' +
+  'they use your Google plan. Or add a key in Settings, Extra tools.';
+
 export const GEMINI_API = 'https://generativelanguage.googleapis.com';
 
 export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
@@ -50,7 +55,7 @@ export class GeminiImages {
 
   private async call(route: string, init: RequestInit = {}): Promise<Response> {
     const key = this.deps.key();
-    if (!key) throw new UserError('There is no Gemini API key. Add one in Settings, Extra tools.');
+    if (!key) throw new UserError(NO_IMAGE_KEY);
     return (this.deps.fetch ?? fetch)(`${GEMINI_API}${route}`, {
       ...init,
       redirect: 'error',

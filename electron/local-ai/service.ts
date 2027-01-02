@@ -1,5 +1,5 @@
 // Local AI and images, outside the tiers' chats: ask_local (Tier 1's model doing a quick job for
-// Claude or Codex) and make_image (Gemini, or ComfyUI on this PC). An image is saved in the chat's own
+// Claude or Codex) and make_image (Gemini, on a key or else on the Google plan, or ComfyUI on this PC). An image is saved in the chat's own
 // artifacts folder, never in the project, and recorded in usage as "images" (Gemini's price is
 // Google's published one, an estimate). Models can't change these settings; only Settings does.
 // No Electron imports.
@@ -16,6 +16,7 @@ import { askLocal, localAnswerText } from './ask';
 import { BUILTIN_WORKFLOW_NAME } from './builtin-workflow';
 import type { Comfy } from './comfy';
 import { ASPECTS, type Aspect, DEFAULT_GEMINI_IMAGE_MODEL, type GeminiImages, imagePrice } from './gemini-images';
+import { NoPlanPicture, PLAN_MODEL, type PlanImages } from './plan-images';
 
 export const IMAGES_KEY = 'images';
 
@@ -77,6 +78,8 @@ export interface LocalAiDeps {
   log: Logger;
   comfy: Comfy;
   gemini: GeminiImages;
+  /** Gemini on the person's Google plan, for when there is no key. */
+  plan?: PlanImages;
   /** The chat's own folder (made if missing). */
   chatFolder(chatId: number): string;
   /** The local model ask_local uses: Ollama's default for new chats, else its first model. */
@@ -138,6 +141,20 @@ export class LocalAi {
     this.save({ geminiDailyLimit: n });
   }
 
+  /** Without a key, Gemini's own program makes a chat's pictures, on the plan it is signed in with. */
+  private async onPlan(): Promise<PlanImages | null> {
+    const { plan, gemini } = this.deps;
+    return plan && !gemini.hasKey() && (await plan.there().catch(() => false)) ? plan : null;
+  }
+
+  /** The chats' pictures being made on the plan, each with its stop. */
+  private readonly making = new Map<AbortController, number>();
+
+  /** The chat was stopped or goes away, or (without one) Nightport quits: what is being made on the plan for it ends. */
+  stopPictures(chatId?: number): void {
+    for (const [stop, chat] of this.making) if (chatId === undefined || chat === chatId) stop.abort();
+  }
+
   private today(): Date {
     const d = new Date(this.deps.now?.() ?? new Date());
     d.setHours(0, 0, 0, 0);
@@ -173,6 +190,7 @@ export class LocalAi {
     const comfy = await this.deps.comfy.status();
     return {
       geminiKey: this.deps.gemini.hasKey(),
+      geminiPlan: this.deps.plan ? await this.deps.plan.there().catch(() => false) : false,
       geminiModel: this.geminiModel(),
       geminiDailyLimit: this.geminiDailyLimit(),
       geminiToday: this.geminiToday(),
@@ -186,7 +204,7 @@ export class LocalAi {
     };
   }
 
-  /** Which maker answers when none was named: Gemini with a key, else ComfyUI when it's there. */
+  /** Which maker answers when none was named and the plan doesn't: Gemini with a key, else ComfyUI when it's there. */
   defaultMaker(): ImageMaker | null {
     if (this.deps.gemini.hasKey()) return 'gemini';
     return this.comfyFolder() ? 'local' : null;
@@ -230,7 +248,7 @@ export class LocalAi {
     const maker = asked ?? this.defaultMaker();
     if (!maker)
       throw new UserError(
-        'No image maker is set up. Add a Gemini API key, or point Nightport at ComfyUI, in Settings, Extra tools.',
+        'No image maker is set up. Sign in to Gemini in Settings, Your AIs, or add a Gemini API key or ComfyUI in Settings, Extra tools.',
       );
     if (maker === 'gemini') {
       const limit = this.geminiDailyLimit();
@@ -267,9 +285,23 @@ export class LocalAi {
     signal?: AbortSignal;
   }): Promise<MadeImage> {
     const prompt = o.prompt.trim();
-    const maker = this.checkPicture(prompt, o.maker);
+    const plan = o.maker === 'local' ? null : await this.onPlan();
+    let maker = this.checkPicture(prompt, o.maker ?? (plan ? 'gemini' : null));
     const aspect: Aspect = (ASPECTS as readonly string[]).includes(o.aspect ?? '') ? (o.aspect as Aspect) : '1:1';
-    const made = await this.picture({ prompt, aspect, maker, signal: o.signal });
+    let onPlan = plan !== null;
+    let made: Awaited<ReturnType<LocalAi['picture']>>;
+    try {
+      made = plan
+        ? { ...(await this.pictureOnPlan(plan, { ...o, prompt, aspect })), model: PLAN_MODEL, costUsd: 0 }
+        : await this.picture({ prompt, aspect, maker, signal: o.signal });
+    } catch (e) {
+      // Nobody asked for Gemini, and it isn't signed in: this PC makes it, for free, as it does without Gemini.
+      const local = !o.maker && e instanceof NoPlanPicture && e.why === 'not-signed-in' && this.comfyFolder();
+      if (!local) throw e;
+      onPlan = false;
+      maker = 'local';
+      made = await this.picture({ prompt, aspect, maker, signal: o.signal });
+    }
     const now = this.deps.now?.() ?? new Date();
     const dir = artifactsOf(this.deps.chatFolder(o.chatId));
     mkdirSync(dir, { recursive: true });
@@ -290,10 +322,24 @@ export class LocalAi {
       by: o.by,
       bytes: made.bytes.length,
     });
-    return { path: file, maker, model: made.model, aspect, costUsd: made.costUsd };
+    return { path: file, maker, model: made.model, aspect, costUsd: made.costUsd, ...(onPlan ? { onPlan } : {}) };
+  }
+
+  private async pictureOnPlan(
+    plan: PlanImages,
+    o: { chatId: number; prompt: string; aspect: Aspect; signal?: AbortSignal },
+  ): Promise<{ bytes: Buffer; mime: string }> {
+    const stop = new AbortController();
+    this.making.set(stop, o.chatId);
+    try {
+      const signal = o.signal ? AbortSignal.any([o.signal, stop.signal]) : stop.signal;
+      return await plan.generate({ prompt: o.prompt, aspect: o.aspect, signal });
+    } finally {
+      this.making.delete(stop);
+    }
   }
 }
 
 /** What a model reads after make_image. */
 export const madeImageText = (m: MadeImage) =>
-  `Saved ${m.path} (${m.maker === 'gemini' ? `Gemini, ${m.model}, about $${m.costUsd.toFixed(3)}` : 'ComfyUI on this PC, free'}, ${m.aspect}). Tell the user the file name.`;
+  `Saved ${m.path} (${m.onPlan ? 'Gemini, on your Google plan' : m.maker === 'gemini' ? `Gemini, ${m.model}, about $${m.costUsd.toFixed(3)}` : 'ComfyUI on this PC, free'}, ${m.aspect}). Tell the user the file name.`;

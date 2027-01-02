@@ -14,6 +14,7 @@ import { aiPermissionSpec, modeForNewChats } from '../components/chat20/aiPermis
 import { FreeAiProblemPart, FreeAiProgress, FreeAiSizes, FreeAiWhatComes } from '../freeai/FreeAiParts';
 import { useFreeAi } from '../freeai/useFreeAi';
 import { inGb } from '../freeai/words';
+import { InstallSteps } from '../components/InstallSteps';
 import { useRedactor } from '../recording';
 import type { ProfilesStoreValue } from '../public-ui/profilesStore';
 import {
@@ -165,6 +166,8 @@ export function FirstStartFlow({
   const [keyOwner, setKeyOwner] = useState<string | null>(null);
   const [pickedFreeSize, setPickedFreeSize] = useState<'small' | 'large'>('small');
   const [busy, setBusy] = useState(false);
+  /** I said it is installed, and it still isn't there. */
+  const [notThereYet, setNotThereYet] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
@@ -493,7 +496,10 @@ export function FirstStartFlow({
     }
   };
 
-  const handleFailureAction = async () => {
+  const needsProgram = state.failure?.step === 'get-program' || state.failure?.step === 'update-program';
+  useEffect(() => setNotThereYet(false), [state.step, state.ai]);
+
+  const handleFailureAction = async (checkProgram = false) => {
     const f = state.failure;
     if (!f) {
       patch({ step: 'ai', failure: null });
@@ -515,7 +521,7 @@ export function FirstStartFlow({
       setKeyDialogOpen(true);
       return;
     }
-    if ((f.step === 'get-program' || f.step === 'update-program') && activeSignInAi) {
+    if (needsProgram && !checkProgram && activeSignInAi) {
       await api.aiSignIn.openPage({ ai: activeSignInAi }).catch(() => undefined);
       return;
     }
@@ -528,8 +534,10 @@ export function FirstStartFlow({
     // sign-in / sign-in-again
     if (activeSignInAi) {
       setBusy(true);
+      setNotThereYet(false);
       try {
-        const st = await unwrap(api.aiSignIn.start({ ai: activeSignInAi, again: true }));
+        // After an install, somebody who is signed in already needs no browser.
+        const st = await unwrap(api.aiSignIn.start({ ai: activeSignInAi, again: !checkProgram }));
         setSignInStatus(st);
         if (st.state === 'done') {
           helloStartedFor.current = null;
@@ -542,6 +550,7 @@ export function FirstStartFlow({
             failure: null,
           });
         } else if (st.state === 'failed' && st.problem) {
+          setNotThereYet(checkProgram && st.problem.step === f.step);
           patch({ step: 'failed', failure: toFailure(st.problem) });
         } else {
           patch({ step: 'signing', failure: null });
@@ -1044,9 +1053,33 @@ export function FirstStartFlow({
                   {state.failure?.text || 'Something went wrong. Nothing was changed.'}
                 </p>
 
+                {needsProgram && activeSignInAi && (
+                  <InstallSteps ai={activeSignInAi} update={state.failure?.step === 'update-program'} />
+                )}
+                {notThereYet && (
+                  <p className="fs-sub" role="status" data-testid="failed-not-there">
+                    Not there yet. Wait until the installer says it is done, then check again.
+                  </p>
+                )}
+
                 <div className="fs-btn-row" style={{ marginTop: 6 }}>
+                  {needsProgram && (
+                    <Button
+                      kind="main"
+                      size="lg"
+                      disabled={busy}
+                      onClick={() => void handleFailureAction(true)}
+                      testId="failed-check-again"
+                    >
+                      {busy
+                        ? 'Checking'
+                        : state.failure?.step === 'update-program'
+                          ? 'I updated it, check again'
+                          : 'I installed it, check again'}
+                    </Button>
+                  )}
                   <Button
-                    kind="main"
+                    kind={needsProgram ? 'plain' : 'main'}
                     size="lg"
                     disabled={busy}
                     onClick={() => void handleFailureAction()}

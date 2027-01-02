@@ -23,6 +23,7 @@ let chatId: number;
 let gemini: FakeProvider;
 let ollama: FakeProvider;
 let reviewDiffText: string;
+let stopped: number[];
 let taskLead: number | null = null;
 let starting: (() => Promise<void> | undefined) | null;
 
@@ -41,8 +42,10 @@ beforeEach(() => {
   notes = [];
   starting = null;
   taskLead = null;
+  stopped = [];
   manager = new ChatManager({
     taskLead: () => taskLead,
+    stopped: (id) => stopped.push(id),
     onTurnStarting: () => starting?.(),
     store,
     history,
@@ -97,6 +100,13 @@ it('keeps an owner-only memory request pending even under a Full auto lead', asy
 const lastSession = () => fake.sessions[fake.sessions.length - 1]!;
 
 describe('chat manager', () => {
+  it('a stopped or deleted chat stops what Nightport makes for it, a picture say', async () => {
+    await manager.interrupt(chatId);
+    expect(stopped).toEqual([chatId]);
+    await manager.endChat(chatId);
+    expect(stopped).toEqual([chatId, chatId]);
+  });
+
   it('stores a turn in order with usage and the provider session id', async () => {
     manager.send(chatId, 'hello there');
     expect(manager.isBusy(chatId)).toBe(true);

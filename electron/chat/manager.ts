@@ -282,6 +282,8 @@ export interface ManagerDeps {
   > | null;
   /** A chat's step wrote these files: the memory files among them that changed (vault paths). */
   memoryWritten?(files: string[]): string[];
+  /** I stopped the chat, or it goes away: what Nightport itself makes for it (a picture) stops too. */
+  stopped?(chatId: number): void;
   /** How long Stop waits before the chat counts as stopped anyway (tests shorten it). */
   stopGraceMs?: number;
   /** For turns that give no sign of life any more (silence.ts). Tests move the clock. */
@@ -576,6 +578,7 @@ export class ChatManager {
     if (!live?.busy || since === null) return false;
     const why = `${quietWords(since, this.now())}, so it was stopped.`;
     this.deps.log.info('turn_silent_ended', { chatId, provider: live.provider });
+    this.deps.stopped?.(chatId);
     this.keepDraft(live);
     this.note(chatId, why);
     live.activeTurnError = why;
@@ -1837,6 +1840,7 @@ export class ChatManager {
   }
 
   async interrupt(chatId: number): Promise<void> {
+    this.deps.stopped?.(chatId);
     const live = this.live.get(chatId);
     if (!live?.busy) return;
     live.stopRequested = true;
@@ -2525,6 +2529,7 @@ export class ChatManager {
 
   /** The chat goes away: its session ends, and with it all its AI started and left running (a dev server). */
   endChat(chatId: number): Promise<void> {
+    this.deps.stopped?.(chatId);
     const ended = endChatFamily(chatId);
     this.hush(chatId);
     this.closeChat(chatId);

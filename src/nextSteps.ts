@@ -2,12 +2,15 @@
 // each rule asks for a clear sign in the text.
 import type { HistoryItem } from '../electron/shared/types';
 import { ONLY_LOOKS, plainLine } from './changeWords';
+import { sentForMe } from './relayed';
 
 export interface NextStep {
   id: 'yes' | 'first';
   label: string;
   /** Sent as my message, word for word. */
   send: string;
+  /** What it answers, in the AI's words. */
+  question: string;
 }
 
 const OFFERS =
@@ -100,13 +103,30 @@ export function nextSteps(text: string): NextStep[] {
   const list = lastNumbered(lines);
   const offered = list && list.items.length <= 9 && OFFERS.test(`${list.before} ${list.after}`);
   if (offered)
-    out.push({ id: 'first', label: 'Do the first one', send: `Do the first one: ${optionName(list.items[0]!)}` });
+    out.push({
+      id: 'first',
+      label: 'Do the first one',
+      send: `Do the first one: ${optionName(list.items[0]!)}`,
+      question: plainLine(list.before || list.after),
+    });
   const end = plainLine(lines.filter((l) => l.trim()).at(-1) ?? '');
   const asked = YES_NO.exec(end);
   // "Shall I do this or that?" has no yes, and under a list of options a yes wouldn't say which.
   if (asked && !offered && !/\bor\b|\bwhich\b/i.test(asked[1]!))
-    out.push({ id: 'yes', label: 'Yes, do it', send: 'Yes, do it.' });
+    out.push({ id: 'yes', label: 'Yes, do it', send: 'Yes, do it.', question: `${asked[1]!}?` });
   return out;
+}
+
+/** An answer to a question further up names it: said on its own, a yes would go to whatever came last. */
+export const toEarlier = (send: string, question: string): string =>
+  question ? `${send}\n\nThat answers what you asked earlier: "${question}"` : send;
+
+/**
+ * From which item on a question still waits for me: after the last message I wrote myself. What other chats, reminders
+ * and Nightport send in between answers nothing for me.
+ */
+export function openFrom(items: readonly HistoryItem[]): number {
+  return items.findLastIndex((i) => i.type === 'message' && i.author === 'affluent' && !sentForMe(i.text)) + 1;
 }
 
 const LOCAL =

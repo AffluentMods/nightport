@@ -54,6 +54,7 @@ import { PreviewPane } from './changes/PreviewPane';
 import { useAnswerCopies } from './changes/answerCopies';
 import { UndoDialog } from './changes/UndoDialog';
 import { lastRun } from '../nextSteps';
+import { sentForMe } from '../relayed';
 import { isNoHistory } from './NoHistory';
 import { CopyBar } from './CopyBar';
 import { FirstCopyLine } from './FirstCopyLine';
@@ -2521,6 +2522,7 @@ export function ChatPane({
                               onChangeRoute={changeRoute}
                               onReviewOpinion={openReviewOpinion}
                               answerNext={answerNext}
+                              iAnswered={snap.queue.some((q) => q.fromChat === null && !sentForMe(q.text))}
                             />
                           </LiveStepsContext.Provider>
                           <StreamingDraft

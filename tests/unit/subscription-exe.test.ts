@@ -12,7 +12,7 @@ const dirs: string[] = [];
 const installedClaude = (env: NodeJS.ProcessEnv, home: string) => new Program(() => claudePlaces(env, home)).now();
 const installedCodex = (env: NodeJS.ProcessEnv, storeFolders?: string[]) =>
   new Program(
-    () => codexOnPath(env),
+    () => codexOnPath(env, env.HOME ?? temp()),
     () => codexElsewhere(env, storeFolders),
   ).find();
 
@@ -113,6 +113,14 @@ describe('installedCodex', () => {
     const app = temp();
     touch(app, 'app', 'resources', 'codex.exe');
     expect(await installedCodex({ PATH: bin, LOCALAPPDATA: withCodexApp() }, [app])).toBe(onPath);
+  });
+
+  it("finds it where OpenAI's installer puts it, before PATH knows", async () => {
+    const own = temp();
+    const exe = WIN
+      ? touch(own, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')
+      : touch(own, '.local', 'bin', 'codex');
+    expect(await installedCodex({ PATH: temp(), APPDATA: temp(), LOCALAPPDATA: own, HOME: own })).toBe(exe);
   });
 
   it('is null when Codex is not installed', async () => {
